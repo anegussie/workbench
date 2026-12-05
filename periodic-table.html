@@ -4,6 +4,18 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Periodic Table - Reference for Chemists, Chemical Engineers &amp; Physicists</title>
+<!--
+  Single-file periodic table reference. Element data pipeline:
+  gen_data.py -> data/*.json -> elements.js (inlined into dist/ by build_table.sh).
+  Script sections, in order:
+    constants & helpers (units, formatting, hash state)
+    element model (ELEMENTS, BY_Z, PROPS, computeDerived)
+    views: table, trends, chem, eng, materials, physical, tools, data
+    detail dossier, compare, spec sheet
+    calculators (formula, solution, thermal, mechanical, PCB, rebar, screening)
+    boot: wire events, restore from location.hash, initial render
+  Tests: node test-table.cjs    Build: bash build_table.sh
+-->
 <style>
 :root{
   --cell:52px;
@@ -1791,8 +1803,26 @@ function updateHash(){
   /* plain q=...&c=... links are readable and easy to type by hand; the older
      JSON blob form is still accepted so bookmarks keep working */
   const parts = Object.keys(h).map(k => k + '=' + encodeURIComponent(h[k]));
-  history.replaceState(null, '', location.pathname + (parts.length ? '#' + parts.join('&') : ''));
+  scheduleHash(parts.length ? '#' + parts.join('&') : '');
 }
+/* Hash writes are batched: typing in the search box would otherwise fire a
+   history.replaceState on every keystroke. commitHash() flushes immediately
+   when the URL is needed right away (Copy link button, page hide). */
+let hashTimer = null, pendingHash = null;
+function scheduleHash(h){
+  pendingHash = h;
+  if(hashTimer) clearTimeout(hashTimer);
+  hashTimer = setTimeout(() => { hashTimer = null; commitHash(); }, 150);
+}
+function commitHash(){
+  if(pendingHash == null) return;
+  const next = location.pathname + (pendingHash || '');
+  pendingHash = null;
+  if(next !== location.pathname + location.hash) history.replaceState(null, '', next);
+}
+window.addEventListener('pagehide', () => {
+  if(hashTimer){ clearTimeout(hashTimer); hashTimer = null; commitHash(); }
+});
 function applyState(){
   document.getElementById('search').value = state.search;
   document.getElementById('filter').value = state.filter;
@@ -4090,7 +4120,7 @@ function renderTools(){
       '<option value="fermi">Fermi energy</option></select></div>'+
       '<div id="selOut"></div></div>'+
     '</div>';
-    '</div>';
+  v.querySelectorAll('[id$="Out"]').forEach(el => el.setAttribute('aria-live', 'polite'));
   const on = (id, handler) => document.getElementById(id).addEventListener('input', handler);
   on('formulaIn', e => { tools.formula = e.target.value; formulaReport(); });
   on('formulaGrams', e => { tools.grams = num(e.target.value); formulaReport(); });
@@ -4436,7 +4466,12 @@ function init(){
       if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); switchTab(t.dataset.tab); }
     });
   });
-  document.getElementById('search').addEventListener('input', e => { state.search = e.target.value.trim(); renderTable(); });
+  let searchTimer = null;
+  document.getElementById('search').addEventListener('input', e => {
+    state.search = e.target.value.trim();
+    if(searchTimer) clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => { searchTimer = null; renderTable(); }, 120);
+  });
   document.getElementById('colorBy').addEventListener('change', e => { state.colorBy = e.target.value; renderTable(); });
   document.getElementById('cellValue').addEventListener('change', e => { state.cellValue = e.target.value; renderTable(); });
   document.getElementById('filter').addEventListener('change', e => { state.filter = e.target.value; renderTable(); });
@@ -4496,7 +4531,7 @@ function init(){
     renderTable();
   });
   document.getElementById('shareBtn').addEventListener('click', () => {
-    updateHash();
+    updateHash(); commitHash();
     const url = location.href;
     const btn = document.getElementById('shareBtn');
     const done = () => { btn.textContent = 'copied'; setTimeout(() => { btn.textContent = 'Copy link'; }, 1500); };

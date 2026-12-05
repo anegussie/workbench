@@ -10,6 +10,7 @@
  * redundant later.
  *
  * Requires Playwright and a Chrome install (launches channel: 'chrome').
+ * The firefox smoke suite skips gracefully when Firefox is unavailable.
  */
 'use strict';
 
@@ -910,7 +911,146 @@ suite('wide tables are scroll-contained', async () => {
   }
 });
 
-/* ----------------------------------------------------------------- runner --- */
+/* ---------------------------------------------------------------- data suites --- */
+
+/* Frozen reference values. These come from the data file as audited against the
+   Wikipedia infoboxes / Wikidata by the (archived) CAS audit scripts; the point is
+   regression detection, so any future regeneration that silently changes a value
+   fails here. Verified against the file on 2026-12-04. */
+suite('data integrity', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'elements.js'), 'utf8');
+  (0, eval)(src.replace('const ELEMENTS', 'globalThis.ELEMENTS'));
+  const E = globalThis.ELEMENTS;
+
+  check('118 elements loaded', E.length === 118, 'got ' + E.length);
+  const zs = E.map(e => e.z).sort((a, b) => a - b);
+  check('atomic numbers 1..118 unique', zs.every((z, i) => z === i + 1),
+    'first bad: ' + zs.findIndex((z, i) => z !== i + 1));
+
+  const byZ = {};
+  E.forEach(e => { byZ[e.z] = e; });
+  const CAS = {
+    6: '7440-44-0', 8: '7782-44-7', 11: '7440-23-5', 12: '7439-95-4', 13: '7429-90-5',
+    14: '7440-21-3', 16: '7704-34-9', 17: '7782-50-5', 19: '7440-09-7', 22: '7440-32-6',
+    26: '7439-89-6', 27: '7440-48-4', 28: '7440-02-0', 29: '7440-50-8', 30: '7440-66-6',
+    47: '7440-22-4', 74: '7440-33-7', 78: '7440-06-4', 79: '7440-57-5', 80: '7439-97-6',
+    82: '7439-92-1', 92: '7440-61-1',
+  };
+  const badCas = Object.keys(CAS).filter(z => byZ[z].cas !== CAS[z])
+    .map(z => byZ[z].s + ' ' + byZ[z].cas + ' != ' + CAS[z]);
+  check('22 frozen CAS numbers intact', badCas.length === 0, badCas.join('; '));
+
+  const close05 = (a, b) => Math.abs(a - b) / b <= 0.005;
+  const MP = { 1: 14.01, 8: 54.36, 12: 923, 13: 933, 22: 1941, 26: 1811, 28: 1728, 29: 1358, 47: 1235, 74: 3695, 78: 2041, 79: 1337, 82: 601, 92: 1405 };
+  const badMp = Object.keys(MP).filter(z => !close05(byZ[z].mp, MP[z]))
+    .map(z => byZ[z].s + ' mp ' + byZ[z].mp + ' != ' + MP[z]);
+  check('14 frozen melting points intact (0.5%)', badMp.length === 0, badMp.join('; '));
+
+  const RHO = { 13: 2.7, 26: 7.874, 29: 8.96, 47: 10.49, 74: 19.3, 79: 19.32, 82: 11.34, 78: 21.45 };
+  const badRho = Object.keys(RHO).filter(z => !close05(byZ[z].rho, RHO[z]))
+    .map(z => byZ[z].s + ' rho ' + byZ[z].rho + ' != ' + RHO[z]);
+  check('8 frozen densities intact (0.5%)', badRho.length === 0, badRho.join('; '));
+
+  const MASS = { 1: 1.008, 6: 12.011, 8: 15.999, 26: 55.845, 29: 63.546, 79: 196.967, 92: 238.029 };
+  const badMass = Object.keys(MASS).filter(z => !close05(byZ[z].m, MASS[z]))
+    .map(z => byZ[z].s + ' m ' + byZ[z].m + ' != ' + MASS[z]);
+  check('7 frozen atomic masses intact (0.5%)', badMass.length === 0, badMass.join('; '));
+
+  /* materials table structure, parsed straight from the source markup */
+  const html = fs.readFileSync(SOURCE, 'utf8');
+  const mm = html.match(/const MATERIALS = \[([\s\S]*?)\n\];/);
+  check('MATERIALS array found in source', !!mm);
+  if (mm) {
+    const rows = mm[1].split(/\n\s*\[/).filter(s => s.trim());
+    check('materials table has >= 30 entries', rows.length >= 30, 'got ' + rows.length);
+    const bad = [];
+    rows.forEach((row, i) => {
+      const cells = row.match(/'[^']*'|[-\d.]+|null|true|false/g) || [];
+      const rho = Number(cells[3]);
+      /* ceramics and polymers legitimately store null for strength or E */
+      const young = cells[4] === 'null' ? 1 : Number(cells[4]);
+      const str = cells[5] === 'null' ? 1 : Number(cells[5]);
+      if (!(rho > 0 && young > 0 && str > 0)) bad.push('row ' + i + ' rho=' + cells[3] + ' E=' + cells[4] + ' S=' + cells[5]);
+    });
+    check('every material has positive rho, E and strength (null allowed)', bad.length === 0, bad.join('; '));
+  }
+});
+
+/* The standalone bundle is the artifact people actually share; guard its shape so a
+   build that silently drops the data or an external reference cannot ship. */
+suite('bundle guard', () => {
+  const file = BUNDLE;
+  if (!fs.existsSync(file)) {
+    check('bundle exists (run: bash build_table.sh)', false, file + ' missing');
+    return;
+  }
+  const size = fs.statSync(file).size;
+  check('bundle size in plausible range (400-900 KB)', size > 400000 && size < 900000, size + ' bytes');
+  const html = fs.readFileSync(file, 'utf8');
+  check('element data is inlined', /const ELEMENTS = \[/.test(html));
+  check('no external script reference left', !/script src="elements\.js"/.test(html));
+  check('inlining note present', html.includes('inlined by build_table.sh'));
+});
+
+/* Firefox is the secondary engine. Unit formatting (toLocaleString) and CSS grid
+   are where engines diverge, so run the smoke pass there too. Skips cleanly when
+   the browser is not installed. */
+suite('firefox smoke', async () => {
+  let browser;
+  try {
+    browser = await pw.firefox.launch();
+  } catch (e) {
+    const why = (e.message.match(/Could not find profile folder|Executable doesn't exist|exitCode=\d+/) || [e.message.split('\n')[0]])[0];
+    check('firefox smoke (skipped: cannot launch - ' + why + ')', true);
+    return;
+  }
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    const errs = watch(page);
+    await page.goto('file://' + SOURCE);
+    await page.waitForSelector('#pt .cell', { timeout: 30000 });
+
+    const n = await page.evaluate(() => document.querySelectorAll('#pt .cell').length);
+    check('firefox: 118 cells render', n === 118, 'got ' + n);
+
+    for (const t of TABS) {
+      await page.evaluate(x => switchTab(x), t);
+      await page.waitForTimeout(60);
+      const filled = await page.evaluate(() => document.body.innerText.trim().length);
+      check('firefox: tab "' + t + '" renders content', filled > 200, 'body text was ' + filled + ' chars');
+    }
+
+    /* calculator end-to-end in US mode: formula math + unit-formatted materials */
+    await page.evaluate(() => switchTab('tools'));
+    await page.evaluate(() => {
+      const f = document.getElementById('formulaIn');
+      f.value = 'H2O';
+      f.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const formulaOut = await page.evaluate(() => document.getElementById('formulaOut').textContent);
+    check('firefox: H2O molar mass computed', /18\.0\d?/.test(formulaOut), formulaOut.slice(0, 120));
+
+    await page.evaluate(() => {
+      const u = document.getElementById('unitsSys');
+      u.value = 'US';
+      u.dispatchEvent(new Event('change', { bubbles: true }));
+      switchTab('mats');
+    });
+    const matsText = await page.evaluate(() => document.getElementById('mats-view').innerText);
+    check('firefox: US materials show lb/ft3', /lb\/ft3/.test(matsText));
+    check('firefox: US materials show ksi', /ksi/.test(matsText));
+
+    await page.evaluate(() => showDetail(elByZ(26)));
+    const dpText = await page.evaluate(() => document.getElementById('dp').innerText);
+    check('firefox: dossier opens with Iron', /Iron/.test(dpText));
+
+    check('firefox: no page or console errors', errs.length === 0, errs.join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
+/* ------------------------------------------------------------------ runner --- */
 
 (async () => {
   console.log('test-table.cjs\n');
