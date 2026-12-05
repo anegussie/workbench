@@ -1050,6 +1050,130 @@ suite('firefox smoke', async () => {
   }
 });
 
+suite('engineering calculators', async () => {
+  const { browser, page, errs } = await launch(SOURCE);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#pvOut', { timeout: 10000 });
+
+    const r = await page.evaluate(() => {
+      const BAD = /NaN|Infinity|\bundefined\b/;
+      const set = (id, v) => { const el = document.getElementById(id); el.value = String(v); el.dispatchEvent(new Event('input', { bubbles: true })); };
+      const sel = (id, v) => { const el = document.getElementById(id); el.value = String(v); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
+      const txt = id => document.getElementById(id).textContent;
+      const out = { hits: [] };
+      const bad = (tag, t) => { if (BAD.test(t)) out.hits.push(tag + ' leaks: ' + t.slice(0, 90)); };
+
+      /* pressure vessel: A36 (S=250 MPa), ID 500 mm, 10 MPa, E=0.85, SF=1.5
+         -> S_allow = 166.7, t = 10*250/(166.7*0.85 - 6) = 18.43 mm */
+      sel('pvM', 'A36 structural steel'); set('pvD', 500); set('pvP', 10); sel('pvE', '0.85'); set('pvSF', 1.5);
+      let t = txt('pvOut');
+      if (!/18\.43 mm/.test(t)) out.hits.push('pv wall: ' + t.slice(0, 90));
+      bad('pv', t);
+      set('pvP', 500);
+      t = txt('pvOut');
+      if (!/thick-wall|breaks down/i.test(t)) out.hits.push('pv overpressure: ' + t.slice(0, 90));
+      bad('pv hi', t);
+      set('pvD', -5); bad('pv neg', txt('pvOut'));
+      set('pvD', 500); set('pvP', 10);
+
+      /* bolt: M10 class 8.8, K=0.2, 75% of proof
+         As = 58.0 mm2, F = 0.75*576*58.0/1000 = 25.1 kN, T = 0.2*25.1*10 = 50.1 N m */
+      sel('boltSize', 'M10'); sel('boltClass', '8.8'); set('boltK', 0.2); set('boltPct', 75);
+      t = txt('boltOut');
+      if (!/25\.1 kN/.test(t) || !/50\.1 N/.test(t)) out.hits.push('bolt: ' + t.slice(0, 90));
+      bad('bolt', t);
+      set('boltPct', 0); bad('bolt 0%', txt('boltOut'));
+      set('boltK', 0); bad('bolt K=0', txt('boltOut'));
+      set('boltPct', 75); set('boltK', 0.2);
+
+      /* spring: music wire G=80 GPa, d=2, D=16, N=8 -> k = 4.88 N/mm; F=10 N -> 2.05 mm */
+      sel('sprM', 'Music wire'); set('sprD', 2); set('sprOD', 16); set('sprN', 8); set('sprF', 10);
+      t = txt('sprOut');
+      if (!/4\.88 N\/mm/.test(t) || !/2\.05 mm/.test(t)) out.hits.push('spring: ' + t.slice(0, 90));
+      bad('spring', t);
+      sel('sprM', 'Cs'); set('sprD', 2);
+      t = txt('sprOut');
+      if (!/no shear modulus/i.test(t)) out.hits.push('spring cesium: ' + t.slice(0, 90));
+      bad('spring Cs', t);
+
+      /* skin effect: Cu 1 MHz, 1 mm wire -> delta = 0.0652 mm, Rac/Rdc = d/4delta = 3.83 */
+      sel('skinM', 'Cu'); set('skinF', 1); sel('skinFUnit', 'MHz'); set('skinD', 1);
+      t = txt('skinOut');
+      if (!/0\.065 mm/.test(t) || !/3\.83/.test(t)) out.hits.push('skin: ' + t.slice(0, 90));
+      bad('skin', t);
+      set('skinF', 1); sel('skinFUnit', 'kHz'); set('skinD', 0.01);
+      t = txt('skinOut');
+      if (!/thinner than 4/.test(t)) out.hits.push('skin thin wire: ' + t.slice(0, 90));
+      bad('skin thin', t);
+      set('skinF', 0); bad('skin f=0', txt('skinOut'));
+
+      /* Bragg: Cu (111), Cu Ka 1.5406 A -> d = 2.087 A, 2theta = 43.32 deg.
+         FCC rule forbids (100); lambda = 10 A cannot reflect off (222). */
+      sel('xrdEl', 'Cu'); set('xrdLambda', 1.5406); set('xrdH', 1); set('xrdK', 1); set('xrdL', 1);
+      t = txt('xrdOut');
+      if (!/43\.32/.test(t)) out.hits.push('xrd cu111: ' + t.slice(0, 90));
+      bad('xrd', t);
+      set('xrdH', 1); set('xrdK', 0); set('xrdL', 0);
+      t = txt('xrdOut');
+      if (!/forbidden/i.test(t)) out.hits.push('xrd fcc rule: ' + t.slice(0, 90));
+      bad('xrd fcc', t);
+      set('xrdH', 2); set('xrdK', 2); set('xrdL', 2); set('xrdLambda', 10);
+      t = txt('xrdOut');
+      if (!/first order does not reflect/i.test(t)) out.hits.push('xrd long lambda: ' + t.slice(0, 90));
+      bad('xrd lam', t);
+      set('xrdH', 0); set('xrdK', 0); set('xrdL', 0);
+      bad('xrd 000', txt('xrdOut'));
+
+      /* RTD: Pt100 at 100 C -> 138.50 ohm; Cu10 at 100 C -> 14.27 ohm */
+      sel('rtdType', 'Pt100'); set('rtdT', 100); set('rtdT0', 0); sel('rtdTUnit', 'C');
+      t = txt('rtdOut');
+      if (!/138\.5/.test(t)) out.hits.push('rtd pt100: ' + t.slice(0, 90));
+      bad('rtd', t);
+      sel('rtdType', 'Cu10 (WG)');
+      t = txt('rtdOut');
+      if (!/14\.27/.test(t)) out.hits.push('rtd cu10: ' + t.slice(0, 90));
+      bad('rtd cu', t);
+      set('rtdT', 0); bad('rtd T=0', txt('rtdOut'));
+
+      /* combustion: octane stoichiometric AFR = 15.13 kg air/kg fuel;
+         10% excess air -> 16.64; CO2 = 3.08 kg/kg */
+      set('combFuel', 'C8H18'); set('combEA', 0); set('combMass', 1);
+      t = txt('combOut');
+      if (!/15\.13/.test(t)) out.hits.push('comb octane: ' + t.slice(0, 90));
+      bad('comb', t);
+      set('combEA', 10);
+      t = txt('combOut');
+      if (!/16\.64/.test(t)) out.hits.push('comb 10% EA: ' + t.slice(0, 90));
+      bad('comb ea', t);
+      set('combFuel', 'H2O'); bad('comb water', txt('combOut'));
+      set('combFuel', 'U'); bad('comb uranium', txt('combOut'));
+
+      return out;
+    });
+    check('engineering calculators: no NaN/Infinity leaks', r.hits.length === 0, r.hits.slice(0, 6).join(' | '));
+
+    /* chips: the Cu Ka1 preset and the fuel presets drive their inputs */
+    const chips = await page.evaluate(async () => {
+      const click = el => el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      const cuKa1 = [...document.querySelectorAll('#tools-view .chip[data-l]')].find(c => c.textContent === 'Cu Kα1');
+      click(cuKa1);
+      await new Promise(r => setTimeout(r, 20));
+      const lam = document.getElementById('xrdLambda').value;
+      const fuel = [...document.querySelectorAll('#tools-view .chip[data-fuel]')].find(c => c.textContent === 'CH4');
+      click(fuel);
+      await new Promise(r => setTimeout(r, 20));
+      return { lam, fuel: document.getElementById('combFuel').value, comb: document.getElementById('combOut').textContent.slice(0, 60) };
+    });
+    check('xrd wavelength chips set the input', chips.lam === '1.5418', chips.lam);
+    check('fuel chips set the input', chips.fuel === 'CH4', chips.fuel);
+    check('combustion reacts to chip', /CH4/.test(chips.comb), chips.comb);
+    check('no errors', errs.length === 0, errs.join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
 /* ------------------------------------------------------------------ runner --- */
 
 (async () => {

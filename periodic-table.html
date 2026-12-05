@@ -2975,6 +2975,14 @@ const tools = {
   torsM:'304 stainless', torsD:20, torsL:500, torsT:50,
   pcbW:10, pcbOz:1, pcbDT:10, pcbWhere:'out',
   rebarD:16, rebarCover:40, rebarFy:420, rebarW:200, rebarFck:30,
+  /* pressure vessel, bolt torque, spring, skin effect, XRD, RTD, combustion */
+  pvM:'A36 structural steel', pvD:500, pvP:10, pvE:0.85, pvSF:1.5,
+  boltSize:'M10', boltClass:'8.8', boltK:0.2, boltPct:75,
+  sprM:'Music wire', sprD:2, sprOD:16, sprN:8, sprF:10,
+  skinM:'Cu', skinF:1, skinFUnit:'MHz', skinD:1,
+  xrdEl:'Cu', xrdLambda:1.5406, xrdH:1, xrdK:1, xrdL:1,
+  rtdType:'Pt100', rtdT:100, rtdT0:0, rtdTUnit:'C',
+  combFuel:'C8H18', combEA:0, combMass:1,
   cellT:298.15, cellQ:1,
   sel:{cat:'', minMp:'', maxRho:'', minYoung:'', minTc:'', sort:'young'}
 };
@@ -3945,6 +3953,169 @@ function rebarReport(){
     '<div class="out">At least '+nMin+' bar'+(nMin > 1 ? 's' : '')+' of dia '+d+' mm (As = '+(nMin*As).toFixed(0)+' mm2 per '+w+' mm of wall), spaced no more than '+sMax+' mm centres</div>'+
     '<div class="hint">ACI 318 shrinkage and temperature rule As = 0.0012 b fck / fy (fy in MPa). Cover '+cover+' mm assumed; this is minimum crack-control steel, not structural design.</div>';
 }
+/* ---------- engineering calculator constants ---------- */
+/* ISO 261 coarse pitches (mm) and ISO 898-1 nominal 0.2% yield strengths (MPa).
+   Proof stress for preload work is taken as 0.9 of yield, the usual practice. */
+const BOLT_PITCH = {3:0.5, 4:0.7, 5:0.8, 6:1, 8:1.25, 10:1.5, 12:1.75, 14:2, 16:2, 20:2.5, 24:3};
+const BOLT_CLASS = {'4.6':240, '4.8':320, '5.6':300, '5.8':400, '6.8':480, '8.8':640, '9.8':720, '10.9':900, '12.9':1100};
+/* helical compression springs: [name, shear modulus GPa]; element entries fall back to data */
+const SPR_MATERIALS = [['Music wire',80],['Chrome silicon',80],['Chrome vanadium',79],['Stainless 302',69],['Phosphor bronze',44],['Beryllium copper',50]];
+/* platinum and base-metal RTDs: [name, R0 ohm at 0 C, alpha per K] */
+const RTD_TYPES = [['Pt100',100,0.00385],['Pt500',500,0.00385],['Pt1000',1000,0.00385],['Ni1000 (DIN)',1000,0.00618],['Cu10 (WG)',10,0.00427]];
+/* best normal-conductors for the skin-effect calculator, resistivity ascending.
+   Top-level, so it must survive a missing elements.js like the other data constants. */
+const CONDUCTORS = ELEMENTS_SAFE().filter(e => isNum(e.res) && e.res > 0 && e.res < 1e-7).sort((a, b) => a.res - b.res);
+
+/* ---------- engineering calculators ---------- */
+function pvReport(){
+  const out = document.getElementById('pvOut');
+  const m = matOf(tools.pvM);
+  const S0 = m ? (isNum(m.yield) ? m.yield : isNum(m.tensile) ? m.tensile : null) : null;
+  if(!m || !isNum(S0) || S0 <= 0){ out.innerHTML = '<span class="warn-note">Pick a material with a strength figure.</span>'; return; }
+  const D = dim(tools.pvD), P = num(tools.pvP), E = num(tools.pvE), SF = num(tools.pvSF);
+  if(!isNum(D) || D <= 0){ out.innerHTML = '<span class="warn-note">Enter a positive inside diameter.</span>'; return; }
+  if(!(isNum(P) && P > 0)){ out.innerHTML = '<span class="warn-note">Enter a positive design pressure.</span>'; return; }
+  if(!(isNum(E) && E > 0 && E <= 1)){ out.innerHTML = '<span class="warn-note">Weld joint efficiency must be between 0 and 1.</span>'; return; }
+  if(!(isNum(SF) && SF >= 1)){ out.innerHTML = '<span class="warn-note">Safety factor must be at least 1.</span>'; return; }
+  const S = S0/SF, denom = S*E - 0.6*P;
+  if(denom <= 0){ out.innerHTML = '<span class="warn-note">At '+P+' MPa the thin-wall formula breaks down (P exceeds '+(S*E/0.6).toFixed(0)+' MPa); use a thick-wall or autofrettaged design.</span>'; return; }
+  const r = D/2, t = P*r/denom;                        /* mm, ASME UG-27 thin cylinder */
+  if(!isFinite(t) || t <= 0){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  const tUp = Math.ceil(t*2)/2;                        /* round up to the nearest half mm */
+  const hoop = P*(r + t/2)/t;
+  const massM = Math.PI/4*(Math.pow(D + 2*tUp, 2) - D*D)*1e-6*m.rho*1000;   /* kg per m of shell */
+  const us = state.units === 'US';
+  out.innerHTML = '<div class="out"><b>'+m.name+', ID '+D+' mm at '+P+' MPa</b></div>'+
+    '<div class="out">required wall '+t.toFixed(2)+' mm (use '+tUp+' mm), hoop stress '+hoop.toFixed(0)+' MPa vs allowable '+S.toFixed(0)+' MPa'+(isNum(m.rho) && m.rho > 0 && isFinite(massM) ? ', shell weighs '+massM.toFixed(1)+' kg/m'+(us ? ' ('+(massM*0.67197).toFixed(1)+' lb/ft)' : '') : '')+'</div>'+
+    '<div class="hint">ASME UG-27 thin-cylinder rule t = P r / (S E - 0.6 P), with S = '+S0.toFixed(0)+' MPa strength / SF '+SF+' and E = '+E+' weld joint efficiency. Rule of thumb: valid while r/t &gt; 10; add corrosion allowance and check heads and nozzles separately.</div>';
+}
+function boltReport(){
+  const out = document.getElementById('boltOut');
+  const size = /^M(\d+)$/.exec(tools.boltSize || '');
+  const p = size ? BOLT_PITCH[+size[1]] : null;
+  const sy = BOLT_CLASS[tools.boltClass];
+  const K = num(tools.boltK), pct = num(tools.boltPct);
+  if(!size || !isNum(p)){ out.innerHTML = '<span class="warn-note">Pick a metric bolt size.</span>'; return; }
+  if(!isNum(sy)){ out.innerHTML = '<span class="warn-note">Pick a property class.</span>'; return; }
+  if(!(isNum(K) && K > 0 && K <= 1)){ out.innerHTML = '<span class="warn-note">Nut factor K must be between 0 and 1.</span>'; return; }
+  if(!(isNum(pct) && pct > 0 && pct <= 100)){ out.innerHTML = '<span class="warn-note">Preload must be between 0 and 100% of the proof load.</span>'; return; }
+  const dM = +size[1];
+  const As = Math.PI/4*Math.pow(dM - 0.938194*p, 2);   /* mm2, tensile stress area */
+  const Sp = 0.9*sy;                                   /* MPa, proof stress */
+  const F = pct/100*Sp*As/1000;                        /* kN */
+  const T = K*F*1000*dM/1000;                          /* N m */
+  if(!isFinite(T) || !isFinite(F)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  const us = state.units === 'US';
+  out.innerHTML = '<div class="out"><b>M'+dM+' class '+tools.boltClass+', preload '+F.toFixed(1)+' kN</b></div>'+
+    '<div class="out">tightening torque T = K F d = <b>'+T.toFixed(1)+' N&middot;m</b>'+(us ? ' ('+(T*0.73756).toFixed(1)+' lb&middot;ft)' : '')+' at nut factor K = '+K+'</div>'+
+    '<div class="hint">As = '+As.toFixed(1)+' mm2, proof load = '+(Sp*As/1000).toFixed(1)+' kN (Sp = 0.9 &times; yield '+sy+' MPa). T = K F d spreads about &plusmn;30%: lubrication, thread finish and washer face all move K. This sets preload, not joint fatigue.</div>';
+}
+function sprReport(){
+  const out = document.getElementById('sprOut');
+  const sm = SPR_MATERIALS.find(x => x[0] === tools.sprM);
+  let G = null, mname = '';
+  if(sm){ G = sm[1]*1e9; mname = sm[0]; }
+  else { const m = matOf(tools.sprM); G = m ? shearModulusPa(m) : null; mname = m ? m.name : tools.sprM; }
+  if(!isNum(G) || G <= 0){ out.innerHTML = '<span class="warn-note">'+esc(mname)+' has no shear modulus, so no spring rate can be computed.</span>'; return; }
+  const d = num(tools.sprD), D = num(tools.sprOD), N = num(tools.sprN), F = num(tools.sprF);
+  if(!(isNum(d) && d > 0 && d <= 50)){ out.innerHTML = '<span class="warn-note">Wire diameter must be between 0 and 50 mm.</span>'; return; }
+  if(!(isNum(D) && D > 0 && D <= 500)){ out.innerHTML = '<span class="warn-note">Mean coil diameter must be between 0 and 500 mm.</span>'; return; }
+  if(!(isNum(N) && N > 0 && N <= 100)){ out.innerHTML = '<span class="warn-note">Active coils must be between 0 and 100.</span>'; return; }
+  if(!(isNum(F) && F >= 0)){ out.innerHTML = '<span class="warn-note">Enter a working force of zero or more newtons.</span>'; return; }
+  const k = G*Math.pow(d,4)/(8*Math.pow(D,3)*N)/1e6;  /* N/mm: Pa*mm^4/mm^3 * 1e-6 */
+  if(!isFinite(k) || k <= 0){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  const C = D/d;
+  if(!(C > 1.5)){ out.innerHTML = '<span class="warn-note">Mean coil diameter must exceed the wire diameter (index C above 1.5); at C near 1 the coils would merge into a solid rod.</span>'; return; }
+  const Kw = (4*C - 1)/(4*C - 4) + 0.615/C;   /* Wahl correction */
+  const solid = (N + 2)*d;                             /* mm, plain ends */
+  const defl = F > 0 ? F/k : 0;
+  const tau = F > 0 ? 8*F*D*Kw/(Math.PI*Math.pow(d,3)) : 0;   /* MPa */
+  if(!isFinite(defl) || !isFinite(tau)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  const us = state.units === 'US';
+  out.innerHTML = '<div class="out"><b>'+mname+', wire '+d+' mm, coil dia '+D+' mm, '+N+' active coils</b></div>'+
+    '<div class="out">rate k = <b>'+k.toFixed(2)+' N/mm</b>'+(us ? ' ('+(k*5.71015).toFixed(0)+' lb/in)' : '')+', index C = '+C.toFixed(1)+', solid length '+solid.toFixed(1)+' mm'+(F > 0 ? ', deflection at '+F+' N is '+defl.toFixed(2)+' mm, shear stress '+tau.toFixed(0)+' MPa (Wahl '+Kw.toFixed(2)+')' : '')+'</div>'+
+    '<div class="hint">k = G d&#8308; / (8 D&#179; N). Plain-end solid height (N+2)d; add grind allowance for real ends. Keep shear stress under roughly 0.4&times;G for static service and C between 4 and 12; below that the coil springs tend to tangle.</div>';
+}
+function skinReport(){
+  const out = document.getElementById('skinOut');
+  const el = elOf(tools.skinM);
+  if(!el || !isNum(el.res) || el.res <= 0){ out.innerHTML = '<span class="warn-note">Pick a conductor.</span>'; return; }
+  const fMul = {Hz:1, kHz:1e3, MHz:1e6, GHz:1e9}[tools.skinFUnit];
+  const f = num(tools.skinF), d = num(tools.skinD);
+  if(!isNum(fMul) || !isNum(f) || f < 1){ out.innerHTML = '<span class="warn-note">Enter a frequency of at least 1 Hz.</span>'; return; }
+  if(!(isNum(d) && d > 0 && d <= 1000)){ out.innerHTML = '<span class="warn-note">Wire diameter must be between 0 and 1000 mm.</span>'; return; }
+  const F = f*fMul, mu = 4*Math.PI*1e-7;               /* non-magnetic assumption */
+  const delta = Math.sqrt(el.res/(Math.PI*F*mu));      /* m */
+  if(!isFinite(delta) || delta <= 0){ out.innerHTML = '<span class="warn-note">That frequency is out of range for this calculation.</span>'; return; }
+  const dm = d/1000;
+  const Rdc = 4*el.res/(Math.PI*dm*dm);                /* ohm per m */
+  const thin = dm < 4*delta;
+  const Rac = thin ? Rdc : Rdc*dm/(4*delta);           /* annular-current approximation */
+  if(!isFinite(Rac) || !isFinite(Rdc)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  const us = state.units === 'US';
+  out.innerHTML = '<div class="out"><b>'+el.s+' at '+f+' '+tools.skinFUnit+', dia '+d+' mm</b></div>'+
+    '<div class="out">skin depth &delta; = '+(delta*1000).toFixed(delta*1000 >= 1 ? 2 : 3)+' mm'+(us ? ' ('+(delta*39.37).toFixed(2)+' mil)' : '')+', R<sub>ac</sub>/R<sub>dc</sub> = '+(Rac/Rdc).toFixed(2)+', R<sub>ac</sub> = '+fmtOhm(Rac)+' per m'+(us ? ' ('+(Rac*0.3048).toFixed(3)+' &Omega;/100 ft)' : '')+'</div>'+
+    '<div class="hint">&delta; = &radic;(&rho;/&pi;f&mu;) assumes &mu; = &mu;&#8320; and the room-temperature resistivity of '+el.s+'; at high temperature &rho; rises about 0.4%/K for copper. '+(thin ? 'The wire is thinner than 4&delta;, so the current is nearly uniform and R<sub>ac</sub> &asymp; R<sub>dc</sub>.' : 'Above 4&delta; the current crowds into an annulus of thickness &delta;. Ferromagnetic conductors (steel, nickel) have &mu;_r &gt;&gt; 1 and shrink &delta; further, so treat their numbers as optimistic.</div>');
+}
+function xrdReport(){
+  const out = document.getElementById('xrdOut');
+  const el = elOf(tools.xrdEl);
+  const lam = num(tools.xrdLambda), h = num(tools.xrdH), k = num(tools.xrdK), l = num(tools.xrdL);
+  if(!el || !isNum(el.lat) || el.lat <= 0){ out.innerHTML = '<span class="warn-note">Pick an element with a tabulated cubic lattice constant.</span>'; return; }
+  if(!(isNum(lam) && lam > 0.01 && lam < 100)){ out.innerHTML = '<span class="warn-note">Wavelength must be between 0.01 and 100 angstrom.</span>'; return; }
+  if(![h, k, l].every(v => isNum(v) && Number.isInteger(v) && v >= 0 && v <= 50)){ out.innerHTML = '<span class="warn-note">Miller indices must be whole numbers from 0 to 50.</span>'; return; }
+  if(h === 0 && k === 0 && l === 0){ out.innerHTML = '<span class="warn-note">At least one Miller index must be non-zero.</span>'; return; }
+  const aA = el.lat/100;                               /* pm -> angstrom */
+  const dhkl = aA/Math.sqrt(h*h + k*k + l*l);
+  const s = lam/(2*dhkl);
+  if(s > 1){ out.innerHTML = '<div class="hint">&lambda; = '+lam+' &Aring; is longer than 2 d('+h+k+l+') = '+(2*dhkl).toFixed(3)+' &Aring; for '+el.s+', so first order does not reflect. Pick a shorter wavelength or a higher-order plane.</div>'; return; }
+  const th = Math.asin(s)*180/Math.PI;
+  let rule = '';
+  const cs = el.cs || '';
+  if(/body-centered/i.test(cs) && (h + k + l) % 2 !== 0) rule = ' Note: BCC selection rule wants h+k+l even, so ('+h+k+l+') is symmetry-forbidden.';
+  else if(/face-centered/i.test(cs) && !((h % 2 === 0 && k % 2 === 0 && l % 2 === 0) || (h % 2 !== 0 && k % 2 !== 0 && l % 2 !== 0))) rule = ' Note: FCC selection rule wants h, k, l all even or all odd, so ('+h+k+l+') is symmetry-forbidden.';
+  out.innerHTML = '<div class="out"><b>'+el.s+' ('+(el.cs || 'cubic')+', a = '+aA.toFixed(3)+' &Aring;), d('+h+k+l+') = '+dhkl.toFixed(3)+' &Aring;</b></div>'+
+    '<div class="out">&lambda; = '+lam+' &Aring;: first-order Bragg angle &theta; = <b>'+th.toFixed(2)+'&deg;</b>, peak at 2&theta; = '+(2*th).toFixed(2)+'&deg;</div>'+
+    '<div class="hint">n&lambda; = 2 d sin&theta; with d = a/&radic;(h&#178;+k&#178;+l&#178;) for a cubic lattice, using the tabulated lattice constant at room temperature.'+rule+' Thermal expansion shifts peaks by well under a degree over normal lab ranges.</div>';
+}
+function rtdReport(){
+  const out = document.getElementById('rtdOut');
+  const t = RTD_TYPES.find(x => x[0] === tools.rtdType);
+  const T = num(tools.rtdT), T0 = num(tools.rtdT0);
+  if(!t){ out.innerHTML = '<span class="warn-note">Pick a sensor type.</span>'; return; }
+  const K = toKelvinRaw(T, tools.rtdTUnit), K0 = toKelvinRaw(T0, tools.rtdTUnit);
+  if(!isNum(K) || !isNum(K0) || K < 1 || K0 < 1){ out.innerHTML = '<span class="warn-note">Enter temperatures above 1 K.</span>'; return; }
+  const dT = K - K0;                                   /* platinum RTDs are linear enough here */
+  const R = t[1]*(1 + t[2]*dT);
+  if(!isFinite(R) || R <= 0){ out.innerHTML = '<span class="warn-note">That temperature is out of range for a linear RTD model.</span>'; return; }
+  const Tc = K - 273.15;
+  const sens = t[1]*t[2];
+  out.innerHTML = '<div class="out"><b>'+t[0]+' at '+Tc.toFixed(1)+' C ('+K.toFixed(2)+' K)</b></div>'+
+    '<div class="out">R = <b>'+fmtOhm(R)+'</b>, sensitivity about '+sens.toFixed(2)+' &Omega;/K near this point</div>'+
+    '<div class="hint">Linear model R = R&#8320;(1 + &alpha;(T - T&#8320;)) with R&#8320; = '+t[1]+' &Omega; at 0 C and &alpha; = '+t[2]+' /K. Good to roughly &plusmn;0.1 K over 0-150 C for platinum; above that the Callendar-Van Dusen quadratic and self-heating (keep excitation under about 1 mA for Pt100) take over.</div>';
+}
+function combReport(){
+  const out = document.getElementById('combOut');
+  const counts = parseFormula(tools.combFuel);
+  const EA = num(tools.combEA), mass = num(tools.combMass);
+  if(!counts){ out.innerHTML = '<span class="warn-note">Could not read that formula. Use element symbols, e.g. C8H18, CH4, C3H8, CO, H2.</span>'; return; }
+  const keys = Object.keys(counts);
+  const odd = keys.filter(s => !['C','H','O','N','S'].includes(s));
+  if(odd.length){ out.innerHTML = '<span class="warn-note">This calculator handles C, H, O, N and S fuels; '+odd.join(', ')+' is not supported.</span>'; return; }
+  if(!(isNum(EA) && EA >= 0 && EA <= 500)){ out.innerHTML = '<span class="warn-note">Excess air must be between 0 and 500%.</span>'; return; }
+  if(!(isNum(mass) && mass > 0)){ out.innerHTML = '<span class="warn-note">Enter a positive fuel mass.</span>'; return; }
+  const c = counts.C || 0, h = counts.H || 0, o = counts.O || 0, n = counts.N || 0, s = counts.S || 0;
+  let M = 0;
+  for(const sym of keys) M += elOf(sym).m*counts[sym];
+  const o2 = c + h/4 - o/2 + s;                        /* mol O2 per mol fuel */
+  if(!(o2 > 0)){ out.innerHTML = '<span class="warn-note">This formula needs no oxygen to burn; it is not a fuel.</span>'; return; }
+  const air = o2/0.2095, Mair = 28.9645;
+  const afR = air*Mair/M, co2 = c*44.0095/M;
+  const flue = 1 + c + h/2 + s + (air - o2)*0.7905;    /* mol flue gas per mol fuel, wet basis */
+  out.innerHTML = '<div class="out"><b>'+tools.combFuel+', M = '+M.toFixed(2)+' g/mol</b></div>'+
+    '<div class="out">stoichiometric O&#8322;: '+o2.toFixed(2)+' mol/mol fuel; air: '+air.toFixed(2)+' mol/mol ('+afR.toFixed(2)+' kg air/kg fuel). At '+EA.toFixed(0)+'% excess air: AFR '+(afR*(1 + EA/100)).toFixed(2)+', flue gas '+flue.toFixed(2)+' mol/mol</div>'+
+    '<div class="hint">Complete combustion to CO&#8322; and H&#8322;O; fuel sulfur burns to SO&#8322; and fuel nitrogen is assumed inert. Dry-air O&#8322; fraction 20.95%. CO&#8322; output: '+co2.toFixed(2)+' kg per kg of fuel. Real burners need 5-20% excess to avoid smoke; stoichiometric flame is the hottest the reaction gets.</div>';
+}
 function renderTools(){
   const v = document.getElementById('tools-view');
   v.innerHTML = '<h2>Calculators</h2><div class="calc-grid">'+
@@ -4101,6 +4272,51 @@ function renderTools(){
       [[420,'Grade 420 MPa'],[520,'Grade 520 MPa'],[414,'Grade 60 ksi (414 MPa)']].map(o => '<option value="'+o[0]+'"'+(o[0]===tools.rebarFy?' selected':'')+'>'+o[1]+'</option>').join('')+'</select>'+
       ' concrete <input type="number" id="rebarFck" aria-label="Concrete compressive strength, megapascals" step="any" value="'+tools.rebarFck+'"> MPa f&#39;c</div>'+
       '<div id="rebarOut"></div></div>'+
+    '<div class="calc"><h4>Pressure vessel wall (thin cylinder)</h4>'+
+      '<div class="fields">material <select id="pvM" aria-label="Vessel material">'+matOptions(tools.pvM)+'</select>'+ 
+      'ID <input type="number" id="pvD" aria-label="Inside diameter, millimetres" step="any" value="'+tools.pvD+'"> mm'+
+      ' pressure <input type="number" id="pvP" aria-label="Design pressure, megapascals" step="any" value="'+tools.pvP+'"> MPa</div>'+
+      '<div class="fields">weld joint efficiency <select id="pvE" aria-label="Weld joint efficiency">'+
+      [[1,'seamless / 100% radiography'],[0.85,'spot radiated / 85%'],[0.7,'no radiography / 70%']].map(o => '<option value="'+o[0]+'"'+(o[0]===tools.pvE?' selected':'')+'>'+o[1]+'</option>').join('')+'</select>'+
+      ' safety factor <input type="number" id="pvSF" aria-label="Safety factor" step="any" value="'+tools.pvSF+'"></div>'+
+      '<div id="pvOut"></div></div>'+
+    '<div class="calc"><h4>Bolt tightening torque</h4>'+
+      '<div class="fields">size <select id="boltSize" aria-label="Bolt size">'+Object.keys(BOLT_PITCH).map(s => '<option value="M'+s+'"'+(s===tools.boltSize?' selected':'')+'>M'+s+'</option>').join('')+'</select>'+
+      ' class <select id="boltClass" aria-label="Property class">'+Object.keys(BOLT_CLASS).map(c => '<option value="'+c+'"'+(c===tools.boltClass?' selected':'')+'>'+c+'</option>').join('')+'</select></div>'+
+      '<div class="fields">nut factor K <input type="number" id="boltK" aria-label="Nut factor K" step="any" value="'+tools.boltK+'">'+
+      ' preload <input type="number" id="boltPct" aria-label="Preload as percent of proof load" step="any" value="'+tools.boltPct+'"> % of proof</div>'+
+      '<div id="boltOut"></div>'+
+      '<div class="hint">K &asymp; 0.20 dry plain, 0.18 light oiled, 0.12 waxed or MoS2, 0.30 galvanized. Target 75% of proof for non-permanent joints.</div></div>'+
+    '<div class="calc"><h4>Compression spring</h4>'+
+      '<div class="fields">material <select id="sprM" aria-label="Spring material">'+SPR_MATERIALS.map(m => '<option value="'+m[0]+'"'+(m[0]===tools.sprM?' selected':'')+'>'+m[0]+'</option>').join('')+ 
+      '<optgroup label="pure elements">'+ELEMENTS.filter(e => isNum(shearModulusPa(e)) && e.phase === 'solid').map(e => '<option value="'+e.s+'"'+(e.s===tools.sprM?' selected':'')+'>'+e.s+' '+e.n+'</option>').join('')+'</optgroup></select>'+
+      ' wire dia <input type="number" id="sprD" aria-label="Wire diameter, millimetres" step="any" value="'+tools.sprD+'"> mm'+
+      ' coil dia <input type="number" id="sprOD" aria-label="Mean coil diameter, millimetres" step="any" value="'+tools.sprOD+'"> mm</div>'+
+      '<div class="fields">active coils <input type="number" id="sprN" aria-label="Active coils" step="any" value="'+tools.sprN+'">'+
+      ' working force <input type="number" id="sprF" aria-label="Working force, newtons" step="any" value="'+tools.sprF+'"> N</div>'+
+      '<div id="sprOut"></div></div>'+
+    '<div class="calc"><h4>Skin depth and AC wire resistance</h4>'+
+      '<div class="fields">conductor <select id="skinM" aria-label="Conductor">'+CONDUCTORS.map(e => '<option value="'+e.s+'"'+(e.s===tools.skinM?' selected':'')+'>'+e.s+' '+e.n+'</option>').join('')+'</select>'+
+      ' frequency <input type="number" id="skinF" aria-label="Frequency" step="any" value="'+tools.skinF+'"> <select id="skinFUnit" aria-label="Frequency unit">'+['Hz','kHz','MHz','GHz'].map(u => '<option value="'+u+'"'+(u===tools.skinFUnit?' selected':'')+'>'+u+'</option>').join('')+'</select></div>'+
+      '<div class="fields">wire diameter <input type="number" id="skinD" aria-label="Wire diameter, millimetres" step="any" value="'+tools.skinD+'"> mm (round solid wire)</div>'+
+      '<div id="skinOut"></div></div>'+
+    '<div class="calc"><h4>X-ray diffraction (Bragg)</h4>'+
+      '<div class="fields">element <select id="xrdEl" aria-label="Element">'+ELEMENTS.filter(e => isNum(e.lat) && e.lat > 0).map(e => '<option value="'+e.s+'"'+(e.s===tools.xrdEl?' selected':'')+'>'+e.s+' '+e.n+'</option>').join('')+'</select>'+
+      ' &lambda; <input type="number" id="xrdLambda" aria-label="Wavelength, angstroms" step="any" value="'+tools.xrdLambda+'"> &Aring;</div>'+
+      '<div class="fields">Miller indices <input type="number" id="xrdH" aria-label="Miller index h" step="1" value="'+tools.xrdH+'"> <input type="number" id="xrdK" aria-label="Miller index k" step="1" value="'+tools.xrdK+'"> <input type="number" id="xrdL" aria-label="Miller index l" step="1" value="'+tools.xrdL+'"></div>'+
+      '<div class="chips"><span class="chip" data-l="1.5406">Cu K&alpha;</span><span class="chip" data-l="0.7107">Mo K&alpha;</span><span class="chip" data-l="1.5418">Cu K&alpha;1</span><span class="chip" data-l="2.291">Co K&alpha;</span></div>'+
+      '<div id="xrdOut"></div></div>'+
+    '<div class="calc"><h4>RTD resistance</h4>'+
+      '<div class="fields">sensor <select id="rtdType" aria-label="RTD type">'+RTD_TYPES.map(t => '<option value="'+t[0]+'"'+(t[0]===tools.rtdType?' selected':'')+'>'+t[0]+'</option>').join('')+'</select>'+
+      ' at <input type="number" id="rtdT" aria-label="Temperature" step="any" value="'+tools.rtdT+'"> <select id="rtdTUnit" aria-label="Temperature unit"><option>K</option><option selected>C</option><option>F</option></select>'+
+      ' from reference <input type="number" id="rtdT0" aria-label="Reference temperature" step="any" value="'+tools.rtdT0+'"> same unit</div>'+
+      '<div id="rtdOut"></div></div>'+
+    '<div class="calc"><h4>Combustion air and flue gas</h4>'+
+      '<div class="fields">fuel <input type="text" id="combFuel" aria-label="Fuel formula" value="'+tools.combFuel+'" style="min-width:120px">'+
+      ' excess air <input type="number" id="combEA" aria-label="Excess air, percent" step="any" value="'+tools.combEA+'"> %</div>'+
+      '<div class="fields">fuel mass <input type="number" id="combMass" aria-label="Fuel mass, kilograms" step="any" value="'+tools.combMass+'"> kg</div>'+
+      '<div class="chips"><span class="chip" data-fuel="CH4">CH4</span><span class="chip" data-fuel="C3H8">C3H8</span><span class="chip" data-fuel="C8H18">C8H18</span><span class="chip" data-fuel="CO">CO</span><span class="chip" data-fuel="H2">H2</span></div>'+
+      '<div id="combOut"></div></div>'+
     '<div class="calc"><h4>Unit converter</h4>'+
       '<div class="fields"><input type="number" id="unitVal" aria-label="Value to convert" value="'+tools.uValue+'"><select id="unitFrom" aria-label="Unit of the input value">'+Object.keys(UNITS[tools.uGroup].u).map(u => '<option value="'+u+'"'+(u===tools.uFrom?' selected':'')+'>'+u+'</option>').join('')+'</select>'+
       '<select id="unitGroup" aria-label="Quantity to convert">'+Object.keys(UNITS).map(g => '<option value="'+g+'"'+(g===tools.uGroup?' selected':'')+'>'+g+'</option>').join('')+'</select></div>'+
@@ -4244,6 +4460,38 @@ function renderTools(){
   on('rebarW', e => { tools.rebarW = num(e.target.value); rebarReport(); });
   document.getElementById('rebarFy').addEventListener('change', e => { tools.rebarFy = +e.target.value; rebarReport(); });
   on('rebarFck', e => { tools.rebarFck = num(e.target.value); rebarReport(); });
+  on('pvM', e => { tools.pvM = e.target.value; pvReport(); });
+  on('pvD', e => { tools.pvD = num(e.target.value); pvReport(); });
+  on('pvP', e => { tools.pvP = num(e.target.value); pvReport(); });
+  document.getElementById('pvE').addEventListener('change', e => { tools.pvE = +e.target.value; pvReport(); });
+  on('pvSF', e => { tools.pvSF = num(e.target.value); pvReport(); });
+  on('boltSize', e => { tools.boltSize = e.target.value; boltReport(); });
+  on('boltClass', e => { tools.boltClass = e.target.value; boltReport(); });
+  on('boltK', e => { tools.boltK = num(e.target.value); boltReport(); });
+  on('boltPct', e => { tools.boltPct = num(e.target.value); boltReport(); });
+  on('sprM', e => { tools.sprM = e.target.value; sprReport(); });
+  on('sprD', e => { tools.sprD = num(e.target.value); sprReport(); });
+  on('sprOD', e => { tools.sprOD = num(e.target.value); sprReport(); });
+  on('sprN', e => { tools.sprN = num(e.target.value); sprReport(); });
+  on('sprF', e => { tools.sprF = num(e.target.value); sprReport(); });
+  on('skinM', e => { tools.skinM = e.target.value; skinReport(); });
+  on('skinF', e => { tools.skinF = num(e.target.value); skinReport(); });
+  document.getElementById('skinFUnit').addEventListener('change', e => { tools.skinFUnit = e.target.value; skinReport(); });
+  on('skinD', e => { tools.skinD = num(e.target.value); skinReport(); });
+  on('xrdEl', e => { tools.xrdEl = e.target.value; xrdReport(); });
+  on('xrdLambda', e => { tools.xrdLambda = num(e.target.value); xrdReport(); });
+  on('xrdH', e => { tools.xrdH = num(e.target.value); xrdReport(); });
+  on('xrdK', e => { tools.xrdK = num(e.target.value); xrdReport(); });
+  on('xrdL', e => { tools.xrdL = num(e.target.value); xrdReport(); });
+  on('rtdType', e => { tools.rtdType = e.target.value; rtdReport(); });
+  on('rtdT', e => { tools.rtdT = num(e.target.value); rtdReport(); });
+  on('rtdT0', e => { tools.rtdT0 = num(e.target.value); rtdReport(); });
+  document.getElementById('rtdTUnit').addEventListener('change', e => { tools.rtdTUnit = e.target.value; rtdReport(); });
+  on('combFuel', e => { tools.combFuel = e.target.value; combReport(); });
+  on('combEA', e => { tools.combEA = num(e.target.value); combReport(); });
+  on('combMass', e => { tools.combMass = num(e.target.value); combReport(); });
+  document.querySelectorAll('#tools-view .chips .chip[data-l]').forEach(c => c.addEventListener('click', () => { tools.xrdLambda = parseFloat(c.dataset.l); const i = document.getElementById('xrdLambda'); if(i) i.value = c.dataset.l; xrdReport(); }));
+  document.querySelectorAll('#tools-view .chips .chip[data-fuel]').forEach(c => c.addEventListener('click', () => { tools.combFuel = c.dataset.fuel; const i = document.getElementById('combFuel'); if(i) i.value = c.dataset.fuel; combReport(); }));
   on('unitVal', e => { tools.uValue = num(e.target.value); unitReport(); });
   document.getElementById('unitFrom').addEventListener('change', e => { tools.uFrom = e.target.value; unitReport(); });
   document.getElementById('unitGroup').addEventListener('change', e => {
@@ -4263,6 +4511,7 @@ function renderTools(){
 );
   vpReport(); galReport(); subReport(); partReport(); wireReport(); insReport();
   beamReport(); buckReport(); torsReport(); pcbReport(); rebarReport();
+  pvReport(); boltReport(); sprReport(); skinReport(); xrdReport(); rtdReport(); combReport();
 }
 
 /* ---------- full data table ---------- */
