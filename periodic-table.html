@@ -238,6 +238,7 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
   <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="chem">Chemistry</div>
   <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="eng">Engineering</div>
   <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="mats">Materials</div>
+  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="shop">Shop</div>
   <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="phys">Physics</div>
   <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="tools">Calculators</div>
   <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="data">All data</div>
@@ -310,6 +311,7 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 <div id="chem-view" class="view" style="display:none"></div>
 <div id="eng-view" class="view" style="display:none"></div>
 <div id="mats-view" class="view" style="display:none"></div>
+<div id="shop-view" class="view" style="display:none"></div>
 <div id="phys-view" class="view" style="display:none"></div>
 <div id="tools-view" class="view" style="display:none"></div>
 <div id="data-view" class="view" style="display:none"></div>
@@ -344,7 +346,7 @@ const BY_S = (typeof ELEMENTS !== 'undefined' && ELEMENTS.length) ? new Map(ELEM
 function ELEMENTS_SAFE(){ return (typeof ELEMENTS === 'undefined' || !ELEMENTS) ? [] : ELEMENTS; }
 function PROPS_SAFE(){ return (typeof PROPS === 'undefined' || !PROPS) ? {} : PROPS; }
 function elByZ(z){ return BY_Z.get(z); }
-const TABS = ['table','trends','chem','eng','mats','phys','tools','data'];
+const TABS = ['table','trends','chem','eng','mats','shop','phys','tools','data'];
 const CAT_COLORS = {
   'alkali':'#e74c3c','alkaline':'#f39c12','transition':'#5b6ab0','post-transition':'#4c82b4',
   'metalloid':'#5cb85c','nonmetal':'#46b4dc','halogen':'#8c64e6','noble':'#b464f0',
@@ -2865,6 +2867,45 @@ function renderScatter(v){
   out.querySelectorAll('circle').forEach(c => c.addEventListener('click', () => showDetail(elByZ(+c.dataset.z))));
 }
 
+/* ---------- shop floor reference ---------- */
+function renderShop(){
+  const v = document.getElementById('shop-view');
+  let h = '<h2>Shop floor reference</h2><div class="qr-grid">';
+
+  h += '<div class="qr-section"><h4>Tempering colours on carbon steel (polished surface, heated in air)</h4>'+
+    '<table class="qr-table"><thead><tr><th>Colour</th><th>Approx. &deg;F</th><th>Approx. &deg;C</th><th>Swatch</th></tr></thead><tbody>'+
+    TEMPER_COLORS.map(tc => '<tr><td>'+tc[0]+'</td><td>'+tc[1]+'</td><td>'+Math.round((tc[1]-32)/1.8)+'</td><td><span style="display:inline-block;width:20px;height:12px;background:'+tc[2]+';border:1px solid rgba(0,0,0,.35);vertical-align:middle"></span></td></tr>').join('')+
+    '</tbody></table><p class="fine">Approximate - true colours depend on surface finish, heating rate and steel composition. Colours form in sequence as temperature rises; holding at one temperature does not produce the next colour. Above roughly 650 F the oxide keeps growing and the colours fade. The chart is for plain carbon and low-alloy steels only.</p></div>';
+
+  h += '<div class="qr-section"><h4>Hardness to tensile strength (carbon and low-alloy steels)</h4>'+
+    '<table class="qr-table"><thead><tr><th>Scale</th><th>Range</th><th>Approx. UTS</th><th>Basis</th></tr></thead><tbody>'+
+    '<tr><td>Brinell HB</td><td>100 - 500</td><td>3.45 x HB MPa</td><td>standard steel correlation</td></tr>'+
+    '<tr><td>Vickers HV</td><td>100 - 900</td><td>3.2 x HV MPa</td><td>standard steel correlation</td></tr>'+
+    '<tr><td>Rockwell C HRC</td><td>20 - 60</td><td>see ASTM E140 table</td><td>scale-specific, do not extrapolate</td></tr>'+
+    '</tbody></table><p class="fine">The 3.45 x HB rule holds for quenched-and-tempered and normalized carbon steels between roughly 200 and 450 HB; it drifts for cast iron, austenitic stainless and case-hardened parts. Rockwell conversions are scale- and material-specific - use the ASTM E140 table for the actual material group rather than a formula. Hardness testing is non-destructive and correlates well with UTS, which is why it is the default acceptance check on welds and heat-treated parts.</p></div>';
+
+  h += '<div class="qr-section"><h4>Carbon equivalent and weldability (IIW formula)</h4>'+
+    '<p style="margin:6px 0"><b>CE = C + Mn/6 + (Cr + Mo + V)/5 + (Ni + Cu)/15</b> (all in wt%). The calculator in the Calculators tab evaluates it for a composition.</p>'+
+    '<table class="qr-table"><thead><tr><th>CE(IIW)</th><th>Weldability</th><th>Typical countermeasures</th></tr></thead><tbody>'+
+    '<tr><td>&lt; 0.40</td><td>good</td><td>no preheat normally needed at normal heat input and thickness</td></tr>'+
+    '<tr><td>0.40 - 0.55</td><td>moderate</td><td>preheat 100-150 C on thicker sections; low-hydrogen electrodes</td></tr>'+
+    '<tr><td>0.55 - 0.75</td><td>poor</td><td>preheat 150-250 C, low-hydrogen consumables, controlled interpass temperature</td></tr>'+
+    '<tr><td>&gt; 0.75</td><td>very poor</td><td>specialist procedure; preheat often above 250 C; hydrogen control is critical</td></tr>'+
+    '</tbody></table><p class="fine">CE predicts hydrogen cracking and hard martensite in the heat-affected zone, not cold cracking alone: diffusible hydrogen, restraint and cooling rate all matter. Guidance for carbon and low-alloy steels; the producer\'s welding procedure governs.</p></div>';
+
+  h += '<div class="qr-section"><h4>Arc welding processes at a glance</h4>'+
+    '<table class="qr-table"><thead><tr><th>Process</th><th>Strengths</th><th>Watch for</th></tr></thead><tbody>'+
+    '<tr><td>SMAW (stick)</td><td>all positions, wind-tolerant, field repair</td><td>slag inclusion if not cleaned between passes; slower deposition</td></tr>'+
+    '<tr><td>GMAW (MIG)</td><td>fast, thin to thick, clean welds indoors</td><td>drafts blow the shield gas; spatter in spray mode on thin sheet</td></tr>'+
+    '<tr><td>FCAW (flux-cored)</td><td>deep penetration, outdoor and all-position, self-shielded variants</td><td>more fume and spatter than GMAW; requires technique discipline</td></tr>'+
+    '<tr><td>GTAW (TIG)</td><td>precision, thin material, root passes, stainless and aluminium</td><td>slow; skill-intensive; argon purity matters</td></tr>'+
+    '<tr><td>SAW (submerged arc)</td><td>long straight welds, thick plate, highest deposition</td><td>flat and horizontal positions only; flux must be recovered dry</td></tr>'+
+    '</tbody></table><p class="fine">Shielding gas for steel GMAW: 75% Ar / 25% CO2 is the general-purpose mix; 100% CO2 runs hotter and deeper. Aluminium and stainless always need inert argon or argon-helium mixes.</p></div>';
+
+  h += '</div>';
+  v.innerHTML = h;
+}
+
 /* ---------- physics reference ---------- */
 function renderPhysics(){
   const v = document.getElementById('phys-view');
@@ -3043,6 +3084,16 @@ const tools = {
   loopLo:0, loopHi:100, loopMa:12,
   opaR1:1000, opaR2:10000, opaMode:'non',
   rcR:10000, rcC:100, rcCUnit:'nF', rcType:'lp', rcAt:1000,
+  /* shop tab calculators: fillet weld, key, Manning, weir, water hammer, heat sink, 555, bridge, carbon equivalent */
+  weldElec:'E7018', weldLeg:6, weldLen:100, weldF:25,
+  keyD:30, keyW:8, keyH:7, keyL:50, keyT:150, keyTau:55, keySig:110,
+  manShape:'Circular, full', manB:0.6, manY:0.3, manZ:2, manS:0.4, manN:'Concrete pipe',
+  weirType:'Rectangular', weirL:2, weirH:0.3, weirTheta:90,
+  whFluid:'Water 20 C', whPipe:'Steel', whD:100, whE:4, whV:2, whDV:2,
+  hsP:10, hsTa:40, hsTj:85, hsRth:2, hsUnit:'C/W',
+  t55R1:4700, t55R2:100000, t55C:100, t55CUnit:'nF',
+  sgGF:120, sgEps:1000, sgVex:5, sgBridge:'Quarter',
+  ceC:0.35, ceMn:1.2, ceCr:0, ceMo:0, ceV:0, ceNi:0, ceCu:0,
   cellT:298.15, cellQ:1,
   sel:{cat:'', minMp:'', maxRho:'', minYoung:'', minTc:'', sort:'young'}
 };
@@ -4037,6 +4088,19 @@ const LED_VF = [['Red (1.8 V)',1.8],['Amber (2.0 V)',2.0],['Green (2.2 V)',2.2],
 const GEAR_MODS = [1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12];
 /* orifice discharge coefficient Cd by primary element */
 const ORIFICE_CD = [['Venturi tube',0.98],['Flow nozzle',0.96],['Sharp-edged orifice plate',0.61]];
+/* SMAW electrode strength, [name, nominal tensile MPa]; weld shear allowable = 0.3 x nominal */
+const WELD_ELEC = [['E6010/E6011',420],['E6013',420],['E7014',485],['E7018',485],['E8018',550],['E9018',620]];
+/* Manning's roughness n presets for open channels */
+const MANNING_N = [['PVC / HDPE pipe',0.011],['Concrete pipe',0.013],['Steel pipe (clean)',0.012],['Earth channel, clean',0.022],['Earth channel, weeds',0.030],['Gravel bed',0.030],['Grass waterway',0.035]];
+/* pipe material for water hammer: [name, elastic modulus E in Pa] */
+const WH_PIPE = [['Steel',200e9],['Ductile iron',170e9],['Cast iron',100e9],['Copper',110e9],['PVC',3e9],['HDPE',0.9e9]];
+/* tempering colours on polished carbon steel, [colour, approximate F, hex swatch] */
+const TEMPER_COLORS = [
+  ['Straw',210,'#e8c872'],['Light straw',225,'#d9a94e'],['Dark straw',240,'#b8813a'],
+  ['Brown',255,'#8a5a2c'],['Dark brown',265,'#6e4423'],['Peacock',280,'#4e6b8a'],
+  ['Purple',295,'#5d4a7e'],['Dark purple',310,'#463458'],['Light blue',320,'#5a6e8c'],
+  ['Dark blue',335,'#3d4a63']
+];
 
 /* ---------- engineering calculators ---------- */
 function pvReport(){
@@ -4450,6 +4514,175 @@ function fmtFreq(f){
   if(f >= 1e3) return (f/1e3).toFixed(3)+' kHz';
   return f.toFixed(3)+' Hz';
 }
+function weldReport(){
+  const out = document.getElementById('weldOut');
+  const elec = WELD_ELEC.find(w => w[0] === tools.weldElec) || WELD_ELEC[3];
+  const a = num(tools.weldLeg), L = num(tools.weldLen), F = num(tools.weldF);
+  if(!(isNum(a) && a >= 0.5 && a <= 100)){ out.innerHTML = '<span class="warn-note">Leg size must be between 0.5 and 100 mm.</span>'; return; }
+  if(!(isNum(L) && L >= 1 && L <= 1e5)){ out.innerHTML = '<span class="warn-note">Weld length must be between 1 and 100 m.</span>'; return; }
+  if(!(isNum(F) && F >= 0 && F <= 1e5)){ out.innerHTML = '<span class="warn-note">Load must be between 0 and 100 MN.</span>'; return; }
+  const throat = 0.707*a, A = throat*L, Fp = F*1000;
+  if(!isFinite(A) || A <= 0){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  const tau = Fp/A, allow = 0.3*elec[1], util = tau/allow*100;
+  const us = state.units === 'US';
+  out.innerHTML = '<div class="out"><b>'+elec[0]+', leg '+a+' mm x '+L+' mm: throat '+throat.toFixed(2)+' mm, area '+A.toFixed(0)+' mm2</b></div>'+
+    '<div class="out">shear stress '+(isFinite(tau) ? tau.toFixed(1) : tau)+' MPa vs '+allow.toFixed(0)+' MPa allowable (0.3 x '+elec[1]+') - utilisation <b>'+(isFinite(util) ? util.toFixed(0) : util)+'%</b>'+(util > 100 ? ' <span class="warn-note">OVER</span>' : util > 85 ? ' <span class="warn-note">near limit</span>' : ' OK')+'</div>'+
+    '<div class="hint">Effective throat of a standard fillet is 0.707 x leg. Allowable shear is 0.3 x the electrode nominal tensile (AISC / AWS practice for static loading). Load is assumed concentric on the weld group; eccentric loads add bending and need a group analysis. For fatigue, weld toe geometry and residual stress matter more than static strength.</div>';
+}
+function keyReport(){
+  const out = document.getElementById('keyOut');
+  const d = num(tools.keyD), w = num(tools.keyW), h = num(tools.keyH), L = num(tools.keyL), T = num(tools.keyT);
+  const tauA = num(tools.keyTau), sigA = num(tools.keySig);
+  if(!(isNum(d) && d >= 1 && d <= 2000)){ out.innerHTML = '<span class="warn-note">Shaft diameter must be between 1 and 2000 mm.</span>'; return; }
+  if(!(isNum(w) && w >= 0.5 && w <= 500)){ out.innerHTML = '<span class="warn-note">Key width must be between 0.5 and 500 mm.</span>'; return; }
+  if(!(isNum(h) && h >= 0.5 && h <= 500)){ out.innerHTML = '<span class="warn-note">Key height must be between 0.5 and 500 mm.</span>'; return; }
+  if(!(isNum(L) && L >= 1 && L <= 5000)){ out.innerHTML = '<span class="warn-note">Key length must be between 1 and 5 m.</span>'; return; }
+  if(!(isNum(T) && T >= 0 && T <= 1e7)){ out.innerHTML = '<span class="warn-note">Torque must be between 0 and 10 MN m.</span>'; return; }
+  if(!(isNum(tauA) && tauA > 0 && tauA <= 1e4) || !(isNum(sigA) && sigA > 0 && sigA <= 1e4)){ out.innerHTML = '<span class="warn-note">Allowables must be positive stresses in MPa.</span>'; return; }
+  const Tmm = T*1000;
+  const tau = 2*Tmm/(d*w*L), sig = 4*Tmm/(d*h*L);
+  if(!isFinite(tau) || !isFinite(sig)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  const ok = tau <= tauA && sig <= sigA;
+  out.innerHTML = '<div class="out"><b>shear '+tau.toFixed(1)+' MPa</b> (allow '+tauA.toFixed(0)+'), <b>bearing '+sig.toFixed(1)+' MPa</b> (allow '+sigA.toFixed(0)+') - '+(ok ? 'OK' : '<span class="warn-note">KEY OVERSTRESSED</span>')+'</div>'+
+    '<div class="hint">Shear acts on the full key cross-section w x L: tau = 2T / (d w L). Bearing acts on half the key height (the other half is in the shaft): sigma = 4T / (d h L). Both stresses scale with 1/L, so a longer key is the cheapest fix. Defaults suit a static C45 / AISI 1045 key; shock loading, keyway stress concentration and fretting all call for more margin. Standard proportions come from shaft diameter tables (e.g. ISO 773 / DIN 6885).</div>';
+}
+function manningReport(){
+  const out = document.getElementById('manOut');
+  const shape = tools.manShape;
+  const B = num(tools.manB), Y = num(tools.manY), Z = num(tools.manZ), S = num(tools.manS);
+  const n = (MANNING_N.find(m => m[0] === tools.manN) || MANNING_N[1])[1];
+  if(!(isNum(B) && B >= 1e-3 && B <= 1e4)){ out.innerHTML = '<span class="warn-note">Width or diameter must be between 1 mm and 10 km.</span>'; return; }
+  if(!(isNum(Y) && Y >= 0 && Y <= 1e4)){ out.innerHTML = '<span class="warn-note">Depth must be between 0 and 10 km.</span>'; return; }
+  if(!(isNum(Z) && Z >= 0 && Z <= 100)){ out.innerHTML = '<span class="warn-note">Side slope must be between 0 and 100.</span>'; return; }
+  if(!(isNum(S) && S >= 0 && S <= 100)){ out.innerHTML = '<span class="warn-note">Slope must be between 0 and 100%.</span>'; return; }
+  let A, P;
+  if(shape === 'Circular, full'){
+    A = Math.PI*B*B/4; P = Math.PI*B;
+  } else if(shape === 'Rectangular'){
+    if(!(Y > 0)){ out.innerHTML = '<span class="warn-note">Depth must be positive.</span>'; return; }
+    A = B*Y; P = B + 2*Y;
+  } else {
+    if(!(Y > 0)){ out.innerHTML = '<span class="warn-note">Depth must be positive.</span>'; return; }
+    A = Y*(B + Z*Y); P = B + 2*Y*Math.sqrt(1 + Z*Z);
+  }
+  const R = A/P, s = S/100;
+  const Q = (1/n)*A*Math.pow(R, 2/3)*Math.sqrt(s);
+  const v = A > 0 ? Q/A : 0;
+  if(!isFinite(Q) || !isFinite(v)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  const us = state.units === 'US';
+  out.innerHTML = '<div class="out"><b>Q '+(Q >= 0.01 ? Q.toFixed(3) : Q.toExponential(2))+' m3/s</b>'+(us ? ' ('+(Q*35.3147).toFixed(1)+' cfs)' : '')+(Q >= 0.001 ? ', '+(Q*1000).toFixed(0)+' L/s' : '')+', velocity <b>'+v.toFixed(2)+' m/s</b></div>'+
+    '<div class="out">area '+A.toFixed(3)+' m2, wetted perimeter '+P.toFixed(3)+' m, hydraulic radius '+R.toFixed(3)+' m, n = '+n+'</div>'+
+    '<div class="hint">Q = (1/n) A R^(2/3) sqrt(S) for SI units (n in s/m^(1/3)). Velocity is a design check: keep it above roughly 0.6 m/s to avoid sediment settling and below the lining\'s erosion limit (about 2 m/s for grass, 6 m/s for concrete pipe). Manning\'s n is empirical and jumps with vegetation, bed forms and maintenance state - the presets are clean-line values.</div>';
+}
+function weirReport(){
+  const out = document.getElementById('weirOut');
+  const H = num(tools.weirH);
+  const g = 9.80665;
+  if(!(isNum(H) && H >= 0 && H <= 1e3)){ out.innerHTML = '<span class="warn-note">Head must be between 0 and 1000 m.</span>'; return; }
+  let Q, Cd;
+  if(tools.weirType === 'V-notch'){
+    const th = num(tools.weirTheta);
+    if(!(isNum(th) && th >= 10 && th <= 170)){ out.innerHTML = '<span class="warn-note">Notch angle must be between 10 and 170 degrees.</span>'; return; }
+    Cd = 0.58;
+    Q = (8/15)*Cd*Math.sqrt(2*g)*Math.tan(th*Math.PI/360)*Math.pow(H, 2.5);
+  } else {
+    const L = num(tools.weirL);
+    if(!(isNum(L) && L > 0 && L <= 1e4)){ out.innerHTML = '<span class="warn-note">Crest length must be positive.</span>'; return; }
+    Cd = 0.667;
+    Q = (2/3)*Cd*Math.sqrt(2*g)*L*Math.pow(H, 1.5);
+  }
+  if(!isFinite(Q)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  const us = state.units === 'US';
+  out.innerHTML = '<div class="out"><b>Q '+(Q >= 0.01 ? Q.toFixed(3) : Q.toExponential(2))+' m3/s</b>'+(us ? ' ('+(Q*35.3147).toFixed(2)+' cfs)' : '')+(Q >= 0.001 ? ', '+(Q*1000).toFixed(1)+' L/s' : '')+', Cd '+Cd+'</div>'+
+    '<div class="hint">Sharp-crested weirs: rectangular Q = (2/3) Cd sqrt(2g) L H^1.5, V-notch Q = (8/15) Cd sqrt(2g) tan(theta/2) H^2.5. The V-notch\'s H^2.5 makes it far more accurate at low flows - use it for gauging small discharges. Accuracy assumes free flow (nappe aerated), sufficient upstream approach (at least 4H) and H measured well upstream of the drawdown curve. Submerged flow needs a correction.</div>';
+}
+function whReport(){
+  const out = document.getElementById('whOut');
+  const fl = PIPE_FLUIDS.find(f => f[0] === tools.whFluid) || PIPE_FLUIDS[0];
+  const pipe = WH_PIPE.find(p => p[0] === tools.whPipe) || WH_PIPE[0];
+  const D = num(tools.whD), e = num(tools.whE), V = num(tools.whV), dV = num(tools.whDV);
+  if(!(isNum(D) && D >= 1e-3 && D <= 1e4)){ out.innerHTML = '<span class="warn-note">Bore must be between 0.001 and 10 m.</span>'; return; }
+  if(!(isNum(e) && e >= 1e-3 && e <= 1e3)){ out.innerHTML = '<span class="warn-note">Wall thickness must be between 0.001 and 1 m.</span>'; return; }
+  if(!(isNum(V) && V >= 0 && V <= 1e3)){ out.innerHTML = '<span class="warn-note">Velocity must be between 0 and 1000 m/s.</span>'; return; }
+  if(!(isNum(dV) && dV >= 0 && dV <= 1e3)){ out.innerHTML = '<span class="warn-note">Velocity change must be between 0 and 1000 m/s.</span>'; return; }
+  const rho = fl[1], K = 2.2e9;                                 /* water bulk modulus, Pa */
+  const a0 = Math.sqrt(K/rho);
+  const a = a0/Math.sqrt(1 + K*D/(pipe[1]*e));                 /* D and e in mm cancel in the ratio */
+  const dP = rho*a*dV;
+  if(!isFinite(a) || !isFinite(dP) || dP <= 0){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  const us = state.units === 'US';
+  out.innerHTML = '<div class="out"><b>surge '+(dP/1000).toFixed(0)+' kPa</b>'+(us ? ' ('+(dP/6894.76).toFixed(0)+' psi)' : '')+' ('+(dP/1e6).toFixed(2)+' MPa) - wave speed '+a.toFixed(0)+' m/s</div>'+
+    '<div class="out">rigid-column wave speed would be '+a0.toFixed(0)+' m/s; pipe elasticity absorbs '+((1 - a/a0)*100).toFixed(0)+'% of it</div>'+
+    '<div class="hint">Joukowsky: dP = rho a dV for an instantaneous stop (valve closure faster than 2L/a). The elastic wave speed a = sqrt(K/rho) / sqrt(1 + K D / (E e)) drops for thin-walled or plastic pipe. Closure slower than 2L/a gives a smaller surge - check the closure time against the round-trip wave time. Protection: accumulators, relief valves, two-way surge tanks, or slower-closing valves.</div>';
+}
+function hsReport(){
+  const out = document.getElementById('hsOut');
+  const P = num(tools.hsP), Ta = num(tools.hsTa);
+  const size = tools.hsMode !== 'check';
+  if(!(isNum(P) && P > 0 && P <= 1e6)){ out.innerHTML = '<span class="warn-note">Power must be between 0 and 1 MW.</span>'; return; }
+  if(!(isNum(Ta) && Ta >= -273.15 && Ta <= 1e4)){ out.innerHTML = '<span class="warn-note">Ambient must be between -273 and 10000 C.</span>'; return; }
+  if(size){
+    const Tj = num(tools.hsTj);
+    if(!(isNum(Tj) && Tj >= -273.15 && Tj <= 1e4)){ out.innerHTML = '<span class="warn-note">Max junction temperature must be between -273 and 10000 C.</span>'; return; }
+    const dt = Tj - Ta;
+    if(!(dt > 0)){ out.innerHTML = '<span class="warn-note">Junction target must sit above ambient - there is no driving temperature difference.</span>'; return; }
+    const R = dt/P;
+    out.innerHTML = '<div class="out"><b>required sink Rth &le; '+R.toFixed(2)+' C/W</b> for '+P+' W holding '+Tj+' C at '+Ta+' C ambient</div>'+
+      '<div class="hint">Rth = (Tj - Ta) / P. The sink is only part of the chain: add the case-to-sink interface (grease or pad, 0.1-0.5 C/W typical for small sinks) and the junction-to-case spreading resistance from the datasheet. Natural-convection sinks of this size run 5-50 C/W; forced air roughly halves it. derate the die rating at the actual case temperature.</div>';
+  } else {
+    const R = num(tools.hsRth);
+    if(!(isNum(R) && R > 0 && R <= 1e4)){ out.innerHTML = '<span class="warn-note">Sink resistance must be positive and at most 10 kC/W.</span>'; return; }
+    const Tj = Ta + P*R;
+    if(!isFinite(Tj)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+    out.innerHTML = '<div class="out"><b>Tj '+(Tj >= 100 ? Tj.toFixed(0) : Tj.toFixed(1))+' C</b> with a '+R.toFixed(2)+' C/W sink at '+P+' W</div>'+
+      '<div class="hint">Compare against the die\'s maximum junction temperature (150 C for most silicon, 175 C for automotive grades). Every 10 C of junction temperature roughly doubles the failure rate of the electronics - Arrhenius. If Tj is too high, the fixes in order of leverage: more airflow, a bigger sink, a lower interface resistance, or share the heat across two devices.</div>';
+  }
+}
+function t55Report(){
+  const out = document.getElementById('t55Out');
+  const R1 = num(tools.t55R1), R2 = num(tools.t55R2), C = num(tools.t55C);
+  if(!(isNum(R1) && R1 >= 1 && R1 <= 1e9)){ out.innerHTML = '<span class="warn-note">R1 must be between 1 ohm and 1 G-ohm.</span>'; return; }
+  if(!(isNum(R2) && R2 >= 1 && R2 <= 1e9)){ out.innerHTML = '<span class="warn-note">R2 must be between 1 ohm and 1 G-ohm.</span>'; return; }
+  if(!(isNum(C) && C > 0 && C <= 1e6)){ out.innerHTML = '<span class="warn-note">Capacitance must be between 0 and 1 farad.</span>'; return; }
+  const Cfarad = C*({pF:1e-12, nF:1e-9, uF:1e-6})[tools.t55CUnit];
+  const tH = 0.693*(R1 + R2)*Cfarad, tL = 0.693*R2*Cfarad;
+  const f = 1/(tH + tL), duty = (R1 + R2)/(R1 + 2*R2)*100;
+  if(!isFinite(f) || f <= 0){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  out.innerHTML = '<div class="out"><b>'+fmtFreq(f)+'</b>, duty '+duty.toFixed(1)+'% (high '+tH.toExponential(2).replace('e-','e-')+' s, low '+tL.toExponential(2)+' s)</div>'+
+    '<div class="hint">f = 1.44 / ((R1 + 2 R2) C), duty = (R1 + R2) / (R1 + 2 R2) - always above 50% because the capacitor charges through R1 + R2 but discharges through R2 only. For duty at or below 50%, add a diode across R2 so charging bypasses it. Keep R1 above about 1 k-ohm or the discharge pin sees a near-short at the top of each cycle.</div>';
+}
+function sgReport(){
+  const out = document.getElementById('sgOut');
+  const gf = num(tools.sgGF), eps = num(tools.sgEps), vex = num(tools.sgVex);
+  if(!(isNum(gf) && gf > 0 && gf <= 1e4)){ out.innerHTML = '<span class="warn-note">Gauge factor must be positive.</span>'; return; }
+  if(!(isNum(eps) && Math.abs(eps) <= 1e6)){ out.innerHTML = '<span class="warn-note">Strain must be within plus or minus 1000000 microstrain.</span>'; return; }
+  if(!(isNum(vex) && vex >= 0 && vex <= 1e4)){ out.innerHTML = '<span class="warn-note">Excitation must be between 0 and 10 kV.</span>'; return; }
+  const k = {Quarter:0.25, Half:0.5, Full:1}[tools.sgBridge] || 0.25;
+  const rel = gf*eps*1e-6*k;
+  const mV = vex*rel*1000;
+  if(!isFinite(rel) || !isFinite(mV)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  out.innerHTML = '<div class="out"><b>'+(rel*100).toFixed(3)+'% of excitation</b> ('+mV.toFixed(1)+' mV on '+vex+' V), '+tools.sgBridge.toLowerCase()+' bridge</div>'+
+    '<div class="hint">Quarter bridge: dV/V = GF x eps / 4 - the usual single-active-gauge case, and the one most sensitive to lead-wire resistance (use 3-wire hookup to cancel it). Half bridge doubles the signal and cancels temperature; full bridge quadruples it and cancels both temperature and bending stray if oriented right. At 1000 microstrain and GF 120 the quarter-bridge signal is only 30 mV per volt of excitation - instrument amplifiers see this directly.</div>';
+}
+function ceReport(){
+  const out = document.getElementById('ceOut');
+  const els = ['ceC','ceMn','ceCr','ceMo','ceV','ceNi','ceCu'];
+  const c = {};
+  for(const id of els){
+    const v = num(tools[id]);
+    if(!(isNum(v) && v >= 0 && v <= 100)){ out.innerHTML = '<span class="warn-note">Every element must be a percentage between 0 and 100.</span>'; return; }
+    c[id.slice(2)] = v;
+  }
+  const ceIIW = c.C + c.Mn/6 + (c.Cr + c.Mo + c.V)/5 + (c.Ni + c.Cu)/15;
+  const cePCM = c.C + c.Mn/20 + c.Cu/15 + (c.Mo + c.V)/5 + c.Ni/20 + c.Cr/20;
+  if(!isFinite(ceIIW) || !isFinite(cePCM)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  const cls = ceIIW <= 0.40 ? ['good weldability - no preheat normally needed', ''] :
+    ceIIW <= 0.55 ? ['moderate - preheat often required', 'warn-note'] :
+    ceIIW <= 0.75 ? ['poor - preheat, low-hydrogen electrodes and post-heat treatment', 'warn-note'] :
+    ['very poor - cracks readily; specialist procedures required', 'warn-note'];
+  out.innerHTML = '<div class="out"><b>CE(IIW) '+ceIIW.toFixed(3)+', CE(PCM) '+cePCM.toFixed(3)+'</b> - '+cls[0]+'</div>'+
+    '<div class="hint">IIW: CE = C + Mn/6 + (Cr + Mo + V)/5 + (Ni + Cu)/15. PCM uses different weights and omits vanadium from the molybdenum term. Under about 0.40 the steel usually welds without preheat at normal heat input; above 0.55 hydrogen cracking and hard martensite in the HAZ become the risk - preheat, low-hydrogen consumables and controlled interpass temperature are the standard defences. These are guidance for carbon and low-alloy steels, not a substitute to the steel producer\'s welding procedure.</div>';
+}
 function renderTools(){
   const v = document.getElementById('tools-view');
   v.innerHTML = '<h2>Calculators</h2><div class="calc-grid">'+
@@ -4708,6 +4941,51 @@ function renderTools(){
       '<div class="fields">R <input type="number" id="rcR" aria-label="Resistance, ohms" step="any" value="'+tools.rcR+'"> &Omega;, C <input type="number" id="rcC" aria-label="Capacitance" step="any" value="'+tools.rcC+'"> <select id="rcCUnit" aria-label="Capacitance unit">'+['pF','nF','uF'].map(u => '<option'+(u===tools.rcCUnit?' selected':'')+'>'+u+'</option>').join('')+'</select></div>'+
       '<div class="fields">type <select id="rcType" aria-label="Filter type"><option value="lp"'+(tools.rcType==='lp'?' selected':'')+'>low-pass</option><option value="hp"'+(tools.rcType==='hp'?' selected':'')+'>high-pass</option></select>, at <input type="number" id="rcAt" aria-label="Frequency at which to report gain and phase" step="any" value="'+tools.rcAt+'"> Hz</div>'+
       '<div id="rcOut"></div></div>'+
+    '<div class="calc"><h4>Fillet weld shear</h4>'+
+      '<div class="fields">electrode <select id="weldElec" aria-label="Welding electrode">'+WELD_ELEC.map(w => '<option value="'+esc(w[0])+'"'+(w[0]===tools.weldElec?' selected':'')+'>'+esc(w[0])+'</option>').join('')+'</select></div>'+
+      '<div class="fields">leg a <input type="number" id="weldLeg" aria-label="Fillet weld leg size, millimetres" step="any" value="'+tools.weldLeg+'"> mm, length L <input type="number" id="weldLen" aria-label="Weld length, millimetres" step="any" value="'+tools.weldLen+'"> mm</div>'+
+      '<div class="fields">shear load F <input type="number" id="weldF" aria-label="Applied shear load, kilonewtons" step="any" value="'+tools.weldF+'"> kN</div>'+
+      '<div id="weldOut"></div></div>'+
+    '<div class="calc"><h4>Shaft key shear and bearing</h4>'+
+      '<div class="fields">shaft d <input type="number" id="keyD" aria-label="Shaft diameter, millimetres" step="any" value="'+tools.keyD+'"> mm, width w <input type="number" id="keyW" aria-label="Key width, millimetres" step="any" value="'+tools.keyW+'"> mm</div>'+
+      '<div class="fields">height h <input type="number" id="keyH" aria-label="Key height, millimetres" step="any" value="'+tools.keyH+'"> mm, length L <input type="number" id="keyL" aria-label="Key length, millimetres" step="any" value="'+tools.keyL+'"> mm</div>'+
+      '<div class="fields">torque T <input type="number" id="keyT" aria-label="Transmitted torque, newton metres" step="any" value="'+tools.keyT+'"> N m</div>'+
+      '<div class="fields">allowables: shear <input type="number" id="keyTau" aria-label="Allowable shear stress, megapascals" step="any" value="'+tools.keyTau+'"> MPa, bearing <input type="number" id="keySig" aria-label="Allowable bearing stress, megapascals" step="any" value="'+tools.keySig+'"> MPa</div>'+
+      '<div id="keyOut"></div></div>'+
+    '<div class="calc"><h4>Open channel flow (Manning)</h4>'+
+      '<div class="fields">shape <select id="manShape" aria-label="Channel shape">'+['Circular, full','Rectangular','Trapezoidal'].map(s => '<option'+(s===tools.manShape?' selected':'')+'>'+s+'</option>').join('')+'</select></div>'+
+      '<div class="fields">width / diameter <input type="number" id="manB" aria-label="Channel width or pipe diameter, metres" step="any" value="'+tools.manB+'"> m'+', depth <input type="number" id="manY" aria-label="Flow depth, metres" step="any" value="'+tools.manY+'"> m</div>'+
+      '<div class="fields">side slope z <input type="number" id="manZ" aria-label="Trapezoidal side slope, horizontal to vertical" step="any" value="'+tools.manZ+'"> (H:V), slope <input type="number" id="manS" aria-label="Channel slope, percent" step="any" value="'+tools.manS+'"> %</div>'+
+      '<div class="fields">lining <select id="manN" aria-label="Channel lining">'+MANNING_N.map(m => '<option value="'+esc(m[0])+'"'+(m[0]===tools.manN?' selected':'')+'>'+esc(m[0])+' (n '+m[1]+')</option>').join('')+'</select></div>'+
+      '<div id="manOut"></div></div>'+
+    '<div class="calc"><h4>Weir flow</h4>'+
+      '<div class="fields">type <select id="weirType" aria-label="Weir type">'+['Rectangular','V-notch'].map(s => '<option'+(s===tools.weirType?' selected':'')+'>'+s+'</option>').join('')+'</select></div>'+
+      '<div class="fields">'+', crest length L <input type="number" id="weirL" aria-label="Crest length, metres" step="any" value="'+tools.weirL+'"> m'+', head H <input type="number" id="weirH" aria-label="Head above the crest, metres" step="any" value="'+tools.weirH+'"> m</div>'+
+      '<div class="fields">notch angle <input type="number" id="weirTheta" aria-label="V-notch included angle, degrees" step="any" value="'+tools.weirTheta+'"> &deg; (V-notch only)</div>'+
+      '<div id="weirOut"></div></div>'+
+    '<div class="calc"><h4>Water hammer surge</h4>'+
+      '<div class="fields">fluid <select id="whFluid" aria-label="Pipe fluid">'+PIPE_FLUIDS.map(f => '<option'+(f[0]===tools.whFluid?' selected':'')+'>'+esc(f[0])+'</option>').join('')+'</select>, pipe <select id="whPipe" aria-label="Pipe material">'+WH_PIPE.map(p => '<option'+(p[0]===tools.whPipe?' selected':'')+'>'+esc(p[0])+'</option>').join('')+'</select></div>'+
+      '<div class="fields">bore D <input type="number" id="whD" aria-label="Pipe bore, millimetres" step="any" value="'+tools.whD+'"> mm, wall e <input type="number" id="whE" aria-label="Pipe wall thickness, millimetres" step="any" value="'+tools.whE+'"> mm</div>'+
+      '<div class="fields">velocity V <input type="number" id="whV" aria-label="Flow velocity, metres per second" step="any" value="'+tools.whV+'"> m/s, change &Delta;V <input type="number" id="whDV" aria-label="Velocity change from valve closure, metres per second" step="any" value="'+tools.whDV+'"> m/s</div>'+
+      '<div id="whOut"></div></div>'+
+    '<div class="calc"><h4>Heat sink thermal resistance</h4>'+
+      '<div class="fields">mode <select id="hsMode" aria-label="Heat sink mode">'+['size a sink','check a sink'].map(s => '<option value="'+(s.indexOf('size') === 0 ? 'size' : 'check')+'"'+(s.indexOf('size') === 0 ? (tools.hsMode==='size'?' selected':'') : (tools.hsMode==='check'?' selected':''))+'>'+s+'</option>').join('')+'</select></div>'+
+      '<div class="fields">power P <input type="number" id="hsP" aria-label="Dissipated power, watts" step="any" value="'+tools.hsP+'"> W, ambient <input type="number" id="hsTa" aria-label="Coolant or ambient temperature, Celsius" step="any" value="'+tools.hsTa+'"> &deg;C</div>'+
+      '<div class="fields" id="hsRowB">max junction <input type="number" id="hsTj" aria-label="Maximum junction temperature, Celsius" step="any" value="'+tools.hsTj+'"> &deg;C</div>'+
+      '<div class="fields" id="hsRowC" style="display:none">sink Rth <input type="number" id="hsRth" aria-label="Heat sink thermal resistance, Celsius per watt" step="any" value="'+tools.hsRth+'"> '+tools.hsUnit+'</div>'+
+      '<div id="hsOut"></div></div>'+
+    '<div class="calc"><h4>555 astable</h4>'+
+      '<div class="fields">R1 <input type="number" id="t55R1" aria-label="Timing resistor R1, ohms" step="any" value="'+tools.t55R1+'"> &Omega;, R2 <input type="number" id="t55R2" aria-label="Timing resistor R2, ohms" step="any" value="'+tools.t55R2+'"> &Omega;</div>'+
+      '<div class="fields">C <input type="number" id="t55C" aria-label="Timing capacitor" step="any" value="'+tools.t55C+'"> <select id="t55CUnit" aria-label="Capacitance unit">'+['pF','nF','uF'].map(u => '<option'+(u===tools.t55CUnit?' selected':'')+'>'+u+'</option>').join('')+'</select></div>'+
+      '<div id="t55Out"></div></div>'+
+    '<div class="calc"><h4>Strain gauge bridge</h4>'+
+      '<div class="fields">bridge <select id="sgBridge" aria-label="Bridge configuration">'+['Quarter','Half','Full'].map(s => '<option'+(s===tools.sgBridge?' selected':'')+'>'+s+'</option>').join('')+'</select>, gauge factor <input type="number" id="sgGF" aria-label="Gauge factor" step="any" value="'+tools.sgGF+'">, strain <input type="number" id="sgEps" aria-label="Strain, microstrain" step="any" value="'+tools.sgEps+'"> &micro;&epsilon;</div>'+
+      '<div class="fields">excitation <input type="number" id="sgVex" aria-label="Bridge excitation voltage, volts" step="any" value="'+tools.sgVex+'"> V</div>'+
+      '<div id="sgOut"></div></div>'+
+    '<div class="calc"><h4>Carbon equivalent (weldability)</h4>'+
+      '<div class="fields">C <input type="number" id="ceC" aria-label="Carbon, percent" step="any" value="'+tools.ceC+'"> %, Mn <input type="number" id="ceMn" aria-label="Manganese, percent" step="any" value="'+tools.ceMn+'"> %, Cr <input type="number" id="ceCr" aria-label="Chromium, percent" step="any" value="'+tools.ceCr+'"> %</div>'+
+      '<div class="fields">Mo <input type="number" id="ceMo" aria-label="Molybdenum, percent" step="any" value="'+tools.ceMo+'"> %, V <input type="number" id="ceV" aria-label="Vanadium, percent" step="any" value="'+tools.ceV+'"> %, Ni <input type="number" id="ceNi" aria-label="Nickel, percent" step="any" value="'+tools.ceNi+'"> %, Cu <input type="number" id="ceCu" aria-label="Copper, percent" step="any" value="'+tools.ceCu+'"> %</div>'+
+      '<div id="ceOut"></div></div>'+
     '<div class="calc"><h4>Unit converter</h4>'+
       '<div class="fields"><input type="number" id="unitVal" aria-label="Value to convert" value="'+tools.uValue+'"><select id="unitFrom" aria-label="Unit of the input value">'+Object.keys(UNITS[tools.uGroup].u).map(u => '<option value="'+u+'"'+(u===tools.uFrom?' selected':'')+'>'+u+'</option>').join('')+'</select>'+
       '<select id="unitGroup" aria-label="Quantity to convert">'+Object.keys(UNITS).map(g => '<option value="'+g+'"'+(g===tools.uGroup?' selected':'')+'>'+g+'</option>').join('')+'</select></div>'+
@@ -4940,6 +5218,53 @@ function renderTools(){
   document.getElementById('rcCUnit').addEventListener('change', e => { tools.rcCUnit = e.target.value; rcReport(); });
   document.getElementById('rcType').addEventListener('change', e => { tools.rcType = e.target.value; rcReport(); });
   on('rcAt', e => { tools.rcAt = num(e.target.value); rcReport(); });
+  on('weldLeg', e => { tools.weldLeg = num(e.target.value); weldReport(); });
+  on('weldLen', e => { tools.weldLen = num(e.target.value); weldReport(); });
+  on('weldF', e => { tools.weldF = num(e.target.value); weldReport(); });
+  document.getElementById('weldElec').addEventListener('change', e => { tools.weldElec = e.target.value; weldReport(); });
+  on('keyD', e => { tools.keyD = num(e.target.value); keyReport(); });
+  on('keyW', e => { tools.keyW = num(e.target.value); keyReport(); });
+  on('keyH', e => { tools.keyH = num(e.target.value); keyReport(); });
+  on('keyL', e => { tools.keyL = num(e.target.value); keyReport(); });
+  on('keyT', e => { tools.keyT = num(e.target.value); keyReport(); });
+  on('keyTau', e => { tools.keyTau = num(e.target.value); keyReport(); });
+  on('keySig', e => { tools.keySig = num(e.target.value); keyReport(); });
+  on('manB', e => { tools.manB = num(e.target.value); manningReport(); });
+  on('manY', e => { tools.manY = num(e.target.value); manningReport(); });
+  on('manZ', e => { tools.manZ = num(e.target.value); manningReport(); });
+  on('manS', e => { tools.manS = num(e.target.value); manningReport(); });
+  document.getElementById('manShape').addEventListener('change', e => { tools.manShape = e.target.value; manningReport(); });
+  document.getElementById('manN').addEventListener('change', e => { tools.manN = e.target.value; manningReport(); });
+  on('weirL', e => { tools.weirL = num(e.target.value); weirReport(); });
+  on('weirH', e => { tools.weirH = num(e.target.value); weirReport(); });
+  on('weirTheta', e => { tools.weirTheta = num(e.target.value); weirReport(); });
+  document.getElementById('weirType').addEventListener('change', e => { tools.weirType = e.target.value; weirReport(); });
+  on('whD', e => { tools.whD = num(e.target.value); whReport(); });
+  on('whE', e => { tools.whE = num(e.target.value); whReport(); });
+  on('whV', e => { tools.whV = num(e.target.value); whReport(); });
+  on('whDV', e => { tools.whDV = num(e.target.value); whReport(); });
+  document.getElementById('whFluid').addEventListener('change', e => { tools.whFluid = e.target.value; whReport(); });
+  document.getElementById('whPipe').addEventListener('change', e => { tools.whPipe = e.target.value; whReport(); });
+  on('hsP', e => { tools.hsP = num(e.target.value); hsReport(); });
+  on('hsTa', e => { tools.hsTa = num(e.target.value); hsReport(); });
+  on('hsTj', e => { tools.hsTj = num(e.target.value); hsReport(); });
+  on('hsRth', e => { tools.hsRth = num(e.target.value); hsReport(); });
+  document.getElementById('hsMode').addEventListener('change', e => {
+    tools.hsMode = e.target.value;
+    const size = e.target.value !== 'check';
+    document.getElementById('hsRowB').style.display = size ? '' : 'none';
+    document.getElementById('hsRowC').style.display = size ? 'none' : '';
+    hsReport();
+  });
+  on('t55R1', e => { tools.t55R1 = num(e.target.value); t55Report(); });
+  on('t55R2', e => { tools.t55R2 = num(e.target.value); t55Report(); });
+  on('t55C', e => { tools.t55C = num(e.target.value); t55Report(); });
+  document.getElementById('t55CUnit').addEventListener('change', e => { tools.t55CUnit = e.target.value; t55Report(); });
+  on('sgGF', e => { tools.sgGF = num(e.target.value); sgReport(); });
+  on('sgEps', e => { tools.sgEps = num(e.target.value); sgReport(); });
+  on('sgVex', e => { tools.sgVex = num(e.target.value); sgReport(); });
+  document.getElementById('sgBridge').addEventListener('change', e => { tools.sgBridge = e.target.value; sgReport(); });
+  ['ceC','ceMn','ceCr','ceMo','ceV','ceNi','ceCu'].forEach(id => on(id, e => { tools[id] = num(e.target.value); ceReport(); }));
   document.querySelectorAll('#tools-view .chips .chip[data-l]').forEach(c => c.addEventListener('click', () => { tools.xrdLambda = parseFloat(c.dataset.l); const i = document.getElementById('xrdLambda'); if(i) i.value = c.dataset.l; xrdReport(); }));
   document.querySelectorAll('#tools-view .chips .chip[data-fuel]').forEach(c => c.addEventListener('click', () => { tools.combFuel = c.dataset.fuel; const i = document.getElementById('combFuel'); if(i) i.value = c.dataset.fuel; combReport(); }));
   on('unitVal', e => { tools.uValue = num(e.target.value); unitReport(); });
@@ -4964,6 +5289,7 @@ function renderTools(){
   pvReport(); boltReport(); sprReport(); skinReport(); xrdReport(); rtdReport(); combReport();
   pipeReport(); cylReport(); acReport(); brgReport(); ledReport(); battReport();
   gearReport(); motReport(); pumpReport(); hxReport(); orifReport(); loopReport(); opaReport(); rcReport();
+  weldReport(); keyReport(); manningReport(); weirReport(); whReport(); hsReport(); t55Report(); sgReport(); ceReport();
 }
 
 /* ---------- full data table ---------- */
@@ -5146,6 +5472,7 @@ function switchTab(tab){
   if(tab === 'chem') renderChemistry();
   if(tab === 'eng') renderEngineering();
   if(tab === 'mats') renderMaterials();
+  if(tab === 'shop') renderShop();
   if(tab === 'phys') renderPhysics();
   if(tab === 'tools') renderTools();
   if(tab === 'data') renderData();

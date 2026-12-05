@@ -90,7 +90,7 @@ async function launch(target) {
   return { browser, page, errs };
 }
 
-const TABS = ['table', 'tools', 'trends', 'eng', 'mats', 'data', 'chem', 'phys'];
+const TABS = ['table', 'tools', 'trends', 'eng', 'mats', 'shop', 'data', 'chem', 'phys'];
 
 /* Runs a function in every tab and returns the visible text of <body>. */
 async function allTabsText(page) {
@@ -118,7 +118,7 @@ suite('load & render', async () => {
     check('result count reads "118 of 118 shown"', count.trim() === '118 of 118 shown', count);
 
     const tabs = await page.evaluate(() => document.querySelectorAll('.tab').length);
-    check('8 tabs present', tabs === 8, 'got ' + tabs);
+    check('9 tabs present', tabs === 9, 'got ' + tabs);
 
     for (const t of TABS) {
       await page.evaluate(x => switchTab(x), t);
@@ -788,7 +788,7 @@ suite('graceful when elements.js is missing', async () => {
       const msg = await page.evaluate(() => document.getElementById('count').textContent);
       check('the data-missing notice is shown', /data missing/i.test(msg), JSON.stringify(msg));
       const tabs = await page.evaluate(() => document.querySelectorAll('.tab').length);
-      check('the chrome is still rendered', tabs === 8, 'got ' + tabs + ' tabs');
+      check('the chrome is still rendered', tabs === 9, 'got ' + tabs + ' tabs');
       check('no uncaught error while data is missing', errs.length === 0, errs.join('; '));
     } finally {
       await browser.close();
@@ -1283,6 +1283,101 @@ suite('engineering calculators', async () => {
       bad('rc hp', t);
       sel('rcType', 'lp');
 
+      /* fillet weld: E7018 (485 MPa), leg 6 x 100 mm, 25 kN
+         -> throat 4.24 mm, area 424 mm2, tau 58.9 MPa vs 146 allowable, 41% utilisation */
+      sel('weldElec', 'E7018'); set('weldLeg', 6); set('weldLen', 100); set('weldF', 25);
+      t = txt('weldOut');
+      if (!/4\.24 mm/.test(t) || !/424 mm2/.test(t) || !/58\.9 MPa/.test(t) || !/OK/.test(t)) out.hits.push('weld: ' + t.slice(0, 90));
+      bad('weld', t);
+      set('weldF', 100); bad('weld overload', txt('weldOut'));
+      set('weldF', 25);
+
+      /* key: d 30, w 8, h 7, L 50, T 150 N m -> shear 25.0 MPa, bearing 57.1 MPa */
+      set('keyD', 30); set('keyW', 8); set('keyH', 7); set('keyL', 50); set('keyT', 150);
+      t = txt('keyOut');
+      if (!/25\.0 MPa/.test(t) || !/57\.1 MPa/.test(t) || !/OK/.test(t)) out.hits.push('key: ' + t.slice(0, 90));
+      bad('key', t);
+      set('keyT', 500); bad('key overload', txt('keyOut'));
+      set('keyT', 150);
+
+      /* Manning: 0.6 m concrete pipe full, n 0.013, S 0.4%
+         -> Q 0.388 m3/s, v 1.37 m/s */
+      sel('manShape', 'Circular, full'); set('manB', 0.6); set('manY', 0); sel('manN', 'Concrete pipe'); set('manS', 0.4);
+      t = txt('manOut');
+      if (!/0\.388 m3\/s/.test(t) || !/1\.37 m\/s/.test(t)) out.hits.push('manning: ' + t.slice(0, 90));
+      bad('manning', t);
+      sel('manShape', 'Rectangular'); set('manB', 1); set('manY', 0.5); set('manS', 0.1);
+      t = txt('manOut');
+      if (!/0\.483 m3\/s/.test(t) || !/0\.97 m\/s/.test(t)) out.hits.push('manning rect: ' + t.slice(0, 90));
+      bad('manning rect', t);
+      sel('manShape', 'Circular, full'); set('manB', 0.6); set('manY', 0); set('manS', 0.4);
+
+      /* weir: rectangular 2 m crest, H 0.3 m, Cd 0.667 -> Q 0.647 m3/s;
+         V-notch 90 deg, same head -> Q 0.068 m3/s */
+      sel('weirType', 'Rectangular'); set('weirL', 2); set('weirH', 0.3);
+      t = txt('weirOut');
+      if (!/0\.647 m3\/s/.test(t)) out.hits.push('weir rect: ' + t.slice(0, 90));
+      bad('weir rect', t);
+      sel('weirType', 'V-notch'); set('weirTheta', 90);
+      t = txt('weirOut');
+      if (!/0\.068 m3\/s/.test(t)) out.hits.push('weir v-notch: ' + t.slice(0, 90));
+      bad('weir v-notch', t);
+      sel('weirType', 'Rectangular'); set('weirL', 2); set('weirH', 0.3);
+
+      /* water hammer: water 20 C, steel pipe, D 100 mm, e 4 mm, dV 2 m/s
+         -> wave speed 1315 m/s, surge 2625 kPa (2.62 MPa) */
+      sel('whFluid', 'Water 20 C'); sel('whPipe', 'Steel'); set('whD', 100); set('whE', 4); set('whV', 2); set('whDV', 2);
+      t = txt('whOut');
+      if (!/2625 kPa/.test(t) || !/1315 m\/s/.test(t) || !/2\.62 MPa/.test(t)) out.hits.push('water hammer: ' + t.slice(0, 90));
+      bad('water hammer', t);
+      set('whDV', 0); bad('wh dV 0', txt('whOut'));
+      set('whDV', 2);
+
+      /* heat sink: size 10 W at 40 C ambient to 85 C junction -> 4.50 C/W;
+         check mode: 2 C/W sink -> Tj 60 C */
+      sel('hsMode', 'size'); set('hsP', 10); set('hsTa', 40); set('hsTj', 85);
+      t = txt('hsOut');
+      if (!/4\.50 C\/W/.test(t)) out.hits.push('sink size: ' + t.slice(0, 90));
+      bad('sink size', t);
+      set('hsTj', 30); bad('sink no driving dt', txt('hsOut'));
+      set('hsTj', 85);
+      sel('hsMode', 'check'); set('hsRth', 2);
+      t = txt('hsOut');
+      if (!/Tj 60\.0 C/.test(t)) out.hits.push('sink check: ' + t.slice(0, 90));
+      bad('sink check', t);
+      sel('hsMode', 'size');
+
+      /* 555 astable: R1 4.7k, R2 100k, C 100 nF -> 70.5 Hz, duty 51.1% */
+      set('t55R1', 4700); set('t55R2', 100000); set('t55C', 100); sel('t55CUnit', 'nF');
+      t = txt('t55Out');
+      if (!/70\.493 Hz/.test(t) || !/51\.1%/.test(t)) out.hits.push('555: ' + t.slice(0, 90));
+      bad('555', t);
+      set('t55R2', 0); bad('555 R2 0', txt('t55Out'));
+      set('t55R2', 100000);
+
+      /* strain bridge: quarter, GF 120, 1000 microstrain, 5 V -> 3.0% of excitation, 150 mV;
+         full bridge quadruples it */
+      sel('sgBridge', 'Quarter'); set('sgGF', 120); set('sgEps', 1000); set('sgVex', 5);
+      t = txt('sgOut');
+      if (!/3\.000%/.test(t) || !/150\.0 mV/.test(t)) out.hits.push('bridge quarter: ' + t.slice(0, 90));
+      bad('bridge quarter', t);
+      sel('sgBridge', 'Full');
+      t = txt('sgOut');
+      if (!/12\.000%/.test(t) || !/600\.0 mV/.test(t)) out.hits.push('bridge full: ' + t.slice(0, 90));
+      bad('bridge full', t);
+      sel('sgBridge', 'Quarter');
+
+      /* carbon equivalent: C 0.35, Mn 1.2 -> CE(IIW) 0.550, CE(PCM) 0.410 */
+      set('ceC', 0.35); set('ceMn', 1.2); set('ceCr', 0); set('ceMo', 0); set('ceV', 0); set('ceNi', 0); set('ceCu', 0);
+      t = txt('ceOut');
+      if (!/0\.550/.test(t) || !/0\.410/.test(t) || !/moderate/.test(t)) out.hits.push('carbon equivalent: ' + t.slice(0, 90));
+      bad('carbon equivalent', t);
+      set('ceC', 0.6); set('ceMn', 1.5);
+      t = txt('ceOut');
+      if (!/poor/.test(t)) out.hits.push('CE poor: ' + t.slice(0, 90));
+      bad('CE poor', t);
+      set('ceC', 0.35); set('ceMn', 1.2);
+
       return out;
     });
     check('engineering calculators: no NaN/Infinity leaks', r.hits.length === 0, r.hits.slice(0, 6).join(' | '));
@@ -1351,6 +1446,32 @@ suite('material head-to-head', async () => {
 });
 
 /* ------------------------------------------------------------------ runner --- */
+
+suite('shop floor reference tab', async () => {
+  const { browser, page, errs } = await launch(SOURCE);
+  try {
+    await page.evaluate(() => switchTab('shop'));
+    await page.waitForFunction(() => document.getElementById('shop-view').innerText.length > 0, { timeout: 10000 });
+    const r = await page.evaluate(() => {
+      const out = { hits: [] };
+      const BAD = /NaN|Infinity|\bundefined\b/;
+      switchTab('shop');
+      const t = document.getElementById('shop-view').innerText;
+      if (!/Tempering colours/.test(t)) out.hits.push('no tempering section: ' + t.slice(0, 80));
+      if (!/Peacock/.test(t) || !/Dark blue/.test(t)) out.hits.push('tempering rows missing: ' + t.slice(0, 80));
+      if (!/3\.45 x HB/.test(t)) out.hits.push('no hardness conversion: ' + t.slice(0, 80));
+      if (!/CE = C \+ Mn\/6/.test(t)) out.hits.push('no carbon equivalent formula: ' + t.slice(0, 80));
+      if (!/very poor/.test(t)) out.hits.push('weldability bands missing: ' + t.slice(0, 80));
+      if (!/GTAW \(TIG\)/.test(t)) out.hits.push('welding process table missing: ' + t.slice(0, 80));
+      if (BAD.test(t)) out.hits.push('leaks: ' + t.slice(0, 80));
+      return out;
+    });
+    check('shop tab: tempering colours, hardness, weldability, processes', r.hits.length === 0, r.hits.slice(0, 6).join(' | '));
+    check('no errors', errs.length === 0, errs.join('; '));
+  } finally {
+    await browser.close();
+  }
+});
 
 (async () => {
   console.log('test-table.cjs\n');
