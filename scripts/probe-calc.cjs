@@ -6,7 +6,7 @@ const pw = require(PW_PATH);
   const page = await browser.newPage();
   const errs = [];
   page.on('pageerror', e => errs.push(e.message));
-  await page.goto('file:///Users/mymac/tt/periodic-table.html', { waitUntil: 'load' });
+  await page.goto(require('url').pathToFileURL(require('path').resolve(__dirname, '..', 'periodic-table.html')).href, { waitUntil: 'load' });
   const r = await page.evaluate(() => {
     const out = {};
     switchTab('tools');
