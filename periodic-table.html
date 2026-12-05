@@ -2747,7 +2747,7 @@ function renderMaterials(){
     '<div class="qr-section"><h3>Head-to-head</h3><div class="fields">'+
     ['A36 structural steel','Al 6061-T6','Ti-6Al-4V'].map((def, i) => '<select id="matCmp'+i+'" aria-label="Material to compare, slot '+(i+1)+'"><option value="">- pick a material -</option>'+MATERIALS.map(m => '<option value="'+esc(m[0])+'"'+(m[0]===def?' selected':'')+'>'+esc(m[0])+'</option>').join('')+'</select>').join('')+
     '</div><div id="matCmpOut"></div>'+
-    '<div class="hint">Side-by-side screening of two or three materials, with the derived numbers engineers argue about: specific strength, specific stiffness and stiffness per dollar. Best value in each row is bolded; lower is better for density and cost. Same rounded-value caveats as the table above.</div></div>';
+    '<div class="hint">Side-by-side screening of two or three materials, with the derived numbers engineers argue about: specific strength, specific stiffness, cost per unit of stiffness, and the classic Ashby tie-rod selection indices (lightest, stiffest, cheapest - lower is better). Best value in each row is bolded and the winner tally counts them up. Same rounded-value caveats as the table above.</div></div>';
   const draw = () => {
     const q = (document.getElementById('matFilter').value || '').toLowerCase().trim();
     const cat = document.getElementById('matCat').value;
@@ -2792,19 +2792,26 @@ function renderMaterials(){
       ['Specific strength (kJ/kg)', m => isNum(m[5]) && isNum(m[3]) ? (m[5]/m[3]).toFixed(1) : null, m => isNum(m[5]) && isNum(m[3]) ? m[5]/m[3] : null, 'max'],
       ['Specific stiffness (E^1/3 / rho)', m => isNum(m[4]) && isNum(m[3]) ? (Math.cbrt(m[4])/m[3]).toFixed(2) : null, m => isNum(m[4]) && isNum(m[3]) ? Math.cbrt(m[4])/m[3] : null, 'max'],
       ['Stiffness per dollar (GPa/$)', m => isNum(m[4]) && isNum(m[8]) && m[8] > 0 ? (m[4]/m[8]).toFixed(1) : null, m => isNum(m[4]) && isNum(m[8]) && m[8] > 0 ? m[4]/m[8] : null, 'max'],
+      ['Lightest tie rod (rho / strength)', m => isNum(m[3]) && isNum(m[5]) ? (m[3]/m[5]).toFixed(3) : null, m => isNum(m[3]) && isNum(m[5]) ? m[3]/m[5] : null, 'min'],
+      ['Stiffest tie rod (rho / E)', m => isNum(m[3]) && isNum(m[4]) ? (m[3]/m[4]).toFixed(3) : null, m => isNum(m[3]) && isNum(m[4]) ? m[3]/m[4] : null, 'min'],
+      ['Cheapest tie rod (cost x rho / strength)', m => isNum(m[8]) && isNum(m[3]) && isNum(m[5]) ? (m[8]*m[3]/m[5]).toFixed(3) : null, m => isNum(m[8]) && isNum(m[3]) && isNum(m[5]) ? m[8]*m[3]/m[5] : null, 'min'],
       ['Notes', m => m[7], () => null, '']
     ];
-    out.innerHTML = '<div class="scroll-x"><table class="qr-table"><thead><tr><th>Property</th>'+mats.map(m => '<th>'+esc(m[0])+'</th>').join('')+'</tr></thead><tbody>'+
-      rows.map(r => {
-        const raws = mats.map(r[2]);
-        const vals = raws.filter(v => v !== null);
-        let best = -1;
-        if(r[3] && vals.length > 1){
-          const bi = vals.indexOf(r[3] === 'max' ? Math.max(...vals) : Math.min(...vals));
-          best = raws.indexOf(vals[bi]);
-        }
-        return '<tr><td>'+r[0]+'</td>'+mats.map((m, i) => '<td>'+(r[1](m) === null ? '-' : (i === best ? '<b>'+r[1](m)+'</b>' : r[1](m)))+'</td>').join('')+'</tr>';
-      }).join('')+'</tbody></table></div>';
+    const wins = mats.map(() => 0);
+    let dirRows = 0;
+    const body = rows.map(r => {
+      const raws = mats.map(r[2]);
+      const vals = raws.filter(v => v !== null);
+      let best = -1;
+      if(r[3] && vals.length > 1){
+        const bi = vals.indexOf(r[3] === 'max' ? Math.max(...vals) : Math.min(...vals));
+        best = raws.indexOf(vals[bi]);
+      }
+      if(best >= 0){ wins[best]++; dirRows++; }
+      return '<tr><td>'+r[0]+'</td>'+mats.map((m, i) => '<td>'+(r[1](m) === null ? '-' : (i === best ? '<b>'+r[1](m)+'</b>' : r[1](m)))+'</td>').join('')+'</tr>';
+    }).join('');
+    const winRow = dirRows > 1 ? '<tr><td>Wins</td>'+mats.map((m, i) => '<td>'+(wins[i] === Math.max(...wins) ? '<b>'+wins[i]+'</b> of '+dirRows : String(wins[i])+' of '+dirRows)+'</td>').join('')+'</tr>' : '';
+    out.innerHTML = '<div class="scroll-x"><table class="qr-table"><thead><tr><th>Property</th>'+mats.map(m => '<th>'+esc(m[0])+'</th>').join('')+'</tr></thead><tbody>'+body+winRow+'</tbody></table></div>';
   };
   [0,1,2].forEach(i => document.getElementById('matCmp'+i).addEventListener('change', drawCmp));
   draw();
@@ -3027,6 +3034,15 @@ const tools = {
   brgType:'Deep groove ball', brgC:12.7, brgFr:1.5, brgRpm:1500, brgRel:'90',
   ledVs:5, ledVf:'White (3.2 V)', ledIf:20,
   battV:3.7, battAh:2.5, battLoad:500, battUnit:'mW',
+  /* spur gears, motor torque, pump affinity, heat exchanger, orifice flow, 4-20 mA loop, op-amp gain, RC filter */
+  gearN1:17, gearN2:43, gearMod:2, gearRpm:1750,
+  motPoles:4, motHz:60, motRpm:1750, motP:5, motUnit:'kW',
+  pumpN1:1750, pumpQ1:100, pumpH1:30, pumpN2:1450,
+  hxThIn:80, hxThOut:50, hxTcIn:20, hxTcOut:35, hxU:800, hxQ:20,
+  orifFluid:'Water 20 C', orifCd:'Sharp-edged orifice plate', orifD:25, orifDP:50,
+  loopLo:0, loopHi:100, loopMa:12,
+  opaR1:1000, opaR2:10000, opaMode:'non',
+  rcR:10000, rcC:100, rcCUnit:'nF', rcType:'lp', rcAt:1000,
   cellT:298.15, cellQ:1,
   sel:{cat:'', minMp:'', maxRho:'', minYoung:'', minTc:'', sort:'young'}
 };
@@ -4017,6 +4033,10 @@ const BRG_TYPES = [['Deep groove ball',3],['Self-aligning ball',3],['Spherical r
 const BRG_REL = [['90',1],['95',0.62],['96',0.53],['97',0.44],['98',0.33],['99',0.21]];
 /* LED forward voltage by colour, [name, Vf volts] */
 const LED_VF = [['Red (1.8 V)',1.8],['Amber (2.0 V)',2.0],['Green (2.2 V)',2.2],['Blue (3.0 V)',3.0],['White (3.2 V)',3.2],['UV (3.4 V)',3.4],['Infrared (1.2 V)',1.2]];
+/* standard spur gear modules (mm), ISO 54 preferred series; module = pitch diameter / teeth */
+const GEAR_MODS = [1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12];
+/* orifice discharge coefficient Cd by primary element */
+const ORIFICE_CD = [['Venturi tube',0.98],['Flow nozzle',0.96],['Sharp-edged orifice plate',0.61]];
 
 /* ---------- engineering calculators ---------- */
 function pvReport(){
@@ -4285,6 +4305,151 @@ function battReport(){
     '<div class="out">load '+(loadW < 1 ? (loadW*1000).toFixed(0)+' mW' : loadW.toFixed(2)+' W')+': runtime about <b>'+hours.toFixed(2)+' h</b>'+(hours < 1 ? ' ('+(hours*60).toFixed(0)+' min)' : '')+', discharge rate '+C.toFixed(2)+'C</div>'+
     '<div class="hint">Runtime = energy / load, before losses. A boost or buck converter wastes 5-15%, lithium cells lose a few percent more below 0 C, and rated capacity assumes a gentle 0.2C discharge - pull '+C.toFixed(1)+'C and you get less than the label says. Peukert effect: usable capacity shrinks as the discharge rate climbs.</div>';
 }
+function gearReport(){
+  const out = document.getElementById('gearOut');
+  const N1 = num(tools.gearN1), N2 = num(tools.gearN2), m = num(tools.gearMod), n1 = num(tools.gearRpm);
+  if(!(isNum(N1) && N1 >= 6 && N1 <= 500)){ out.innerHTML = '<span class="warn-note">Pinion teeth must be between 6 and 500.</span>'; return; }
+  if(!(isNum(N2) && N2 >= 6 && N2 <= 500)){ out.innerHTML = '<span class="warn-note">Gear teeth must be between 6 and 500.</span>'; return; }
+  if(!(isNum(m) && m >= 0.5 && m <= 50)){ out.innerHTML = '<span class="warn-note">Module must be between 0.5 and 50 mm.</span>'; return; }
+  const d1 = m*N1, d2 = m*N2, c = (d1+d2)/2;
+  if(!isFinite(d1) || !isFinite(d2) || !isFinite(c)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  const i = N2/N1;
+  const us = state.units === 'US';
+  const L = x => us ? (x/25.4).toFixed(3)+' in' : x.toFixed(2)+' mm';
+  const spin = isNum(n1) && n1 > 0 && n1 <= 1e6;
+  out.innerHTML = '<div class="out"><b>'+N1+' / '+N2+' teeth, module '+m+' mm - ratio '+i.toFixed(3)+':1</b></div>'+
+    '<div class="out">pitch diameters '+L(d1)+' and '+L(d2)+', tips '+L(d1+2*m)+' / '+L(d2+2*m)+', roots '+L(d1-2.5*m)+' / '+L(d2-2.5*m)+', centre distance '+L(c)+'</div>'+
+    (spin ? '<div class="out">wheel turns at '+(n1/i).toFixed(0)+' rpm, mesh frequency '+(n1*N1/60).toFixed(1)+' Hz</div>' : '')+
+    '<div class="hint">Standard full-depth teeth: addendum = 1 module, dedendum = 1.25 modules. Torque multiplies by the ratio, minus roughly 1-2% per mesh for friction. Mesh frequency = pinion rpm x teeth / 60 - keep it away from shaft and housing resonances. Undercutting starts below 17 teeth at a 20 degree pressure angle; profile-shift or add teeth if the pinion is smaller.</div>';
+}
+function motReport(){
+  const out = document.getElementById('motOut');
+  const poles = num(tools.motPoles), f = num(tools.motHz), n = num(tools.motRpm), P = num(tools.motP);
+  if(!(isNum(poles) && poles >= 2 && poles <= 40 && poles % 2 === 0)){ out.innerHTML = '<span class="warn-note">Pole count must be an even number between 2 and 40.</span>'; return; }
+  if(!(isNum(f) && f > 0 && f <= 1000)){ out.innerHTML = '<span class="warn-note">Frequency must be between 0 and 1000 Hz.</span>'; return; }
+  const ns = 120*f/poles;
+  if(!isFinite(ns) || ns <= 0){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  const spin = isNum(n) && n > 0 && n <= 1e6;
+  let html = '<div class="out"><b>'+poles+' poles on '+f+' Hz: synchronous speed '+ns.toFixed(0)+' rpm</b></div>';
+  if(spin){
+    const s = (ns - n)/ns*100;
+    html += '<div class="out">shaft '+n.toFixed(0)+' rpm: slip '+s.toFixed(1)+'%'+(s < -0.5 ? ' - running above synchronous, check the tachometer' : s > 20 ? ' - heavy slip means overload or low voltage' : '')+'</div>';
+  }
+  if(isNum(P) && P > 0 && P <= 1e5){
+    const Pw = tools.motUnit === 'hp' ? P*745.7 : P*1000;              /* W */
+    const nUse = spin ? n : ns;
+    const T = Pw/(2*Math.PI*nUse/60);                                   /* N m */
+    if(isFinite(T) && T > 0){
+      html += '<div class="out">torque '+(spin ? 'at shaft speed' : 'at synchronous speed')+' <b>'+T.toFixed(1)+' N m</b>'+(state.units === 'US' ? ' ('+(T*0.737562).toFixed(1)+' lb ft)' : '')+'</div>';
+    }
+  }
+  html += '<div class="hint">Synchronous speed = 120 x frequency / poles. An induction motor always runs a few percent below synchronous (slip rises with load); a synchronous or PM motor runs exactly at it. Torque = 9550 x kW / rpm, or 5252 x hp / rpm for lb ft.</div>';
+  out.innerHTML = html;
+}
+function pumpReport(){
+  const out = document.getElementById('pumpOut');
+  const n1 = num(tools.pumpN1), q1 = num(tools.pumpQ1), h1 = num(tools.pumpH1), n2 = num(tools.pumpN2);
+  if(!(isNum(n1) && n1 > 0 && n1 <= 1e6)){ out.innerHTML = '<span class="warn-note">Reference speed must be between 0 and 1,000,000 rpm.</span>'; return; }
+  if(!(isNum(q1) && q1 > 0 && q1 <= 1e6)){ out.innerHTML = '<span class="warn-note">Reference flow must be positive.</span>'; return; }
+  if(!(isNum(h1) && h1 > 0 && h1 <= 1e5)){ out.innerHTML = '<span class="warn-note">Reference head must be between 0 and 100 km.</span>'; return; }
+  if(!(isNum(n2) && n2 > 0 && n2 <= 1e6)){ out.innerHTML = '<span class="warn-note">New speed must be between 0 and 1,000,000 rpm.</span>'; return; }
+  const r = n2/n1;
+  const q2 = q1*r, h2 = h1*r*r, p2 = Math.pow(r, 3);
+  if(!isFinite(q2) || !isFinite(h2) || !isFinite(p2)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  const us = state.units === 'US';
+  out.innerHTML = '<div class="out"><b>'+n1.toFixed(0)+' &rarr; '+n2.toFixed(0)+' rpm (speed ratio '+r.toFixed(3)+')</b></div>'+
+    '<div class="out">flow <b>'+q2.toFixed(1)+' L/min</b>'+(us ? ' ('+(q2*4.40287).toFixed(1)+' gpm)' : '')+', head <b>'+h2.toFixed(1)+' m</b>'+(us ? ' ('+(h2*3.28084).toFixed(1)+' ft)' : '')+', shaft power scales <b>x'+p2.toFixed(2)+'</b></div>'+
+    '<div class="hint">Affinity laws for a fixed diameter and the same fluid: flow scales with speed, head with speed squared, power with speed cubed. Halving the speed cuts power to an eighth - the reason variable-speed drives save so much energy. Laws assume the system curve is mostly friction; a static head (lift, pressurised vessel) bends the curve and breaks the cube rule.</div>';
+}
+function hxReport(){
+  const out = document.getElementById('hxOut');
+  const thIn = num(tools.hxThIn), thOut = num(tools.hxThOut), tcIn = num(tools.hxTcIn), tcOut = num(tools.hxTcOut);
+  const Q = num(tools.hxQ), U = num(tools.hxU);
+  if(![thIn, thOut, tcIn, tcOut].every(t => isNum(t) && t >= -273.15 && t <= 2000)){ out.innerHTML = '<span class="warn-note">Temperatures must be between -273 and 2000 C.</span>'; return; }
+  if(!(isNum(Q) && Q > 0 && Q <= 1e5)){ out.innerHTML = '<span class="warn-note">Duty must be between 0 and 100 MW.</span>'; return; }
+  if(!(isNum(U) && U > 0 && U <= 1e5)){ out.innerHTML = '<span class="warn-note">Overall U must be between 0 and 100 kW/m2K.</span>'; return; }
+  const d1 = thIn - tcOut, d2 = thOut - tcIn;                        /* counter-flow terminal differences */
+  if(d1 <= 0 || d2 <= 0){ out.innerHTML = '<span class="warn-note">Temperature cross: one outlet ends up cooler than its inlet pair. Check the four temperatures - counter-flow needs both terminal differences positive.</span>'; return; }
+  const lmtd = Math.abs(d1 - d2) < 1e-9 ? d1 : (d1 - d2)/Math.log(d1/d2);
+  const A = Q*1000/(U*lmtd);
+  if(!isFinite(lmtd) || !isFinite(A) || A <= 0){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  const eff = (thIn - thOut)/Math.max(thIn - tcIn, 1e-9)*100;
+  out.innerHTML = '<div class="out"><b>counter-flow LMTD '+lmtd.toFixed(1)+' K</b> (terminal differences '+d1.toFixed(1)+' and '+d2.toFixed(1)+' K)</div>'+
+    '<div class="out">duty '+Q+' kW at U '+U+' W/m2K: required area <b>'+A.toFixed(2)+' m2</b></div>'+
+    '<div class="out">hot-side temperature effectiveness '+eff.toFixed(0)+'%</div>'+
+    '<div class="hint">A = Q / (U x F x LMTD). For parallel flow, swap the terminal differences (inlet-to-inlet and outlet-to-outlet); F is 1 for pure counter- or parallel flow and below 1 for crossflow and shell-and-tube pass arrangements. This is the rating direction: with area and U known, flip it around to find the duty. LMTD assumes U stays constant along the exchanger - if it varies strongly, segment the exchanger and sum.</div>';
+}
+function orifReport(){
+  const out = document.getElementById('orifOut');
+  const fl = PIPE_FLUIDS.find(f => f[0] === tools.orifFluid) || PIPE_FLUIDS[0];
+  const cd = (ORIFICE_CD.find(c => c[0] === tools.orifCd) || ORIFICE_CD[2])[1];
+  const D = num(tools.orifD), dP = num(tools.orifDP);
+  if(!(isNum(D) && D >= 1e-3 && D <= 1000)){ out.innerHTML = '<span class="warn-note">Bore must be between 0.001 and 1000 mm.</span>'; return; }
+  if(!(isNum(dP) && dP > 0 && dP <= 1e5)){ out.innerHTML = '<span class="warn-note">Differential pressure must be between 0 and 100 MPa.</span>'; return; }
+  const rho = fl[1];
+  const A = Math.PI*Math.pow(D/1000, 2)/4;
+  const q = cd*A*Math.sqrt(2*dP*1000/rho);                        /* m3/s */
+  if(!isFinite(q) || q <= 0){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  const vPipe = q/A;
+  const isGas = fl[0].indexOf('Air') === 0;
+  out.innerHTML = '<div class="out"><b>'+fl[0]+', '+tools.orifCd+' (Cd '+cd+'), '+D+' mm bore at '+dP+' kPa</b></div>'+
+    '<div class="out">flow <b>'+(q*60000).toFixed(1)+' L/min</b>'+(state.units === 'US' ? ' ('+(q*15850.3).toFixed(1)+' gpm)' : '')+', or '+(q*3600).toFixed(2)+' m3/h, bore velocity '+vPipe.toFixed(1)+' m/s</div>'+
+    '<div class="hint">Q = Cd x A x sqrt(2 x dP / rho), incompressible and ignoring the velocity of approach - accurate for a small bore in a large pipe. For gas, valid only while dP stays under about 10% of absolute upstream pressure; beyond that the flow chokes and a compressible expansion factor is needed. Square-root extraction means 1% of full-scale dP error becomes 0.5% of full-scale flow error at the low end - turndown is limited.</div>';
+}
+function loopReport(){
+  const out = document.getElementById('loopOut');
+  const lo = num(tools.loopLo), hi = num(tools.loopHi), ma = num(tools.loopMa);
+  if(![lo, hi].every(v => isNum(v) && Math.abs(v) <= 1e12)){ out.innerHTML = '<span class="warn-note">Range values must be finite numbers within a trillion.</span>'; return; }
+  if(!(hi > lo)){ out.innerHTML = '<span class="warn-note">Range high must be above range low.</span>'; return; }
+  if(!(isNum(ma) && ma >= 0 && ma <= 100)){ out.innerHTML = '<span class="warn-note">Loop current must be between 0 and 100 mA.</span>'; return; }
+  const span = hi - lo;
+  const val = lo + (ma - 4)/16*span;
+  const pct = (ma - 4)/16*100;
+  let note = '';
+  if(ma < 3.6) note = ' - below 3.6 mA: downscale fault (NAMUR NE43), sensor or wiring problem';
+  else if(ma > 20.5) note = ' - above 20.5 mA: upscale fault (NAMUR NE43), sensor or wiring problem';
+  else if(ma < 4) note = ' - below the 4 mA live zero: out of the normal span';
+  else if(ma > 20) note = ' - above the 20 mA span: out of the normal span';
+  out.innerHTML = '<div class="out"><b>'+val.toFixed(2)+' of '+lo+' to '+hi+'</b> ('+pct.toFixed(1)+'% of span)'+note+'</div>'+
+    '<div class="hint">Reading = low + (mA - 4) / 16 x span. The 4 mA live zero lets the receiver tell a valid zero reading from a broken wire (0 mA). Transmitters often span 3.8-20.5 mA so fault flags stay inside the connector range. Inverting a reading: mA = 4 + (value - low) / span x 16.</div>';
+}
+function opaReport(){
+  const out = document.getElementById('opaOut');
+  const r1 = num(tools.opaR1), r2 = num(tools.opaR2);
+  if(!(isNum(r1) && r1 >= 1 && r1 <= 1e9)){ out.innerHTML = '<span class="warn-note">R1 must be between 1 ohm and 1 G-ohm.</span>'; return; }
+  if(!(isNum(r2) && r2 >= 1 && r2 <= 1e9)){ out.innerHTML = '<span class="warn-note">R2 must be between 1 ohm and 1 G-ohm.</span>'; return; }
+  const inv = tools.opaMode === 'inv';
+  const gain = inv ? -r2/r1 : 1 + r2/r1;
+  const gAbs = Math.abs(gain);
+  out.innerHTML = '<div class="out"><b>'+(inv ? 'inverting' : 'non-inverting')+' gain '+(inv ? '-' : '')+gain.toFixed(2)+' x</b>'+(gAbs >= 1 ? ' ('+(20*Math.log10(gAbs)).toFixed(1)+' dB)' : ' ('+(20*Math.log10(gAbs)).toFixed(1)+' dB, attenuation)')+'</div>'+
+    '<div class="hint">Non-inverting: gain = 1 + R2/R1, input on the + terminal, phase preserved. Inverting: gain = -R2/R1, input through R1 into the virtual-ground - terminal, phase inverted. Keep both resistors in the 1k-100k range: higher values add Johnson noise and bias-current offset, lower ones load the previous stage. For AC, the feedback capacitor across R2 sets a low-frequency corner at 1/(2 x pi x R2 x C).</div>';
+}
+function rcReport(){
+  const out = document.getElementById('rcOut');
+  const R = num(tools.rcR), C = num(tools.rcC), at = num(tools.rcAt);
+  if(!(isNum(R) && R >= 1e-3 && R <= 1e9)){ out.innerHTML = '<span class="warn-note">Resistance must be between 1 milliohm and 1 G-ohm.</span>'; return; }
+  if(!(isNum(C) && C > 0 && C <= 1e6)){ out.innerHTML = '<span class="warn-note">Capacitance must be between 0 and 1 farad.</span>'; return; }
+  const Cfarad = C*({pF:1e-12, nF:1e-9, uF:1e-6})[tools.rcCUnit];
+  const fc = 1/(2*Math.PI*R*Cfarad);
+  if(!isFinite(fc) || fc <= 0){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  let atLine = '';
+  const lp = tools.rcType !== 'hp';
+  if(isNum(at) && at > 0 && at <= 1e9){
+    const ratio = at/fc;
+    const g = lp ? 1/Math.sqrt(1 + ratio*ratio) : ratio/Math.sqrt(1 + ratio*ratio);
+    const phase = (lp ? -Math.atan(ratio) : Math.PI/2 - Math.atan(ratio))*180/Math.PI;
+    atLine = '<div class="out">at '+at.toLocaleString()+' Hz: gain '+(g >= 0.001 ? g.toFixed(3) : g.toExponential(2))+' ('+(20*Math.log10(g)).toFixed(1)+' dB), phase '+phase.toFixed(1)+'&deg;</div>';
+  }
+  const t = R*Cfarad;
+  out.innerHTML = '<div class="out"><b>'+(lp ? 'low-pass' : 'high-pass')+' corner frequency '+fmtFreq(fc)+'</b>, time constant '+(t >= 1 ? t.toFixed(3)+' s' : (t*1e6).toFixed(1)+' us')+'</div>'+
+    atLine+
+    '<div class="hint">fc = 1 / (2 x pi x R x C). Below the corner a low-pass passes nearly untouched and a high-pass attenuates; above it the roles reverse, with gain falling 20 dB per decade and phase heading to 90 degrees. Two identical RC sections in cascade give 40 dB per decade but interact - buffer them if the load is not high impedance.</div>';
+}
+function fmtFreq(f){
+  if(f >= 1e6) return (f/1e6).toFixed(3)+' MHz';
+  if(f >= 1e3) return (f/1e3).toFixed(3)+' kHz';
+  return f.toFixed(3)+' Hz';
+}
 function renderTools(){
   const v = document.getElementById('tools-view');
   v.innerHTML = '<h2>Calculators</h2><div class="calc-grid">'+
@@ -4512,6 +4677,37 @@ function renderTools(){
       '<div class="fields">pack <input type="number" id="battV" aria-label="Pack voltage, volts" step="any" value="'+tools.battV+'"> V, <input type="number" id="battAh" aria-label="Capacity, amp hours" step="any" value="'+tools.battAh+'"> Ah</div>'+
       '<div class="fields">load <input type="number" id="battLoad" aria-label="Load power" step="any" value="'+tools.battLoad+'"> <select id="battUnit" aria-label="Load unit">'+['mW','W','kW'].map(u => '<option'+(u===tools.battUnit?' selected':'')+'>'+u+'</option>').join('')+'</select></div>'+
       '<div id="battOut"></div></div>'+
+    '<div class="calc"><h4>Spur gear pair</h4>'+
+      '<div class="fields">teeth <input type="number" id="gearN1" aria-label="Pinion tooth count" step="1" value="'+tools.gearN1+'"> and <input type="number" id="gearN2" aria-label="Gear tooth count" step="1" value="'+tools.gearN2+'"></div>'+
+      '<div class="fields">module <select id="gearMod" aria-label="Gear module in millimetres">'+GEAR_MODS.map(m => '<option value="'+m+'"'+(m===tools.gearMod?' selected':'')+'>'+m+' mm</option>').join('')+'</select>, pinion speed <input type="number" id="gearRpm" aria-label="Pinion speed, rpm" step="any" value="'+tools.gearRpm+'"> rpm</div>'+
+      '<div id="gearOut"></div></div>'+
+    '<div class="calc"><h4>Motor torque and synchronous speed</h4>'+
+      '<div class="fields">poles <input type="number" id="motPoles" aria-label="Number of poles" step="1" value="'+tools.motPoles+'">, frequency <select id="motHz" aria-label="Line frequency in hertz"><option'+(tools.motHz===50?' selected':'')+'>50</option><option'+(tools.motHz===60?' selected':'')+'>60</option></select> Hz</div>'+
+      '<div class="fields">shaft speed <input type="number" id="motRpm" aria-label="Shaft speed, rpm" step="any" value="'+tools.motRpm+'"> rpm, power <input type="number" id="motP" aria-label="Motor power" step="any" value="'+tools.motP+'"> <select id="motUnit" aria-label="Power unit"><option'+(tools.motUnit==='kW'?' selected':'')+'>kW</option><option'+(tools.motUnit==='hp'?' selected':'')+'>hp</option></select></div>'+
+      '<div id="motOut"></div></div>'+
+    '<div class="calc"><h4>Pump and fan affinity laws</h4>'+
+      '<div class="fields">at <input type="number" id="pumpN1" aria-label="Reference speed, rpm" step="any" value="'+tools.pumpN1+'"> rpm: flow <input type="number" id="pumpQ1" aria-label="Reference flow rate" step="any" value="'+tools.pumpQ1+'"> L/min, head <input type="number" id="pumpH1" aria-label="Reference head, metres" step="any" value="'+tools.pumpH1+'"> m</div>'+
+      '<div class="fields">new speed <input type="number" id="pumpN2" aria-label="New speed, rpm" step="any" value="'+tools.pumpN2+'"> rpm</div>'+
+      '<div id="pumpOut"></div></div>'+
+    '<div class="calc"><h4>Heat exchanger LMTD and area</h4>'+
+      '<div class="fields">hot <input type="number" id="hxThIn" aria-label="Hot inlet temperature, Celsius" step="any" value="'+tools.hxThIn+'"> &rarr; <input type="number" id="hxThOut" aria-label="Hot outlet temperature, Celsius" step="any" value="'+tools.hxThOut+'"> C, cold <input type="number" id="hxTcIn" aria-label="Cold inlet temperature, Celsius" step="any" value="'+tools.hxTcIn+'"> &rarr; <input type="number" id="hxTcOut" aria-label="Cold outlet temperature, Celsius" step="any" value="'+tools.hxTcOut+'"> C</div>'+
+      '<div class="fields">duty <input type="number" id="hxQ" aria-label="Heat duty, kilowatts" step="any" value="'+tools.hxQ+'"> kW, overall U <input type="number" id="hxU" aria-label="Overall heat transfer coefficient, watts per square metre kelvin" step="any" value="'+tools.hxU+'"> W/m2K</div>'+
+      '<div id="hxOut"></div></div>'+
+    '<div class="calc"><h4>Orifice and venturi flow</h4>'+
+      '<div class="fields">fluid <select id="orifFluid" aria-label="Fluid">'+PIPE_FLUIDS.map(f => '<option'+(f[0]===tools.orifFluid?' selected':'')+'>'+f[0]+'</option>').join('')+'</select>, element <select id="orifCd" aria-label="Primary element">'+ORIFICE_CD.map(c => '<option'+(c[0]===tools.orifCd?' selected':'')+'>'+c[0]+'</option>').join('')+'</select></div>'+
+      '<div class="fields">bore <input type="number" id="orifD" aria-label="Orifice bore, millimetres" step="any" value="'+tools.orifD+'"> mm, differential pressure <input type="number" id="orifDP" aria-label="Differential pressure, kilopascals" step="any" value="'+tools.orifDP+'"> kPa</div>'+
+      '<div id="orifOut"></div></div>'+
+    '<div class="calc"><h4>4-20 mA loop reading</h4>'+
+      '<div class="fields">range <input type="number" id="loopLo" aria-label="Range low value" step="any" value="'+tools.loopLo+'"> to <input type="number" id="loopHi" aria-label="Range high value" step="any" value="'+tools.loopHi+'"></div>'+
+      '<div class="fields">loop current <input type="number" id="loopMa" aria-label="Loop current, milliamps" step="any" value="'+tools.loopMa+'"> mA</div>'+
+      '<div id="loopOut"></div></div>'+
+    '<div class="calc"><h4>Op-amp gain</h4>'+
+      '<div class="fields">topology <select id="opaMode" aria-label="Op-amp topology"><option value="non"'+(tools.opaMode==='non'?' selected':'')+'>non-inverting</option><option value="inv"'+(tools.opaMode==='inv'?' selected':'')+'>inverting</option></select>, R1 <input type="number" id="opaR1" aria-label="Resistor R1, ohms" step="any" value="'+tools.opaR1+'"> &Omega;, R2 <input type="number" id="opaR2" aria-label="Resistor R2, ohms" step="any" value="'+tools.opaR2+'"> &Omega;</div>'+
+      '<div id="opaOut"></div></div>'+
+    '<div class="calc"><h4>RC filter corner</h4>'+
+      '<div class="fields">R <input type="number" id="rcR" aria-label="Resistance, ohms" step="any" value="'+tools.rcR+'"> &Omega;, C <input type="number" id="rcC" aria-label="Capacitance" step="any" value="'+tools.rcC+'"> <select id="rcCUnit" aria-label="Capacitance unit">'+['pF','nF','uF'].map(u => '<option'+(u===tools.rcCUnit?' selected':'')+'>'+u+'</option>').join('')+'</select></div>'+
+      '<div class="fields">type <select id="rcType" aria-label="Filter type"><option value="lp"'+(tools.rcType==='lp'?' selected':'')+'>low-pass</option><option value="hp"'+(tools.rcType==='hp'?' selected':'')+'>high-pass</option></select>, at <input type="number" id="rcAt" aria-label="Frequency at which to report gain and phase" step="any" value="'+tools.rcAt+'"> Hz</div>'+
+      '<div id="rcOut"></div></div>'+
     '<div class="calc"><h4>Unit converter</h4>'+
       '<div class="fields"><input type="number" id="unitVal" aria-label="Value to convert" value="'+tools.uValue+'"><select id="unitFrom" aria-label="Unit of the input value">'+Object.keys(UNITS[tools.uGroup].u).map(u => '<option value="'+u+'"'+(u===tools.uFrom?' selected':'')+'>'+u+'</option>').join('')+'</select>'+
       '<select id="unitGroup" aria-label="Quantity to convert">'+Object.keys(UNITS).map(g => '<option value="'+g+'"'+(g===tools.uGroup?' selected':'')+'>'+g+'</option>').join('')+'</select></div>'+
@@ -4710,6 +4906,40 @@ function renderTools(){
   on('battAh', e => { tools.battAh = num(e.target.value); battReport(); });
   on('battLoad', e => { tools.battLoad = num(e.target.value); battReport(); });
   document.getElementById('battUnit').addEventListener('change', e => { tools.battUnit = e.target.value; battReport(); });
+  on('gearN1', e => { tools.gearN1 = num(e.target.value); gearReport(); });
+  on('gearN2', e => { tools.gearN2 = num(e.target.value); gearReport(); });
+  document.getElementById('gearMod').addEventListener('change', e => { tools.gearMod = num(e.target.value); gearReport(); });
+  on('gearRpm', e => { tools.gearRpm = num(e.target.value); gearReport(); });
+  on('motPoles', e => { tools.motPoles = num(e.target.value); motReport(); });
+  document.getElementById('motHz').addEventListener('change', e => { tools.motHz = num(e.target.value); motReport(); });
+  on('motRpm', e => { tools.motRpm = num(e.target.value); motReport(); });
+  on('motP', e => { tools.motP = num(e.target.value); motReport(); });
+  document.getElementById('motUnit').addEventListener('change', e => { tools.motUnit = e.target.value; motReport(); });
+  on('pumpN1', e => { tools.pumpN1 = num(e.target.value); pumpReport(); });
+  on('pumpQ1', e => { tools.pumpQ1 = num(e.target.value); pumpReport(); });
+  on('pumpH1', e => { tools.pumpH1 = num(e.target.value); pumpReport(); });
+  on('pumpN2', e => { tools.pumpN2 = num(e.target.value); pumpReport(); });
+  on('hxThIn', e => { tools.hxThIn = num(e.target.value); hxReport(); });
+  on('hxThOut', e => { tools.hxThOut = num(e.target.value); hxReport(); });
+  on('hxTcIn', e => { tools.hxTcIn = num(e.target.value); hxReport(); });
+  on('hxTcOut', e => { tools.hxTcOut = num(e.target.value); hxReport(); });
+  on('hxQ', e => { tools.hxQ = num(e.target.value); hxReport(); });
+  on('hxU', e => { tools.hxU = num(e.target.value); hxReport(); });
+  document.getElementById('orifFluid').addEventListener('change', e => { tools.orifFluid = e.target.value; orifReport(); });
+  document.getElementById('orifCd').addEventListener('change', e => { tools.orifCd = e.target.value; orifReport(); });
+  on('orifD', e => { tools.orifD = num(e.target.value); orifReport(); });
+  on('orifDP', e => { tools.orifDP = num(e.target.value); orifReport(); });
+  on('loopLo', e => { tools.loopLo = num(e.target.value); loopReport(); });
+  on('loopHi', e => { tools.loopHi = num(e.target.value); loopReport(); });
+  on('loopMa', e => { tools.loopMa = num(e.target.value); loopReport(); });
+  document.getElementById('opaMode').addEventListener('change', e => { tools.opaMode = e.target.value; opaReport(); });
+  on('opaR1', e => { tools.opaR1 = num(e.target.value); opaReport(); });
+  on('opaR2', e => { tools.opaR2 = num(e.target.value); opaReport(); });
+  on('rcR', e => { tools.rcR = num(e.target.value); rcReport(); });
+  on('rcC', e => { tools.rcC = num(e.target.value); rcReport(); });
+  document.getElementById('rcCUnit').addEventListener('change', e => { tools.rcCUnit = e.target.value; rcReport(); });
+  document.getElementById('rcType').addEventListener('change', e => { tools.rcType = e.target.value; rcReport(); });
+  on('rcAt', e => { tools.rcAt = num(e.target.value); rcReport(); });
   document.querySelectorAll('#tools-view .chips .chip[data-l]').forEach(c => c.addEventListener('click', () => { tools.xrdLambda = parseFloat(c.dataset.l); const i = document.getElementById('xrdLambda'); if(i) i.value = c.dataset.l; xrdReport(); }));
   document.querySelectorAll('#tools-view .chips .chip[data-fuel]').forEach(c => c.addEventListener('click', () => { tools.combFuel = c.dataset.fuel; const i = document.getElementById('combFuel'); if(i) i.value = c.dataset.fuel; combReport(); }));
   on('unitVal', e => { tools.uValue = num(e.target.value); unitReport(); });
@@ -4733,6 +4963,7 @@ function renderTools(){
   beamReport(); buckReport(); torsReport(); pcbReport(); rebarReport();
   pvReport(); boltReport(); sprReport(); skinReport(); xrdReport(); rtdReport(); combReport();
   pipeReport(); cylReport(); acReport(); brgReport(); ledReport(); battReport();
+  gearReport(); motReport(); pumpReport(); hxReport(); orifReport(); loopReport(); opaReport(); rcReport();
 }
 
 /* ---------- full data table ---------- */

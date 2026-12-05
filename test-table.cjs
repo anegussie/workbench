@@ -1209,6 +1209,80 @@ suite('engineering calculators', async () => {
       set('battLoad', 0); bad('batt load 0', txt('battOut'));
       set('battLoad', 500);
 
+      /* gears: 17/43 teeth, module 2 -> ratio 2.529, d1=34, d2=86, a=60 mm,
+         at 1750 rpm: wheel 692 rpm, mesh frequency 495.8 Hz */
+      set('gearN1', 17); set('gearN2', 43); sel('gearMod', 2); set('gearRpm', 1750);
+      t = txt('gearOut');
+      if (!/2\.529:1/.test(t) || !/34\.00 mm/.test(t) || !/86\.00 mm/.test(t) || !/60\.00 mm/.test(t) || !/495\.8 Hz/.test(t)) out.hits.push('gear: ' + t.slice(0, 90));
+      bad('gear', t);
+      set('gearN1', 3); bad('gear tiny pinion', txt('gearOut'));
+      set('gearN1', 17);
+
+      /* motor: 4 poles, 60 Hz -> ns 1800 rpm; at 1750 rpm slip 2.8%; 5 kW -> 27.3 N m */
+      set('motPoles', 4); sel('motHz', 60); set('motRpm', 1750); set('motP', 5); sel('motUnit', 'kW');
+      t = txt('motOut');
+      if (!/1800 rpm/.test(t) || !/2\.8%/.test(t) || !/27\.3 N m/.test(t)) out.hits.push('motor: ' + t.slice(0, 90));
+      bad('motor', t);
+      set('motPoles', 5); bad('motor odd poles', txt('motOut'));
+      set('motPoles', 4);
+
+      /* pump affinity: 1750 -> 1450 rpm, r = 0.829 -> Q 82.9 L/min, H 20.6 m, power x0.57 */
+      set('pumpN1', 1750); set('pumpQ1', 100); set('pumpH1', 30); set('pumpN2', 1450);
+      t = txt('pumpOut');
+      if (!/0\.829/.test(t) || !/82\.9 L\/min/.test(t) || !/20\.6 m/.test(t) || !/x0\.57/.test(t)) out.hits.push('pump: ' + t.slice(0, 90));
+      bad('pump', t);
+      set('pumpN2', 0); bad('pump 0 rpm', txt('pumpOut'));
+      set('pumpN2', 1450);
+
+      /* heat exchanger: 80/50 vs 20/35 counter-flow -> LMTD 37.0 K, A = 20000/(800*37.0) = 0.68 m2 */
+      set('hxThIn', 80); set('hxThOut', 50); set('hxTcIn', 20); set('hxTcOut', 35); set('hxQ', 20); set('hxU', 800);
+      t = txt('hxOut');
+      if (!/37\.0 K/.test(t) || !/0\.68 m2/.test(t) || !/50%/.test(t)) out.hits.push('hx: ' + t.slice(0, 90));
+      bad('hx', t);
+      set('hxTcOut', 85); bad('hx temp cross', txt('hxOut'));
+      set('hxTcOut', 35);
+
+      /* orifice: water 20 C, sharp-edged Cd 0.61, 25 mm, 50 kPa -> 179.8 L/min, 10.79 m3/h */
+      sel('orifFluid', 'Water 20 C'); sel('orifCd', 'Sharp-edged orifice plate'); set('orifD', 25); set('orifDP', 50);
+      t = txt('orifOut');
+      if (!/179\.8 L\/min/.test(t) || !/10\.79 m3\/h/.test(t)) out.hits.push('orifice: ' + t.slice(0, 90));
+      bad('orifice', t);
+      set('orifDP', 0); bad('orifice 0 kPa', txt('orifOut'));
+      set('orifDP', 50);
+
+      /* 4-20 mA: 0-100 range, 12 mA -> 50.00 (50% of span); 3 mA flags a downscale fault */
+      set('loopLo', 0); set('loopHi', 100); set('loopMa', 12);
+      t = txt('loopOut');
+      if (!/50\.00/.test(t) || !/50\.0%/.test(t)) out.hits.push('loop: ' + t.slice(0, 90));
+      bad('loop', t);
+      set('loopMa', 3);
+      t = txt('loopOut');
+      if (!/downscale fault/i.test(t)) out.hits.push('loop fault: ' + t.slice(0, 90));
+      bad('loop fault', t);
+      set('loopMa', 12);
+
+      /* op-amp: 1k/10k non-inverting -> 11.00 x (20.8 dB); inverting -> -10.00 x */
+      sel('opaMode', 'non'); set('opaR1', 1000); set('opaR2', 10000);
+      t = txt('opaOut');
+      if (!/11\.00 x/.test(t) || !/20\.8 dB/.test(t)) out.hits.push('opa non: ' + t.slice(0, 90));
+      bad('opa non', t);
+      sel('opaMode', 'inv');
+      t = txt('opaOut');
+      if (!/-10\.00 x/.test(t)) out.hits.push('opa inv: ' + t.slice(0, 90));
+      bad('opa inv', t);
+      sel('opaMode', 'non');
+
+      /* RC: 10k, 100 nF -> fc 159.155 Hz; at 1 kHz low-pass: gain 0.157 (-16.1 dB), phase -81.0 deg */
+      set('rcR', 10000); set('rcC', 100); sel('rcCUnit', 'nF'); sel('rcType', 'lp'); set('rcAt', 1000);
+      t = txt('rcOut');
+      if (!/159\.155 Hz/.test(t) || !/0\.157/.test(t) || !/-16\.1 dB/.test(t) || !/-81\.0/.test(t)) out.hits.push('rc: ' + t.slice(0, 90));
+      bad('rc', t);
+      sel('rcType', 'hp');
+      t = txt('rcOut');
+      if (!/high-pass/.test(t)) out.hits.push('rc hp: ' + t.slice(0, 90));
+      bad('rc hp', t);
+      sel('rcType', 'lp');
+
       return out;
     });
     check('engineering calculators: no NaN/Infinity leaks', r.hits.length === 0, r.hits.slice(0, 6).join(' | '));
@@ -1248,6 +1322,10 @@ suite('material head-to-head', async () => {
       const t0 = txt('matCmpOut');
       if (!/A36 structural steel/.test(t0) || !/Al 6061-T6/.test(t0) || !/Ti-6Al-4V/.test(t0)) out.hits.push('defaults: ' + t0.slice(0, 90));
       if (!/31\.8/.test(t0) || !/102\.2/.test(t0) || !/198\.6/.test(t0)) out.hits.push('specific strength row: ' + t0.slice(0, 120));
+      /* Ashby tie-rod indices for the defaults: lightest tie Ti 0.005, cheapest tie A36 0.019;
+         titanium takes 5 of the 12 directional rows (strength, max T, specific strength,
+         lightest and stiffest tie rod) */
+      if (!/0\.005/.test(t0) || !/0\.019/.test(t0) || !/5 of 12/.test(t0)) out.hits.push('ashby rows and tally: ' + t0.slice(0, 120));
       if (BAD.test(t0)) out.hits.push('default leaks: ' + t0.slice(0, 90));
       /* one pick left is not a comparison */
       set('matCmp1', ''); set('matCmp2', '');
