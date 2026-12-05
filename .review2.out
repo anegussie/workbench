@@ -1,0 +1,22 @@
+TAB table: 0 suspicious leaf nodes
+TAB trends: 0 suspicious leaf nodes
+TAB chem: 1 suspicious leaf nodes
+   NH3, NO, NO2, N2O, HNO3, NaNO3
+TAB eng: 0 suspicious leaf nodes
+TAB mats: 0 suspicious leaf nodes
+TAB phys: 0 suspicious leaf nodes
+TAB tools: 0 suspicious leaf nodes
+TAB data: 1 suspicious leaf nodes
+   NH3, NO, NO2, N2O, HNO3, NaNO3
+
+TOOLS inputs: 72
+formulaIn=Fe2O3 | formulaGrams=10 | solFormula=NaCl | solM=1 | solV=1 | solVolUnit=L | dM1=1 | dV1=0.5 | dM2=0.1 | gasFormula=CO2 | gasMass=44 | gasT=298.15 | gasTUnit=K | gasP=1 | gasPUnit=atm | phaseEl=Fe | phaseT=1000 | phaseTUnit=K | phaseP=1 | phasePUnit=atm | heatEl=Al | heatMass=100 | heatT1=25 | heatT1Unit=K | heatT2=1000 | heatT2Unit=K | heatPower=5000 | actIso=Co-60 | actMass=1 | actTime=1 | actTimeUnit=y | htEl=Ni | htT=600 | htTUnit=K | phSpecies=CH3COOH | phC=0.1 | phBase=0.1 | cellCat=142 | cellAn=243 | cellT=298.15 | cellQ=1 | pctIn=Fe 70, O 30 | alloyIn=Fe 90, Cr 7, Ni 3 | vpEl=Al | vpT=1000 | vpTUnit=C | galA=Al | galB=Fe | subEl=Re | subProp=spec | partM=304 stainless | partShape=plate | pL=300 | pW=300 | pT=10 | wireM=Cu | wireAwg=12 | wireL=10 | wireI=10 | insM=Polyurethane foam
+
+compare: {"text":33,"bad":false}
+hash: 
+restored: {"colorBy":"bp","cellValue":"mp","filter":"metal","search":"carbon"}
+export: exportCSV exists
+keyboard: slash focus: closeDetail
+localStorage: {"saved":null,"keys":[]}
+
+ERRORS: none

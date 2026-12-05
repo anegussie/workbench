@@ -1,0 +1,956 @@
+- generic [active] [ref=e1]:
+  - generic [ref=e2]:
+    - heading "Periodic Table - chemist / chemical engineer / physicist reference" [level=1] [ref=e3]
+    - paragraph [ref=e4]: "118 elements - thermodynamic, electronic, mechanical, nuclear and resource data. Click an element for the full dossier. Keyboard: / search, arrows walk the table, Enter opens, Shift+click compares, Esc closes."
+  - tablist [ref=e5]:
+    - tab "Table" [selected] [ref=e6] [cursor=pointer]
+    - tab "Trends" [ref=e7] [cursor=pointer]
+    - tab "Chemistry" [ref=e8] [cursor=pointer]
+    - tab "Engineering" [ref=e9] [cursor=pointer]
+    - tab "Materials" [ref=e10] [cursor=pointer]
+    - tab "Physics" [ref=e11] [cursor=pointer]
+    - tab "Calculators" [ref=e12] [cursor=pointer]
+    - tab "All data" [ref=e13] [cursor=pointer]
+  - generic [ref=e14]:
+    - textbox "Search elements, e.g. iron, 26, or mp>1500" [ref=e15]:
+      - /placeholder: "Search: H, iron, 26, CAS, steel... or mp>1500, density<5, refractory"
+    - generic [ref=e16]:
+      - generic [ref=e17]: Colour by
+      - combobox [ref=e18]:
+        - option "Category" [selected]
+        - option "Block"
+        - option "Phase (25 C)"
+        - option "Electronegativity"
+        - option "Electron affinity"
+        - option "1st ionisation"
+        - option "2nd ionisation"
+        - option "3rd ionisation"
+        - option "4th ionisation"
+        - option "Band gap"
+        - option "Work function"
+        - option "Atomic mass"
+        - option "Atomic radius"
+        - option "Covalent radius"
+        - option "van der Waals radius"
+        - option "Ionic radius"
+        - option "Melting point"
+        - option "Boiling point"
+        - option "Sublimation point"
+        - option "Enthalpy of fusion"
+        - option "Enthalpy of vapourisation"
+        - option "Molar heat capacity"
+        - option "Thermal conductivity"
+        - option "Thermal expansion"
+        - option "Triple point"
+        - option "Critical temperature"
+        - option "Critical pressure"
+        - option "Thermal effusivity"
+        - option "Density"
+        - option "Resistivity"
+        - option "Plasma energy"
+        - option "Skin depth at 1 kHz"
+        - option "Speed of sound"
+        - option "Young modulus"
+        - option "Shear modulus"
+        - option "Bulk modulus"
+        - option "Mohs hardness"
+        - option "Brinell hardness"
+        - option "Poisson ratio"
+        - option "Vickers hardness"
+        - option "Tensile strength"
+        - option "Curie temperature"
+        - option "Molar susceptibility"
+        - option "Superconducting Tc"
+        - option "Spin-only moment"
+        - option "Moment from Curie law"
+        - option "Neel temperature"
+        - option "Lattice constant"
+        - option "Wigner-Seitz radius"
+        - option "Crust abundance"
+        - option "Annual production"
+        - option "Longest half-life"
+        - option "Neutrons (main isotope)"
+        - option "K-alpha X-ray"
+        - option "K-alpha wavelength"
+        - option "Supply risk"
+        - option "Approx cost"
+        - option "Discovered"
+        - option "Molar volume"
+        - option "Number density"
+        - option "Free electron density"
+        - option "Specific heat"
+        - option "Volumetric heat cap."
+        - option "Thermal diffusivity"
+        - option "Specific modulus"
+        - option "Conductivity"
+        - option "WF kappa (298 K)"
+        - option "Acoustic impedance"
+        - option "Fermi energy (free e-)"
+        - option "Valence electrons"
+        - option "Unpaired d/f e-"
+        - option "MP / BP window"
+        - option "Liquid range"
+        - option "Specific activity"
+        - option "Photoemission threshold"
+        - option "Thermionic emission at 1000 K"
+    - generic [ref=e19]:
+      - generic [ref=e20]: Cell value
+      - combobox [ref=e21]:
+        - option "none"
+        - option "EN" [selected]
+        - option "mass"
+        - option "MP"
+        - option "BP"
+        - option "density"
+        - option "IE1"
+        - option "radius"
+        - option "abundance"
+        - option "supply risk"
+    - generic [ref=e22]:
+      - generic [ref=e23]: Filter
+      - combobox [ref=e24]:
+        - option "all elements" [selected]
+        - option "metals (all)"
+        - option "nonmetals"
+        - option "metalloids"
+        - option "transition metals"
+        - option "lanthanides"
+        - option "actinides"
+        - option "post-transition metals"
+        - option "halogens"
+        - option "noble gases"
+        - option "solid at 25 C"
+        - option "liquid at 25 C"
+        - option "gas at 25 C"
+        - option "naturally occurring"
+        - option "synthetic only"
+        - option "stable isotopes"
+        - option "radioactive"
+    - generic [ref=e25]:
+      - generic [ref=e26]: Temperature
+      - combobox [ref=e27]:
+        - option "K" [selected]
+        - option "C"
+        - option "F"
+    - generic [ref=e28]:
+      - generic [ref=e29]: Units
+      - combobox [ref=e30]:
+        - option "SI" [selected]
+        - option "US customary"
+    - generic [ref=e31]:
+      - generic [ref=e32]: My filters
+      - textbox "Name for the saved filter" [ref=e33]:
+        - /placeholder: name this filter
+      - button "Save" [ref=e34] [cursor=pointer]
+    - generic [ref=e35]:
+      - generic [ref=e36] [cursor=pointer]: refractory
+      - generic [ref=e37] [cursor=pointer]: best conductors
+      - generic [ref=e38] [cursor=pointer]: semiconductors
+      - generic [ref=e39] [cursor=pointer]: ferromagnetic
+      - generic [ref=e40] [cursor=pointer]: superconducting
+      - generic [ref=e41] [cursor=pointer]: light and stiff
+      - generic [ref=e42] [cursor=pointer]: heat sinks
+      - generic [ref=e43] [cursor=pointer]: heat spreaders
+      - generic [ref=e44] [cursor=pointer]: scarce supply
+      - generic [ref=e45] [cursor=pointer]: liquid at 25 C
+      - generic [ref=e46] [cursor=pointer]: low melting
+      - generic [ref=e47] [cursor=pointer]: X-ray targets
+      - generic [ref=e48] [cursor=pointer]: paramagnetic
+      - generic [ref=e49] [cursor=pointer]: widest liquid window
+      - generic [ref=e50] [cursor=pointer]: magnets at room T
+      - generic [ref=e51] [cursor=pointer]: wear resistant
+      - generic [ref=e52] [cursor=pointer]: light structural
+      - generic [ref=e53] [cursor=pointer]: low expansion
+      - generic [ref=e54] [cursor=pointer]: high-volume metals
+      - generic [ref=e55] [cursor=pointer]: supply critical
+      - generic [ref=e56] [cursor=pointer]: well recycled
+      - generic [ref=e57] [cursor=pointer]: cheap and stiff
+      - generic [ref=e58] [cursor=pointer]: strong metals
+    - button "Compare" [ref=e59] [cursor=pointer]
+    - button "Export CSV" [ref=e60] [cursor=pointer]
+    - button "Copy link" [ref=e61] [cursor=pointer]
+    - button "Reset" [ref=e62] [cursor=pointer]
+    - generic [ref=e63]: 118 of 118 shown
+  - generic [ref=e64]:
+    - generic [ref=e65]: Alkali metal
+    - generic [ref=e67]: Alkaline earth
+    - generic [ref=e69]: Transition metal
+    - generic [ref=e71]: Post-transition
+    - generic [ref=e73]: Metalloid
+    - generic [ref=e75]: Nonmetal
+    - generic [ref=e77]: Halogen
+    - generic [ref=e79]: Noble gas
+    - generic [ref=e81]: Lanthanide
+    - generic [ref=e83]: Actinide
+    - generic [ref=e85]: "dashed border: no stable isotope"
+    - generic [ref=e87]:
+      - generic [ref=e88]: "*"
+      - text: "asterisk: synthetic (no natural occurrence)"
+  - generic [ref=e90]:
+    - button "H Hydrogen, atomic number 1, nonmetal, gas, open dossier" [ref=e91] [cursor=pointer]:
+      - generic [ref=e92]: "1"
+      - generic [ref=e93]: "1"
+      - generic [ref=e94]: H
+      - generic [ref=e95]: Hydrogen
+      - generic [ref=e96]: 2.20 Pauling
+    - button "He Helium, atomic number 2, noble, gas, open dossier" [ref=e98] [cursor=pointer]:
+      - generic [ref=e99]: "2"
+      - generic [ref=e100]: "18"
+      - generic [ref=e101]: He
+      - generic [ref=e102]: Helium
+      - generic [ref=e103]: "-"
+    - button "Li Lithium, atomic number 3, alkali, solid, open dossier" [ref=e105] [cursor=pointer]:
+      - generic [ref=e106]: "3"
+      - generic [ref=e107]: "1"
+      - generic [ref=e108]: Li
+      - generic [ref=e109]: Lithium
+      - generic [ref=e110]: 0.98 Pauling
+    - button "Be Beryllium, atomic number 4, alkaline, solid, open dossier" [ref=e112] [cursor=pointer]:
+      - generic [ref=e113]: "4"
+      - generic [ref=e114]: "2"
+      - generic [ref=e115]: Be
+      - generic [ref=e116]: Beryllium
+      - generic [ref=e117]: 1.57 Pauling
+    - button "B Boron, atomic number 5, metalloid, solid, open dossier" [ref=e119] [cursor=pointer]:
+      - generic [ref=e120]: "5"
+      - generic [ref=e121]: "13"
+      - generic [ref=e122]: B
+      - generic [ref=e123]: Boron
+      - generic [ref=e124]: 2.04 Pauling
+    - button "C Carbon, atomic number 6, nonmetal, solid, open dossier" [ref=e126] [cursor=pointer]:
+      - generic [ref=e127]: "6"
+      - generic [ref=e128]: "14"
+      - generic [ref=e129]: C
+      - generic [ref=e130]: Carbon
+      - generic [ref=e131]: 2.55 Pauling
+    - button "N Nitrogen, atomic number 7, nonmetal, gas, open dossier" [ref=e133] [cursor=pointer]:
+      - generic [ref=e134]: "7"
+      - generic [ref=e135]: "15"
+      - generic [ref=e136]: "N"
+      - generic [ref=e137]: Nitrogen
+      - generic [ref=e138]: 3.04 Pauling
+    - button "O Oxygen, atomic number 8, nonmetal, gas, open dossier" [ref=e140] [cursor=pointer]:
+      - generic [ref=e141]: "8"
+      - generic [ref=e142]: "16"
+      - generic [ref=e143]: O
+      - generic [ref=e144]: Oxygen
+      - generic [ref=e145]: 3.44 Pauling
+    - button "F Fluorine, atomic number 9, halogen, gas, open dossier" [ref=e147] [cursor=pointer]:
+      - generic [ref=e148]: "9"
+      - generic [ref=e149]: "17"
+      - generic [ref=e150]: F
+      - generic [ref=e151]: Fluorine
+      - generic [ref=e152]: 3.98 Pauling
+    - button "Ne Neon, atomic number 10, noble, gas, open dossier" [ref=e154] [cursor=pointer]:
+      - generic [ref=e155]: "10"
+      - generic [ref=e156]: "18"
+      - generic [ref=e157]: Ne
+      - generic [ref=e158]: Neon
+      - generic [ref=e159]: "-"
+    - button "Na Sodium, atomic number 11, alkali, solid, open dossier" [ref=e161] [cursor=pointer]:
+      - generic [ref=e162]: "11"
+      - generic [ref=e163]: "1"
+      - generic [ref=e164]: Na
+      - generic [ref=e165]: Sodium
+      - generic [ref=e166]: 0.93 Pauling
+    - button "Mg Magnesium, atomic number 12, alkaline, solid, open dossier" [ref=e168] [cursor=pointer]:
+      - generic [ref=e169]: "12"
+      - generic [ref=e170]: "2"
+      - generic [ref=e171]: Mg
+      - generic [ref=e172]: Magnesium
+      - generic [ref=e173]: 1.31 Pauling
+    - button "Al Aluminum, atomic number 13, post-transition, solid, open dossier" [ref=e175] [cursor=pointer]:
+      - generic [ref=e176]: "13"
+      - generic [ref=e177]: "13"
+      - generic [ref=e178]: Al
+      - generic [ref=e179]: Aluminum
+      - generic [ref=e180]: 1.61 Pauling
+    - button "Si Silicon, atomic number 14, metalloid, solid, open dossier" [ref=e182] [cursor=pointer]:
+      - generic [ref=e183]: "14"
+      - generic [ref=e184]: "14"
+      - generic [ref=e185]: Si
+      - generic [ref=e186]: Silicon
+      - generic [ref=e187]: 1.90 Pauling
+    - button "P Phosphorus, atomic number 15, nonmetal, solid, open dossier" [ref=e189] [cursor=pointer]:
+      - generic [ref=e190]: "15"
+      - generic [ref=e191]: "15"
+      - generic [ref=e192]: P
+      - generic [ref=e193]: Phosphorus
+      - generic [ref=e194]: 2.19 Pauling
+    - button "S Sulfur, atomic number 16, nonmetal, solid, open dossier" [ref=e196] [cursor=pointer]:
+      - generic [ref=e197]: "16"
+      - generic [ref=e198]: "16"
+      - generic [ref=e199]: S
+      - generic [ref=e200]: Sulfur
+      - generic [ref=e201]: 2.58 Pauling
+    - button "Cl Chlorine, atomic number 17, halogen, gas, open dossier" [ref=e203] [cursor=pointer]:
+      - generic [ref=e204]: "17"
+      - generic [ref=e205]: "17"
+      - generic [ref=e206]: Cl
+      - generic [ref=e207]: Chlorine
+      - generic [ref=e208]: 3.16 Pauling
+    - button "Ar Argon, atomic number 18, noble, gas, open dossier" [ref=e210] [cursor=pointer]:
+      - generic [ref=e211]: "18"
+      - generic [ref=e212]: "18"
+      - generic [ref=e213]: Ar
+      - generic [ref=e214]: Argon
+      - generic [ref=e215]: "-"
+    - button "K Potassium, atomic number 19, alkali, solid, open dossier" [ref=e217] [cursor=pointer]:
+      - generic [ref=e218]: "19"
+      - generic [ref=e219]: "1"
+      - generic [ref=e220]: K
+      - generic [ref=e221]: Potassium
+      - generic [ref=e222]: 0.82 Pauling
+    - button "Ca Calcium, atomic number 20, alkaline, solid, open dossier" [ref=e224] [cursor=pointer]:
+      - generic [ref=e225]: "20"
+      - generic [ref=e226]: "2"
+      - generic [ref=e227]: Ca
+      - generic [ref=e228]: Calcium
+      - generic [ref=e229]: 1.00 Pauling
+    - button "Sc Scandium, atomic number 21, transition, solid, open dossier" [ref=e231] [cursor=pointer]:
+      - generic [ref=e232]: "21"
+      - generic [ref=e233]: "3"
+      - generic [ref=e234]: Sc
+      - generic [ref=e235]: Scandium
+      - generic [ref=e236]: 1.36 Pauling
+    - button "Ti Titanium, atomic number 22, transition, solid, open dossier" [ref=e238] [cursor=pointer]:
+      - generic [ref=e239]: "22"
+      - generic [ref=e240]: "4"
+      - generic [ref=e241]: Ti
+      - generic [ref=e242]: Titanium
+      - generic [ref=e243]: 1.54 Pauling
+    - button "V Vanadium, atomic number 23, transition, solid, open dossier" [ref=e245] [cursor=pointer]:
+      - generic [ref=e246]: "23"
+      - generic [ref=e247]: "5"
+      - generic [ref=e248]: V
+      - generic [ref=e249]: Vanadium
+      - generic [ref=e250]: 1.63 Pauling
+    - button "Cr Chromium, atomic number 24, transition, solid, open dossier" [ref=e252] [cursor=pointer]:
+      - generic [ref=e253]: "24"
+      - generic [ref=e254]: "6"
+      - generic [ref=e255]: Cr
+      - generic [ref=e256]: Chromium
+      - generic [ref=e257]: 1.66 Pauling
+    - button "Mn Manganese, atomic number 25, transition, solid, open dossier" [ref=e259] [cursor=pointer]:
+      - generic [ref=e260]: "25"
+      - generic [ref=e261]: "7"
+      - generic [ref=e262]: Mn
+      - generic [ref=e263]: Manganese
+      - generic [ref=e264]: 1.55 Pauling
+    - button "Fe Iron, atomic number 26, transition, solid, open dossier" [ref=e266] [cursor=pointer]:
+      - generic [ref=e267]: "26"
+      - generic [ref=e268]: "8"
+      - generic [ref=e269]: Fe
+      - generic [ref=e270]: Iron
+      - generic [ref=e271]: 1.83 Pauling
+    - button "Co Cobalt, atomic number 27, transition, solid, open dossier" [ref=e273] [cursor=pointer]:
+      - generic [ref=e274]: "27"
+      - generic [ref=e275]: "9"
+      - generic [ref=e276]: Co
+      - generic [ref=e277]: Cobalt
+      - generic [ref=e278]: 1.88 Pauling
+    - button "Ni Nickel, atomic number 28, transition, solid, open dossier" [ref=e280] [cursor=pointer]:
+      - generic [ref=e281]: "28"
+      - generic [ref=e282]: "10"
+      - generic [ref=e283]: Ni
+      - generic [ref=e284]: Nickel
+      - generic [ref=e285]: 1.91 Pauling
+    - button "Cu Copper, atomic number 29, transition, solid, open dossier" [ref=e287] [cursor=pointer]:
+      - generic [ref=e288]: "29"
+      - generic [ref=e289]: "11"
+      - generic [ref=e290]: Cu
+      - generic [ref=e291]: Copper
+      - generic [ref=e292]: 1.90 Pauling
+    - button "Zn Zinc, atomic number 30, transition, solid, open dossier" [ref=e294] [cursor=pointer]:
+      - generic [ref=e295]: "30"
+      - generic [ref=e296]: "12"
+      - generic [ref=e297]: Zn
+      - generic [ref=e298]: Zinc
+      - generic [ref=e299]: 1.65 Pauling
+    - button "Ga Gallium, atomic number 31, post-transition, solid, open dossier" [ref=e301] [cursor=pointer]:
+      - generic [ref=e302]: "31"
+      - generic [ref=e303]: "13"
+      - generic [ref=e304]: Ga
+      - generic [ref=e305]: Gallium
+      - generic [ref=e306]: 1.81 Pauling
+    - button "Ge Germanium, atomic number 32, metalloid, solid, open dossier" [ref=e308] [cursor=pointer]:
+      - generic [ref=e309]: "32"
+      - generic [ref=e310]: "14"
+      - generic [ref=e311]: Ge
+      - generic [ref=e312]: Germanium
+      - generic [ref=e313]: 2.01 Pauling
+    - button "As Arsenic, atomic number 33, metalloid, solid, open dossier" [ref=e315] [cursor=pointer]:
+      - generic [ref=e316]: "33"
+      - generic [ref=e317]: "15"
+      - generic [ref=e318]: As
+      - generic [ref=e319]: Arsenic
+      - generic [ref=e320]: 2.18 Pauling
+    - button "Se Selenium, atomic number 34, nonmetal, solid, open dossier" [ref=e322] [cursor=pointer]:
+      - generic [ref=e323]: "34"
+      - generic [ref=e324]: "16"
+      - generic [ref=e325]: Se
+      - generic [ref=e326]: Selenium
+      - generic [ref=e327]: 2.55 Pauling
+    - button "Br Bromine, atomic number 35, halogen, liquid, open dossier" [ref=e329] [cursor=pointer]:
+      - generic [ref=e330]: "35"
+      - generic [ref=e331]: "17"
+      - generic [ref=e332]: Br
+      - generic [ref=e333]: Bromine
+      - generic [ref=e334]: 2.96 Pauling
+    - button "Kr Krypton, atomic number 36, noble, gas, open dossier" [ref=e336] [cursor=pointer]:
+      - generic [ref=e337]: "36"
+      - generic [ref=e338]: "18"
+      - generic [ref=e339]: Kr
+      - generic [ref=e340]: Krypton
+      - generic [ref=e341]: 3.00 Pauling
+    - button "Rb Rubidium, atomic number 37, alkali, solid, open dossier" [ref=e343] [cursor=pointer]:
+      - generic [ref=e344]: "37"
+      - generic [ref=e345]: "1"
+      - generic [ref=e346]: Rb
+      - generic [ref=e347]: Rubidium
+      - generic [ref=e348]: 0.82 Pauling
+    - button "Sr Strontium, atomic number 38, alkaline, solid, open dossier" [ref=e350] [cursor=pointer]:
+      - generic [ref=e351]: "38"
+      - generic [ref=e352]: "2"
+      - generic [ref=e353]: Sr
+      - generic [ref=e354]: Strontium
+      - generic [ref=e355]: 0.95 Pauling
+    - button "Y Yttrium, atomic number 39, transition, solid, open dossier" [ref=e357] [cursor=pointer]:
+      - generic [ref=e358]: "39"
+      - generic [ref=e359]: "3"
+      - generic [ref=e360]: "Y"
+      - generic [ref=e361]: Yttrium
+      - generic [ref=e362]: 1.22 Pauling
+    - button "Zr Zirconium, atomic number 40, transition, solid, open dossier" [ref=e364] [cursor=pointer]:
+      - generic [ref=e365]: "40"
+      - generic [ref=e366]: "4"
+      - generic [ref=e367]: Zr
+      - generic [ref=e368]: Zirconium
+      - generic [ref=e369]: 1.33 Pauling
+    - button "Nb Niobium, atomic number 41, transition, solid, open dossier" [ref=e371] [cursor=pointer]:
+      - generic [ref=e372]: "41"
+      - generic [ref=e373]: "5"
+      - generic [ref=e374]: Nb
+      - generic [ref=e375]: Niobium
+      - generic [ref=e376]: 1.60 Pauling
+    - button "Mo Molybdenum, atomic number 42, transition, solid, open dossier" [ref=e378] [cursor=pointer]:
+      - generic [ref=e379]: "42"
+      - generic [ref=e380]: "6"
+      - generic [ref=e381]: Mo
+      - generic [ref=e382]: Molybdenum
+      - generic [ref=e383]: 2.16 Pauling
+    - button "Tc Technetium, atomic number 43, transition, solid, open dossier" [ref=e385] [cursor=pointer]:
+      - generic [ref=e386]: "43"
+      - generic [ref=e387]: "7"
+      - generic [ref=e388]: Tc
+      - generic [ref=e389]: Technetium
+      - generic [ref=e390]: 1.90 Pauling
+    - button "Ru Ruthenium, atomic number 44, transition, solid, open dossier" [ref=e392] [cursor=pointer]:
+      - generic [ref=e393]: "44"
+      - generic [ref=e394]: "8"
+      - generic [ref=e395]: Ru
+      - generic [ref=e396]: Ruthenium
+      - generic [ref=e397]: 2.20 Pauling
+    - button "Rh Rhodium, atomic number 45, transition, solid, open dossier" [ref=e399] [cursor=pointer]:
+      - generic [ref=e400]: "45"
+      - generic [ref=e401]: "9"
+      - generic [ref=e402]: Rh
+      - generic [ref=e403]: Rhodium
+      - generic [ref=e404]: 2.28 Pauling
+    - button "Pd Palladium, atomic number 46, transition, solid, open dossier" [ref=e406] [cursor=pointer]:
+      - generic [ref=e407]: "46"
+      - generic [ref=e408]: "10"
+      - generic [ref=e409]: Pd
+      - generic [ref=e410]: Palladium
+      - generic [ref=e411]: 2.20 Pauling
+    - button "Ag Silver, atomic number 47, transition, solid, open dossier" [ref=e413] [cursor=pointer]:
+      - generic [ref=e414]: "47"
+      - generic [ref=e415]: "11"
+      - generic [ref=e416]: Ag
+      - generic [ref=e417]: Silver
+      - generic [ref=e418]: 1.93 Pauling
+    - button "Cd Cadmium, atomic number 48, transition, solid, open dossier" [ref=e420] [cursor=pointer]:
+      - generic [ref=e421]: "48"
+      - generic [ref=e422]: "12"
+      - generic [ref=e423]: Cd
+      - generic [ref=e424]: Cadmium
+      - generic [ref=e425]: 1.69 Pauling
+    - button "In Indium, atomic number 49, post-transition, solid, open dossier" [ref=e427] [cursor=pointer]:
+      - generic [ref=e428]: "49"
+      - generic [ref=e429]: "13"
+      - generic [ref=e430]: In
+      - generic [ref=e431]: Indium
+      - generic [ref=e432]: 1.78 Pauling
+    - button "Sn Tin, atomic number 50, post-transition, solid, open dossier" [ref=e434] [cursor=pointer]:
+      - generic [ref=e435]: "50"
+      - generic [ref=e436]: "14"
+      - generic [ref=e437]: Sn
+      - generic [ref=e438]: Tin
+      - generic [ref=e439]: 1.96 Pauling
+    - button "Sb Antimony, atomic number 51, metalloid, solid, open dossier" [ref=e441] [cursor=pointer]:
+      - generic [ref=e442]: "51"
+      - generic [ref=e443]: "15"
+      - generic [ref=e444]: Sb
+      - generic [ref=e445]: Antimony
+      - generic [ref=e446]: 2.05 Pauling
+    - button "Te Tellurium, atomic number 52, metalloid, solid, open dossier" [ref=e448] [cursor=pointer]:
+      - generic [ref=e449]: "52"
+      - generic [ref=e450]: "16"
+      - generic [ref=e451]: Te
+      - generic [ref=e452]: Tellurium
+      - generic [ref=e453]: 2.10 Pauling
+    - button "I Iodine, atomic number 53, halogen, solid, open dossier" [ref=e455] [cursor=pointer]:
+      - generic [ref=e456]: "53"
+      - generic [ref=e457]: "17"
+      - generic [ref=e458]: I
+      - generic [ref=e459]: Iodine
+      - generic [ref=e460]: 2.66 Pauling
+    - button "Xe Xenon, atomic number 54, noble, gas, open dossier" [ref=e462] [cursor=pointer]:
+      - generic [ref=e463]: "54"
+      - generic [ref=e464]: "18"
+      - generic [ref=e465]: Xe
+      - generic [ref=e466]: Xenon
+      - generic [ref=e467]: 2.60 Pauling
+    - button "Cs Cesium, atomic number 55, alkali, solid, open dossier" [ref=e469] [cursor=pointer]:
+      - generic [ref=e470]: "55"
+      - generic [ref=e471]: "1"
+      - generic [ref=e472]: Cs
+      - generic [ref=e473]: Cesium
+      - generic [ref=e474]: 0.79 Pauling
+    - button "Ba Barium, atomic number 56, alkaline, solid, open dossier" [ref=e476] [cursor=pointer]:
+      - generic [ref=e477]: "56"
+      - generic [ref=e478]: "2"
+      - generic [ref=e479]: Ba
+      - generic [ref=e480]: Barium
+      - generic [ref=e481]: 0.89 Pauling
+    - button "La Lanthanum, atomic number 57, lanthanide, solid, open dossier" [ref=e483] [cursor=pointer]:
+      - generic [ref=e484]: "57"
+      - generic [ref=e485]: "3"
+      - generic [ref=e486]: La
+      - generic [ref=e487]: Lanthanum
+      - generic [ref=e488]: 1.10 Pauling
+    - button "Ce Cerium, atomic number 58, lanthanide, solid, open dossier" [ref=e490] [cursor=pointer]:
+      - generic [ref=e491]: "58"
+      - generic [ref=e492]: "3"
+      - generic [ref=e493]: Ce
+      - generic [ref=e494]: Cerium
+      - generic [ref=e495]: 1.12 Pauling
+    - button "Pr Praseodymium, atomic number 59, lanthanide, solid, open dossier" [ref=e497] [cursor=pointer]:
+      - generic [ref=e498]: "59"
+      - generic [ref=e499]: "3"
+      - generic [ref=e500]: Pr
+      - generic [ref=e501]: Praseodymium
+      - generic [ref=e502]: 1.13 Pauling
+    - button "Nd Neodymium, atomic number 60, lanthanide, solid, open dossier" [ref=e504] [cursor=pointer]:
+      - generic [ref=e505]: "60"
+      - generic [ref=e506]: "3"
+      - generic [ref=e507]: Nd
+      - generic [ref=e508]: Neodymium
+      - generic [ref=e509]: 1.14 Pauling
+    - button "Pm Promethium, atomic number 61, lanthanide, solid, open dossier" [ref=e511] [cursor=pointer]:
+      - generic [ref=e512]: "61"
+      - generic [ref=e513]: "3"
+      - generic [ref=e514]: Pm
+      - generic [ref=e515]: Promethium
+      - generic [ref=e516]: 1.13 Pauling
+    - button "Sm Samarium, atomic number 62, lanthanide, solid, open dossier" [ref=e518] [cursor=pointer]:
+      - generic [ref=e519]: "62"
+      - generic [ref=e520]: "3"
+      - generic [ref=e521]: Sm
+      - generic [ref=e522]: Samarium
+      - generic [ref=e523]: 1.17 Pauling
+    - button "Eu Europium, atomic number 63, lanthanide, solid, open dossier" [ref=e525] [cursor=pointer]:
+      - generic [ref=e526]: "63"
+      - generic [ref=e527]: "3"
+      - generic [ref=e528]: Eu
+      - generic [ref=e529]: Europium
+      - generic [ref=e530]: 1.20 Pauling
+    - button "Gd Gadolinium, atomic number 64, lanthanide, solid, open dossier" [ref=e532] [cursor=pointer]:
+      - generic [ref=e533]: "64"
+      - generic [ref=e534]: "3"
+      - generic [ref=e535]: Gd
+      - generic [ref=e536]: Gadolinium
+      - generic [ref=e537]: 1.20 Pauling
+    - button "Tb Terbium, atomic number 65, lanthanide, solid, open dossier" [ref=e539] [cursor=pointer]:
+      - generic [ref=e540]: "65"
+      - generic [ref=e541]: "3"
+      - generic [ref=e542]: Tb
+      - generic [ref=e543]: Terbium
+      - generic [ref=e544]: 1.10 Pauling
+    - button "Dy Dysprosium, atomic number 66, lanthanide, solid, open dossier" [ref=e546] [cursor=pointer]:
+      - generic [ref=e547]: "66"
+      - generic [ref=e548]: "3"
+      - generic [ref=e549]: Dy
+      - generic [ref=e550]: Dysprosium
+      - generic [ref=e551]: 1.22 Pauling
+    - button "Ho Holmium, atomic number 67, lanthanide, solid, open dossier" [ref=e553] [cursor=pointer]:
+      - generic [ref=e554]: "67"
+      - generic [ref=e555]: "3"
+      - generic [ref=e556]: Ho
+      - generic [ref=e557]: Holmium
+      - generic [ref=e558]: 1.23 Pauling
+    - button "Er Erbium, atomic number 68, lanthanide, solid, open dossier" [ref=e560] [cursor=pointer]:
+      - generic [ref=e561]: "68"
+      - generic [ref=e562]: "3"
+      - generic [ref=e563]: Er
+      - generic [ref=e564]: Erbium
+      - generic [ref=e565]: 1.24 Pauling
+    - button "Tm Thulium, atomic number 69, lanthanide, solid, open dossier" [ref=e567] [cursor=pointer]:
+      - generic [ref=e568]: "69"
+      - generic [ref=e569]: "3"
+      - generic [ref=e570]: Tm
+      - generic [ref=e571]: Thulium
+      - generic [ref=e572]: 1.25 Pauling
+    - button "Yb Ytterbium, atomic number 70, lanthanide, solid, open dossier" [ref=e574] [cursor=pointer]:
+      - generic [ref=e575]: "70"
+      - generic [ref=e576]: "3"
+      - generic [ref=e577]: Yb
+      - generic [ref=e578]: Ytterbium
+      - generic [ref=e579]: 1.10 Pauling
+    - button "Lu Lutetium, atomic number 71, lanthanide, solid, open dossier" [ref=e581] [cursor=pointer]:
+      - generic [ref=e582]: "71"
+      - generic [ref=e583]: "3"
+      - generic [ref=e584]: Lu
+      - generic [ref=e585]: Lutetium
+      - generic [ref=e586]: 1.27 Pauling
+    - button "Hf Hafnium, atomic number 72, transition, solid, open dossier" [ref=e588] [cursor=pointer]:
+      - generic [ref=e589]: "72"
+      - generic [ref=e590]: "4"
+      - generic [ref=e591]: Hf
+      - generic [ref=e592]: Hafnium
+      - generic [ref=e593]: 1.30 Pauling
+    - button "Ta Tantalum, atomic number 73, transition, solid, open dossier" [ref=e595] [cursor=pointer]:
+      - generic [ref=e596]: "73"
+      - generic [ref=e597]: "5"
+      - generic [ref=e598]: Ta
+      - generic [ref=e599]: Tantalum
+      - generic [ref=e600]: 1.50 Pauling
+    - button "W Tungsten, atomic number 74, transition, solid, open dossier" [ref=e602] [cursor=pointer]:
+      - generic [ref=e603]: "74"
+      - generic [ref=e604]: "6"
+      - generic [ref=e605]: W
+      - generic [ref=e606]: Tungsten
+      - generic [ref=e607]: 2.36 Pauling
+    - button "Re Rhenium, atomic number 75, transition, solid, open dossier" [ref=e609] [cursor=pointer]:
+      - generic [ref=e610]: "75"
+      - generic [ref=e611]: "7"
+      - generic [ref=e612]: Re
+      - generic [ref=e613]: Rhenium
+      - generic [ref=e614]: 1.90 Pauling
+    - button "Os Osmium, atomic number 76, transition, solid, open dossier" [ref=e616] [cursor=pointer]:
+      - generic [ref=e617]: "76"
+      - generic [ref=e618]: "8"
+      - generic [ref=e619]: Os
+      - generic [ref=e620]: Osmium
+      - generic [ref=e621]: 2.20 Pauling
+    - button "Ir Iridium, atomic number 77, transition, solid, open dossier" [ref=e623] [cursor=pointer]:
+      - generic [ref=e624]: "77"
+      - generic [ref=e625]: "9"
+      - generic [ref=e626]: Ir
+      - generic [ref=e627]: Iridium
+      - generic [ref=e628]: 2.20 Pauling
+    - button "Pt Platinum, atomic number 78, transition, solid, open dossier" [ref=e630] [cursor=pointer]:
+      - generic [ref=e631]: "78"
+      - generic [ref=e632]: "10"
+      - generic [ref=e633]: Pt
+      - generic [ref=e634]: Platinum
+      - generic [ref=e635]: 2.28 Pauling
+    - button "Au Gold, atomic number 79, transition, solid, open dossier" [ref=e637] [cursor=pointer]:
+      - generic [ref=e638]: "79"
+      - generic [ref=e639]: "11"
+      - generic [ref=e640]: Au
+      - generic [ref=e641]: Gold
+      - generic [ref=e642]: 2.54 Pauling
+    - button "Hg Mercury, atomic number 80, transition, liquid, open dossier" [ref=e644] [cursor=pointer]:
+      - generic [ref=e645]: "80"
+      - generic [ref=e646]: "12"
+      - generic [ref=e647]: Hg
+      - generic [ref=e648]: Mercury
+      - generic [ref=e649]: 2.00 Pauling
+    - button "Tl Thallium, atomic number 81, post-transition, solid, open dossier" [ref=e651] [cursor=pointer]:
+      - generic [ref=e652]: "81"
+      - generic [ref=e653]: "13"
+      - generic [ref=e654]: Tl
+      - generic [ref=e655]: Thallium
+      - generic [ref=e656]: 1.62 Pauling
+    - button "Pb Lead, atomic number 82, post-transition, solid, open dossier" [ref=e658] [cursor=pointer]:
+      - generic [ref=e659]: "82"
+      - generic [ref=e660]: "14"
+      - generic [ref=e661]: Pb
+      - generic [ref=e662]: Lead
+      - generic [ref=e663]: 1.87 Pauling
+    - button "Bi Bismuth, atomic number 83, post-transition, solid, open dossier" [ref=e665] [cursor=pointer]:
+      - generic [ref=e666]: "83"
+      - generic [ref=e667]: "15"
+      - generic [ref=e668]: Bi
+      - generic [ref=e669]: Bismuth
+      - generic [ref=e670]: 2.02 Pauling
+    - button "Po Polonium, atomic number 84, metalloid, solid, open dossier" [ref=e672] [cursor=pointer]:
+      - generic [ref=e673]: "84"
+      - generic [ref=e674]: "16"
+      - generic [ref=e675]: Po
+      - generic [ref=e676]: Polonium
+      - generic [ref=e677]: 2.00 Pauling
+    - button "At Astatine, atomic number 85, halogen, solid, open dossier" [ref=e679] [cursor=pointer]:
+      - generic [ref=e680]: "85"
+      - generic [ref=e681]: "17"
+      - generic [ref=e682]: At
+      - generic [ref=e683]: Astatine
+      - generic [ref=e684]: 2.20 Pauling
+    - button "Rn Radon, atomic number 86, noble, gas, open dossier" [ref=e686] [cursor=pointer]:
+      - generic [ref=e687]: "86"
+      - generic [ref=e688]: "18"
+      - generic [ref=e689]: Rn
+      - generic [ref=e690]: Radon
+      - generic [ref=e691]: 2.20 Pauling
+    - button "Fr Francium, atomic number 87, alkali, solid, open dossier" [ref=e693] [cursor=pointer]:
+      - generic [ref=e694]: "87"
+      - generic [ref=e695]: "1"
+      - generic [ref=e696]: Fr
+      - generic [ref=e697]: Francium
+      - generic [ref=e698]: 0.79 Pauling
+    - button "Ra Radium, atomic number 88, alkaline, solid, open dossier" [ref=e700] [cursor=pointer]:
+      - generic [ref=e701]: "88"
+      - generic [ref=e702]: "2"
+      - generic [ref=e703]: Ra
+      - generic [ref=e704]: Radium
+      - generic [ref=e705]: 0.90 Pauling
+    - button "Ac Actinium, atomic number 89, actinide, solid, open dossier" [ref=e707] [cursor=pointer]:
+      - generic [ref=e708]: "89"
+      - generic [ref=e709]: "3"
+      - generic [ref=e710]: Ac
+      - generic [ref=e711]: Actinium
+      - generic [ref=e712]: 1.10 Pauling
+    - button "Th Thorium, atomic number 90, actinide, solid, open dossier" [ref=e714] [cursor=pointer]:
+      - generic [ref=e715]: "90"
+      - generic [ref=e716]: "3"
+      - generic [ref=e717]: Th
+      - generic [ref=e718]: Thorium
+      - generic [ref=e719]: 1.30 Pauling
+    - button "Pa Protactinium, atomic number 91, actinide, solid, open dossier" [ref=e721] [cursor=pointer]:
+      - generic [ref=e722]: "91"
+      - generic [ref=e723]: "3"
+      - generic [ref=e724]: Pa
+      - generic [ref=e725]: Protactinium
+      - generic [ref=e726]: 1.50 Pauling
+    - button "U Uranium, atomic number 92, actinide, solid, open dossier" [ref=e728] [cursor=pointer]:
+      - generic [ref=e729]: "92"
+      - generic [ref=e730]: "3"
+      - generic [ref=e731]: U
+      - generic [ref=e732]: Uranium
+      - generic [ref=e733]: 1.38 Pauling
+    - button "Np Neptunium, atomic number 93, actinide, solid, open dossier" [ref=e735] [cursor=pointer]:
+      - generic [ref=e736]: "93"
+      - generic [ref=e737]: "3"
+      - generic [ref=e738]: Np
+      - generic [ref=e739]: Neptunium
+      - generic [ref=e740]: 1.36 Pauling
+    - button "Pu Plutonium, atomic number 94, actinide, solid, open dossier" [ref=e742] [cursor=pointer]:
+      - generic [ref=e743]: "94"
+      - generic [ref=e744]: "3"
+      - generic [ref=e745]: Pu
+      - generic [ref=e746]: Plutonium
+      - generic [ref=e747]: 1.28 Pauling
+    - button "Am Americium, atomic number 95, actinide, solid, open dossier" [ref=e749] [cursor=pointer]:
+      - generic [ref=e750]: "95"
+      - generic [ref=e751]: "3"
+      - generic [ref=e752]: Am
+      - generic [ref=e753]: Americium
+      - generic [ref=e754]: 1.13 Pauling
+      - generic [ref=e756]: "*"
+    - button "Cm Curium, atomic number 96, actinide, solid, open dossier" [ref=e757] [cursor=pointer]:
+      - generic [ref=e758]: "96"
+      - generic [ref=e759]: "3"
+      - generic [ref=e760]: Cm
+      - generic [ref=e761]: Curium
+      - generic [ref=e762]: 1.28 Pauling
+      - generic [ref=e764]: "*"
+    - button "Bk Berkelium, atomic number 97, actinide, solid, open dossier" [ref=e765] [cursor=pointer]:
+      - generic [ref=e766]: "97"
+      - generic [ref=e767]: "3"
+      - generic [ref=e768]: Bk
+      - generic [ref=e769]: Berkelium
+      - generic [ref=e770]: 1.30 Pauling
+      - generic [ref=e772]: "*"
+    - button "Cf Californium, atomic number 98, actinide, solid, open dossier" [ref=e773] [cursor=pointer]:
+      - generic [ref=e774]: "98"
+      - generic [ref=e775]: "3"
+      - generic [ref=e776]: Cf
+      - generic [ref=e777]: Californium
+      - generic [ref=e778]: 1.30 Pauling
+      - generic [ref=e780]: "*"
+    - button "Es Einsteinium, atomic number 99, actinide, solid, open dossier" [ref=e781] [cursor=pointer]:
+      - generic [ref=e782]: "99"
+      - generic [ref=e783]: "3"
+      - generic [ref=e784]: Es
+      - generic [ref=e785]: Einsteinium
+      - generic [ref=e786]: 1.30 Pauling
+      - generic [ref=e788]: "*"
+    - button "Fm Fermium, atomic number 100, actinide, solid, open dossier" [ref=e789] [cursor=pointer]:
+      - generic [ref=e790]: "100"
+      - generic [ref=e791]: "3"
+      - generic [ref=e792]: Fm
+      - generic [ref=e793]: Fermium
+      - generic [ref=e794]: 1.30 Pauling
+      - generic [ref=e796]: "*"
+    - button "Md Mendelevium, atomic number 101, actinide, solid, open dossier" [ref=e797] [cursor=pointer]:
+      - generic [ref=e798]: "101"
+      - generic [ref=e799]: "3"
+      - generic [ref=e800]: Md
+      - generic [ref=e801]: Mendelevium
+      - generic [ref=e802]: 1.30 Pauling
+      - generic [ref=e804]: "*"
+    - button "No Nobelium, atomic number 102, actinide, solid, open dossier" [ref=e805] [cursor=pointer]:
+      - generic [ref=e806]: "102"
+      - generic [ref=e807]: "3"
+      - generic [ref=e808]: "No"
+      - generic [ref=e809]: Nobelium
+      - generic [ref=e810]: 1.30 Pauling
+      - generic [ref=e812]: "*"
+    - button "Lr Lawrencium, atomic number 103, actinide, solid, open dossier" [ref=e813] [cursor=pointer]:
+      - generic [ref=e814]: "103"
+      - generic [ref=e815]: "3"
+      - generic [ref=e816]: Lr
+      - generic [ref=e817]: Lawrencium
+      - generic [ref=e818]: 1.30 Pauling
+      - generic [ref=e820]: "*"
+    - button "Rf Rutherfordium, atomic number 104, transition, solid, open dossier" [ref=e821] [cursor=pointer]:
+      - generic [ref=e822]: "104"
+      - generic [ref=e823]: "4"
+      - generic [ref=e824]: Rf
+      - generic [ref=e825]: Rutherfordium
+      - generic [ref=e826]: "-"
+      - generic [ref=e828]: "*"
+    - button "Db Dubnium, atomic number 105, transition, solid, open dossier" [ref=e829] [cursor=pointer]:
+      - generic [ref=e830]: "105"
+      - generic [ref=e831]: "5"
+      - generic [ref=e832]: Db
+      - generic [ref=e833]: Dubnium
+      - generic [ref=e834]: "-"
+      - generic [ref=e836]: "*"
+    - button "Sg Seaborgium, atomic number 106, transition, solid, open dossier" [ref=e837] [cursor=pointer]:
+      - generic [ref=e838]: "106"
+      - generic [ref=e839]: "6"
+      - generic [ref=e840]: Sg
+      - generic [ref=e841]: Seaborgium
+      - generic [ref=e842]: "-"
+      - generic [ref=e844]: "*"
+    - button "Bh Bohrium, atomic number 107, transition, solid, open dossier" [ref=e845] [cursor=pointer]:
+      - generic [ref=e846]: "107"
+      - generic [ref=e847]: "7"
+      - generic [ref=e848]: Bh
+      - generic [ref=e849]: Bohrium
+      - generic [ref=e850]: "-"
+      - generic [ref=e852]: "*"
+    - button "Hs Hassium, atomic number 108, transition, solid, open dossier" [ref=e853] [cursor=pointer]:
+      - generic [ref=e854]: "108"
+      - generic [ref=e855]: "8"
+      - generic [ref=e856]: Hs
+      - generic [ref=e857]: Hassium
+      - generic [ref=e858]: "-"
+      - generic [ref=e860]: "*"
+    - button "Mt Meitnerium, atomic number 109, transition, solid, open dossier" [ref=e861] [cursor=pointer]:
+      - generic [ref=e862]: "109"
+      - generic [ref=e863]: "9"
+      - generic [ref=e864]: Mt
+      - generic [ref=e865]: Meitnerium
+      - generic [ref=e866]: "-"
+      - generic [ref=e868]: "*"
+    - button "Ds Darmstadtium, atomic number 110, transition, solid, open dossier" [ref=e869] [cursor=pointer]:
+      - generic [ref=e870]: "110"
+      - generic [ref=e871]: "10"
+      - generic [ref=e872]: Ds
+      - generic [ref=e873]: Darmstadtium
+      - generic [ref=e874]: "-"
+      - generic [ref=e876]: "*"
+    - button "Rg Roentgenium, atomic number 111, transition, solid, open dossier" [ref=e877] [cursor=pointer]:
+      - generic [ref=e878]: "111"
+      - generic [ref=e879]: "11"
+      - generic [ref=e880]: Rg
+      - generic [ref=e881]: Roentgenium
+      - generic [ref=e882]: "-"
+      - generic [ref=e884]: "*"
+    - button "Cn Copernicium, atomic number 112, transition, liquid, open dossier" [ref=e885] [cursor=pointer]:
+      - generic [ref=e886]: "112"
+      - generic [ref=e887]: "12"
+      - generic [ref=e888]: Cn
+      - generic [ref=e889]: Copernicium
+      - generic [ref=e890]: "-"
+      - generic [ref=e892]: "*"
+    - button "Nh Nihonium, atomic number 113, post-transition, solid, open dossier" [ref=e893] [cursor=pointer]:
+      - generic [ref=e894]: "113"
+      - generic [ref=e895]: "13"
+      - generic [ref=e896]: Nh
+      - generic [ref=e897]: Nihonium
+      - generic [ref=e898]: "-"
+      - generic [ref=e900]: "*"
+    - button "Fl Flerovium, atomic number 114, post-transition, liquid, open dossier" [ref=e901] [cursor=pointer]:
+      - generic [ref=e902]: "114"
+      - generic [ref=e903]: "14"
+      - generic [ref=e904]: Fl
+      - generic [ref=e905]: Flerovium
+      - generic [ref=e906]: "-"
+      - generic [ref=e908]: "*"
+    - button "Mc Moscovium, atomic number 115, post-transition, solid, open dossier" [ref=e909] [cursor=pointer]:
+      - generic [ref=e910]: "115"
+      - generic [ref=e911]: "15"
+      - generic [ref=e912]: Mc
+      - generic [ref=e913]: Moscovium
+      - generic [ref=e914]: "-"
+      - generic [ref=e916]: "*"
+    - button "Lv Livermorium, atomic number 116, post-transition, solid, open dossier" [ref=e917] [cursor=pointer]:
+      - generic [ref=e918]: "116"
+      - generic [ref=e919]: "16"
+      - generic [ref=e920]: Lv
+      - generic [ref=e921]: Livermorium
+      - generic [ref=e922]: "-"
+      - generic [ref=e924]: "*"
+    - button "Ts Tennessine, atomic number 117, halogen, solid, open dossier" [ref=e925] [cursor=pointer]:
+      - generic [ref=e926]: "117"
+      - generic [ref=e927]: "17"
+      - generic [ref=e928]: Ts
+      - generic [ref=e929]: Tennessine
+      - generic [ref=e930]: "-"
+      - generic [ref=e932]: "*"
+    - button "Og Oganesson, atomic number 118, noble, solid, open dossier" [ref=e933] [cursor=pointer]:
+      - generic [ref=e934]: "118"
+      - generic [ref=e935]: "18"
+      - generic [ref=e936]: Og
+      - generic [ref=e937]: Oganesson
+      - generic [ref=e938]: "-"
+      - generic [ref=e940]: "*"
+    - generic [ref=e941]: "1"
+    - generic [ref=e942]: "2"
+    - generic [ref=e943]: "3"
+    - generic [ref=e944]: "4"
+    - generic [ref=e945]: "5"
+    - generic [ref=e946]: "6"
+    - generic [ref=e947]: "7"
+    - generic [ref=e948]: "8"
+    - generic [ref=e949]: "9"
+    - generic [ref=e950]: "10"
+    - generic [ref=e951]: "11"
+    - generic [ref=e952]: "12"
+    - generic [ref=e953]: "13"
+    - generic [ref=e954]: "14"
+    - generic [ref=e955]: "15"
+    - generic [ref=e956]: "16"
+    - generic [ref=e957]: "17"
+    - generic [ref=e958]: "18"
+    - generic [ref=e959]: "1"
+    - generic [ref=e960]: "2"
+    - generic [ref=e961]: "3"
+    - generic [ref=e962]: "4"
+    - generic [ref=e963]: "5"
+    - generic [ref=e964]: "6"
+    - generic [ref=e965]: "7"
+    - generic [ref=e966]: La-Lu
+    - generic [ref=e967]: Ac-No
+  - generic [ref=e968]:
+    - generic [ref=e969]: Click element dossier
+    - generic [ref=e970]: Shift+Click add to comparison
+    - generic [ref=e971]: ←→ prev/next element
+    - generic [ref=e972]: "/ search - queries work too: mp>1500, density about 8, Fe Ni Cu, ferromagnetic"
+    - generic [ref=e973]: Esc close
+    - generic [ref=e974]: Tab focus a cell, ←→ walk the elements, Enter open
+    - generic [ref=e975]: "data: Wikipedia infoboxes + Bowserinator JSON (built by gen_data.py)"

@@ -1,0 +1,12 @@
+Digital PLL Simulation Summary
+========================================
+
+Loop Bandwidth: 500 Hz
+Damping Factor: 0.707
+Phase Bits:    32
+
+Bw=100Hz: max_err=0.3600 deg, lock_time=0.0
+Bw=300Hz: max_err=0.3600 deg, lock_time=0.0
+Bw=700Hz: max_err=0.3600 deg, lock_time=0.0
+
+Step Response: max_err=82.0884 deg

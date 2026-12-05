@@ -1,0 +1,140 @@
+1: <!DOCTYPE html>
+2: <html lang="en">
+3: <head>
+4: <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+5: <title>Periodic Table of Elements (118)</title>
+6: <style>
+7:   /* Periodic Table Styles */
+8: @media (prefers-reduced-motion: reduce)  {
+9: .cell  {
+10: opacity: 1 !important; animation: none !important;  }
+11: }
+12: @media (prefers-contrast: high)  {
+13: .cell  {
+14: background: rgba(100,116,139,.6) !important; border-color: #000 !important; color: #fff !important;  }
+15: .block-s  {
+16: background: rgba(51,204,102,.8) !important;  }
+17: .block-p  {
+18: background: rgba(255,130,90,.8) !important;  }
+19: .block-d  {
+20: background: rgba(51,150,255,.8) !important;  }
+21: .block-f  {
+22: background: rgba(153,100,204,.8) !important;  }
+23: .block-main  {
+24: background: rgba(255,180,180,.8) !important;  }
+25: }
+26: @media (forced-colors: active)  {
+27: .cell  {
+28: border: 1px solid CanvasText !important;  }
+29: .cell .num, .cell .sym, .cell .name  {
+30: color: CanvasText !important;  }
+31: .block-legend__item  {
+32: border: 1px solid CanvasText !important;  }
+33: }
+34: #detail-panel  {
+35: position:absolute; z-index:100; background:#1a2332; color:#e2e8f0; padding:12px 16px; border-radius:8px; pointer-events:none; opacity:0; transition:opacity .15s; font-size:13px; line-height:1.5; box-shadow:0 4px 16px rgba(0,0,0,.4); max-width:240px;  }
+36: #detail-panel.visible  {
+37: opacity:1;  }
+38: #detail-panel .dp-sym  {
+39: font-size:28px; font-weight:bold;  }
+40: #detail-panel .dp-name  {
+41: font-size:16px; margin:4px 0;  }
+42: #detail-panel .dp-num  {
+43: font-size:12px; color:#94a3b8;  }
+44: #detail-panel .dp-block  {
+45: display:inline-block; padding:2px 8px; border-radius:4px; font-size:11px; margin-top:4px;  }
+46: #detail-panel .dp-dis  {
+47: font-size:11px; color:#94a3b8; margin-top:6px;  }
+48: #detail-panel .dp-mass  {
+49: font-size:11px; color:#94a3b8; margin-top:2px;  }
+50: #detail-panel .dp-category  {
+51: font-size:11px; color:#94a3b8; margin-top:2px;  }
+52: #detail-panel .dp-state  {
+53: font-size:11px; color:#94a3b8; margin-top:2px;  }
+54: .filter-btn  {
+55: transition: background .15s, border-color .15s;  }
+56: .filter-btn:hover  {
+57: background: #e2e8f0;  }
+58: .filter-btn.active  {
+59: background: #0f172a; color: #fff; border-color: #0f172a;  }
+60: #search-input:focus  {
+61: outline: none; border-color: #3b82f6; box-shadow: 0 0 0 2px rgba(59,130,246,.25);  }
+62: .cell[title]  {
+63: cursor: pointer;  }
+64: @media(max-width:1000px) {
+65: #table {
+66: transform:scale(.8);transform-origin:top left; }
+67: }
+68: @media(max-width:700px) {
+69: #table {
+70: transform:scale(.6);transform-origin:top left; }
+71: }
+72: 
+73:   .filter-btn.active,
+74:   .filter-active {
+75:     background: #38b28a;
+76:     color: #fff;
+77:     border-color: #38b28a;
+78:   }
+79: 
+80:   .filter-btn:hover {
+81:     background: #e2e8f0;
+82:   }
+83: </style>
+84: </head>
+85: <body>
+86: <main class="table-scroll">
+87: <h1 style="text-align:center; color:#cde; margin:0 0 4px 0; font-size:18px;">Periodic Table of Elements</h1>
+88: <p style="text-align:center; color:#8aa; font-size:11px; margin:0 0 8px 0;">118 elements - click any cell for details</p>
+89: <div id="controls" style="display:flex;gap:8px;margin:8px 0;flex-wrap:wrap;align-items:center;">
+90:   <input type="text" id="search-input" placeholder="Search elements..." aria-label="Search elements" style="padding:6px 12px;border-radius:6px;border:1px solid #cbd5e1;background:#fff;color:#1e293b;font-size:13px;width:200px;"/>
+91:   <span style="font-size:12px;color:#64748b;">Blocks:</span>
+92:   <div id="block-filters" style="display:flex;gap:4px;">
+93:     <button class="filter-btn active" data-filter="all" aria-label="Show all blocks" style="padding:4px 10px;border-radius:4px;border:1px solid #cbd5e1;background:#fff;cursor:pointer;font-size:11px;">All</button>
+94:     <button class="filter-btn" data-filter="s" aria-label="Show s-block" style="padding:4px 10px;border-radius:4px;border:1px solid #cbd5e1;background:#fff;cursor:pointer;font-size:11px;">s</button>
+95:     <button class="filter-btn" data-filter="p" aria-label="Show p-block" style="padding:4px 10px;border-radius:4px;border:1px solid #cbd5e1;background:#fff;cursor:pointer;font-size:11px;">p</button>
+96:     <button class="filter-btn" data-filter="d" aria-label="Show d-block" style="padding:4px 10px;border-radius:4px;border:1px solid #cbd5e1;background:#fff;cursor:pointer;font-size:11px;">d</button>
+97:     <button class="filter-btn" data-filter="f" aria-label="Show f-block" style="padding:4px 10px;border-radius:4px;border:1px solid #cbd5e1;background:#fff;cursor:pointer;font-size:11px;">f</button>
+98:   </div>
+99:   </div>
+100: <div aria-live="polite" aria-atomic="true" id="filter-results" role="status" style="font-size:12px;color:#64748b;min-height:18px;"></div>
+101:   <span style="font-size:12px;color:#64748b;">State:</span>
+102:   <div id="state-filters" style="display:flex;gap:4px;">
+103:     <button class="filter-btn active" data-filter="all" aria-label="Show all states" style="padding:4px 10px;border-radius:4px;border:1px solid #cbd5e1;background:#fff;cursor:pointer;font-size:11px;">All</button>
+104:     <button class="filter-btn" data-filter="solid" aria-label="Show solids" style="padding:4px 10px;border-radius:4px;border:1px solid #cbd5e1;background:#fff;cursor:pointer;font-size:11px;">Solid</button>
+105:     <button class="filter-btn" data-filter="liquid" aria-label="Show liquids" style="padding:4px 10px;border-radius:4px;border:1px solid #cbd5e1;background:#fff;cursor:pointer;font-size:11px;">Liquid</button>
+106:     <button class="filter-btn" data-filter="gas" aria-label="Show gases" style="padding:4px 10px;border-radius:4px;border:1px solid #cbd5e1;background:#fff;cursor:pointer;font-size:11px;">Gas</button>
+107:   </div>
+108: </div>
+109: 
+110:     <div class="block-legend">
+111:     <div class="block-legend__item"><span class="block-legend__chip" style="background:rgba(51,204,102,.14)"></span><span class="block-legend__label">s · Alkali (H + alkali metals)</span></div>
+112:     <div class="block-legend__item"><span class="block-legend__chip" style="background:rgba(255,119,51,.14)"></span><span class="block-legend__label">p · Nonmetals (incl. metalloids, noble gases)</span></div>
+113:     <div class="block-legend__item"><span class="block-legend__chip" style="background:rgba(51,102,255,.12)"></span><span class="block-legend__label">d · Transition metals</span></div>
+114:     <div class="block-legend__item"><span class="block-legend__chip" style="background:rgba(153,51,204,.12)"></span><span class="block-legend__label">f · Lanthanides &amp; actinides</span></div>
+115:     <div class="block-legend__item"><span class="block-legend__chip" style="background:#ff4d7f"></span><span class="block-legend__label">main · Remaining metals</span></div></div>
+116:     <span class="block-legend__chip" style="background:#ff4d7f"></span><span class="block-legend__label">main · Remaining metals</span></div></div>
+117: <div id="periodic-table"></div>
+118: <script>
+119:   document.addEventListener("DOMContentLoaded", function() {
+120:     var table = document.getElementById("periodic-table");
+121:     if (!table) return;
+122:     table.setAttribute("role", "grid");
+123:     table.setAttribute("aria-label", "Periodic Table of Elements");
+124:     var cells = table.querySelectorAll(".cell");
+125:     cells.forEach(function(cell) {
+126:       cell.setAttribute("role", "gridcell");
+127:       var sym = cell.querySelector(".sym");
+128:       var name = cell.querySelector(".name");
+129:       var num = cell.querySelector(".num");
+130:       if (sym && name) {
+131:         var numText = num ? num.textContent : "";
+132:         var symText = sym.textContent;
+133:         var nameText = name.textContent;
+134:         cell.setAttribute("aria-label", numText + " " + symText + " " + nameText);
+135:         cell.tabIndex = 0;
+136:       }
+137:       cell.addEventListener("keydown", function(ev) {
+138:         if (ev.key === "Enter" || ev.key === " ") {
+139:           ev.preventDefault();
+140:           var z = cell.querySelector(".num");

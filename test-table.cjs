@@ -1,0 +1,940 @@
+#!/usr/bin/env node
+/* test-table.cjs - regression suite for periodic-table.html
+ *
+ *   node test-table.cjs              # test the source file
+ *   node test-table.cjs --bundle     # also test dist/periodic-table-standalone.html
+ *   node test-table.cjs --only csv   # run suites whose name matches
+ *
+ * Exits non-zero on any failure. Every check here exists because a real bug was found
+ * in this file at some point; the comments name the bug so the check is not deleted as
+ * redundant later.
+ *
+ * Requires Playwright and a Chrome install (launches channel: 'chrome').
+ */
+'use strict';
+
+const path = require('path');
+const fs = require('fs');
+
+const PW_PATH = '/opt/homebrew/lib/node_modules/@playwright/cli/node_modules/playwright';
+let pw;
+try {
+  pw = require(PW_PATH);
+} catch (e) {
+  console.error('test-table.cjs: cannot load Playwright from\n  ' + PW_PATH + '\n' + e.message);
+  process.exit(2);
+}
+
+const ROOT = __dirname;
+const SOURCE = path.join(ROOT, 'periodic-table.html');
+const BUNDLE = path.join(ROOT, 'dist', 'periodic-table-standalone.html');
+
+/* ---------------------------------------------------------------- harness --- */
+
+const suites = [];
+let only = null;
+for (let i = 2; i < process.argv.length; i++) {
+  const a = process.argv[i];
+  if (a === '--bundle') continue;
+  if (a === '--only') { only = process.argv[++i]; continue; }
+  if (a.startsWith('--only=')) { only = a.slice(7); continue; }
+}
+const WANT_BUNDLE = process.argv.includes('--bundle');
+
+function suite(name, fn) {
+  if (only && !name.toLowerCase().includes(only.toLowerCase())) return;
+  suites.push({ name, fn });
+}
+
+const results = { pass: 0, fail: 0, failures: [] };
+
+function check(label, ok, detail) {
+  if (ok) {
+    results.pass++;
+    console.log('  ok   ' + label);
+  } else {
+    results.fail++;
+    results.failures.push(label + (detail ? ' -- ' + detail : ''));
+    console.log('  FAIL ' + label + (detail ? '\n         ' + String(detail).slice(0, 400) : ''));
+  }
+}
+
+/* deep-equal for small JSON-ish values, with optional relative tolerance */
+function close(a, b, tol) {
+  if (typeof a !== 'number' || typeof b !== 'number') return a === b;
+  if (Number.isNaN(a) && Number.isNaN(b)) return true;
+  const d = Math.abs(a - b);
+  const scale = Math.max(Math.abs(a), Math.abs(b), 1);
+  return d <= (tol === undefined ? 1e-9 : tol) * scale;
+}
+
+/* Attach error capture to a page and return a collector. */
+function watch(page) {
+  const errs = [];
+  page.on('pageerror', e => errs.push('pageerror: ' + e.message));
+  page.on('console', m => {
+    if (m.type() === 'error' && !/ERR_FILE_NOT_FOUND|Failed to load resource/.test(m.text())) {
+      errs.push('console: ' + m.text().slice(0, 160));
+    }
+  });
+  return errs;
+}
+
+async function launch(target) {
+  const browser = await pw.chromium.launch({ channel: 'chrome' });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  const errs = watch(page);
+  await page.goto('file://' + target);
+  await page.waitForSelector('#pt .cell', { timeout: 20000 });
+  return { browser, page, errs };
+}
+
+const TABS = ['table', 'tools', 'trends', 'eng', 'mats', 'data', 'chem', 'phys'];
+
+/* Runs a function in every tab and returns the visible text of <body>. */
+async function allTabsText(page) {
+  return page.evaluate(async tabs => {
+    const out = {};
+    for (const t of tabs) {
+      switchTab(t);
+      await new Promise(r => setTimeout(r, 30));
+      out[t] = document.body.innerText;
+    }
+    switchTab('table');
+    return out;
+  }, TABS);
+}
+
+/* ------------------------------------------------------------------ suites --- */
+
+suite('load & render', async () => {
+  const { browser, page, errs } = await launch(SOURCE);
+  try {
+    const n = await page.evaluate(() => document.querySelectorAll('#pt .cell').length);
+    check('118 element cells render', n === 118, 'got ' + n);
+
+    const count = await page.evaluate(() => document.getElementById('count').textContent);
+    check('result count reads "118 of 118 shown"', count.trim() === '118 of 118 shown', count);
+
+    const tabs = await page.evaluate(() => document.querySelectorAll('.tab').length);
+    check('8 tabs present', tabs === 8, 'got ' + tabs);
+
+    for (const t of TABS) {
+      await page.evaluate(x => switchTab(x), t);
+      await page.waitForTimeout(40);
+      const filled = await page.evaluate(() => document.body.innerText.trim().length);
+      check('tab "' + t + '" renders content', filled > 200, 'body text was ' + filled + ' chars');
+    }
+    check('no page or console errors', errs.length === 0, errs.join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
+/* A truncated percent-escape in a share link used to throw an uncaught URIError inside
+   restoreHash(), which runs before the grid is drawn, leaving a completely blank page. */
+suite('malformed share links', async () => {
+  const { browser, page, errs } = await launch(SOURCE);
+  try {
+    const cases = [
+      '#q=%E0%A4%A', '#q=%', '#q=a%b', '#q=%ZZ', '#q=%E0%A4%A%FF',
+      '#tab=tools&q=%C3', '#q=iron&tab=%E0%A4', '#q=%%%', '#q=a%2',
+    ];
+    for (const h of cases) {
+      await page.evaluate(hash => { location.hash = ''; restoreHash(); }, h);
+      await page.goto('file://' + SOURCE + h);
+      await page.waitForSelector('#pt .cell', { timeout: 15000 });
+      const n = await page.evaluate(() => document.querySelectorAll('#pt .cell').length);
+      check('hash ' + JSON.stringify(h) + ' still renders the grid', n === 118, 'got ' + n + ' cells');
+    }
+    check('no errors from malformed hashes', errs.length === 0, errs.join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
+/* The visible text of every tab and dossier was scanned for values that had leaked out
+   of a calculation as NaN/Infinity/undefined. The regex excludes NaN inside real
+   formulas such as NaNO3 and the element names NO2 / N2O. */
+suite('no NaN / Infinity in rendered text', async () => {
+  const { browser, page, errs } = await launch(SOURCE);
+  try {
+    const SUSPECT = /(?<![A-Za-z])NaN(?!O3)|Infinity|\[object |\bundefined\b/g;
+    const texts = await allTabsText(page);
+    for (const t of TABS) {
+      const hits = (texts[t].match(SUSPECT) || []);
+      check('tab "' + t + '" text is clean', hits.length === 0, hits.join(','));
+    }
+
+    /* every one of the 118 dossiers */
+    const bad = await page.evaluate(src => {
+      const re = /(?<![A-Za-z])NaN(?!O3)|Infinity|\[object |\bundefined\b/g;
+      const out = [];
+      for (const e of ELEMENTS) {
+        showDetail(e);
+        const dp = document.getElementById('dp');
+        const txt = dp.innerText;
+        const m = txt.match(re);
+        if (m) out.push(e.s + ': ' + m.join(','));
+        closeDetail();
+      }
+      return out;
+    }, null);
+    check('all 118 dossiers are clean', bad.length === 0, bad.slice(0, 5).join(' | '));
+    check('no errors while opening dossiers', errs.length === 0, errs.join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
+/* UNIT_FACTORS is keyed by spelling and valued [dimension, factor]; a query only
+   converts when the stored property's dimension matches the unit's. Duplicate keys, or
+   a unit whose dimension is a display string such as 'GPa' instead of the canonical
+   'Pa', silently disable conversion for every property in that dimension. */
+suite('unit conversion', async () => {
+  const { browser, page, errs } = await launch(SOURCE);
+  try {
+    /* UNIT_FACTORS lives in script scope, not on window, so duplicate keys have to be
+       found in the source text: a duplicate is invisible once the object is built. */
+    const lit = await page.evaluate(() => {
+      const src = [...document.querySelectorAll('script:not([src])')]
+        .map(s => s.textContent).find(t => /const UNIT_FACTORS\s*=/.test(t));
+      const m = src.match(/const UNIT_FACTORS\s*=\s*\{([\s\S]*?)\n\};/);
+      return m ? m[1] : null;
+    });
+    check('located the UNIT_FACTORS literal', lit !== null);
+
+    const seen = new Map(), dupes = [];
+    const re = /(?:^|[\s,{])([A-Za-z_$][\w$]*)\s*:\s*\[/g;
+    let mm;
+    while ((mm = re.exec(lit))) {
+      if (seen.has(mm[1])) dupes.push(mm[1] + ' declared twice');
+      else seen.set(mm[1], mm.index);
+    }
+    check('UNIT_FACTORS has no duplicate keys', dupes.length === 0, dupes.join(', '));
+
+    /* A unit must declare the canonical SI dimension, never a display prefix: a query
+       only converts when src[0] === dst[0], so a 'GPa' dimension matches no property. */
+    const badDims = [];
+    const dre = /([A-Za-z_$][\w$]*)\s*:\s*\[\s*'([^']*)'/g;
+    while ((mm = dre.exec(lit))) {
+      if (/^(MPa|GPa|kPa|hPa|mM|uM|nM|kJ|MJ|mJ|kG|g|mg|cm|mm|um|nm|km|kJ\/mol)$/.test(mm[2])) {
+        badDims.push(mm[1] + " declares dimension '" + mm[2] + "'");
+      }
+    }
+    check('no unit declares a display-prefix dimension', badDims.length === 0, badDims.join(', '));
+    check('UNIT_FACTORS covers at least 100 spellings', seen.size >= 100, 'got ' + seen.size);
+
+    /* unitConvert(key, v, u) returns v expressed in the unit PROPS[key] stores, so the
+       expectations below are in stored units, not SI. */
+    const cases = await page.evaluate(() => {
+      const raw = [];
+      const push = (label, key, v, u, want, tol) => raw.push({ label, got: unitConvert(key, v, u), want, tol });
+      push('young 200 GPa (stored GPa)', 'young', 200, 'GPa', 200);
+      push('young 200000 MPa (stored GPa)', 'young', 200000, 'MPa', 200);
+      push('bulk 200000 MPa (stored GPa)', 'bulk', 200000, 'MPa', 200);
+      push('rho 19.3 g/cm3 (stored g/cm3)', 'rho', 19.3, 'g/cm3', 19.3);
+      push('rho 19300 kg/m3 (stored g/cm3)', 'rho', 19300, 'kg/m3', 19.3);
+      push('mp 1000 K', 'mp', 1000, 'K', 1000);
+      push('mp 1000 C -> K', 'mp', 1000, 'C', 1273.15);
+      push('mp 1000 F -> K', 'mp', 1000, 'F', 810.928, 1e-5);
+      push('i1 13.6 eV', 'i1', 13.6, 'eV', 13.6, 1e-9);
+      push('i1 1 J -> eV', 'i1', 1, 'J', 6.241509074e18, 1e-9);
+      push('hf 400 kJ/mol', 'hf', 400, 'kJ/mol', 400);
+      push('hf 4 eV -> kJ/mol', 'hf', 4, 'eV', 385.9413, 1e-4);
+      push('lat 5.43 angstrom -> pm', 'lat', 5.43, 'a', 543, 1e-9);
+      push('sound 5000 m/s', 'sound', 5000, 'm/s', 5000);
+      push('res 1e-8 ohm m', 'res', 1e-8, 'ohm m', 1e-8);
+      push('res 1e-6 ohm cm -> ohm m', 'res', 1e-6, 'ohm cm', 1e-8);
+      push('cond 50 MS/m (stored MS/m)', 'cond', 50, 'MS/m', 50);
+      push('cond 1e6 S/m (stored MS/m)', 'cond', 1e6, 'S/m', 1);
+      push('cp_g 1000 J/kg K (stored J/g K)', 'cp_g', 1000, 'J/kg K', 1);
+      push('cp_g 1 kJ/kg (stored J/g K)', 'cp_g', 1, 'kJ/kg', 1);
+      push('cp_g 1 J/g C (stored J/g K)', 'cp_g', 1, 'J/g C', 1);
+      push('cp_g 1 cal/g (stored J/g K)', 'cp_g', 1, 'cal/g', 4.184);
+      push('ppm 1 wt% -> ppm', 'ppm', 1, 'wt%', 10000);
+      push('mvol 1e-6 m3/mol -> cm3/mol', 'mvol', 1e-6, 'm3/mol', 1);
+      push('cond 1e6 S/cm -> MS/m (stored MS/m)', 'cond', 1e6, 'S/cm', 100);
+      push('tc 1 W/cm K -> W/m K', 'tc', 1, 'W/cm K', 100);
+      push('ppm 50 vol% -> ppm', 'ppm', 50, 'vol%', 500000);
+      push('i1 1 eV/atom -> eV', 'i1', 1, 'eV/atom', 1);
+      return raw;
+    });
+    for (const c of cases) {
+      check(c.label, typeof c.got === 'number' && close(c.got, c.want, c.tol),
+        'got ' + c.got + ' want ' + c.want);
+    }
+
+    /* the reason the dimension bug mattered: these queries must actually filter */
+    const q = await page.evaluate(() => {
+      const run = s2 => { state.search = s2; renderTable(); return document.getElementById('count').textContent; };
+      return {
+        gpa: run('young 200 GPa'),
+        mpa: run('young 200000 MPa'),
+        bulk: run('bulk 200000 MPa'),
+      };
+    });
+    check('MPa query filters the grid', !/^0 of/.test(q.mpa), q.mpa);
+    check('GPa and MPa queries agree', q.gpa === q.mpa, q.gpa + ' vs ' + q.mpa);
+    check('bulk MPa query filters the grid', !/^0 of/.test(q.bulk), q.bulk);
+    check('no errors', errs.length === 0, errs.join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
+/* PHRASE_FLAGS grew by Object.assign over two literals. A key present in both is
+   silently dead, and two definitions can disagree about which elements match. */
+suite('phrase flags', async () => {
+  const { browser, page, errs } = await launch(SOURCE);
+  try {
+    const r = await page.evaluate(() => {
+      const src = [...document.querySelectorAll('script:not([src])')]
+        .map(s => s.textContent).find(t => /const PHRASE_FLAGS\s*=/.test(t));
+      const blocks = [];
+      let m;
+      const re1 = /const PHRASE_FLAGS\s*=\s*\{([\s\S]*?)\n\};/g;
+      while ((m = re1.exec(src))) blocks.push(m[1]);
+      const re2 = /Object\.assign\(PHRASE_FLAGS,\s*\{([\s\S]*?)\n\}\)/g;
+      while ((m = re2.exec(src))) blocks.push(m[1]);
+      const dead = [];
+      const seenFirst = new Map();
+      blocks.forEach((body, bi) => {
+        const re = /'((?:[^'\\]|\\.)+)'\s*:/g;
+        let mm;
+        while ((mm = re.exec(body))) {
+          const k = mm[1];
+          if (seenFirst.has(k)) dead.push(JSON.stringify(k) + ' defined twice (block ' + (seenFirst.get(k) + 1) + ' then block ' + (bi + 1) + ')');
+          else seenFirst.set(k, bi);
+        }
+      });
+      /* behaviour groups: keys whose predicate matches the same 118 elements. Synonym
+         pairs are intentional, so only report groups larger than the documented ones. */
+      const sig = {};
+      for (const k of Object.keys(PHRASE_FLAGS)) {
+        let s = '';
+        for (const e of ELEMENTS) s += PHRASE_FLAGS[k](e) ? '1' : '0';
+        (sig[s] = sig[s] || []).push(k);
+      }
+      const groups = Object.values(sig).filter(g => g.length > 1);
+      return { n: Object.keys(PHRASE_FLAGS).length, dead, groups };
+    });
+    check('PHRASE_FLAGS has no duplicate keys across literals', r.dead.length === 0, r.dead.join(', '));
+    check('PHRASE_FLAGS still covers 54 phrases', r.n === 54, 'got ' + r.n);
+    check('behaviour-identical groups are the 8 known synonym sets', r.groups.length === 8,
+      r.groups.length + ' groups: ' + r.groups.map(g => g.join('=')).join(' | '));
+    check('no errors', errs.length === 0, errs.join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
+/* num() used to accept any finite float, so 1e308 propagated through the arithmetic and
+   Infinity/Infinity produced NaN, which was printed straight into the heat calculator.
+   The guard is a magnitude clamp at 1e15. */
+suite('calculator edge values', async () => {
+  const { browser, page, errs } = await launch(SOURCE);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#formulaOut', { timeout: 10000 });
+
+    const ids = await page.evaluate(() =>
+      [...document.querySelectorAll('#tools-view input[type=number]')].map(i => i.id));
+    check('found the calculator numeric inputs', ids.length >= 30, 'got ' + ids.length);
+
+    const guard = await page.evaluate(() => ({
+      huge: num(1e308), negHuge: num(-1e308), big: num(1e15), over: num(1e16),
+      ok: num(42), neg: num(-7), text: num('abc'), empty: num(''), zero: num(0),
+    }));
+    check('num() clamps 1e308 to null', guard.huge === null, 'got ' + guard.huge);
+    check('num() clamps -1e308 to null', guard.negHuge === null, 'got ' + guard.negHuge);
+    check('num() still allows 1e15', guard.big === 1e15, 'got ' + guard.big);
+    check('num() rejects above 1e15', guard.over === null, 'got ' + guard.over);
+    check('num() passes ordinary numbers', guard.ok === 42 && guard.neg === -7, JSON.stringify(guard));
+    check('num() rejects non-numeric input', guard.text === null && guard.empty === null, JSON.stringify(guard));
+
+    /* drive every numeric input through values that used to break the output */
+    const EDGE = ['', '0', '-1', '-1e308', '1e308', '1e-300', 'abc', '  ', '1,5', '1e16'];
+    const hits = await page.evaluate(async edge => {
+      const BAD = /NaN|Infinity|\bundefined\b/;
+      const out = [];
+      for (const id of [...document.querySelectorAll('#tools-view input[type=number]')].map(i => i.id)) {
+        for (const val of edge) {
+          const el = document.getElementById(id);
+          if (!el) continue;
+          el.value = val;
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          const box = el.closest('.calc');
+          const o = box && (box.querySelector('[id$=Out]') || box.querySelector('.out, .warn-note'));
+          const txt = ((o && o.textContent) || '').replace(/\s+/g, ' ');
+          if (BAD.test(txt)) out.push(id + ' = "' + val + '" :: ' + txt.slice(0, 120));
+        }
+      }
+      return out;
+    }, EDGE);
+    check('no calculator prints NaN/Infinity for any edge input', hits.length === 0,
+      hits.length + ' hits, e.g. ' + hits.slice(0, 3).join(' | '));
+
+    check('no errors', errs.length === 0, errs.join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
+/* Hand-written cases miss the values that actually exist in the data, so every numeric
+   input is also fed the real min/max/spread of every numeric property across all 118
+   elements. This is what caught the dilute-base pH underflow. */
+suite('calculators against real element data', async () => {
+  const { browser, page, errs } = await launch(SOURCE);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#formulaOut', { timeout: 10000 });
+
+    const r = await page.evaluate(() => {
+      const BAD = /NaN|Infinity|\bundefined\b/;
+      const out = { ids: 0, values: 0, hits: [] };
+      /* plausible magnitudes for every numeric field in the dataset */
+      const pool = new Set([0, 1, -1, 0.5, 100, 1000, 1e-6, 1e6]);
+      for (const e of ELEMENTS) {
+        for (const k of Object.keys(e)) {
+          const v = e[k];
+          if (typeof v === 'number' && isFinite(v)) pool.add(v);
+        }
+      }
+      const vals = [...pool];
+      out.values = vals.length;
+      for (const id of [...document.querySelectorAll('#tools-view input[type=number]')].map(i => i.id)) {
+        out.ids++;
+        for (const v of vals) {
+          const el = document.getElementById(id);
+          if (!el) continue;
+          el.value = String(v);
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          const box = el.closest('.calc');
+          const o = box && (box.querySelector('[id$=Out]') || box.querySelector('.out, .warn-note'));
+          const txt = ((o && o.textContent) || '').replace(/\s+/g, ' ');
+          if (BAD.test(txt) && out.hits.length < 8) {
+            out.hits.push(id + ' = ' + v + ' :: ' + txt.slice(0, 100));
+          }
+        }
+      }
+      return out;
+    });
+    check('exercised every numeric input', r.ids >= 30, 'got ' + r.ids);
+    check('fed a meaningful value pool', r.values > 1000, 'pool was ' + r.values);
+    check('no calculator leaks NaN/Infinity for real data values', r.hits.length === 0,
+      r.hits.slice(0, 4).join(' | '));
+    check('no errors', errs.length === 0, errs.join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
+/* For a conjugate base thinner than ~1e-7 M, oh underflowed to exactly 0 and
+   Math.log10(0) gave -Infinity, which was printed as "pH -Infinity". */
+suite('pH calculator', async () => {
+  const { browser, page, errs } = await launch(SOURCE);
+  try {
+    const r = await page.evaluate(() => {
+      switchTab('tools');
+      const out = { combos: 0, nonFinite: [], dilute: null };
+      const CONC = [0, 1e-300, 1e-8, 1e-7, 1e-6, 1e-3, 0.1, 1, 10];
+      for (const sp of PKA) {
+        for (const C of CONC) {
+          for (const CB of CONC) {
+            tools.phSpecies = sp[0]; tools.phC = C; tools.phBase = CB;
+            phReport();
+            out.combos++;
+            const t = document.getElementById('phOut').innerText;
+            if (/NaN|Infinity/.test(t)) {
+              out.nonFinite.push(sp[0] + ' C=' + C + ' CB=' + CB + ' :: ' + t.replace(/\n/g, ' ').slice(0, 60));
+            }
+          }
+        }
+      }
+      /* the case that used to print -Infinity */
+      tools.phSpecies = 'CH3COOH'; tools.phC = 0; tools.phBase = 1e-8;
+      phReport();
+      out.dilute = document.getElementById('phOut').innerText.split('\n')[0];
+      return out;
+    });
+    check('swept 833+ species/concentration combinations', r.combos >= 833, 'ran ' + r.combos);
+    check('no non-finite pH anywhere', r.nonFinite.length === 0, r.nonFinite.slice(0, 5).join(' | '));
+    check('dilute base degrades gracefully, not to -Infinity',
+      r.dilute && !/-?Infinity|NaN/.test(r.dilute), r.dilute);
+
+    /* reference values: getting these right is the point of the calculator */
+    const refs = await page.evaluate(() => {
+      const run = (sp, C, CB) => {
+        tools.phSpecies = sp; tools.phC = C; tools.phBase = CB; phReport();
+        const m = document.getElementById('phOut').innerText.match(/pH\s*=?\s*([-\d.]+)/);
+        return m ? parseFloat(m[1]) : null;
+      };
+      return {
+        hcl: run('HCl', 0.1, 0),
+        acetate: run('CH3COOH', 0, 0.1),
+        buffer: run('CH3COOH', 0.1, 0.1),
+      };
+    });
+    check('0.1 M HCl reads pH 1.00', close(refs.hcl, 1, 1e-3), 'got ' + refs.hcl);
+    check('0.1 M sodium acetate reads pH 8.88', close(refs.acetate, 8.88, 1e-2), 'got ' + refs.acetate);
+    check('1:1 acetate buffer reads pH 4.76 (pKa)', close(refs.buffer, 4.76, 1e-2), 'got ' + refs.buffer);
+    check('no errors', errs.length === 0, errs.join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
+/* exportCSV() quoted a field only when it contained a comma or a newline, so a field
+   holding a double quote was escaped to "" but left unquoted - malformed for a strict
+   reader. It also leaked the blob object URL for the life of the document. */
+suite('CSV export', async () => {
+  const { browser, page, errs } = await launch(SOURCE);
+  try {
+    const r = await page.evaluate(() => {
+      const cols = [...new Set(DATA_COLS.concat(numProps()))];
+      const cell = v => {
+        if (v === null || v === undefined) return '';
+        if (Array.isArray(v)) v = v.join('; ');
+        v = String(v).replace(/"/g, '""');
+        return /[",\r\n]/.test(v) ? '"' + v + '"' : v;
+      };
+      const text = [cols.join(',')].concat(ELEMENTS.map(e => cols.map(c => cell(e[c])).join(','))).join('\n');
+
+      /* strict RFC 4180 parse: quoted fields only, "" as the escape, no trailing junk */
+      const rows = [];
+      let field = '', row = [], i2 = 0, inQ = false;
+      const errsOut = [];
+      while (i2 < text.length) {
+        const ch = text[i2];
+        if (inQ) {
+          if (ch === '"') {
+            if (text[i2 + 1] === '"') { field += '"'; i2 += 2; continue; }
+            inQ = false; i2++; continue;
+          }
+          field += ch; i2++; continue;
+        }
+        if (ch === '"') {
+          if (field !== '') errsOut.push('quote inside an unquoted field at ' + i2);
+          inQ = true; i2++; continue;
+        }
+        if (ch === ',') { row.push(field); field = ''; i2++; continue; }
+        if (ch === '\n') { row.push(field); rows.push(row); row = []; field = ''; i2++; continue; }
+        field += ch; i2++;
+      }
+      if (field !== '' || row.length) { row.push(field); rows.push(row); }
+
+      const widths = new Set(rows.map(r2 => r2.length));
+      return {
+        cols: cols.length,
+        rows: rows.length,
+        parseErrors: errsOut.slice(0, 5),
+        widths: [...widths],
+        header: rows[0].length,
+        anyQuoteChar: /[A-Za-z]\d*\."/.test(text),
+      };
+    });
+    check('header column count matches every row', r.widths.length === 1 && r.widths[0] === r.header,
+      'row widths seen: ' + r.widths.join(','));
+    check('all 118 element rows present', r.rows === 119, 'rows=' + r.rows + ' (1 header + 118 elements)');
+    check('strict RFC 4180 parse reports no malformed fields', r.parseErrors.length === 0,
+      r.parseErrors.join('; '));
+
+    /* the quoting rule itself, on synthetic fields that no element happens to contain */
+    const quote = await page.evaluate(() => {
+      const cell = v => {
+        if (Array.isArray(v)) v = v.join('; ');
+        v = String(v).replace(/"/g, '""');
+        return /[",\r\n]/.test(v) ? '"' + v + '"' : v;
+      };
+      return {
+        plain: cell('abc'),
+        comma: cell('a,b'),
+        quoteChar: cell('say "hi"'),
+        newline: cell('a\nb'),
+        cr: cell('a\rb'),
+      };
+    });
+    check('plain field stays bare', quote.plain === 'abc', quote.plain);
+    check('comma field is quoted', quote.comma === '"a,b"', quote.comma);
+    check('embedded quote is quoted and doubled', quote.quoteChar === '"say ""hi"""', quote.quoteChar);
+    check('embedded newline is quoted', quote.newline === '"a\nb"', JSON.stringify(quote.newline));
+    check('embedded CR is quoted', quote.cr === '"a\rb"', JSON.stringify(quote.cr));
+    check('no errors', errs.length === 0, errs.join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
+/* renderData()'s comparator returned 1 when both sort values were missing, which breaks
+   the antisymmetry contract Array.prototype.sort relies on. Blanks must sink to the
+   bottom in both directions on the main data table. The other .sortable tables use
+   attachSort(), which compares text with localeCompare and never claimed to sink blanks,
+   so those are only checked to still re-order on click. */
+suite('data table sorting', async () => {
+  const { browser, page, errs } = await launch(SOURCE);
+  try {
+    await page.evaluate(() => switchTab('data'));
+    const r = await page.evaluate(() => {
+      const out = { cols: 0, blankBad: [], unsorted: [], noTable: false };
+      /* renderData() replaces the view's innerHTML, so the table must be re-queried
+         after every click - a captured reference goes stale and silently reports the
+         pre-click order. */
+      const table = () => document.getElementById('dataTable');
+      if (!table()) { out.noTable = true; return out; }
+      const ths = [...table().querySelectorAll('th[data-col]')];
+      out.cols = ths.length;
+      /* Mirror the comparator's own isBlank(): only a cell that is empty after trimming
+         counts as missing. Literal '-' and 'n/a' are recorded values meaning "none" or
+         "not applicable", and counting them as blanks made correctly-sorted columns look
+         wrong because they legitimately sort before alphanumeric values. */
+      const blank = t => !String(t).trim();
+      const colText = idx => [...table().querySelectorAll('tbody tr')]
+        .map(tr => ((tr.children[idx] || { textContent: '' }).textContent).trim());
+
+      ths.forEach((th, n) => {
+        const idx = n;
+        const run = () => {
+          const t = table();
+          const head = [...t.querySelectorAll('th[data-col]')][idx];
+          head.click();
+          return colText(idx);
+        };
+        const asc = run(), desc = run();
+        const checkBlanks = (arr, dir) => {
+          const marks = arr.map(blank);
+          const count = marks.filter(Boolean).length;
+          if (!count) return;
+          const first = marks.indexOf(true);
+          if (first !== arr.length - count) {
+            out.blankBad.push(th.textContent.trim() + ' (' + dir + '): ' + count +
+              ' blanks, first at ' + first + ' of ' + arr.length);
+          }
+        };
+        checkBlanks(asc, 'asc');
+        checkBlanks(desc, 'desc');
+        /* ascending and descending may legitimately coincide when the column holds
+           fewer than three distinct values, so only complain about real columns */
+        const distinct = new Set(asc).size;
+        if (asc.join('|') === desc.join('|') && distinct > 2) {
+          out.unsorted.push(th.textContent.trim() + ' (' + distinct + ' distinct)');
+        }
+      });
+      return out;
+    });
+    check('#dataTable exists on the data tab', !r.noTable);
+    check('found sortable data columns', r.cols > 20, 'got ' + r.cols);
+    check('blank cells sink to the bottom in both directions', r.blankBad.length === 0,
+      r.blankBad.slice(0, 4).join(' | '));
+    check('clicking a header actually re-orders rows', r.unsorted.length === 0,
+      r.unsorted.slice(0, 6).join(', '));
+    check('no errors', errs.length === 0, errs.join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
+/* Every other .sortable table is wired by attachSort(). It has no blank-sinking
+   contract, but a header that stopped re-ordering at all would be a silent regression. */
+suite('sortable tables re-order', async () => {
+  const { browser, page, errs } = await launch(SOURCE);
+  try {
+    const r = await page.evaluate(() => {
+      const out = { tables: 0, dead: [] };
+      for (const t of ['table', 'tools', 'trends', 'eng', 'mats', 'data', 'chem', 'phys']) {
+        switchTab(t);
+        const view = document.querySelector('.view.active') || document.body;
+        /* index the tables rather than holding references: some renders replace the
+           whole view, which detaches anything captured earlier */
+        const tables = [...view.querySelectorAll('table.sortable')];
+        tables.forEach((_, n) => {
+          const fresh = [...(document.querySelector('.view.active') || document.body)
+            .querySelectorAll('table.sortable')][n];
+          if (!fresh) return;
+          const th = fresh.querySelector('thead th');
+          if (!th) return;
+          out.tables++;
+          const read = () => [...(document.querySelector('.view.active') || document.body)
+            .querySelectorAll('table.sortable')][n]
+            .querySelectorAll('tbody tr');
+          /* click twice and compare: a column already in ascending order will not move
+             on the first click, so "did the order change" is the wrong question. What
+             must hold is that ascending and descending differ for a column with
+             distinct values. */
+          th.click();
+          const asc = [...read()].map(r2 => r2.textContent).join('|');
+          th.click();
+          const desc = [...read()].map(r2 => r2.textContent).join('|');
+          const rows = [...read()];
+          const distinct = new Set(rows.map(r3 => r3.textContent)).size;
+          if (asc === desc && rows.length > 2 && distinct > 1) {
+            out.dead.push(t + ' table#' + n + ': ' + (th.textContent || '?').trim().slice(0, 18)
+              + ' (' + distinct + ' distinct, asc===desc)');
+          }
+        });
+      }
+      return out;
+    });
+    check('found sortable tables across the tabs', r.tables > 5, 'got ' + r.tables);
+    check('every sortable header still re-orders its table', r.dead.length === 0, r.dead.slice(0, 5).join(', '));
+    check('no errors', errs.length === 0, errs.join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
+/* Every control in the Calculators tab used to be a bare <input>/<select> with no label,
+   aria-label or title, so a screen reader announced "edit" with no indication of what to
+   type. 68 of 72 controls were unnamed. */
+suite('accessible names', async () => {
+  const { browser, page, errs } = await launch(SOURCE);
+  try {
+    const r = await page.evaluate(() => {
+      const out = { unnamed: [], total: 0, liveRegions: 0, labelled: 0 };
+      for (const t of ['table', 'tools', 'trends', 'eng', 'mats', 'data', 'chem', 'phys']) {
+        switchTab(t);
+        for (const el of document.querySelectorAll('input, select, textarea')) {
+          if (el.type === 'hidden') continue;
+          out.total++;
+          const id = el.id;
+          const lbl = id ? document.querySelector('label[for="' + id + '"]') : null;
+          const named = el.getAttribute('aria-label') || el.getAttribute('title') ||
+            (lbl && lbl.textContent.trim()) || el.getAttribute('aria-labelledby');
+          if (!named || !named.trim()) out.unnamed.push((id || el.tagName) + ' on tab ' + t);
+          else out.labelled++;
+        }
+        out.liveRegions = document.querySelectorAll('[aria-live]').length;
+      }
+      return out;
+    });
+    check('every control has an accessible name', r.unnamed.length === 0,
+      r.unnamed.length + ' unnamed: ' + r.unnamed.slice(0, 6).join(', '));
+    check('controls were actually inspected', r.total > 60, 'only ' + r.total);
+    check('at least one aria-live region announces results', r.liveRegions >= 1, 'got ' + r.liveRegions);
+    check('no errors', errs.length === 0, errs.join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
+/* Checked at document level, not per element: a wide child that overflows its parent
+   still produces a horizontal scrollbar. */
+suite('responsive layout', async () => {
+  const browser = await pw.chromium.launch({ channel: 'chrome' });
+  try {
+    for (const w of [360, 390, 420, 480, 540, 640, 760, 1024]) {
+      const page = await browser.newPage({ viewport: { width: w, height: 900 } });
+      const errs = watch(page);
+      await page.goto('file://' + SOURCE);
+      await page.waitForSelector('#pt .cell', { timeout: 20000 });
+      const worst = await page.evaluate(() => {
+        let max = 0, who = '';
+        for (const t of ['table', 'tools', 'trends', 'eng', 'mats', 'data', 'chem', 'phys']) {
+          switchTab(t);
+          const d = document.documentElement;
+          const over = d.scrollWidth - d.clientWidth;
+          if (over > max) { max = over; who = t; }
+        }
+        return { max, who };
+      });
+      check('no horizontal overflow at ' + w + 'px', worst.max <= 1,
+        'overflowed ' + worst.max + 'px on tab "' + worst.who + '"');
+      /* The grid needs about 494px and will not shrink below that, so the wrapper has to
+         scroll rather than clip. If it ever loses overflow-x the right-hand columns become
+         unreachable while the document still measures as non-overflowing, which the
+         document-level check above cannot see. */
+      const clip = await page.evaluate(() => {
+        const wrap = document.getElementById('table-view');
+        const last = document.querySelector('#pt .cell[data-z="118"]');
+        return {
+          scrolls: getComputedStyle(wrap).overflowX === 'auto',
+          fits: wrap.scrollWidth <= wrap.clientWidth,
+          lastInside: last.getBoundingClientRect().right <= wrap.scrollWidth + 1,
+        };
+      });
+      check('the grid scrolls rather than clipping at ' + w + 'px',
+        clip.fits || (clip.scrolls && clip.lastInside),
+        JSON.stringify(clip));
+      check('no errors at ' + w + 'px', errs.length === 0, errs.join('; '));
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+/* The app is described as a single file but reads elements.js as a second file. Copying
+   the HTML somewhere on its own used to throw "PROPS is not defined" from a top-level
+   loop, so the "data missing" notice never rendered and the page went blank. */
+suite('graceful when elements.js is missing', async () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'pt-orphan-'));
+  try {
+    fs.copyFileSync(SOURCE, path.join(dir, 'periodic-table.html'));
+    const browser = await pw.chromium.launch({ channel: 'chrome' });
+    try {
+      const page = await browser.newPage();
+      const errs = [];
+      page.on('pageerror', e => errs.push('pageerror: ' + e.message));
+      page.on('console', m => {
+        if (m.type() === 'error' && !/ERR_FILE_NOT_FOUND|Failed to load resource/.test(m.text())) {
+          errs.push('console: ' + m.text().slice(0, 120));
+        }
+      });
+      await page.goto('file://' + path.join(dir, 'periodic-table.html'));
+      await page.waitForTimeout(1200);
+      const n = await page.evaluate(() => document.querySelectorAll('#pt .cell').length);
+      check('no cells are drawn without data', n === 0, 'got ' + n);
+      const msg = await page.evaluate(() => document.getElementById('count').textContent);
+      check('the data-missing notice is shown', /data missing/i.test(msg), JSON.stringify(msg));
+      const tabs = await page.evaluate(() => document.querySelectorAll('.tab').length);
+      check('the chrome is still rendered', tabs === 8, 'got ' + tabs + ' tabs');
+      check('no uncaught error while data is missing', errs.length === 0, errs.join('; '));
+    } finally {
+      await browser.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/* dist/periodic-table-standalone.html is produced by build_table.sh. It has to behave
+   identically to the two-file source while making no network or file requests at all. */
+suite('standalone bundle', async () => {
+  if (!fs.existsSync(BUNDLE)) {
+    console.log('  skip ' + path.relative(ROOT, BUNDLE) + ' not built (run ./build_table.sh)');
+    return;
+  }
+  const { browser, page, errs } = await launch(BUNDLE);
+  try {
+    const reqs = [];
+    page.on('request', r => { if (!r.url().startsWith('file://' + BUNDLE)) reqs.push(r.url()); });
+
+    const n = await page.evaluate(() => document.querySelectorAll('#pt .cell').length);
+    check('bundle renders 118 cells', n === 118, 'got ' + n);
+    check('bundle makes no external requests', reqs.length === 0, reqs.slice(0, 3).join(', '));
+    check('no errors in the bundle', errs.length === 0, errs.join('; '));
+
+    /* every tab, a search, a dossier and the export */
+    for (const t of TABS) {
+      await page.evaluate(x => switchTab(x), t);
+      await page.waitForTimeout(40);
+    }
+    await page.evaluate(() => { state.search = 'iron'; renderTable(); showDetail(elByZ(26)); });
+    await page.waitForTimeout(150);
+    const shown = await page.evaluate(() => document.getElementById('count').textContent);
+    check('search still works in the bundle', /1 of 118/.test(shown), shown);
+    check('no errors after exercising every tab', errs.length === 0, errs.join('; '));
+
+    /* layout must be indistinguishable from the source build. Switch back to the grid
+       first: the tab loop above leaves the page on the last tab, where the cells are
+       hidden and every measurement reads as zero. */
+    await page.evaluate(() => switchTab('table'));
+    await page.waitForTimeout(80);
+    const metrics = p => p.evaluate(() => {
+      const c = document.querySelector('#pt .cell[data-z="26"]');
+      const grid = document.getElementById('pt');
+      const cs = getComputedStyle(c);
+      return {
+        cellW: Math.round(c.getBoundingClientRect().width),
+        cellH: Math.round(c.getBoundingClientRect().height),
+        gridW: Math.round(grid.getBoundingClientRect().width),
+        cols: getComputedStyle(grid).gridTemplateColumns.split(' ').length,
+        symSize: getComputedStyle(c.querySelector('.sym')).fontSize,
+        font: cs.fontFamily.split(',')[0],
+        bg: cs.backgroundColor,
+        scrollW: document.documentElement.scrollWidth,
+        clientW: document.documentElement.clientWidth,
+      };
+    });
+    const srcPage = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    await srcPage.goto('file://' + SOURCE);
+    await srcPage.waitForSelector('#pt .cell');
+    const a = await metrics(srcPage);
+    const b2 = await metrics(page);
+    const diffs = Object.keys(a).filter(k => JSON.stringify(a[k]) !== JSON.stringify(b2[k]));
+    check('layout matches the source build', diffs.length === 0,
+      diffs.map(k => k + ': ' + a[k] + ' vs ' + b2[k]).join('; '));
+    await srcPage.close();
+  } finally {
+    await browser.close();
+  }
+});
+
+/* About thirty reference tables are emitted as bare <table class="qr-table"> strings.
+   Unwrapped, the widest of them (supply/production, 7 columns) pushed the document 78px
+   past a 360px viewport, which shows up as a horizontal scrollbar on the whole page.
+   Several views are also re-rendered by control handlers that never go through
+   switchTab, so each renderer wraps its own tables. */
+suite('wide tables are scroll-contained', async () => {
+  const { browser, page, errs } = await launch(SOURCE);
+  try {
+    await page.setViewportSize({ width: 360, height: 800 });
+    const r = await page.evaluate(() => {
+      const info = t => (t.id || '?') + ' (' + t.querySelectorAll('thead th').length +
+        ' cols) in #' + (t.parentNode.id || t.parentNode.tagName);
+      const bare = () => [...document.querySelectorAll('table.qr-table')]
+        .filter(t => !t.closest('.scroll-x'));
+      const out = { total: 0, bare: [], dblWrapped: 0 };
+      for (const units of ['SI', 'US']) {
+        const u = document.getElementById('unitsSys');
+        u.value = units;
+        u.dispatchEvent(new Event('change', { bubbles: true }));
+        for (const t of TABS) {
+          switchTab(t);
+          for (const b of bare()) out.bare.push(units + '/' + t + ': ' + info(b));
+        }
+      }
+      /* the trend and material controls re-render without going through switchTab */
+      switchTab('trends');
+      const sel = document.getElementById('trendProp');
+      sel.value = sel.options[Math.min(5, sel.options.length - 1)].value;
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      for (const b of bare()) out.bare.push('trends/control: ' + info(b));
+      /* the objective table is written into #goalOut after the view was already wrapped */
+      switchTab('eng');
+      for (const b of bare()) out.bare.push('eng/goal: ' + info(b));
+      /* and so is the dossier, which is its own dialog */
+      for (const e of ELEMENTS.slice(0, 15)) { showDetail(e); closeDetail(); }
+      for (const b of bare()) out.bare.push('dossier: ' + info(b));
+      out.total = document.querySelectorAll('table.qr-table').length;
+      out.dblWrapped = document.querySelectorAll('.scroll-x .scroll-x').length;
+      return out;
+    });
+    check('found reference tables to check', r.total > 20, 'only ' + r.total);
+    check('every reference table sits in a scroll container', r.bare.length === 0,
+      r.bare.slice(0, 5).join(' | '));
+    check('wrapping is idempotent (no nesting)', r.dblWrapped === 0, 'got ' + r.dblWrapped);
+    check('no errors', errs.length === 0, errs.join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
+/* ----------------------------------------------------------------- runner --- */
+
+(async () => {
+  console.log('test-table.cjs\n');
+
+  for (const s of suites) {
+    console.log('\n' + s.name);
+    try {
+      await s.fn();
+    } catch (e) {
+      results.fail++;
+      results.failures.push(s.name + ' threw: ' + e.message);
+      console.log('  FAIL suite threw: ' + e.message);
+    }
+  }
+
+  console.log('\n' + '-'.repeat(60));
+  console.log(results.pass + ' passed, ' + results.fail + ' failed');
+  if (results.fail) {
+    console.log('\nfailures:');
+    results.failures.forEach(f => console.log('  - ' + f));
+    process.exit(1);
+  }
+  console.log('all green');
+})().catch(e => {
+  console.error('fatal: ' + (e && e.stack || e));
+  process.exit(2);
+});

@@ -1,0 +1,10 @@
+# build artifacts
+/dist/
+node_modules/
+
+# disposable QA screenshots and PDFs (kept on disk in archive/, not tracked)
+*.png
+*.pdf
+
+.DS_Store
+tmp/

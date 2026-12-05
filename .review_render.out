@@ -1,0 +1,50 @@
+=== console/errors ===
+  [log] Loaded 118 elements, 72 numeric properties
+=== structure ===
+{
+  "dupIds": [],
+  "cells": 118,
+  "nonEmptyCells": 118,
+  "missingGrid": 0,
+  "imgsNoAlt": 0,
+  "ariaTabs": 8,
+  "tabpanels": 0,
+  "elementCount": 118,
+  "countText": "118 of 118 shown",
+  "legendItems": 12
+}
+=== data ===
+{
+  "missing": {
+    "en": 18,
+    "mp": 10,
+    "bp": 14
+  },
+  "badGrid": [],
+  "noName": [],
+  "dupZ": [],
+  "keys": 119
+}
+tab trends: 2585 chars, 0 svg, nan/undefined=false
+tab chem: 39668 chars, 0 svg, nan/undefined=true
+tab eng: 30007 chars, 1 svg, nan/undefined=false
+tab mats: 3758 chars, 0 svg, nan/undefined=false
+tab phys: 30477 chars, 0 svg, nan/undefined=false
+tab tools: 56888 chars, 0 svg, nan/undefined=false
+tab data: 58626 chars, 0 svg, nan/undefined=true
+search "iron": 1 of 118 shown | match cells 1
+search "26": 3 of 118 shown | match cells 3
+search "mp>1500": 40 of 118 shown | match cells 40
+search "rho<5": 34 of 118 shown | match cells 34
+search "bandgap>1": 6 of 118 shown | match cells 6
+search "ferromagnetic": 4 of 118 shown | match cells 4
+search "zzzz": 0 of 118 shown | match cells 0
+search "transition": 51 of 118 shown | match cells 51
+colorBy options: category, block, phase, en, ea, i1, i2, i3, i4, bandgap, wf, m, ar, cov, vdw, rion, mp, bp, sub, hf, hv, hc, tc, texp, triple_k, crit_k, crit_p, effus, rho, res, plasma, skin1k, sound, young, shear, bulk, mohs, brinell, poisson, vickers, tensile, curie, susceptibility, superconducting, mu_eff, mu_chi, neel, lat, rws, ppm, prod, half_y, nneu, kalpha, kalpha_a, risk, cost, mvol, ndens, edens, cp_g, vhc, tdiff, spec, cond, wfk, accimp, fermi, ve, unpaired, meltfrac, dt, specact, photo_l, rich
+detail z=1: 3628 chars, suspicious=false
+detail z=8: 4432 chars, suspicious=false
+detail z=26: 4751 chars, suspicious=false
+detail z=95: 3788 chars, suspicious=false
+detail z=118: 2844 chars, suspicious=false
+=== errors after interactions ===
+  [log] Loaded 118 elements, 72 numeric properties

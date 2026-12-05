@@ -1,0 +1,22 @@
+const puppeteer = require('puppeteer');
+(async () => {
+  const b = await puppeteer.launch({ headless: 'new', args: ['--no-sandbox'] });
+  const p = await b.newPage();
+  await p.setViewport({ width: 1400, height: 900 });
+  await p.goto('file:///Users/mymac/tt/periodic-table.html', { waitUntil: 'networkidle0' });
+  await p.screenshot({ path: '.v_table.png' });
+  await p.evaluate(() => switchTab('trends'));
+  await new Promise(r => setTimeout(r, 300));
+  await p.screenshot({ path: '.v_trends.png' });
+  await p.evaluate(() => switchTab('tools'));
+  await new Promise(r => setTimeout(r, 300));
+  await p.screenshot({ path: '.v_tools.png' });
+  await p.evaluate(() => { [26,79].forEach(z => document.querySelector('.cell[data-z="'+z+'"]').dispatchEvent(new MouseEvent('click',{shiftKey:true,bubbles:true}))); });
+  await p.evaluate(() => switchTab('table'));
+  await new Promise(r => setTimeout(r, 300));
+  await p.screenshot({ path: '.v_compare.png' });
+  await p.setViewport({ width: 520, height: 900 });
+  await new Promise(r => setTimeout(r, 400));
+  await p.screenshot({ path: '.v_narrow.png' });
+  await b.close();
+})().catch(e => console.error(e.message));

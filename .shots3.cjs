@@ -1,0 +1,20 @@
+const puppeteer = require('puppeteer');
+(async () => {
+  const b = await puppeteer.launch({ headless: 'new', args: ['--no-sandbox'] });
+  const p = await b.newPage();
+  await p.goto('file:///Users/mymac/tt/periodic-table.html', { waitUntil: 'domcontentloaded', timeout: 30000 });
+  await p.setViewport({width:1280,height:900});
+  await p.evaluate(() => switchTab('table'));
+  await p.screenshot({path:'.v_table.png'});
+  await p.evaluate(() => { state.trendProp='en'; state.trendMode='grid'; switchTab('trends'); });
+  await p.screenshot({path:'.v_trends.png'});
+  await p.evaluate(() => { state.trendMode='list'; renderTrends(); });
+  await p.screenshot({path:'.v_trends_list.png'});
+  await p.evaluate(() => switchTab('tools'));
+  await p.screenshot({path:'.v_tools.png'});
+  await p.evaluate(() => { state.search='halogen'; renderTable(); });
+  await p.evaluate(() => showDetail(ELEMENTS.find(e=>e.s==='Cl')));
+  await p.screenshot({path:'.v_dossier.png'});
+  await p.close(); await b.close();
+  console.log('shots done');
+})().catch(e=>console.error('FAIL', e.message));

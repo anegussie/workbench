@@ -1,0 +1,43 @@
+const pw = require('/opt/homebrew/lib/node_modules/@playwright/cli/node_modules/playwright');
+(async () => {
+  const b = await pw.chromium.launch({ channel: 'chrome' });
+  const p = await b.newPage();
+  const errs = [];
+  p.on('pageerror', e => errs.push(e.message));
+  await p.goto('file:///Users/mymac/tt/periodic-table.html');
+  await p.waitForSelector('#pt .cell');
+  const tabs = ['table','trends','chem','eng','mats','phys','tools','data'];
+  let bad = 0;
+  for (const t of tabs) {
+    await p.evaluate(x => switchTab(x), t);
+    await p.waitForTimeout(250);
+    const hits = await p.evaluate(() => {
+      const el = document.getElementById(document.querySelector('.tab.active').dataset.tab + '-view')
+              || document.getElementById('pt');
+      const txt = (el || document.body).innerText;
+      const out = [];
+      const re = /(NaN|Infinity|-Infinity|\[object |undefined|null)/g;
+      let m;
+      while ((m = re.exec(txt))) out.push(txt.slice(Math.max(0, m.index - 40), m.index + 20).replace(/\n/g, ' '));
+      return out.slice(0, 8);
+    });
+    if (hits.length) { bad += hits.length; console.log('[' + t + ']'); hits.forEach(h => console.log('   ...' + h + '...')); }
+    else console.log('[' + t + '] clean');
+  }
+  // also every dossier
+  const dosBad = await p.evaluate(() => {
+    const out = [];
+    for (const el of ELEMENTS) {
+      showDetail(el);
+      const txt = document.getElementById('db').innerText;
+      const m = txt.match(/(NaN|Infinity|\[object |undefined)/);
+      if (m) out.push(el.s + ': ' + txt.slice(Math.max(0, m.index - 50), m.index + 20).replace(/\n/g, ' '));
+      document.getElementById("closeDetail").click();
+    }
+    return out;
+  });
+  console.log('\ndossiers with suspects: ' + dosBad.length);
+  dosBad.slice(0, 10).forEach(d => console.log('  ' + d));
+  console.log('page errors: ' + JSON.stringify(errs));
+  await b.close();
+})().catch(e => { console.error(e); process.exit(1); });

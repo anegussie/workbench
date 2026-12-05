@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Periodic Table of Elements (118)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>body { margin:0; background:#1a1a2e; font-family:Arial,sans-serif; }; #periodic-table { position:relative; width:990px; height:620px; margin:40px auto; }; .cell { position:absolute; width:54px; height:54px; display:flex; flex-direction:column; align-items:center; justify-content:center; background:#16213e; color:#fff; border:1px solid #1f2e4a; border-radius:4px; box-sizing:border-box; font-size:11px; cursor:pointer; }; .cell:hover { background:#1e3a5f; border-color:#3a5f8f; }; .cell .num { position:absolute; top:3px; left:3px; font-size:8px; color:#b0b8c8; }; .cell .sym { font-size:16px; font-weight:bold; }; .cell .name { font-size:8px; color:#c8d0dd; }; .cell .mass { font-size:7px; color:#88a0c0; }; .cell .category { font-size:7px; color:#6c8baf; }; .cell .phase { font-size:6px; color:#5a7a9a; }; .tooltip { position:absolute; top:60px; left:50%; transform:translateX(-50%); background:#0f172a; border:1px solid #1f2e4a; color:#fff; padding:6px 10px; border-radius:4px; font-size:11px; white-space:nowrap; z-index:999; }; .tooltip.hidden { display:none; }; .cell.block-s { background:#7fbf7f; color:#0f340f; } .cell.block-p { background:#f7a27a; color:#3a1f0a; } .cell.block-d { background:#5b9bd5; color:#0f2236; } .cell.block-f { background:#a979b4; color:#27162a; } .cell.block-main { background:#8fb4d8; color:#1b2f45; }; .table-scroll { overflow-x:auto; max-width:990px; margin:0 auto; }</style>
+</head>
+<body>
+<div class="table-scroll">
+<h1 style="text-align:center; color:#cde; margin:0 0 4px 0; font-size:18px;">Periodic Table of Elements</h1>
+<p style="text-align:center; color:#8aa; font-size:11px; margin:0 0 8px 0;">118 elements - click any cell for details</p>
+<p style="text-align:center; color:#8aa; font-size:10px; margin:0; font-family:monospace; letter-spacing:1px; text-transform:uppercase; white-space:nowrap;"><span style="color:#7fbf7f">[s]</span> Alkali | <span style="color:#f7a27a">[p]</span> Nonmetals | <span style="color:#5b9bd5">[d]</span> Transmet | <span style="color:#a979b4">[f]</span> f-block | <span style="color:#8fb4d8">[main]</span> Metals</p>
+<div id="periodic-table"></div>
+</div>
+<script>
+
+const elements = [
+          { z: 1, s: "H", n: "Hydrogen", m: 1.008, c: "nonmetal", p: "gas", dis: "1766" },
+          { z: 2, s: "He", n: "Helium", m: 4.0026, c: "noble gas", p: "gas", dis: "1898" },
+          { z: 3, s: "Li", n: "Lithium", m: 6.941, c: "metal", p: "solid", dis: "1817" },
+          { z: 4, s: "Be", n: "Beryllium", m: 9.0122, c: "metal", p: "solid", dis: "1798" },
+          { z: 5, s: "B", n: "Boron", m: 10.81, c: "metalloid", p: "solid", dis: "1808" },
+          { z: 6, s: "C", n: "Carbon", m: 12.011, c: "nonmetal", p: "solid", dis: "1694" },
+          { z: 7, s: "N", n: "Nitrogen", m: 14.007, c: "nonmetal", p: "gas", dis: "1772" },
+          { z: 8, s: "O", n: "Oxygen", m: 15.999, c: "nonmetal", p: "gas", dis: "1774" },
+          { z: 9, s: "F", n: "Fluorine", m: 18.998, c: "nonmetal", p: "gas", dis: "1886" },
+          { z: 10, s: "Ne", n: "Neon", m: 20.18, c: "noble gas", p: "solid", dis: "1898" },
+          { z: 11, s: "Na", n: "Sodium", m: 22.99, c: "metal", p: "solid", dis: "1807" },
+          { z: 12, s: "Mg", n: "Magnesium", m: 24.305, c: "metal", p: "solid", dis: "1808" },
+          { z: 13, s: "Al", n: "Aluminum", m: 26.982, c: "metal", p: "solid", dis: "1825" },
+          { z: 14, s: "Si", n: "Silicon", m: 28.085, c: "metalloid", p: "solid", dis: "1824" },
+          { z: 15, s: "P", n: "Phosphorus", m: 30.974, c: "nonmetal", p: "solid", dis: "1669" },
+          { z: 16, s: "S", n: "Sulfur", m: 32.06, c: "nonmetal", p: "solid", dis: "1775" },
+          { z: 17, s: "Cl", n: "Chlorine", m: 35.453, c: "nonmetal", p: "gas", dis: "1774" },
+          { z: 18, s: "Ar", n: "Argon", m: 39.948, c: "noble gas", p: "gas", dis: "1894" },
+          { z: 19, s: "K", n: "Potassium", m: 39.098, c: "metal", p: "solid", dis: "1807" },
+          { z: 20, s: "Ca", n: "Calcium", m: 40.078, c: "metal", p: "solid", dis: "1808" },
+          { z: 21, s: "Sc", n: "Scandium", m: 44.956, c: "metal", p: "solid", dis: "1879" },
+          { z: 22, s: "Ti", n: "Titanium", m: 47.867, c: "metal", p: "solid", dis: "1791" },
+          { z: 23, s: "V", n: "Vanadium", m: 50.942, c: "metal", p: "solid", dis: "1801" },
+          { z: 24, s: "Cr", n: "Chromium", m: 51.996, c: "metal", p: "solid", dis: "1797" },
+          { z: 25, s: "Mn", n: "Manganese", m: 54.938, c: "metal", p: "solid", dis: "1774" },
+          { z: 26, s: "Fe", n: "Iron", m: 55.845, c: "metal", p: "solid", dis: "1774" },
+          { z: 27, s: "Co", n: "Cobalt", m: 58.933, c: "metal", p: "solid", dis: "1735" },
+          { z: 28, s: "Ni", n: "Nickel", m: 58.693, c: "metal", p: "solid", dis: "1751" },
+          { z: 29, s: "Cu", n: "Copper", m: 63.546, c: "metal", p: "solid", dis: "1751" },
+          { z: 30, s: "Zn", n: "Zinc", m: 65.38, c: "metal", p: "solid", dis: "1747" },
+          { z: 31, s: "Ga", n: "Gallium", m: 69.723, c: "metal", p: "solid", dis: "1875" },
+          { z: 32, s: "Ge", n: "Germanium", m: 72.63, c: "metal", p: "solid", dis: "1886" },
+          { z: 33, s: "As", n: "Arsenic", m: 74.922, c: "metalloid", p: "solid", dis: "1669" },
+          { z: 34, s: "Se", n: "Selenium", m: 78.971, c: "metalloid", p: "solid", dis: "1817" },
+          { z: 35, s: "Br", n: "Bromine", m: 79.904, c: "nonmetal", p: "liquid", dis: "1826" },
+          { z: 36, s: "Kr", n: "Krypton", m: 83.8, c: "nonmetal", p: "gas", dis: "1898" },
+          { z: 37, s: "Rb", n: "Rubidium", m: 85.468, c: "alkali metal", p: "solid", dis: "1861" },
+          { z: 38, s: "Sr", n: "Strontium", m: 87.62, c: "metal", p: "solid", dis: "1838" },
+          { z: 39, s: "Y", n: "Yttrium", m: 88.906, c: "metal", p: "solid", dis: "1789" },
+          { z: 40, s: "Zr", n: "Zirconium", m: 91.224, c: "metal", p: "solid", dis: "1798" },
+          { z: 41, s: "Nb", n: "Niobium", m: 92.906, c: "metal", p: "solid", dis: "1801" },
+          { z: 42, s: "Mo", n: "Molybdenum", m: 95.95, c: "metal", p: "solid", dis: "1780" },
+          { z: 43, s: "Tc", n: "Technetium", m: 98.0, c: "metal", p: "solid", dis: "1937" },
+          { z: 44, s: "Ru", n: "Ruthenium", m: 101.07, c: "metal", p: "solid", dis: "1844" },
+          { z: 45, s: "Rh", n: "Rhodium", m: 102.91, c: "metal", p: "solid", dis: "1803" },
+          { z: 46, s: "Pd", n: "Palladium", m: 106.42, c: "metal", p: "solid", dis: "1803" },
+          { z: 47, s: "Ag", n: "Silver", m: 107.87, c: "metal", p: "solid", dis: "1729" },
+          { z: 48, s: "Cd", n: "Cadmium", m: 112.41, c: "metal", p: "solid", dis: "1817" },
+          { z: 49, s: "In", n: "Indium", m: 114.82, c: "metal", p: "solid", dis: "1863" },
+          { z: 50, s: "Sn", n: "Tin", m: 118.71, c: "metal", p: "solid", dis: "1825" },
+          { z: 51, s: "Sb", n: "Antimony", m: 121.76, c: "metalloid", p: "solid", dis: "1669" },
+          { z: 52, s: "Te", n: "Tellurium", m: 127.6, c: "metalloid", p: "solid", dis: "1861" },
+          { z: 53, s: "I", n: "Iodine", m: 126.9, c: "nonmetal", p: "solid", dis: "1811" },
+          { z: 54, s: "Xe", n: "Xenon", m: 131.29, c: "noble gas", p: "gas", dis: "1898" },
+          { z: 55, s: "Cs", n: "Cesium", m: 132.91, c: "metal", p: "solid", dis: "1860" },
+          { z: 56, s: "Ba", n: "Barium", m: 137.33, c: "metal", p: "solid", dis: "1808" },
+          { z: 57, s: "La", n: "Lanthanum", m: 138.91, c: "metal", p: "solid", dis: "1839" },
+          { z: 58, s: "Ce", n: "Cerium", m: 140.12, c: "metal", p: "solid", dis: "1803" },
+          { z: 59, s: "Pr", n: "Praseodymium", m: 140.91, c: "metal", p: "solid", dis: "1885" },
+          { z: 60, s: "Nd", n: "Neodymium", m: 144.24, c: "metal", p: "solid", dis: "1885" },
+          { z: 61, s: "Pm", n: "Promethium", m: 145.0, c: "metal", p: "solid", dis: "1945" },
+          { z: 62, s: "Sm", n: "Samarium", m: 150.36, c: "metal", p: "solid", dis: "1879" },
+          { z: 63, s: "Eu", n: "Europium", m: 151.96, c: "metal", p: "solid", dis: "1907" },
+          { z: 64, s: "Gd", n: "Gadolinium", m: 157.25, c: "metal", p: "solid", dis: "1880" },
+          { z: 65, s: "Tb", n: "Terbium", m: 158.93, c: "metal", p: "solid", dis: "1959" },
+          { z: 66, s: "Dy", n: "Dysprosium", m: 162.5, c: "metal", p: "solid", dis: "1886" },
+          { z: 67, s: "Ho", n: "Holmium", m: 165.25, c: "metal", p: "solid", dis: "1879" },
+          { z: 68, s: "Er", n: "Erbium", m: 167.26, c: "metal", p: "solid", dis: "1879" },
+          { z: 69, s: "Tm", n: "Thulium", m: 168.93, c: "metal", p: "solid", dis: "1957" },
+          { z: 70, s: "Yb", n: "Ytterbium", m: 173.04, c: "metal", p: "solid", dis: "1903" },
+          { z: 71, s: "Lu", n: "Lutetium", m: 174.97, c: "metal", p: "solid", dis: "1907" },
+          { z: 72, s: "Hf", n: "Hafnium", m: 178.49, c: "metal", p: "solid", dis: "1923" },
+          { z: 73, s: "Ta", n: "Tantalum", m: 180.95, c: "metal", p: "solid", dis: "1803" },
+          { z: 74, s: "W", n: "Tungsten", m: 183.84, c: "metal", p: "solid", dis: "1780" },
+          { z: 75, s: "Re", n: "Rhenium", m: 186.2, c: "metal", p: "solid", dis: "1925" },
+          { z: 76, s: "Os", n: "Osmium", m: 190.23, c: "metal", p: "solid", dis: "1796" },
+          { z: 77, s: "Ir", n: "Iridium", m: 192.22, c: "metal", p: "solid", dis: "1796" },
+          { z: 78, s: "Pt", n: "Platinum", m: 195.08, c: "metal", p: "solid", dis: "1772" },
+          { z: 79, s: "Au", n: "Gold", m: 196.97, c: "metal", p: "solid", dis: "1729" },
+          { z: 80, s: "Hg", n: "Mercury", m: 200.59, c: "metal", p: "liquid", dis: "1348" },
+          { z: 81, s: "Tl", n: "Thallium", m: 204.38, c: "metal", p: "solid", dis: "1861" },
+          { z: 82, s: "Pb", n: "Lead", m: 207.2, c: "metal", p: "solid", dis: "1741" },
+          { z: 83, s: "Bi", n: "Bismuth", m: 208.98, c: "metal", p: "solid", dis: "1545" },
+          { z: 84, s: "Po", n: "Polonium", m: 209.0, c: "metal", p: "solid", dis: "1898" },
+          { z: 85, s: "At", n: "Astatine", m: 210.0, c: "metal", p: "solid", dis: "1940" },
+          { z: 86, s: "Rn", n: "Radon", m: 222.0, c: "nonmetal", p: "gas", dis: "1900" },
+          { z: 87, s: "Fr", n: "Francium", m: 223.0, c: "metal", p: "solid", dis: "1939" },
+          { z: 88, s: "Ra", n: "Radium", m: 226.0, c: "metal", p: "solid", dis: "1898" },
+          { z: 89, s: "Ac", n: "Actinium", m: 227.0, c: "metal", p: "solid", dis: "1935" },
+          { z: 90, s: "Th", n: "Thorium", m: 232.0, c: "metal", p: "solid", dis: "1829" },
+          { z: 91, s: "Pa", n: "Protactinium", m: 231.0, c: "metal", p: "solid", dis: "1913" },
+          { z: 92, s: "U", n: "Uranium", m: 238.03, c: "metal", p: "solid", dis: "1789" },
+          { z: 93, s: "Np", n: "Neptunium", m: 237.0, c: "metal", p: "solid", dis: "1940" },
+          { z: 94, s: "Pu", n: "Plutonium", m: 244.0, c: "metal", p: "solid", dis: "1940" },
+          { z: 95, s: "Am", n: "Americium", m: 243.0, c: "metal", p: "solid", dis: "1944" },
+          { z: 96, s: "Cm", n: "Curium", m: 247.0, c: "metal", p: "solid", dis: "1944" },
+          { z: 97, s: "Bk", n: "Berkelium", m: 247.0, c: "metal", p: "solid", dis: "1949" },
+          { z: 98, s: "Cf", n: "Californium", m: 251.0, c: "metal", p: "solid", dis: "1950" },
+          { z: 99, s: "Es", n: "Einsteinium", m: 252.0, c: "metal", p: "solid", dis: "1952" },
+           { z: 100, s: "Fm", n: "Fermium", m: 259.0, c: "actinide", p: "solid", dis: "1952" },
+          { z: 101, s: "Md", n: "Mendelevium", m: 262.0, c: "actinide", p: "solid", dis: "1955" },
+          { z: 102, s: "No", n: "Nobelium", m: 256.0, c: "actinide", p: "solid", dis: "1958" },
+          { z: 103, s: "Lr", n: "Lawrencium", m: 278.0, c: "actinide", p: "solid", dis: "1962" },
+          { z: 104, s: "Rf", n: "Rutherfordium", m: 267.0, c: "transmetal", p: "solid", dis: "1964" },
+          { z: 105, s: "Db", n: "Dubnium", m: 268.0, c: "transmetal", p: "solid", dis: "1962" },
+          { z: 106, s: "Sg", n: "Seaborgium", m: 269.0, c: "transmetal", p: "solid", dis: "1964" },
+          { z: 107, s: "Bh", n: "Bohrium", m: 270.0, c: "transmetal", p: "solid", dis: "1980" },
+          { z: 108, s: "Hs", n: "Hassium", m: 277.0, c: "transmetal", p: "solid", dis: "1982" },
+          { z: 109, s: "Mt", n: "Meitnerium", m: 278.0, c: "transmetal", p: "solid", dis: "1982" },
+          { z: 110, s: "Ds", n: "Darmstadtium", m: 281.0, c: "transmetal", p: "solid", dis: "1984" },
+          { z: 111, s: "Rg", n: "Roentgenium", m: 278.0, c: "transmetal", p: "solid", dis: "1984" },
+          { z: 112, s: "Cn", n: "Copernicium", m: 282.0, c: "transmetal", p: "solid", dis: "1984" },
+          { z: 113, s: "Nh", n: "Nihonium", m: 284.0, c: "transmetal", p: "solid", dis: "2004" },
+          { z: 114, s: "Fl", n: "Flerovium", m: 289.0, c: "transmetal", p: "solid", dis: "1982" },
+          { z: 115, s: "Mc", n: "Moscovium", m: 292.0, c: "transmetal", p: "solid", dis: "1982" },
+          { z: 116, s: "Lv", n: "Livermorium", m: 292.0, c: "transmetal", p: "solid", dis: "2000" },
+          { z: 117, s: "Ts", n: "Tennessine", m: 294.0, c: "metalloid", p: "solid", dis: "2010" },
+          { z: 118, s: "Og", n: "Oganesson", m: 294.0, c: "metalloid", p: "solid", dis: "2002" }
+           ];
+const byZ = {};
+elements.forEach(e => { byZ[e.z] = e; });
+function getElement(z) {
+  return byZ[z] || null;
+}
+function blockForCategory(c) {
+  const s = (c||"").toLowerCase();
+  if (s.indexOf("alkali")>=0) return "s";
+  if (s.indexOf("transition")>=0 || s.indexOf("transmetal")>=0) return "d";
+  if (s.indexOf("lanthanide")>=0 || s.indexOf("actinide")>=0) return "f";
+  if (s.indexOf("metalloid")>=0) return "p";
+  if (s.indexOf("noble gas")>=0) return "p";
+  if (s.indexOf("nonmetal")>=0) return "p";
+  return "main";
+}
+function createCell(e) {
+  const cell = document.createElement("div");
+  cell.className = "cell";
+  const num = document.createElement("span");
+  num.className = "num";
+  num.textContent = e.z;
+  const sym = document.createElement("span");
+  sym.className = "sym";
+  sym.textContent = e.s;
+  const name = document.createElement("span");
+  name.className = "name";
+  name.textContent = e.n;
+  const tooltip = document.createElement("div");
+  tooltip.className = "tooltip";
+  tooltip.style.display = "none";
+  tooltip.textContent = e.z + " " + e.n + " - " + e.c + " (" + e.m + " u)";
+  cell.appendChild(num);
+  cell.appendChild(sym);
+  cell.appendChild(name);
+  cell.appendChild(tooltip);
+  const mass = document.createElement("span"); mass.className = "mass"; mass.textContent = e.m + " u"; cell.appendChild(mass);
+  const cat = document.createElement("span"); cat.className = "category"; cat.textContent = e.c; cell.appendChild(cat);
+  const phase = document.createElement("span"); phase.className = "phase"; phase.textContent = e.p.charAt(0).toUpperCase() + e.p.slice(1); cell.appendChild(phase);
+  cell.addEventListener("mouseenter", () => { tooltip.style.display = "block"; });
+  cell.addEventListener("mouseleave", () => { tooltip.style.display = "none"; });
+  return cell;
+}
+// position map starts here (row, col)
+const posMap = [
+  { z: 1, r: 1, c: 1 },
+  { z: 2, r: 1, c: 18 },
+  { z: 3, r: 2, c: 1 },
+  { z: 4, r: 2, c: 2 },
+  ,
+  { z: 6, r: 2, c: 14 },
+  { z: 7, r: 2, c: 15 },
+  { z: 8, r: 2, c: 16 },
+  { z: 9, r: 2, c: 17 },
+  { z: 10, r: 2, c: 18 },
+  { z: 11, r: 3, c: 1 },
+  { z: 12, r: 3, c: 2 },
+  { z: 13, r: 3, c: 13 },
+  { z: 14, r: 3, c: 14 },
+  { z: 15, r: 3, c: 15 },
+  { z: 16, r: 3, c: 16 },
+  { z: 17, r: 3, c: 17 },
+  { z: 18, r: 3, c: 18 },
+  { z: 19, r: 4, c: 1 },
+  { z: 20, r: 4, c: 2 },
+  { z: 21, r: 4, c: 3 },
+  { z: 22, r: 4, c: 4 },
+  { z: 23, r: 4, c: 5 },
+  { z: 24, r: 4, c: 6 },
+  { z: 25, r: 4, c: 7 },
+  { z: 26, r: 4, c: 8 },
+  { z: 27, r: 4, c: 9 },
+  { z: 28, r: 4, c: 10 },
+  { z: 29, r: 4, c: 11 },
+  { z: 30, r: 4, c: 12 },
+  { z: 31, r: 4, c: 13 },
+  { z: 32, r: 4, c: 14 },
+  { z: 33, r: 4, c: 15 },
+  { z: 34, r: 4, c: 16 },
+  { z: 35, r: 4, c: 17 },
+  { z: 36, r: 4, c: 18 },
+  { z: 37, r: 5, c: 1 },
+  { z: 38, r: 5, c: 2 },
+  { z: 39, r: 5, c: 3 },
+  { z: 40, r: 5, c: 4 },
+  { z: 41, r: 5, c: 5 },
+  { z: 42, r: 5, c: 6 },
+  { z: 43, r: 5, c: 7 },
+  { z: 44, r: 5, c: 8 },
+  { z: 45, r: 5, c: 9 },
+  { z: 46, r: 5, c: 10 },
+  { z: 47, r: 5, c: 11 },
+  { z: 48, r: 5, c: 12 },
+  { z: 49, r: 5, c: 13 },
+  { z: 50, r: 5, c: 14 },
+  { z: 51, r: 5, c: 15 },
+  { z: 52, r: 5, c: 16 },
+  { z: 53, r: 5, c: 17 },
+  { z: 54, r: 5, c: 18 },
+  { z: 55, r: 6, c: 1 },
+  { z: 56, r: 6, c: 2 },
+  { z: 57, r: 6, c: 3 },
+  { z: 58, r: 9, c: 1 },
+  { z: 59, r: 9, c: 2 },
+  { z: 60, r: 9, c: 3 },
+  { z: 61, r: 9, c: 4 },
+  { z: 62, r: 9, c: 5 },
+  { z: 63, r: 9, c: 6 },
+  { z: 64, r: 9, c: 7 },
+  { z: 65, r: 9, c: 8 },
+  { z: 66, r: 9, c: 9 },
+  { z: 67, r: 9, c: 10 },
+  { z: 68, r: 9, c: 11 },
+  { z: 69, r: 9, c: 12 },
+  { z: 70, r: 9, c: 13 },
+  { z: 71, r: 9, c: 14 },
+  { z: 72, r: 6, c: 4 },
+  { z: 73, r: 6, c: 5 },
+  { z: 74, r: 6, c: 6 },
+  { z: 75, r: 6, c: 7 },
+  { z: 76, r: 6, c: 8 },
+  { z: 77, r: 6, c: 9 },
+  { z: 78, r: 6, c: 10 },
+  { z: 79, r: 6, c: 11 },
+  { z: 80, r: 6, c: 12 },
+  { z: 81, r: 6, c: 13 },
+  { z: 82, r: 6, c: 14 },
+  { z: 83, r: 6, c: 15 },
+  { z: 84, r: 6, c: 16 },
+  { z: 85, r: 6, c: 17 },
+  { z: 86, r: 6, c: 18 },
+  { z: 87, r: 7, c: 1 },
+  { z: 88, r: 7, c: 2 },
+  { z: 89, r: 7, c: 3 },
+  { z: 90, r: 10, c: 1 },
+  { z: 91, r: 10, c: 2 },
+  { z: 92, r: 10, c: 3 },
+  { z: 93, r: 10, c: 4 },
+  { z: 94, r: 10, c: 5 },
+  { z: 95, r: 10, c: 6 },
+  { z: 96, r: 10, c: 7 },
+  { z: 97, r: 10, c: 8 },
+  { z: 98, r: 10, c: 9 },
+  { z: 99, r: 10, c: 10 },
+  { z: 100, r: 10, c: 11 },
+  { z: 101, r: 10, c: 12 },
+  { z: 102, r: 10, c: 13 },
+  { z: 103, r: 10, c: 14 },
+  { z: 104, r: 7, c: 4 },
+  { z: 105, r: 7, c: 5 },
+  { z: 106, r: 7, c: 6 },
+  { z: 107, r: 7, c: 7 },
+  { z: 108, r: 7, c: 8 },
+  { z: 109, r: 7, c: 9 },
+  { z: 110, r: 7, c: 10 },
+  { z: 111, r: 7, c: 11 },
+  { z: 112, r: 7, c: 12 },
+  { z: 113, r: 7, c: 13 },
+  { z: 114, r: 7, c: 14 },
+  { z: 115, r: 7, c: 15 },
+  { z: 116, r: 7, c: 16 },
+  { z: 117, r: 7, c: 17 },
+  { z: 118, r: 7, c: 18 },
+];
+
+posMap.forEach(pos => {
+  const e = getElement(pos.z);
+  if (!e) return;
+  const cell = createCell(e);
+  cell.className = "cell block-" + blockForCategory(e.c);
+  cell.style.left = (pos.c - 1) * 54 + "px";
+  cell.style.top = (pos.r - 1) * 54 + "px";
+  document.getElementById("periodic-table").appendChild(cell);
+});
+
+</script>
+</body>
+</html>

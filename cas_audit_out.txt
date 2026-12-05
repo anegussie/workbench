@@ -1,0 +1,217 @@
+11 Na:  
+12 Mg:  
+13 Al:  
+14 Si:  
+15 P:  
+16 S:  
+17 Cl:  
+18 Ar:  
+19 K:  
+20 Ca:  failed after retries
+21 Sc:  failed after retries
+22 Ti:  
+23 V:  
+24 Cr:  
+25 Mn:  
+26 Fe:  
+27 Co:  
+28 Ni:  
+29 Cu:  
+30 Zn:  
+31 Ga:  
+32 Ge:  failed after retries
+33 As:  failed after retries
+34 Se:  
+35 Br:  
+36 Kr:  
+37 Rb:  
+38 Sr:  
+39 Y:  
+40 Zr:  
+41 Nb:  
+42 Mo:  
+43 Tc:  
+44 Ru:  failed after retries
+45 Rh:  failed after retries
+46 Pd:  
+47 Ag:  
+48 Cd:  
+49 In:  
+50 Sn:  
+51 Sb:  
+52 Te:  
+53 I:  
+54 Xe:  
+55 Cs:  failed after retries
+56 Ba:  failed after retries
+57 La:  
+58 Ce:  
+59 Pr:  
+60 Nd:  
+61 Pm:  
+62 Sm:  
+63 Eu:  
+64 Gd:  
+65 Tb:  
+66 Dy:  
+67 Ho:  failed after retries
+68 Er:  failed after retries
+69 Tm:  
+70 Yb:  
+71 Lu:  
+72 Hf:  
+73 Ta:  
+74 W:  
+75 Re:  
+76 Os:  
+77 Ir:  
+78 Pt:  
+79 Au:  failed after retries
+80 Hg:  failed after retries
+81 Tl:  
+82 Pb:  
+83 Bi:  
+84 Po:  
+85 At:  
+86 Rn:  
+87 Fr:  
+88 Ra:  
+89 Ac:  
+90 Th:  
+91 Pa:  failed after retries
+102 No:  failed after retries
+103 Lr:  
+104 Rf:  
+105 Db:  
+106 Sg:  
+107 Bh:  
+108 Hs:  
+109 Mt:  
+110 Ds:  
+111 Rg:  
+112 Cn:  
+113 Nh:  failed after retries
+114 Fl:  failed after retries
+115 Mc:  
+116 Lv:  
+117 Ts:  
+118 Og:  
+
+--- differences vs app data ---
+  H app=12385-13-6  wikipedia: no CAS found (undefined)
+  He app=7440-59-7  wikipedia: no CAS found (undefined)
+  Li app=7439-93-2  wikipedia: no CAS found (undefined)
+  Be app=7440-41-7  wikipedia: no CAS found (undefined)
+  B app=7440-42-8  wikipedia: no CAS found (undefined)
+  N app=17778-88-0  wikipedia: no CAS found (undefined)
+  O app=7782-44-7  wikipedia: no CAS found (undefined)
+  F app=7782-41-4  wikipedia: no CAS found (undefined)
+  Ne app=7440-01-9  wikipedia: no CAS found (undefined)
+  Na app=7440-23-5  wikipedia: no CAS found (undefined)
+  Mg app=7439-95-4  wikipedia: no CAS found (undefined)
+  Al app=7429-90-5  wikipedia: no CAS found (undefined)
+  Si app=7440-21-3  wikipedia: no CAS found (undefined)
+  P app=7723-14-0  wikipedia: no CAS found (undefined)
+  S app=7704-34-9  wikipedia: no CAS found (undefined)
+  Cl app=Cl: 7782-50-5  wikipedia: no CAS found (undefined)
+  Ar app=7440-37-1  wikipedia: no CAS found (undefined)
+  K app=7440-09-7  wikipedia: no CAS found (undefined)
+  Ca app=7440-70-2  wikipedia: no CAS found (failed after retries)
+  Sc app=7440-20-2  wikipedia: no CAS found (failed after retries)
+  Ti app=7440-32-6  wikipedia: no CAS found (undefined)
+  V app=7440-62-2  wikipedia: no CAS found (undefined)
+  Cr app=7440-47-3  wikipedia: no CAS found (undefined)
+  Mn app=7439-96-5  wikipedia: no CAS found (undefined)
+  Fe app=7439-89-6  wikipedia: no CAS found (undefined)
+  Co app=7440-48-4  wikipedia: no CAS found (undefined)
+  Ni app=7440-02-0  wikipedia: no CAS found (undefined)
+  Cu app=7440-50-8  wikipedia: no CAS found (undefined)
+  Zn app=7440-66-6  wikipedia: no CAS found (undefined)
+  Ga app=7440-55-3  wikipedia: no CAS found (undefined)
+  Ge app=7440-56-4  wikipedia: no CAS found (failed after retries)
+  As app=7440-38-2  wikipedia: no CAS found (failed after retries)
+  Se app=7782-49-2  wikipedia: no CAS found (undefined)
+  Br app=7726-95-6  wikipedia: no CAS found (undefined)
+  Kr app=7439-90-9  wikipedia: no CAS found (undefined)
+  Rb app=7440-17-7  wikipedia: no CAS found (undefined)
+  Sr app=7440-24-6  wikipedia: no CAS found (undefined)
+  Y app=7440-65-5  wikipedia: no CAS found (undefined)
+  Zr app=7440-67-7  wikipedia: no CAS found (undefined)
+  Nb app=7440-03-1  wikipedia: no CAS found (undefined)
+  Mo app=7439-98-7  wikipedia: no CAS found (undefined)
+  Tc app=7440-26-8  wikipedia: no CAS found (undefined)
+  Ru app=7440-18-8  wikipedia: no CAS found (failed after retries)
+  Rh app=7440-16-6  wikipedia: no CAS found (failed after retries)
+  Pd app=7440-05-3  wikipedia: no CAS found (undefined)
+  Ag app=7440-22-4  wikipedia: no CAS found (undefined)
+  Cd app=7440-43-9  wikipedia: no CAS found (undefined)
+  In app=7440-74-6  wikipedia: no CAS found (undefined)
+  Sn app=7440-31-5  wikipedia: no CAS found (undefined)
+  Sb app=7440-36-0  wikipedia: no CAS found (undefined)
+  Te app=13494-80-9  wikipedia: no CAS found (undefined)
+  I app=7553-56-2  wikipedia: no CAS found (undefined)
+  Xe app=7440-63-3  wikipedia: no CAS found (undefined)
+  Ba app=7440-39-3  wikipedia: no CAS found (failed after retries)
+  La app=7439-91-0  wikipedia: no CAS found (undefined)
+  Ce app=7440-45-1  wikipedia: no CAS found (undefined)
+  Pr app=7440-10-0  wikipedia: no CAS found (undefined)
+  Nd app=7440-00-8  wikipedia: no CAS found (undefined)
+  Pm app=7440-12-2  wikipedia: no CAS found (undefined)
+  Sm app=7440-19-9  wikipedia: no CAS found (undefined)
+  Eu app=7440-53-1  wikipedia: no CAS found (undefined)
+  Gd app=7440-54-2  wikipedia: no CAS found (undefined)
+  Tb app=7440-27-9  wikipedia: no CAS found (undefined)
+  Dy app=7429-91-6  wikipedia: no CAS found (undefined)
+  Ho app=7440-60-0  wikipedia: no CAS found (failed after retries)
+  Er app=7440-52-0  wikipedia: no CAS found (failed after retries)
+  Tm app=7440-30-4  wikipedia: no CAS found (undefined)
+  Yb app=7440-64-4  wikipedia: no CAS found (undefined)
+  Lu app=7439-94-3  wikipedia: no CAS found (undefined)
+  Hf app=7440-58-6  wikipedia: no CAS found (undefined)
+  Ta app=7440-25-7  wikipedia: no CAS found (undefined)
+  W app=7440-33-7  wikipedia: no CAS found (undefined)
+  Re app=7440-15-5  wikipedia: no CAS found (undefined)
+  Os app=7440-04-2  wikipedia: no CAS found (undefined)
+  Ir app=7439-88-5  wikipedia: no CAS found (undefined)
+  Pt app=7440-06-4  wikipedia: no CAS found (undefined)
+  Au app=7440-57-5  wikipedia: no CAS found (failed after retries)
+  Hg app=7439-97-6  wikipedia: no CAS found (failed after retries)
+  Tl app=7440-28-0  wikipedia: no CAS found (undefined)
+  Pb app=7439-92-1  wikipedia: no CAS found (undefined)
+  Bi app=7440-69-9  wikipedia: no CAS found (undefined)
+  Po app=7440-08-6  wikipedia: no CAS found (undefined)
+  At app=7440-68-8  wikipedia: no CAS found (undefined)
+  Rn app=10043-92-2  wikipedia: no CAS found (undefined)
+  Fr app=7440-73-5  wikipedia: no CAS found (undefined)
+  Ra app=7440-14-4  wikipedia: no CAS found (undefined)
+  Ac app=7440-34-8  wikipedia: no CAS found (undefined)
+  Th app=7440-29-1  wikipedia: no CAS found (undefined)
+  Pa app=7440-13-3  wikipedia: no CAS found (failed after retries)
+  U app=7440-61-1  wikipedia: no CAS found (undefined)
+  Np app=7439-99-8  wikipedia: no CAS found (undefined)
+  Pu app=7440-07-5  wikipedia: no CAS found (undefined)
+  Am app=7440-35-9  wikipedia: no CAS found (undefined)
+  Cm app=7440-51-9  wikipedia: no CAS found (undefined)
+  Bk app=7440-40-6  wikipedia: no CAS found (undefined)
+  Cf app=7440-71-3  wikipedia: no CAS found (undefined)
+  Es app=7429-92-7  wikipedia: no CAS found (undefined)
+  Fm app=7440-72-4  wikipedia: no CAS found (undefined)
+  Md app=7440-11-1  wikipedia: no CAS found (undefined)
+  No app=10028-14-5  wikipedia: no CAS found (failed after retries)
+  Lr app=22537-19-5  wikipedia: no CAS found (undefined)
+  Rf app=53850-36-5  wikipedia: no CAS found (undefined)
+  Db app=53850-35-4  wikipedia: no CAS found (undefined)
+  Sg app=54038-81-2  wikipedia: no CAS found (undefined)
+  Bh app=54037-14-8  wikipedia: no CAS found (undefined)
+  Hs app=54037-57-9  wikipedia: no CAS found (undefined)
+  Mt app=54038-01-6  wikipedia: no CAS found (undefined)
+  Ds app=54083-77-1  wikipedia: no CAS found (undefined)
+  Rg app=54386-24-2  wikipedia: no CAS found (undefined)
+  Cn app=54084-26-3  wikipedia: no CAS found (undefined)
+  Nh app=54084-70-7  wikipedia: no CAS found (failed after retries)
+  Fl app=54085-16-4  wikipedia: no CAS found (failed after retries)
+  Mc app=54085-64-2  wikipedia: no CAS found (undefined)
+  Lv app=54100-71-9  wikipedia: no CAS found (undefined)
+  Ts app=54101-14-3  wikipedia: no CAS found (undefined)
+  Og app=54144-19-3  wikipedia: no CAS found (undefined)
+0 elements differ

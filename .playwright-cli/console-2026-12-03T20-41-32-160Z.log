@@ -1,0 +1,2 @@
+[     100ms] [LOG] Loaded 118 elements, 73 numeric properties @ http://localhost:8099/periodic-table.html:3873
+[     118ms] [ERROR] Failed to load resource: the server responded with a status of 404 (File not found) @ http://localhost:8099/favicon.ico:0

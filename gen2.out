@@ -1,0 +1,5 @@
+Traceback (most recent call last):
+  File "/tmp/gen2_run.py", line 21, in <module>
+    assert (r,c) not in p;p.add((r,c))
+           ^^^^^^^^^^^^^^
+AssertionError

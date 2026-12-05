@@ -1,0 +1,5 @@
+Traceback (most recent call last):
+  File "/Users/mymac/tt/gen2_local.py", line 21, in <module>
+    assert (r,c) not in p;p.add((r,c))
+           ^^^^^^^^^^^^^^
+AssertionError

@@ -1,0 +1,14 @@
+const fs=require('fs');
+eval(fs.readFileSync('elements.js','utf8').replace(/^const /gm,'var '));
+const cats={};ELEMENTS.forEach(e=>cats[e.cat]=(cats[e.cat]||0)+1);console.log(cats);
+console.log('missing half_y radioactive:',ELEMENTS.filter(e=>!e.stable&&!e.half_y).map(e=>e.s));
+console.log('no vp:',ELEMENTS.filter(e=>!e.vp||e.vp.length<2).map(e=>e.s).join(' '));
+console.log('sound:',ELEMENTS.filter(e=>e.sound!=null).map(e=>e.s+':'+e.sound).join(' '));
+console.log('mohs:',ELEMENTS.filter(e=>e.mohs!=null).map(e=>e.s+':'+e.mohs).join(' '));
+console.log('redox count:',ELEMENTS.reduce((a,e)=>a+(e.redox?e.redox.length:0),0));
+console.log('redox Fe:',JSON.stringify(ELEMENTS.find(e=>e.s==='Fe').redox));
+console.log('xs B:',JSON.stringify(ELEMENTS.find(e=>e.s==='B').xs));
+console.log('no uses:',ELEMENTS.filter(e=>!e.uses).map(e=>e.s).join(' '));
+console.log('no summary count:',ELEMENTS.filter(e=>!e.summary).length);
+console.log('half_rxn Cl:',ELEMENTS.find(e=>e.s==='Cl').half_rxn);
+console.log('phases:', ELEMENTS.map(e=>e.phase).join(' '));

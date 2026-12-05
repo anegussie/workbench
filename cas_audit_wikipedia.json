@@ -1,0 +1,356 @@
+{
+ "H": {
+  "values": []
+ },
+ "He": {
+  "values": []
+ },
+ "Li": {
+  "values": []
+ },
+ "Be": {
+  "values": []
+ },
+ "B": {
+  "values": []
+ },
+ "C": {
+  "values": []
+ },
+ "N": {
+  "values": []
+ },
+ "O": {
+  "values": []
+ },
+ "F": {
+  "values": []
+ },
+ "Ne": {
+  "values": []
+ },
+ "Na": {
+  "values": []
+ },
+ "Mg": {
+  "values": []
+ },
+ "Al": {
+  "values": []
+ },
+ "Si": {
+  "values": []
+ },
+ "P": {
+  "values": []
+ },
+ "S": {
+  "values": []
+ },
+ "Cl": {
+  "values": []
+ },
+ "Ar": {
+  "values": []
+ },
+ "K": {
+  "values": []
+ },
+ "Ca": {
+  "error": "failed after retries"
+ },
+ "Sc": {
+  "error": "failed after retries"
+ },
+ "Ti": {
+  "values": []
+ },
+ "V": {
+  "values": []
+ },
+ "Cr": {
+  "values": []
+ },
+ "Mn": {
+  "values": []
+ },
+ "Fe": {
+  "values": []
+ },
+ "Co": {
+  "values": []
+ },
+ "Ni": {
+  "values": []
+ },
+ "Cu": {
+  "values": []
+ },
+ "Zn": {
+  "values": []
+ },
+ "Ga": {
+  "values": []
+ },
+ "Ge": {
+  "error": "failed after retries"
+ },
+ "As": {
+  "error": "failed after retries"
+ },
+ "Se": {
+  "values": []
+ },
+ "Br": {
+  "values": []
+ },
+ "Kr": {
+  "values": []
+ },
+ "Rb": {
+  "values": []
+ },
+ "Sr": {
+  "values": []
+ },
+ "Y": {
+  "values": []
+ },
+ "Zr": {
+  "values": []
+ },
+ "Nb": {
+  "values": []
+ },
+ "Mo": {
+  "values": []
+ },
+ "Tc": {
+  "values": []
+ },
+ "Ru": {
+  "error": "failed after retries"
+ },
+ "Rh": {
+  "error": "failed after retries"
+ },
+ "Pd": {
+  "values": []
+ },
+ "Ag": {
+  "values": []
+ },
+ "Cd": {
+  "values": []
+ },
+ "In": {
+  "values": []
+ },
+ "Sn": {
+  "values": []
+ },
+ "Sb": {
+  "values": []
+ },
+ "Te": {
+  "values": []
+ },
+ "I": {
+  "values": []
+ },
+ "Xe": {
+  "values": []
+ },
+ "Cs": {
+  "error": "failed after retries"
+ },
+ "Ba": {
+  "error": "failed after retries"
+ },
+ "La": {
+  "values": []
+ },
+ "Ce": {
+  "values": []
+ },
+ "Pr": {
+  "values": []
+ },
+ "Nd": {
+  "values": []
+ },
+ "Pm": {
+  "values": []
+ },
+ "Sm": {
+  "values": []
+ },
+ "Eu": {
+  "values": []
+ },
+ "Gd": {
+  "values": []
+ },
+ "Tb": {
+  "values": []
+ },
+ "Dy": {
+  "values": []
+ },
+ "Ho": {
+  "error": "failed after retries"
+ },
+ "Er": {
+  "error": "failed after retries"
+ },
+ "Tm": {
+  "values": []
+ },
+ "Yb": {
+  "values": []
+ },
+ "Lu": {
+  "values": []
+ },
+ "Hf": {
+  "values": []
+ },
+ "Ta": {
+  "values": []
+ },
+ "W": {
+  "values": []
+ },
+ "Re": {
+  "values": []
+ },
+ "Os": {
+  "values": []
+ },
+ "Ir": {
+  "values": []
+ },
+ "Pt": {
+  "values": []
+ },
+ "Au": {
+  "error": "failed after retries"
+ },
+ "Hg": {
+  "error": "failed after retries"
+ },
+ "Tl": {
+  "values": []
+ },
+ "Pb": {
+  "values": []
+ },
+ "Bi": {
+  "values": []
+ },
+ "Po": {
+  "values": []
+ },
+ "At": {
+  "values": []
+ },
+ "Rn": {
+  "values": []
+ },
+ "Fr": {
+  "values": []
+ },
+ "Ra": {
+  "values": []
+ },
+ "Ac": {
+  "values": []
+ },
+ "Th": {
+  "values": []
+ },
+ "Pa": {
+  "error": "failed after retries"
+ },
+ "U": {
+  "values": []
+ },
+ "Np": {
+  "values": []
+ },
+ "Pu": {
+  "values": []
+ },
+ "Am": {
+  "values": []
+ },
+ "Cm": {
+  "values": []
+ },
+ "Bk": {
+  "values": []
+ },
+ "Cf": {
+  "values": []
+ },
+ "Es": {
+  "values": []
+ },
+ "Fm": {
+  "values": []
+ },
+ "Md": {
+  "values": []
+ },
+ "No": {
+  "error": "failed after retries"
+ },
+ "Lr": {
+  "values": []
+ },
+ "Rf": {
+  "values": []
+ },
+ "Db": {
+  "values": []
+ },
+ "Sg": {
+  "values": []
+ },
+ "Bh": {
+  "values": []
+ },
+ "Hs": {
+  "values": []
+ },
+ "Mt": {
+  "values": []
+ },
+ "Ds": {
+  "values": []
+ },
+ "Rg": {
+  "values": []
+ },
+ "Cn": {
+  "values": []
+ },
+ "Nh": {
+  "error": "failed after retries"
+ },
+ "Fl": {
+  "error": "failed after retries"
+ },
+ "Mc": {
+  "values": []
+ },
+ "Lv": {
+  "values": []
+ },
+ "Ts": {
+  "values": []
+ },
+ "Og": {
+  "values": []
+ }
+}
