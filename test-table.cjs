@@ -1149,6 +1149,66 @@ suite('engineering calculators', async () => {
       set('combFuel', 'H2O'); bad('comb water', txt('combOut'));
       set('combFuel', 'U'); bad('comb uranium', txt('combOut'));
 
+      /* pipe: water 20C, commercial steel, 25 mm bore, 20 L/min, 10 m
+         -> v = 0.68 m/s, Re = 16,912 turbulent, f = 0.0306, dP = 2.82 kPa */
+      sel('pipeFluid', 'Water 20 C'); sel('pipeRough', 'Commercial steel');
+      set('pipeID', 25); set('pipeQ', 20); set('pipeL', 10);
+      t = txt('pipeOut');
+      if (!/0\.68 m\/s/.test(t) || !/2\.82 kPa/.test(t) || !/turbulent/.test(t)) out.hits.push('pipe: ' + t.slice(0, 90));
+      bad('pipe', t);
+      sel('pipeFluid', 'Engine oil SAE 30 (40 C)'); set('pipeQ', 0.5);
+      t = txt('pipeOut');
+      if (!/laminar/.test(t)) out.hits.push('pipe laminar: ' + t.slice(0, 90));
+      bad('pipe oil', t);
+      set('pipeQ', 0); bad('pipe Q=0', txt('pipeOut'));
+      set('pipeQ', 20); sel('pipeFluid', 'Water 20 C');
+
+      /* cylinder: bore 50, rod 28, 100 bar, 20 L/min
+         -> push 19.6 kN, pull 13.5 kN, 0.170 m/s push */
+      set('cylBore', 50); set('cylRod', 28); set('cylP', 100); set('cylQ', 20);
+      t = txt('cylOut');
+      if (!/19\.6 kN/.test(t) || !/13\.5 kN/.test(t) || !/0\.170 m\/s/.test(t)) out.hits.push('cyl: ' + t.slice(0, 90));
+      bad('cyl', t);
+      set('cylRod', 60); bad('cyl rod>bore', txt('cylOut'));
+      set('cylRod', 28);
+
+      /* three-phase: 400 V, 10 A, pf 0.85, eff 90%
+         -> S = 6.93 kVA, P = 5.89 kW, Q = 3.65 kvar, shaft 5.30 kW */
+      set('acV', 400); set('acI', 10); set('acPF', 0.85); set('acEff', 90);
+      t = txt('acOut');
+      if (!/6\.93 kVA/.test(t) || !/5\.89 kW/.test(t) || !/3\.65 kvar/.test(t) || !/5\.30 kW/.test(t)) out.hits.push('ac: ' + t.slice(0, 90));
+      bad('ac', t);
+      set('acPF', 1.2); bad('ac pf>1', txt('acOut'));
+      set('acPF', 0.85);
+
+      /* bearing: deep groove ball, C = 12.7 kN, Fr = 1.5 kN, 1500 rpm, 90%
+         -> L10 = (12.7/1.5)^3 = 607 Mrev = 6,744 h */
+      sel('brgType', 'Deep groove ball'); set('brgC', 12.7); set('brgFr', 1.5); set('brgRpm', 1500); sel('brgRel', '90');
+      t = txt('brgOut');
+      if (!/607 million rev/.test(t) || !/6,744 hours/.test(t)) out.hits.push('brg: ' + t.slice(0, 90));
+      bad('brg', t);
+      sel('brgRel', '99');
+      t = txt('brgOut');
+      if (!/127 million rev/.test(t) || !/1,416 hours/.test(t)) out.hits.push('brg 99%: ' + t.slice(0, 90));
+      bad('brg 99', t);
+      sel('brgRel', '90');
+
+      /* LED: 5 V supply, white 3.2 V at 20 mA -> R = 90 ohm, 36 mW, E12 82 ohm */
+      set('ledVs', 5); sel('ledVf', 'White (3.2 V)'); set('ledIf', 20);
+      t = txt('ledOut');
+      if (!/90\.0/.test(t) || !/36 mW/.test(t) || !/82/.test(t)) out.hits.push('led: ' + t.slice(0, 90));
+      bad('led', t);
+      set('ledVs', 3); bad('led Vs<Vf', txt('ledOut'));
+      set('ledVs', 5);
+
+      /* battery: 3.7 V, 2.5 Ah, 500 mW -> 9.25 Wh, 18.50 h, 0.05C */
+      set('battV', 3.7); set('battAh', 2.5); set('battLoad', 500); sel('battUnit', 'mW');
+      t = txt('battOut');
+      if (!/9\.3 Wh/.test(t) || !/18\.50 h/.test(t) || !/0\.05C/.test(t)) out.hits.push('batt: ' + t.slice(0, 90));
+      bad('batt', t);
+      set('battLoad', 0); bad('batt load 0', txt('battOut'));
+      set('battLoad', 500);
+
       return out;
     });
     check('engineering calculators: no NaN/Infinity leaks', r.hits.length === 0, r.hits.slice(0, 6).join(' | '));
@@ -1168,6 +1228,44 @@ suite('engineering calculators', async () => {
     check('xrd wavelength chips set the input', chips.lam === '1.5418', chips.lam);
     check('fuel chips set the input', chips.fuel === 'CH4', chips.fuel);
     check('combustion reacts to chip', /CH4/.test(chips.comb), chips.comb);
+    check('no errors', errs.length === 0, errs.join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
+suite('material head-to-head', async () => {
+  const { browser, page, errs } = await launch(SOURCE);
+  try {
+    await page.evaluate(() => switchTab('mats'));
+    await page.waitForSelector('#matCmpOut', { timeout: 10000 });
+    const r = await page.evaluate(() => {
+      const out = { hits: [] };
+      const BAD = /NaN|Infinity|\bundefined\b/;
+      const txt = id => document.getElementById(id).textContent;
+      const set = (id, v) => { const el = document.getElementById(id); el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); };
+      /* defaults: A36 / Al 6061-T6 / Ti-6Al-4V with specific strength 31.8 / 102.2 / 198.6 kJ/kg */
+      const t0 = txt('matCmpOut');
+      if (!/A36 structural steel/.test(t0) || !/Al 6061-T6/.test(t0) || !/Ti-6Al-4V/.test(t0)) out.hits.push('defaults: ' + t0.slice(0, 90));
+      if (!/31\.8/.test(t0) || !/102\.2/.test(t0) || !/198\.6/.test(t0)) out.hits.push('specific strength row: ' + t0.slice(0, 120));
+      if (BAD.test(t0)) out.hits.push('default leaks: ' + t0.slice(0, 90));
+      /* one pick left is not a comparison */
+      set('matCmp1', ''); set('matCmp2', '');
+      const t1 = txt('matCmpOut');
+      if (!/at least two/.test(t1)) out.hits.push('single pick: ' + t1.slice(0, 90));
+      /* swap a material in */
+      set('matCmp1', '304 stainless');
+      const t2 = txt('matCmpOut');
+      if (!/304 stainless/.test(t2) || !/A36 structural steel/.test(t2)) out.hits.push('swap: ' + t2.slice(0, 90));
+      if (BAD.test(t2)) out.hits.push('swap leaks: ' + t2.slice(0, 90));
+      /* composites have no yield column quirks to trip on; keep them in the mix */
+      set('matCmp0', 'Al 6061-T6'); set('matCmp1', 'Al 7075-T6'); set('matCmp2', 'CFRP, unidirectional');
+      const t3 = txt('matCmpOut');
+      if (!/500\.0/.test(t3)) out.hits.push('cfrp specific strength: ' + t3.slice(0, 120));
+      if (BAD.test(t3)) out.hits.push('cfrp leaks: ' + t3.slice(0, 90));
+      return out;
+    });
+    check('material head-to-head: defaults, derived rows and swaps', r.hits.length === 0, r.hits.slice(0, 6).join(' | '));
     check('no errors', errs.length === 0, errs.join('; '));
   } finally {
     await browser.close();

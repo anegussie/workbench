@@ -2743,7 +2743,11 @@ function renderMaterials(){
     '<select id="matCat" aria-label="Material class"><option value="">all classes</option>'+cats.map(c => '<option value="'+c+'">'+c+'</option>').join('')+'</select>'+
     '<select id="matRank" aria-label="Rank materials by">'+MAT_RANKS.map((r, i) => '<option value="'+i+'"'+(i===0?' selected':'')+'>'+r[0]+'</option>').join('')+'</select>'+
     '</div><div id="matOut"></div>'+
-    '<div class="hint">Typical rounded design values for screening. Strength is yield for ductile materials and tensile for brittle ones; max T is the melting point for metals and the continuous service temperature for polymers and composites. Costs are rough 2024-era bulk prices. Click a composition element to open its dossier. Verify against real datasheets before design.</div></div>';
+    '<div class="hint">Typical rounded design values for screening. Strength is yield for ductile materials and tensile for brittle ones; max T is the melting point for metals and the continuous service temperature for polymers and composites. Costs are rough 2024-era bulk prices. Click a composition element to open its dossier. Verify against real datasheets before design.</div></div>'+
+    '<div class="qr-section"><h3>Head-to-head</h3><div class="fields">'+
+    ['A36 structural steel','Al 6061-T6','Ti-6Al-4V'].map((def, i) => '<select id="matCmp'+i+'" aria-label="Material to compare, slot '+(i+1)+'"><option value="">- pick a material -</option>'+MATERIALS.map(m => '<option value="'+esc(m[0])+'"'+(m[0]===def?' selected':'')+'>'+esc(m[0])+'</option>').join('')+'</select>').join('')+
+    '</div><div id="matCmpOut"></div>'+
+    '<div class="hint">Side-by-side screening of two or three materials, with the derived numbers engineers argue about: specific strength, specific stiffness and stiffness per dollar. Best value in each row is bolded; lower is better for density and cost. Same rounded-value caveats as the table above.</div></div>';
   const draw = () => {
     const q = (document.getElementById('matFilter').value || '').toLowerCase().trim();
     const cat = document.getElementById('matCat').value;
@@ -2771,7 +2775,40 @@ function renderMaterials(){
   document.getElementById('matFilter').addEventListener('input', draw);
   document.getElementById('matCat').addEventListener('change', draw);
   document.getElementById('matRank').addEventListener('change', draw);
+  const drawCmp = () => {
+    const out = document.getElementById('matCmpOut');
+    const mats = [0,1,2].map(i => MATERIALS.find(m => m[0] === document.getElementById('matCmp'+i).value)).filter(Boolean);
+    if(mats.length < 2){ out.innerHTML = '<span class="warn-note">Pick at least two materials to compare.</span>'; return; }
+    const us = state.units === 'US';
+    const rows = [
+      ['Class', m => m[1], () => null, ''],
+      ['Composition', m => m[2], () => null, ''],
+      ['Density '+(us?'(lb/ft3)':'(g/cm3)'), m => isNum(m[3]) ? (us ? (m[3]*62.4305).toFixed(2) : m[3].toFixed(2)) : null, m => isNum(m[3]) ? m[3] : null, 'min'],
+      ['Young '+(us?'(ksi)':'(GPa)'), m => isNum(m[4]) ? (us ? Math.round(m[4]*145.038).toLocaleString() : String(m[4])) : null, m => isNum(m[4]) ? m[4] : null, 'max'],
+      ['Strength '+(us?'(ksi)':'(MPa)'), m => isNum(m[5]) ? (us ? (m[5]*0.145038).toFixed(1) : String(m[5])) : null, m => isNum(m[5]) ? m[5] : null, 'max'],
+      ['Max T ('+state.tempUnit+')', m => isNum(m[6]) ? toTemp(m[6]+273.15).toFixed(0) : null, m => isNum(m[6]) ? m[6] : null, 'max'],
+      ['k '+(us?'(BTU/h ft F)':'(W/m K)'), m => isNum(m[9]) ? (us ? (m[9]*0.57779).toFixed(2) : String(m[9])) : null, m => isNum(m[9]) ? m[9] : null, 'max'],
+      ['Cost ($/kg)', m => isNum(m[8]) ? String(m[8]) : null, m => isNum(m[8]) ? m[8] : null, 'min'],
+      ['Specific strength (kJ/kg)', m => isNum(m[5]) && isNum(m[3]) ? (m[5]/m[3]).toFixed(1) : null, m => isNum(m[5]) && isNum(m[3]) ? m[5]/m[3] : null, 'max'],
+      ['Specific stiffness (E^1/3 / rho)', m => isNum(m[4]) && isNum(m[3]) ? (Math.cbrt(m[4])/m[3]).toFixed(2) : null, m => isNum(m[4]) && isNum(m[3]) ? Math.cbrt(m[4])/m[3] : null, 'max'],
+      ['Stiffness per dollar (GPa/$)', m => isNum(m[4]) && isNum(m[8]) && m[8] > 0 ? (m[4]/m[8]).toFixed(1) : null, m => isNum(m[4]) && isNum(m[8]) && m[8] > 0 ? m[4]/m[8] : null, 'max'],
+      ['Notes', m => m[7], () => null, '']
+    ];
+    out.innerHTML = '<div class="scroll-x"><table class="qr-table"><thead><tr><th>Property</th>'+mats.map(m => '<th>'+esc(m[0])+'</th>').join('')+'</tr></thead><tbody>'+
+      rows.map(r => {
+        const raws = mats.map(r[2]);
+        const vals = raws.filter(v => v !== null);
+        let best = -1;
+        if(r[3] && vals.length > 1){
+          const bi = vals.indexOf(r[3] === 'max' ? Math.max(...vals) : Math.min(...vals));
+          best = raws.indexOf(vals[bi]);
+        }
+        return '<tr><td>'+r[0]+'</td>'+mats.map((m, i) => '<td>'+(r[1](m) === null ? '-' : (i === best ? '<b>'+r[1](m)+'</b>' : r[1](m)))+'</td>').join('')+'</tr>';
+      }).join('')+'</tbody></table></div>';
+  };
+  [0,1,2].forEach(i => document.getElementById('matCmp'+i).addEventListener('change', drawCmp));
   draw();
+  drawCmp();
 }
 
 /* Ashby-style scatter plot drawn as inline SVG, log axes for wide ranges */
@@ -2983,6 +3020,13 @@ const tools = {
   xrdEl:'Cu', xrdLambda:1.5406, xrdH:1, xrdK:1, xrdL:1,
   rtdType:'Pt100', rtdT:100, rtdT0:0, rtdTUnit:'C',
   combFuel:'C8H18', combEA:0, combMass:1,
+  /* pipe pressure loss, hydraulic cylinder, three-phase power, bearing life, LED resistor, battery runtime */
+  pipeFluid:'Water 20 C', pipeRough:'Commercial steel', pipeID:25, pipeQ:20, pipeL:10,
+  cylBore:50, cylRod:28, cylP:100, cylQ:20,
+  acV:400, acI:10, acPF:0.85, acEff:90,
+  brgType:'Deep groove ball', brgC:12.7, brgFr:1.5, brgRpm:1500, brgRel:'90',
+  ledVs:5, ledVf:'White (3.2 V)', ledIf:20,
+  battV:3.7, battAh:2.5, battLoad:500, battUnit:'mW',
   cellT:298.15, cellQ:1,
   sel:{cat:'', minMp:'', maxRho:'', minYoung:'', minTc:'', sort:'young'}
 };
@@ -3965,6 +4009,14 @@ const RTD_TYPES = [['Pt100',100,0.00385],['Pt500',500,0.00385],['Pt1000',1000,0.
 /* best normal-conductors for the skin-effect calculator, resistivity ascending.
    Top-level, so it must survive a missing elements.js like the other data constants. */
 const CONDUCTORS = ELEMENTS_SAFE().filter(e => isNum(e.res) && e.res > 0 && e.res < 1e-7).sort((a, b) => a.res - b.res);
+/* pipe flow: [name, density kg/m3, dynamic viscosity Pa s]; roughness in mm (Moody chart values) */
+const PIPE_FLUIDS = [['Water 20 C',998.2,1.002e-3],['Water 60 C',983.2,0.467e-3],['Water 90 C',965.3,0.315e-3],['Glycol 50/50 20 C',1073,2.5e-3],['Engine oil SAE 30 (40 C)',870,0.095],['ATF (40 C)',850,0.03],['Air 20 C 1 atm',1.204,1.813e-5]];
+const PIPE_ROUGH = [['Drawn tubing, copper or plastic',0.0015],['Commercial steel',0.045],['Galvanized steel',0.15],['Cast iron',0.26],['Concrete',1]];
+/* rolling bearings: [name, life exponent p]; L10 reliability factor a1 per reliability percent */
+const BRG_TYPES = [['Deep groove ball',3],['Self-aligning ball',3],['Spherical roller',10/3],['Tapered roller',10/3],['Cylindrical roller',10/3]];
+const BRG_REL = [['90',1],['95',0.62],['96',0.53],['97',0.44],['98',0.33],['99',0.21]];
+/* LED forward voltage by colour, [name, Vf volts] */
+const LED_VF = [['Red (1.8 V)',1.8],['Amber (2.0 V)',2.0],['Green (2.2 V)',2.2],['Blue (3.0 V)',3.0],['White (3.2 V)',3.2],['UV (3.4 V)',3.4],['Infrared (1.2 V)',1.2]];
 
 /* ---------- engineering calculators ---------- */
 function pvReport(){
@@ -4115,6 +4167,123 @@ function combReport(){
   out.innerHTML = '<div class="out"><b>'+tools.combFuel+', M = '+M.toFixed(2)+' g/mol</b></div>'+
     '<div class="out">stoichiometric O&#8322;: '+o2.toFixed(2)+' mol/mol fuel; air: '+air.toFixed(2)+' mol/mol ('+afR.toFixed(2)+' kg air/kg fuel). At '+EA.toFixed(0)+'% excess air: AFR '+(afR*(1 + EA/100)).toFixed(2)+', flue gas '+flue.toFixed(2)+' mol/mol</div>'+
     '<div class="hint">Complete combustion to CO&#8322; and H&#8322;O; fuel sulfur burns to SO&#8322; and fuel nitrogen is assumed inert. Dry-air O&#8322; fraction 20.95%. CO&#8322; output: '+co2.toFixed(2)+' kg per kg of fuel. Real burners need 5-20% excess to avoid smoke; stoichiometric flame is the hottest the reaction gets.</div>';
+}
+function pipeReport(){
+  const out = document.getElementById('pipeOut');
+  const fl = PIPE_FLUIDS.find(x => x[0] === tools.pipeFluid);
+  const rg = PIPE_ROUGH.find(x => x[0] === tools.pipeRough);
+  if(!fl || !rg){ out.innerHTML = '<span class="warn-note">Pick a fluid and a pipe material.</span>'; return; }
+  const D = num(tools.pipeID)/1000, Q = num(tools.pipeQ)/60000, L = num(tools.pipeL);
+  if(!(isNum(D) && D >= 1e-6 && D <= 1)){ out.innerHTML = '<span class="warn-note">Pipe bore must be between 0.001 and 1000 mm.</span>'; return; }
+  if(!(isNum(Q) && Q > 0 && Q <= 2)){ out.innerHTML = '<span class="warn-note">Flow rate must be between 0 and 120 L/min.</span>'; return; }
+  if(!(isNum(L) && L > 0 && L <= 100000)){ out.innerHTML = '<span class="warn-note">Pipe length must be between 0 and 100 km.</span>'; return; }
+  const rho = fl[1], mu = fl[2];
+  const A = Math.PI*D*D/4, v = Q/A, Re = rho*v*D/mu, rel = (rg[1]/1000)/D;
+  let f, regime;
+  if(Re < 2300){ f = 64/Re; regime = 'laminar'; }
+  else if(Re < 4000){ f = 0.316*Math.pow(Re, -0.25); regime = 'transitional'; }
+  else { f = 0.25/Math.pow(Math.log10(rel/3.7 + 5.74/Math.pow(Re, 0.9)), 2); regime = 'turbulent'; }
+  if(!isFinite(f) || f <= 0 || !isFinite(v) || !isFinite(Re)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  const dP = f*(L/D)*rho*v*v/2;                    /* Pa */
+  const head = dP/(rho*9.80665);                   /* m of this fluid column */
+  if(!isFinite(dP) || !isFinite(head)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  const us = state.units === 'US';
+  out.innerHTML = '<div class="out"><b>'+tools.pipeFluid+' in '+tools.pipeRough+', bore '+(D*1000).toFixed(1)+' mm, '+L.toFixed(1)+' m long</b></div>'+
+    '<div class="out">velocity <b>'+v.toFixed(2)+' m/s</b>'+(us ? ' ('+(v*3.28084).toFixed(1)+' ft/s)' : '')+', Re = '+Math.round(Re).toLocaleString()+' ('+regime+'), friction factor f = '+f.toFixed(4)+'</div>'+
+    '<div class="out">pressure loss <b>'+(dP/1000).toFixed(2)+' kPa</b>'+(us ? ' ('+(dP/6894.757).toFixed(2)+' psi)' : '')+', equal to '+head.toFixed(2)+' m of fluid column</div>'+
+    '<div class="hint">Darcy-Weisbach: Swamee-Jain friction factor in turbulence, 64/Re below Re 2300, transitional values are uncertain. Absolute roughness '+rg[1]+' mm. Keep water lines near 1-2.5 m/s: faster burns pump energy and erodes bends, slower lets sediment settle. Fittings add their own loss (K factors or equivalent length).</div>';
+}
+function cylReport(){
+  const out = document.getElementById('cylOut');
+  const b = num(tools.cylBore), r = num(tools.cylRod), P = num(tools.cylP), Q = num(tools.cylQ);
+  if(!(isNum(b) && b >= 0.1 && b <= 1000)){ out.innerHTML = '<span class="warn-note">Bore must be between 0.1 and 1000 mm.</span>'; return; }
+  if(!(isNum(r) && r >= 0 && r < b)){ out.innerHTML = '<span class="warn-note">Rod diameter must be smaller than the bore (hollow rod makes no thrust).</span>'; return; }
+  if(!(isNum(P) && P > 0 && P <= 10000)){ out.innerHTML = '<span class="warn-note">Pressure must be between 0 and 10,000 bar.</span>'; return; }
+  if(!(isNum(Q) && Q > 0 && Q <= 10000)){ out.innerHTML = '<span class="warn-note">Flow rate must be between 0 and 10,000 L/min.</span>'; return; }
+  const A1 = Math.PI*b*b/4, A2 = Math.PI*(b*b - r*r)/4;      /* mm2 */
+  const Fp = P*A1/10, Fr = P*A2/10;                          /* bar x mm2 / 10 = N */
+  const vP = Q*1e6/60/A1, vR = Q*1e6/60/A2;                  /* L/min -> mm3/s / mm2 = mm/s */
+  if(!isFinite(Fp) || !isFinite(Fr) || !isFinite(vP) || !isFinite(vR)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  const us = state.units === 'US';
+  out.innerHTML = '<div class="out"><b>bore '+b+' mm, rod '+r+' mm, '+P+' bar, '+Q+' L/min</b></div>'+
+    '<div class="out">push <b>'+(Fp/1000).toFixed(1)+' kN</b>'+(us ? ' ('+(Fp*0.224809).toFixed(0)+' lbf)' : '')+', pull '+(Fr/1000).toFixed(1)+' kN'+(us ? ' ('+(Fr*0.224809).toFixed(0)+' lbf)' : '')+', rod/bore area ratio '+(A1/A2).toFixed(2)+'</div>'+
+    '<div class="out">speed '+(vP/1000).toFixed(3)+' m/s push, '+(vR/1000).toFixed(3)+' m/s pull'+(us ? ' ('+(vP/25.4).toFixed(1)+', '+(vR/25.4).toFixed(1)+' in/s)' : '')+'</div>'+
+    '<div class="hint">F = P x A on the full bore for push, on the annulus for pull, so a double-acting cylinder pulls with '+((A2/A1)*100).toFixed(0)+'% of its push force. Speed follows flow divided by area. At 200+ bar check rod buckling over the stroke and the port pressure rating, not just the barrel.</div>';
+}
+function acReport(){
+  const out = document.getElementById('acOut');
+  const V = num(tools.acV), I = num(tools.acI), pf = num(tools.acPF), eff = num(tools.acEff);
+  if(!(isNum(V) && V > 0 && V <= 1e6)){ out.innerHTML = '<span class="warn-note">Line voltage must be between 0 and 1 MV.</span>'; return; }
+  if(!(isNum(I) && I > 0 && I <= 1e6)){ out.innerHTML = '<span class="warn-note">Current must be between 0 and 1 MA.</span>'; return; }
+  if(!(isNum(pf) && pf > 0 && pf <= 1)){ out.innerHTML = '<span class="warn-note">Power factor must be between 0 and 1.</span>'; return; }
+  if(!(isNum(eff) && eff > 0 && eff <= 100)){ out.innerHTML = '<span class="warn-note">Efficiency must be between 0 and 100%.</span>'; return; }
+  const S = Math.sqrt(3)*V*I;                               /* VA */
+  const P = S*pf;                                           /* W */
+  const Qv = S*Math.sqrt(1 - pf*pf);                         /* var */
+  const shaft = P*eff/100;                                  /* W */
+  if(!isFinite(S) || !isFinite(P) || !isFinite(Qv) || !isFinite(shaft)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  const us = state.units === 'US';
+  out.innerHTML = '<div class="out"><b>'+V+' V, '+I+' A per line, pf '+pf.toFixed(2)+', efficiency '+eff+'%</b></div>'+
+    '<div class="out">apparent power <b>'+(S/1000).toFixed(2)+' kVA</b>, real power <b>'+(P/1000).toFixed(2)+' kW</b>'+(us ? ' ('+(P/745.7).toFixed(2)+' hp input)' : '')+', reactive '+((Qv/1000).toFixed(2))+' kvar</div>'+
+    '<div class="out">shaft output '+(shaft/1000).toFixed(2)+' kW'+(us ? ' ('+(shaft/745.7).toFixed(2)+' hp)' : '')+' at '+eff+'% efficiency</div>'+
+    '<div class="hint">Three-phase: S = root-3 x V_LL x I_line, P = S x pf. Correcting pf from '+pf.toFixed(2)+' to 0.95 cuts line current about '+(100*(1 - pf/0.95)).toFixed(0)+'% for the same real power - that is why utilities penalise poor pf. Motor nameplates list output power; input is output divided by efficiency.</div>';
+}
+function brgReport(){
+  const out = document.getElementById('brgOut');
+  const bt = BRG_TYPES.find(x => x[0] === tools.brgType);
+  const rel = BRG_REL.find(x => x[0] === tools.brgRel);
+  if(!bt || !rel){ out.innerHTML = '<span class="warn-note">Pick a bearing type and a reliability.</span>'; return; }
+  const C = num(tools.brgC), Fr = num(tools.brgFr), n = num(tools.brgRpm);
+  if(!(isNum(C) && C > 0 && C <= 1e5)){ out.innerHTML = '<span class="warn-note">Dynamic capacity must be between 0 and 100,000 kN.</span>'; return; }
+  if(!(isNum(Fr) && Fr > 0 && Fr <= 1e5)){ out.innerHTML = '<span class="warn-note">Radial load must be between 0 and 100,000 kN.</span>'; return; }
+  if(!(isNum(n) && n > 0 && n <= 1e6)){ out.innerHTML = '<span class="warn-note">Speed must be between 0 and 1,000,000 rpm.</span>'; return; }
+  const p = bt[1], a1 = rel[1];
+  const L10 = Math.pow(C/Fr, p)*a1;                         /* millions of rev */
+  const hours = L10*1e6/(60*n);
+  if(!isFinite(L10) || !isFinite(hours)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  out.innerHTML = '<div class="out"><b>'+tools.brgType+', C = '+C+' kN, radial load '+Fr+' kN, '+n+' rpm</b></div>'+
+    '<div class="out">L'+tools.brgRel+' life <b>'+(L10 >= 100 ? Math.round(L10).toLocaleString() : L10.toFixed(1))+' million rev</b> = <b>'+hours.toLocaleString(undefined, {maximumFractionDigits: 0})+' hours</b> ('+(hours/8760).toFixed(1)+' years continuous)</div>'+
+    '<div class="hint">ISO 281 style: L = a1 x (C/P)^p with p = 3 for ball bearings, 10/3 for roller; a1 covers reliability above 90%. Life is inversely proportional to load cubed, so doubling load cuts ball-bearing life to an eighth. Add the service factor and check for contamination and lubrication before trusting catalog C.</div>';
+}
+function ledReport(){
+  const out = document.getElementById('ledOut');
+  const vf = LED_VF.find(x => x[0] === tools.ledVf);
+  if(!vf){ out.innerHTML = '<span class="warn-note">Pick an LED colour.</span>'; return; }
+  const Vs = num(tools.ledVs), If = num(tools.ledIf);
+  if(!(isNum(Vs) && Vs > 0 && Vs <= 1000)){ out.innerHTML = '<span class="warn-note">Supply voltage must be between 0 and 1000 V.</span>'; return; }
+  if(!(isNum(If) && If > 0 && If <= 1000)){ out.innerHTML = '<span class="warn-note">LED current must be between 0 and 1000 mA.</span>'; return; }
+  const V0 = vf[1];
+  if(Vs <= V0){ out.innerHTML = '<div class="hint">Supply '+Vs+' V cannot forward-bias a '+V0+' V LED - there is nothing left for the resistor. Use a higher supply, or drive the LED from a switching regulator in constant-current mode.</div>'; return; }
+  const R = (Vs - V0)*1000/If;                              /* ohm */
+  const Pd = (Vs - V0)*If;                                  /* mW in the resistor */
+  const E12 = [10,12,15,18,22,27,33,39,47,56,68,82];
+  let best = null;
+  for(const m of E12) for(const k of [1,10,100,1000,1e4,1e5,1e6,1e7]){
+    const v = m*k;
+    if(!best || Math.abs(v - R) < Math.abs(best - R)) best = v;
+  }
+  if(!isFinite(R) || !isFinite(best) || best <= 0){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  const Ifb = (Vs - V0)/best*1000;
+  const Pdb = (Vs - V0)*Ifb;
+  out.innerHTML = '<div class="out"><b>'+Vs+' V supply, '+tools.ledVf+' LED at '+If+' mA</b></div>'+
+    '<div class="out">series resistor <b>'+R.toFixed(1)+' &Omega;</b>, dissipating <b>'+Pd.toFixed(0)+' mW</b> (pick a '+(Pd > 250 ? '1 W' : Pd > 125 ? '0.5 W' : '0.25 W')+' part for margin)</div>'+
+    '<div class="out">nearest E12 value: <b>'+best.toLocaleString()+' &Omega;</b>, giving '+Ifb.toFixed(1)+' mA and '+Pdb.toFixed(0)+' mW in the resistor</div>'+
+    '<div class="hint">R = (Vsupply - Vf) / If. Never run a LED from a voltage source without a series resistor: forward voltage sags with heat and current runs away. For dimming, use PWM rather than raising the resistance - the colour of white and blue LEDs shifts as current changes.</div>';
+}
+function battReport(){
+  const out = document.getElementById('battOut');
+  const V = num(tools.battV), Ah = num(tools.battAh), load = num(tools.battLoad);
+  if(!(isNum(V) && V > 0 && V <= 1000)){ out.innerHTML = '<span class="warn-note">Battery voltage must be between 0 and 1000 V.</span>'; return; }
+  if(!(isNum(Ah) && Ah > 0 && Ah <= 1e5)){ out.innerHTML = '<span class="warn-note">Capacity must be between 0 and 100,000 Ah.</span>'; return; }
+  if(!(isNum(load) && load > 0)){ out.innerHTML = '<span class="warn-note">Enter a positive load.</span>'; return; }
+  const Wh = V*Ah;
+  const loadW = tools.battUnit === 'kW' ? load*1000 : tools.battUnit === 'mW' ? load/1000 : load;  /* W */
+  const hours = Wh/loadW;
+  const C = loadW/(V*Ah);                                    /* rate relative to capacity */
+  if(!isFinite(hours) || !isFinite(C)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  out.innerHTML = '<div class="out"><b>'+V+' V, '+Ah+' Ah = '+Wh.toFixed(1)+' Wh pack</b></div>'+
+    '<div class="out">load '+(loadW < 1 ? (loadW*1000).toFixed(0)+' mW' : loadW.toFixed(2)+' W')+': runtime about <b>'+hours.toFixed(2)+' h</b>'+(hours < 1 ? ' ('+(hours*60).toFixed(0)+' min)' : '')+', discharge rate '+C.toFixed(2)+'C</div>'+
+    '<div class="hint">Runtime = energy / load, before losses. A boost or buck converter wastes 5-15%, lithium cells lose a few percent more below 0 C, and rated capacity assumes a gentle 0.2C discharge - pull '+C.toFixed(1)+'C and you get less than the label says. Peukert effect: usable capacity shrinks as the discharge rate climbs.</div>';
 }
 function renderTools(){
   const v = document.getElementById('tools-view');
@@ -4317,6 +4486,32 @@ function renderTools(){
       '<div class="fields">fuel mass <input type="number" id="combMass" aria-label="Fuel mass, kilograms" step="any" value="'+tools.combMass+'"> kg</div>'+
       '<div class="chips"><span class="chip" data-fuel="CH4">CH4</span><span class="chip" data-fuel="C3H8">C3H8</span><span class="chip" data-fuel="C8H18">C8H18</span><span class="chip" data-fuel="CO">CO</span><span class="chip" data-fuel="H2">H2</span></div>'+
       '<div id="combOut"></div></div>'+
+    '<div class="calc"><h4>Pipe pressure loss</h4>'+
+      '<div class="fields">fluid <select id="pipeFluid" aria-label="Fluid">'+PIPE_FLUIDS.map(f => '<option value="'+f[0]+'"'+(f[0]===tools.pipeFluid?' selected':'')+'>'+f[0]+'</option>').join('')+'</select></div>'+
+      '<div class="fields">pipe <select id="pipeRough" aria-label="Pipe material">'+PIPE_ROUGH.map(f => '<option value="'+f[0]+'"'+(f[0]===tools.pipeRough?' selected':'')+'>'+f[0]+'</option>').join('')+'</select> bore <input type="number" id="pipeID" aria-label="Pipe bore, millimetres" step="any" value="'+tools.pipeID+'"> mm</div>'+
+      '<div class="fields">flow <input type="number" id="pipeQ" aria-label="Flow rate, litres per minute" step="any" value="'+tools.pipeQ+'"> L/min over <input type="number" id="pipeL" aria-label="Pipe length, metres" step="any" value="'+tools.pipeL+'"> m</div>'+
+      '<div id="pipeOut"></div></div>'+
+    '<div class="calc"><h4>Hydraulic cylinder</h4>'+
+      '<div class="fields">bore <input type="number" id="cylBore" aria-label="Cylinder bore, millimetres" step="any" value="'+tools.cylBore+'"> mm, rod <input type="number" id="cylRod" aria-label="Rod diameter, millimetres" step="any" value="'+tools.cylRod+'"> mm</div>'+
+      '<div class="fields">pressure <input type="number" id="cylP" aria-label="Pressure, bar" step="any" value="'+tools.cylP+'"> bar, flow <input type="number" id="cylQ" aria-label="Flow rate, litres per minute" step="any" value="'+tools.cylQ+'"> L/min</div>'+
+      '<div id="cylOut"></div></div>'+
+    '<div class="calc"><h4>Three-phase power</h4>'+
+      '<div class="fields">line voltage <input type="number" id="acV" aria-label="Line voltage, volts" step="any" value="'+tools.acV+'"> V, line current <input type="number" id="acI" aria-label="Line current, amperes" step="any" value="'+tools.acI+'"> A</div>'+
+      '<div class="fields">power factor <input type="number" id="acPF" aria-label="Power factor" step="any" value="'+tools.acPF+'">, motor efficiency <input type="number" id="acEff" aria-label="Motor efficiency, percent" step="any" value="'+tools.acEff+'"> %</div>'+
+      '<div id="acOut"></div></div>'+
+    '<div class="calc"><h4>Bearing life (L10)</h4>'+
+      '<div class="fields">bearing <select id="brgType" aria-label="Bearing type">'+BRG_TYPES.map(f => '<option value="'+f[0]+'"'+(f[0]===tools.brgType?' selected':'')+'>'+f[0]+'</option>').join('')+'</select></div>'+
+      '<div class="fields">dynamic capacity C <input type="number" id="brgC" aria-label="Dynamic capacity, kilonewtons" step="any" value="'+tools.brgC+'"> kN, radial load <input type="number" id="brgFr" aria-label="Radial load, kilonewtons" step="any" value="'+tools.brgFr+'"> kN</div>'+
+      '<div class="fields">speed <input type="number" id="brgRpm" aria-label="Shaft speed, rpm" step="any" value="'+tools.brgRpm+'"> rpm, reliability <select id="brgRel" aria-label="Reliability percent">'+BRG_REL.map(f => '<option value="'+f[0]+'"'+(f[0]===tools.brgRel?' selected':'')+'>'+f[0]+'%</option>').join('')+'</select></div>'+
+      '<div id="brgOut"></div></div>'+
+    '<div class="calc"><h4>LED series resistor</h4>'+
+      '<div class="fields">supply <input type="number" id="ledVs" aria-label="Supply voltage, volts" step="any" value="'+tools.ledVs+'"> V, LED <select id="ledVf" aria-label="LED colour and forward voltage">'+LED_VF.map(f => '<option value="'+f[0]+'"'+(f[0]===tools.ledVf?' selected':'')+'>'+f[0]+'</option>').join('')+'</select></div>'+
+      '<div class="fields">target current <input type="number" id="ledIf" aria-label="LED forward current, milliamps" step="any" value="'+tools.ledIf+'"> mA</div>'+
+      '<div id="ledOut"></div></div>'+
+    '<div class="calc"><h4>Battery energy and runtime</h4>'+
+      '<div class="fields">pack <input type="number" id="battV" aria-label="Pack voltage, volts" step="any" value="'+tools.battV+'"> V, <input type="number" id="battAh" aria-label="Capacity, amp hours" step="any" value="'+tools.battAh+'"> Ah</div>'+
+      '<div class="fields">load <input type="number" id="battLoad" aria-label="Load power" step="any" value="'+tools.battLoad+'"> <select id="battUnit" aria-label="Load unit">'+['mW','W','kW'].map(u => '<option'+(u===tools.battUnit?' selected':'')+'>'+u+'</option>').join('')+'</select></div>'+
+      '<div id="battOut"></div></div>'+
     '<div class="calc"><h4>Unit converter</h4>'+
       '<div class="fields"><input type="number" id="unitVal" aria-label="Value to convert" value="'+tools.uValue+'"><select id="unitFrom" aria-label="Unit of the input value">'+Object.keys(UNITS[tools.uGroup].u).map(u => '<option value="'+u+'"'+(u===tools.uFrom?' selected':'')+'>'+u+'</option>').join('')+'</select>'+
       '<select id="unitGroup" aria-label="Quantity to convert">'+Object.keys(UNITS).map(g => '<option value="'+g+'"'+(g===tools.uGroup?' selected':'')+'>'+g+'</option>').join('')+'</select></div>'+
@@ -4490,6 +4685,31 @@ function renderTools(){
   on('combFuel', e => { tools.combFuel = e.target.value; combReport(); });
   on('combEA', e => { tools.combEA = num(e.target.value); combReport(); });
   on('combMass', e => { tools.combMass = num(e.target.value); combReport(); });
+  on('pipeFluid', e => { tools.pipeFluid = e.target.value; pipeReport(); });
+  document.getElementById('pipeRough').addEventListener('change', e => { tools.pipeRough = e.target.value; pipeReport(); });
+  on('pipeID', e => { tools.pipeID = num(e.target.value); pipeReport(); });
+  on('pipeQ', e => { tools.pipeQ = num(e.target.value); pipeReport(); });
+  on('pipeL', e => { tools.pipeL = num(e.target.value); pipeReport(); });
+  on('cylBore', e => { tools.cylBore = num(e.target.value); cylReport(); });
+  on('cylRod', e => { tools.cylRod = num(e.target.value); cylReport(); });
+  on('cylP', e => { tools.cylP = num(e.target.value); cylReport(); });
+  on('cylQ', e => { tools.cylQ = num(e.target.value); cylReport(); });
+  on('acV', e => { tools.acV = num(e.target.value); acReport(); });
+  on('acI', e => { tools.acI = num(e.target.value); acReport(); });
+  on('acPF', e => { tools.acPF = num(e.target.value); acReport(); });
+  on('acEff', e => { tools.acEff = num(e.target.value); acReport(); });
+  document.getElementById('brgType').addEventListener('change', e => { tools.brgType = e.target.value; brgReport(); });
+  on('brgC', e => { tools.brgC = num(e.target.value); brgReport(); });
+  on('brgFr', e => { tools.brgFr = num(e.target.value); brgReport(); });
+  on('brgRpm', e => { tools.brgRpm = num(e.target.value); brgReport(); });
+  document.getElementById('brgRel').addEventListener('change', e => { tools.brgRel = e.target.value; brgReport(); });
+  document.getElementById('ledVf').addEventListener('change', e => { tools.ledVf = e.target.value; ledReport(); });
+  on('ledVs', e => { tools.ledVs = num(e.target.value); ledReport(); });
+  on('ledIf', e => { tools.ledIf = num(e.target.value); ledReport(); });
+  on('battV', e => { tools.battV = num(e.target.value); battReport(); });
+  on('battAh', e => { tools.battAh = num(e.target.value); battReport(); });
+  on('battLoad', e => { tools.battLoad = num(e.target.value); battReport(); });
+  document.getElementById('battUnit').addEventListener('change', e => { tools.battUnit = e.target.value; battReport(); });
   document.querySelectorAll('#tools-view .chips .chip[data-l]').forEach(c => c.addEventListener('click', () => { tools.xrdLambda = parseFloat(c.dataset.l); const i = document.getElementById('xrdLambda'); if(i) i.value = c.dataset.l; xrdReport(); }));
   document.querySelectorAll('#tools-view .chips .chip[data-fuel]').forEach(c => c.addEventListener('click', () => { tools.combFuel = c.dataset.fuel; const i = document.getElementById('combFuel'); if(i) i.value = c.dataset.fuel; combReport(); }));
   on('unitVal', e => { tools.uValue = num(e.target.value); unitReport(); });
@@ -4512,6 +4732,7 @@ function renderTools(){
   vpReport(); galReport(); subReport(); partReport(); wireReport(); insReport();
   beamReport(); buckReport(); torsReport(); pcbReport(); rebarReport();
   pvReport(); boltReport(); sprReport(); skinReport(); xrdReport(); rtdReport(); combReport();
+  pipeReport(); cylReport(); acReport(); brgReport(); ledReport(); battReport();
 }
 
 /* ---------- full data table ---------- */
