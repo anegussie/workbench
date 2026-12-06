@@ -1462,6 +1462,58 @@ suite('engineering calculators', async () => {
       if (!/no standard size reaches/.test(t)) out.hits.push('cable long run: ' + t.slice(0, 90));
       sel('cdL', 10); sel('cdLenUnit', 'm');
 
+      /* transformer: 100:10 turns, 120 V in, 8 ohm load
+         -> 10.000:1, 12.00 V out, 800.00 ohm reflected, 18.0 VA */
+      sel('tfNp', 100); sel('tfNs', 10); sel('tfVp', 120); sel('tfZs', 8);
+      t = txt('tfOut');
+      if (!/10\.000:1/.test(t) || !/12\.00 V/.test(t) || !/800\.00/.test(t) || !/18\.0 VA/.test(t)) out.hits.push('transformer: ' + t.slice(0, 90));
+      bad('transformer', t);
+
+      /* cap energy: 100 uF at 48 V into 10 ohm, t = 0.1 ms
+         -> 115.2 mJ stored, 4.8 A peak, tau 1 ms, 43.43 V at 0.1 ms */
+      sel('ceC', 100); sel('ceV', 48); sel('ceR', 10); sel('ceT', 0.1);
+      t = txt('ceOut');
+      if (!/115\.2 mJ/.test(t) || !/4\.8 A/.test(t) || !/43\.43 V/.test(t)) out.hits.push('cap energy: ' + t.slice(0, 90));
+      bad('cap energy', t);
+
+      /* MOSFET: 48 V, 10 A, 100 kHz, tr+tf 40 ns, Qg 50 nC, Vg 10, Rds 5 mOhm
+         -> Psw 0.96 W, Pg 0.05 W, Pcond 0.5 W, total 1.51 W */
+      sel('mfV', 48); sel('mfI', 10); sel('mfF', 100); sel('mfTr', 20); sel('mfTf', 20); sel('mfQg', 50); sel('mfVg', 10); sel('mfRds', 5);
+      t = txt('mfOut');
+      if (!/0\.96 W/.test(t) || !/0\.50 W/.test(t) || !/1\.51 W/.test(t)) out.hits.push('mosfet: ' + t.slice(0, 90));
+      bad('mosfet', t);
+
+      /* Schmitt: 5 V, R1=R2=100k, VOH 5, VOL 0
+         -> VT+ 2.500 V, VT- 0.000 V, hysteresis 2500 mV */
+      sel('stVcc', 5); sel('stR1', 100000); sel('stR2', 100000); sel('stVoh', 5); sel('stVol', 0);
+      t = txt('stOut');
+      if (!/2\.500 V/.test(t) || !/2500 mV/.test(t)) out.hits.push('schmitt: ' + t.slice(0, 90));
+      bad('schmitt', t);
+      sel('stVoh', 6);
+      t = txt('stOut');
+      if (!/Output swing must satisfy/.test(t)) out.hits.push('schmitt swing guard: ' + t.slice(0, 90));
+      sel('stVoh', 5);
+
+      /* NTC temp mode: B 3950, R25 10k, 25 C, 5 V divider, 10k pull-up
+         -> 10.00 k at 25 C, 2.500 V out */
+      sel('ntcMode', 'temp'); sel('ntcB', 3950); sel('ntcR25', 10000); sel('ntcT', 25); sel('ntcV', 5); sel('ntcPu', 10000);
+      t = txt('ntcOut');
+      if (!/10\.00 k/.test(t) || !/2\.500 V/.test(t)) out.hits.push('ntc temp: ' + t.slice(0, 90));
+      bad('ntc temp', t);
+      /* NTC res mode: measured 2.5 V -> 10 k -> 25.0 C */
+      sel('ntcMode', 'res'); sel('ntcVout', 2.5);
+      t = txt('ntcOut');
+      if (!/25\.0/.test(t) || !/10\.00 k/.test(t)) out.hits.push('ntc res: ' + t.slice(0, 90));
+      bad('ntc res', t);
+      sel('ntcMode', 'temp'); sel('ntcT', 25);
+
+      /* pack: 4S 1P, 3.7 V, 3 Ah, 2 A load
+         -> 14.80 V, 3.00 Ah, 44.4 Wh, 0.67C, 1.50 h */
+      sel('pkS', 4); sel('pkP', 1); sel('pkV', 3.7); sel('pkAh', 3); sel('pkLoad', 2);
+      t = txt('packOut');
+      if (!/14\.80 V/.test(t) || !/44\.4 Wh/.test(t) || !/0\.67C/.test(t) || !/1\.50 h/.test(t)) out.hits.push('pack: ' + t.slice(0, 90));
+      bad('pack', t);
+
       return out;
     });
     check('engineering calculators: no NaN/Infinity leaks', r.hits.length === 0, r.hits.slice(0, 6).join(' | '));

@@ -3099,6 +3099,13 @@ const tools = {
   znVin:12, znVz:5.1, znIl:10, znIz:5,
   i2cVcc:3.3, i2cCbus:200, i2cTr:1,
   smMode:'size', smIl:0.5, smVr:0.1, smF:'60', smWave:'full', smC:2200,
+  /* electrical engineering round 2: transformer, cap energy, MOSFET losses, Schmitt, thermistor, pack */
+  tfNp:100, tfNs:10, tfVp:120, tfZs:8,
+  ceC:100, ceV:48, ceR:10, ceT:0.1,
+  mfV:48, mfI:10, mfTr:20, mfTf:20, mfF:100, mfQg:50, mfVg:10, mfRds:5,
+  stVcc:5, stR1:100000, stR2:100000, stVoh:5, stVol:0,
+  ntcB:3950, ntcR25:10000, ntcT:25, ntcMode:'temp', ntcV:5, ntcPu:10000, ntcVout:2.5,
+  pkS:4, pkP:1, pkV:3.7, pkAh:3, pkLoad:2,
   cellT:298.15, cellQ:1,
   sel:{cat:'', minMp:'', maxRho:'', minYoung:'', minTc:'', sort:'young'}
 };
@@ -4879,6 +4886,127 @@ function cdropReport(){
     (pick ? '<div class="out">smallest standard size that fits: <b>'+pick+' mm&#178;</b> ('+engFmt(pick*1.9735, 1)+' kcmil)</div>' : '<div class="out">no standard size reaches this - run conductors in parallel or raise the distribution voltage</div>')+
     '<div class="hint">A = 2&#183;L&#183;I&#183;&#961; / V<sub>drop</sub> at 20 &#176;C, with &#961;<sub>Cu</sub> = 1.724&#215;10&#8722;&#8310; and &#961;<sub>Al</sub> = 2.82&#215;10&#8722;&#8310; &#937;m. At operating temperature copper is roughly 20% more resistive. Ampacity codes and mechanical minimums can still demand a larger conductor than voltage drop alone.</div>';
 }
+function tfReport(){
+  const out = document.getElementById('tfOut');
+  const np = num(tools.tfNp), ns = num(tools.tfNs), vp = num(tools.tfVp), zs = num(tools.tfZs);
+  if(!(isNum(np) && np > 0 && np <= 1e6) || !(isNum(ns) && ns > 0 && ns <= 1e6)){ out.innerHTML = '<span class="warn-note">Turn counts must be positive and at most 1,000,000.</span>'; return; }
+  if(!(isNum(vp) && vp > 0 && vp <= 1e4)){ out.innerHTML = '<span class="warn-note">Primary voltage must be between 0 and 10,000 V.</span>'; return; }
+  if(!(isNum(zs) && zs > 0 && zs <= 1e9)){ out.innerHTML = '<span class="warn-note">Load impedance must be positive and at most 1 G&#937;.</span>'; return; }
+  const a = np/ns;
+  const vs = vp/a;
+  const zp = a*a*zs;
+  const isec = vs/zs;
+  const ipri = isec/a;
+  const va = vp*ipri;
+  if(![a, vs, zp, isec, ipri, va].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  out.innerHTML = '<div class="out"><b>'+engFmt(a, 3)+':1</b> turns ratio - '+engFmt(vs, 2)+' V out of '+engFmt(vp, 2)+' V in</div>'+
+    '<div class="out">the '+engFmt(zs, 2)+' &#937; load reflects back as <b>'+engOhm(zp)+'</b>; primary current '+engFmt(ipri*1e3, 1)+' mA, secondary '+engFmt(isec*1e3, 1)+' mA, about '+engFmt(va, 1)+' VA</div>'+
+    '<div class="hint">V rises by Np/Ns, current falls by the same factor, and impedance scales with the square: Z<sub>p</sub> = (Np/Ns)&#178;&#183;Z<sub>s</sub>. That is how an output transformer matches a speaker or a tube plate to a load. Real transformers lose a few percent to copper and core losses, and leakage inductance rings with rectifier capacitance.</div>';
+}
+function ceReport2(){
+  const out = document.getElementById('ceOut');
+  const c = num(tools.ceC), v = num(tools.ceV), r = num(tools.ceR), t = num(tools.ceT);
+  if(!(isNum(c) && c >= 1e-3 && c <= 1e6)){ out.innerHTML = '<span class="warn-note">Capacitance must be between 1 nF and 1 F.</span>'; return; }
+  if(!(isNum(v) && v > 0 && v <= 1e4)){ out.innerHTML = '<span class="warn-note">Voltage must be between 0 and 10,000 V.</span>'; return; }
+  if(!(isNum(r) && r >= 1e-3 && r <= 1e9)){ out.innerHTML = '<span class="warn-note">Load resistance must be between 1 m&#937; and 1 G&#937;.</span>'; return; }
+  if(!(isNum(t) && t >= 0 && t <= 1e9)){ out.innerHTML = '<span class="warn-note">Time must be between 0 and 1,000,000 ms.</span>'; return; }
+  const cc = c*1e-6;
+  const e = 0.5*cc*v*v;
+  const tau = r*cc;
+  const ipk = v/r;
+  const ts = t*1e-3;
+  const vt = v*Math.exp(-ts/tau);
+  const et = 0.5*cc*vt*vt;
+  const tHalf = tau*Math.LN2;
+  if(![e, tau, ipk, vt, et, tHalf].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  out.innerHTML = '<div class="out"><b>'+engFmt(e*1e3, 1)+' mJ</b> stored at '+engFmt(v, 1)+' V - peak pulse current into '+engFmt(r, 2)+' &#937; is '+engFmt(ipk, 1)+' A</div>'+
+    '<div class="out">after '+engFmt(t, 2)+' ms (one time constant is '+engFmt(tau*1e3, 2)+' ms): '+engFmt(vt, 2)+' V left, '+engFmt(et*1e3, 2)+' mJ, half gone at '+engFmt(tHalf*1e3, 2)+' ms</div>'+
+    '<div class="hint">E = &#189;CV&#178; and V decays as e<sup>-t/RC</sup>. Doubling the voltage quadruples the energy - that is why flash and pulsed-power banks run at high voltage. The peak current is set by the loop resistance and inductance, not the capacitor alone, so keep the discharge loop short and rate the capacitor for the ripple and pulse current, not just the voltage.</div>';
+}
+function mfReport(){
+  const out = document.getElementById('mfOut');
+  const v = num(tools.mfV), i = num(tools.mfI), tr = num(tools.mfTr), tf = num(tools.mfTf);
+  const f = num(tools.mfF), qg = num(tools.mfQg), vg = num(tools.mfVg), rds = num(tools.mfRds);
+  if(!(isNum(v) && v > 0 && v <= 1e4)){ out.innerHTML = '<span class="warn-note">Bus voltage must be between 0 and 10,000 V.</span>'; return; }
+  if(!(isNum(i) && i > 0 && i <= 1e4)){ out.innerHTML = '<span class="warn-note">Load current must be between 0 and 10,000 A.</span>'; return; }
+  if(!(isNum(tr) && tr >= 1 && tr <= 1e6) || !(isNum(tf) && tf >= 1 && tf <= 1e6)){ out.innerHTML = '<span class="warn-note">Switching times must be between 1 and 1,000,000 ns.</span>'; return; }
+  if(!(isNum(f) && f >= 1 && f <= 1e4)){ out.innerHTML = '<span class="warn-note">Frequency must be between 1 and 10,000 kHz.</span>'; return; }
+  if(!(isNum(qg) && qg >= 0.1 && qg <= 1e4)){ out.innerHTML = '<span class="warn-note">Gate charge must be between 0.1 and 10,000 nC.</span>'; return; }
+  if(!(isNum(vg) && vg >= 1 && vg <= 100)){ out.innerHTML = '<span class="warn-note">Gate drive voltage must be between 1 and 100 V.</span>'; return; }
+  if(!(isNum(rds) && rds >= 0.1 && rds <= 1e4)){ out.innerHTML = '<span class="warn-note">R<sub>DS(on)</sub> must be between 0.1 and 10,000 m&#937;.</span>'; return; }
+  const fsw = f*1e3;
+  const psw = 0.5*v*i*(tr + tf)*1e-9*fsw;
+  const pgate = qg*1e-9*vg*fsw;
+  const pcond = i*i*rds*1e-3;
+  const ptot = psw + pgate + pcond;
+  if(![psw, pgate, pcond, ptot].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  out.innerHTML = '<div class="out"><b>'+engFmt(ptot, 2)+' W</b> total: '+engFmt(psw, 2)+' W switching, '+engFmt(pcond, 2)+' W conduction, '+engFmt(pgate, 3)+' W gate drive</div>'+
+    '<div class="out">switching alone is '+(ptot > 0 ? engFmt(psw/ptot*100, 0) : '-')+'% of the loss - at '+engFmt(f, 0)+' kHz it usually dominates unless the FET is well chosen</div>'+
+    '<div class="hint">P<sub>sw</sub> &#8776; &#189;&#183;V&#183;I&#183;(t<sub>r</sub> + t<sub>f</sub>)&#183;f<sub>sw</sub> while the FET sits in its linear region; gate drive costs Q<sub>g</sub>&#183;V<sub>g</sub>&#183;f<sub>sw</sub> every cycle; conduction is I&#178;R<sub>DS(on)</sub>, which climbs with junction temperature. Faster edges and a lower-Q<sub>g</sub> FET trade switching loss against EMI and gate-drive complexity.</div>';
+}
+function stReport(){
+  const out = document.getElementById('stOut');
+  const vcc = num(tools.stVcc), r1 = num(tools.stR1), r2 = num(tools.stR2);
+  const voh = num(tools.stVoh), vol = num(tools.stVol);
+  if(!(isNum(vcc) && vcc >= 0.9 && vcc <= 1e4)){ out.innerHTML = '<span class="warn-note">Supply voltage must be between 0.9 and 10,000 V.</span>'; return; }
+  if(!(isNum(r1) && r1 > 0 && r1 <= 1e9) || !(isNum(r2) && r2 > 0 && r2 <= 1e9)){ out.innerHTML = '<span class="warn-note">Resistors must be positive and at most 1 G&#937;.</span>'; return; }
+  if(!(isNum(voh) && voh >= vol && voh <= vcc) || !(isNum(vol) && vol >= 0)){ out.innerHTML = '<span class="warn-note">Output swing must satisfy 0 &#8804; V<sub>OL</sub> &#8804; V<sub>OH</sub> &#8804; V<sub>CC</sub>.</span>'; return; }
+  /* inverting Schmitt: R1 from output to the + node, R2 from + node to ground */
+  const beta = r2/(r1 + r2);
+  const vtPlus = voh*beta;
+  const vtMinus = vol*beta;
+  const vhys = vtPlus - vtMinus;
+  if(![beta, vtPlus, vtMinus, vhys].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  out.innerHTML = '<div class="out"><b>VT+ = '+engFmt(vtPlus, 3)+' V</b>, VT- = '+engFmt(vtMinus, 3)+' V, hysteresis '+engFmt(vhys*1e3, 0)+' mV</div>'+
+    '<div class="out">the input must climb past VT+ to flip the output low and fall below VT- to flip it high - a '+engFmt(vhys, 3)+' V dead band no slow or noisy edge can chatter through</div>'+
+    '<div class="hint">Inverting Schmitt trigger: R1 feeds the output back to the + node, R2 ties it to ground, so the thresholds track the output swing: VT = V<sub>out</sub>&#183;R2/(R1+R2). Hysteresis = (V<sub>OH</sub> - V<sub>OL</sub>)&#183;R2/(R1+R2). Size it to a few times the expected noise; too wide and you lose timing resolution, too narrow and a clean comparator still oscillates on a slow ramp.</div>';
+}
+function ntcReport(){
+  const out = document.getElementById('ntcOut');
+  const b = num(tools.ntcB), r25 = num(tools.ntcR25), pu = num(tools.ntcPu), v = num(tools.ntcV);
+  if(!(isNum(b) && b >= 100 && b <= 1e4)){ out.innerHTML = '<span class="warn-note">B constant must be between 100 and 10,000 K.</span>'; return; }
+  if(!(isNum(r25) && r25 > 0 && r25 <= 1e9)){ out.innerHTML = '<span class="warn-note">R25 must be positive and at most 1 G&#937;.</span>'; return; }
+  if(!(isNum(pu) && pu > 0 && pu <= 1e9)){ out.innerHTML = '<span class="warn-note">Pull-up must be positive and at most 1 G&#937;.</span>'; return; }
+  if(!(isNum(v) && v >= 0 && v <= 1e4)){ out.innerHTML = '<span class="warn-note">Divider voltage must be between 0 and 10,000 V.</span>'; return; }
+  const t0 = 298.15;
+  if(tools.ntcMode === 'temp'){
+    const t = num(tools.ntcT);
+    if(!(isNum(t) && t >= -273.15 && t <= 1e4)){ out.innerHTML = '<span class="warn-note">Temperature must be between -273.15 and 10,000 &#176;C.</span>'; return; }
+    const tk = t + 273.15;
+    const rt = r25*Math.exp(b*(1/tk - 1/t0));
+    const vout = v*rt/(pu + rt);
+    if(![rt, vout].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+    out.innerHTML = '<div class="out"><b>'+engFmt(rt/1e3, 2)+' k&#937;</b> at '+engFmt(t, 1)+' &#176;C - '+engFmt(vout, 3)+' V on a '+engFmt(v, 1)+' V divider with a '+engFmt(pu/1e3, 1)+' k pull-up</div>'+
+      '<div class="hint">R(T) = R25&#183;exp(B(1/T - 1/T25)) with T in kelvin. The divider turns that resistance into a voltage the ADC can read; linearise it in firmware with the same B-parameter equation or a lookup table if you need better than a few degrees of accuracy.</div>';
+  } else {
+    const vout = num(tools.ntcVout);
+    if(!(isNum(vout) && vout >= 0 && vout <= 1e4)){ out.innerHTML = '<span class="warn-note">Measured voltage must be between 0 and 10,000 V.</span>'; return; }
+    if(vout >= v){ out.innerHTML = '<div class="hint">The measured '+engFmt(vout, 2)+' V is not below the '+engFmt(v, 1)+' V supply - check the wiring or the ADC reference. A thermistor divider output always sits between 0 and the supply.</div>'; return; }
+    const rt = pu*vout/(v - vout);
+    const tk = 1/(1/t0 + Math.log(rt/r25)/b);
+    const tc = tk - 273.15;
+    if(![rt, tk, tc].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+    out.innerHTML = '<div class="out"><b>'+engFmt(tc, 1)+' &#176;C</b> - a measured '+engFmt(vout, 3)+' V on the divider means '+engFmt(rt/1e3, 2)+' k&#937; at the thermistor</div>'+
+      '<div class="hint">Inverting the B-parameter equation: R = R<sub>pull-up</sub>&#183;V<sub>out</sub>/(V<sub>cc</sub> - V<sub>out</sub>), then T = 1/(1/T25 + ln(R/R25)/B). The B-parameter model is a good approximation over -40 to +125 &#176;C; for wider spans use the Steinhart-Hart equation or a manufacturer lookup table.</div>';
+  }
+}
+function packReport(){
+  const out = document.getElementById('packOut');
+  const s = num(tools.pkS), p = num(tools.pkP), v = num(tools.pkV), ah = num(tools.pkAh), load = num(tools.pkLoad);
+  if(!(isNum(s) && s >= 1 && s <= 1e4) || !(isNum(p) && p >= 1 && p <= 1e4)){ out.innerHTML = '<span class="warn-note">Series and parallel counts must be between 1 and 10,000.</span>'; return; }
+  if(!(isNum(v) && v >= 0.5 && v <= 1e4)){ out.innerHTML = '<span class="warn-note">Cell voltage must be between 0.5 and 10,000 V.</span>'; return; }
+  if(!(isNum(ah) && ah > 0 && ah <= 1e4)){ out.innerHTML = '<span class="warn-note">Cell capacity must be positive and at most 10,000 Ah.</span>'; return; }
+  if(!(isNum(load) && load >= 1e-3 && load <= 1e5)){ out.innerHTML = '<span class="warn-note">Load current must be between 1 mA and 100,000 A.</span>'; return; }
+  const vpack = s*v;
+  const ahpack = p*ah;
+  const wh = vpack*ahpack;
+  const cRate = load/ahpack;
+  const runtime = ahpack/load;
+  if(![vpack, ahpack, wh, cRate, runtime].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  out.innerHTML = '<div class="out"><b>'+engFmt(vpack, 2)+' V, '+engFmt(ahpack, 2)+' Ah, '+engFmt(wh, 1)+' Wh</b> from '+s+'S'+p+'P cells</div>'+
+    '<div class="out">at '+engFmt(load, 2)+' A that is '+engFmt(cRate, 2)+'C and about '+engFmt(runtime, 2)+' h of runtime</div>'+
+    '<div class="hint">Series cells add voltage, parallel cells add capacity: V<sub>pack</sub> = S&#183;V<sub>cell</sub>, Ah<sub>pack</sub> = P&#183;Ah<sub>cell</sub>. C-rate is the load current divided by pack capacity - 1C drains the pack in an hour. Cell matching matters: the weakest cell in a series string sets how far the whole pack can swing before the BMS cuts off.</div>';
+}
 function renderTools(){
   const v = document.getElementById('tools-view');
   v.innerHTML = '<h2>Calculators</h2><div class="calc-grid">'+
@@ -5224,6 +5352,33 @@ function renderTools(){
       '<div class="fields">current <input type="number" id="cdI" aria-label="Load current, amps" step="any" value="'+tools.cdI+'"> A, system <input type="number" id="cdVsys" aria-label="System voltage, volts" step="any" value="'+tools.cdVsys+'"> V, one-way length <input type="number" id="cdL" aria-label="One-way cable length" step="any" value="'+tools.cdL+'"> <select id="cdLenUnit" aria-label="Cable length unit">'+['m','ft'].map(u => '<option'+(u===tools.cdLenUnit?' selected':'')+'>'+u+'</option>').join('')+'</select></div>'+
       '<div class="fields">metal <select id="cdMetal" aria-label="Conductor metal">'+['Cu','Al'].map(m => '<option'+(m===tools.cdMetal?' selected':'')+'>'+m+'</option>').join('')+'</select>, allowable drop <input type="number" id="cdPct" aria-label="Allowable voltage drop, percent" step="any" value="'+tools.cdPct+'"> %</div>'+
       '<div id="cdropOut"></div></div>'+
+    '<div class="calc"><h4>Transformer ratio and reflected impedance</h4>'+
+      '<div class="fields">primary turns <input type="number" id="tfNp" aria-label="Primary turns" step="1" value="'+tools.tfNp+'">, secondary turns <input type="number" id="tfNs" aria-label="Secondary turns" step="1" value="'+tools.tfNs+'">, primary voltage <input type="number" id="tfVp" aria-label="Primary voltage, volts" step="any" value="'+tools.tfVp+'"> V</div>'+
+      '<div class="fields">secondary load <input type="number" id="tfZs" aria-label="Secondary load impedance, ohms" step="any" value="'+tools.tfZs+'"> &#937;</div>'+
+      '<div id="tfOut"></div></div>'+
+    '<div class="calc"><h4>Capacitor energy and pulse</h4>'+
+      '<div class="fields">capacitance <input type="number" id="ceC" aria-label="Capacitance, microfarads" step="any" value="'+tools.ceC+'"> &#181;F, voltage <input type="number" id="ceV" aria-label="Voltage, volts" step="any" value="'+tools.ceV+'"> V</div>'+
+      '<div class="fields">load resistance <input type="number" id="ceR" aria-label="Load resistance, ohms" step="any" value="'+tools.ceR+'"> &#937;, time <input type="number" id="ceT" aria-label="Time, milliseconds" step="any" value="'+tools.ceT+'"> ms</div>'+
+      '<div id="ceOut"></div></div>'+
+    '<div class="calc"><h4>MOSFET switching and gate losses</h4>'+
+      '<div class="fields">bus <input type="number" id="mfV" aria-label="Bus voltage, volts" step="any" value="'+tools.mfV+'"> V, load current <input type="number" id="mfI" aria-label="Load current, amperes" step="any" value="'+tools.mfI+'"> A, frequency <input type="number" id="mfF" aria-label="Switching frequency, kilohertz" step="any" value="'+tools.mfF+'"> kHz</div>'+
+      '<div class="fields">rise time <input type="number" id="mfTr" aria-label="Rise time, nanoseconds" step="any" value="'+tools.mfTr+'"> ns, fall time <input type="number" id="mfTf" aria-label="Fall time, nanoseconds" step="any" value="'+tools.mfTf+'"> ns, gate charge <input type="number" id="mfQg" aria-label="Gate charge, nanocoulombs" step="any" value="'+tools.mfQg+'"> nC</div>'+
+      '<div class="fields">gate drive <input type="number" id="mfVg" aria-label="Gate drive voltage, volts" step="any" value="'+tools.mfVg+'"> V, R<sub>DS(on)</sub> <input type="number" id="mfRds" aria-label="Drain source on resistance, milliohms" step="any" value="'+tools.mfRds+'"> m&#937;</div>'+
+      '<div id="mfOut"></div></div>'+
+    '<div class="calc"><h4>Schmitt trigger hysteresis</h4>'+
+      '<div class="fields">supply <input type="number" id="stVcc" aria-label="Supply voltage, volts" step="any" value="'+tools.stVcc+'"> V, R1 <input type="number" id="stR1" aria-label="Feedback resistor, ohms" step="any" value="'+tools.stR1+'"> &#937;, R2 <input type="number" id="stR2" aria-label="Ground resistor, ohms" step="any" value="'+tools.stR2+'"> &#937;</div>'+
+      '<div class="fields">output high <input type="number" id="stVoh" aria-label="Output high voltage, volts" step="any" value="'+tools.stVoh+'"> V, output low <input type="number" id="stVol" aria-label="Output low voltage, volts" step="any" value="'+tools.stVol+'"> V</div>'+
+      '<div id="stOut"></div></div>'+
+    '<div class="calc"><h4>NTC thermistor (B-parameter)</h4>'+
+      '<div class="fields">mode <select id="ntcMode" aria-label="NTC mode"><option value="temp"'+(tools.ntcMode==='temp'?' selected':'')+'>temperature to resistance</option><option value="res"'+(tools.ntcMode==='res'?' selected':'')+'>measured voltage to temperature</option></select>, B constant <input type="number" id="ntcB" aria-label="B constant, kelvin" step="any" value="'+tools.ntcB+'"> K, R25 <input type="number" id="ntcR25" aria-label="Resistance at 25 C, ohms" step="any" value="'+tools.ntcR25+'"> &#937;</div>'+
+      '<div class="fields">divider supply <input type="number" id="ntcV" aria-label="Divider supply voltage, volts" step="any" value="'+tools.ntcV+'"> V, pull-up <input type="number" id="ntcPu" aria-label="Pull-up resistor, ohms" step="any" value="'+tools.ntcPu+'"> &#937;</div>'+
+      '<div class="fields ntc-tempRow">temperature <input type="number" id="ntcT" aria-label="Temperature, Celsius" step="any" value="'+tools.ntcT+'"> &#176;C</div>'+
+      '<div class="fields ntc-resRow" style="display:none">measured divider voltage <input type="number" id="ntcVout" aria-label="Measured divider voltage, volts" step="any" value="'+tools.ntcVout+'"> V</div>'+
+      '<div id="ntcOut"></div></div>'+
+    '<div class="calc"><h4>Battery pack builder</h4>'+
+      '<div class="fields">series cells <input type="number" id="pkS" aria-label="Series cell count" step="1" value="'+tools.pkS+'">S, parallel cells <input type="number" id="pkP" aria-label="Parallel cell count" step="1" value="'+tools.pkP+'">P, cell voltage <input type="number" id="pkV" aria-label="Cell voltage, volts" step="any" value="'+tools.pkV+'"> V</div>'+
+      '<div class="fields">cell capacity <input type="number" id="pkAh" aria-label="Cell capacity, amp hours" step="any" value="'+tools.pkAh+'"> Ah, load current <input type="number" id="pkLoad" aria-label="Load current, amperes" step="any" value="'+tools.pkLoad+'"> A</div>'+
+      '<div id="packOut"></div></div>'+
     '<div class="calc"><h4>Unit converter</h4>'+
       '<div class="fields"><input type="number" id="unitVal" aria-label="Value to convert" value="'+tools.uValue+'"><select id="unitFrom" aria-label="Unit of the input value">'+Object.keys(UNITS[tools.uGroup].u).map(u => '<option value="'+u+'"'+(u===tools.uFrom?' selected':'')+'>'+u+'</option>').join('')+'</select>'+
       '<select id="unitGroup" aria-label="Quantity to convert">'+Object.keys(UNITS).map(g => '<option value="'+g+'"'+(g===tools.uGroup?' selected':'')+'>'+g+'</option>').join('')+'</select></div>'+
@@ -5520,6 +5675,39 @@ function renderTools(){
   ['cdI','cdL','cdVsys','cdPct'].forEach(id => on(id, e => { tools[id] = num(e.target.value); cdropReport(); }));
   document.getElementById('cdLenUnit').addEventListener('change', e => { tools.cdLenUnit = e.target.value; cdropReport(); });
   document.getElementById('cdMetal').addEventListener('change', e => { tools.cdMetal = e.target.value; cdropReport(); });
+  on('tfNp', e => { tools.tfNp = num(e.target.value); tfReport(); });
+  on('tfNs', e => { tools.tfNs = num(e.target.value); tfReport(); });
+  on('tfVp', e => { tools.tfVp = num(e.target.value); tfReport(); });
+  on('tfZs', e => { tools.tfZs = num(e.target.value); tfReport(); });
+  on('ceC', e => { tools.ceC = num(e.target.value); ceReport2(); });
+  on('ceV', e => { tools.ceV = num(e.target.value); ceReport2(); });
+  on('ceR', e => { tools.ceR = num(e.target.value); ceReport2(); });
+  on('ceT', e => { tools.ceT = num(e.target.value); ceReport2(); });
+  on('mfV', e => { tools.mfV = num(e.target.value); mfReport(); });
+  on('mfI', e => { tools.mfI = num(e.target.value); mfReport(); });
+  on('mfTr', e => { tools.mfTr = num(e.target.value); mfReport(); });
+  on('mfTf', e => { tools.mfTf = num(e.target.value); mfReport(); });
+  on('mfF', e => { tools.mfF = num(e.target.value); mfReport(); });
+  on('mfQg', e => { tools.mfQg = num(e.target.value); mfReport(); });
+  on('mfVg', e => { tools.mfVg = num(e.target.value); mfReport(); });
+  on('mfRds', e => { tools.mfRds = num(e.target.value); mfReport(); });
+  on('stVcc', e => { tools.stVcc = num(e.target.value); stReport(); });
+  on('stR1', e => { tools.stR1 = num(e.target.value); stReport(); });
+  on('stR2', e => { tools.stR2 = num(e.target.value); stReport(); });
+  on('stVoh', e => { tools.stVoh = num(e.target.value); stReport(); });
+  on('stVol', e => { tools.stVol = num(e.target.value); stReport(); });
+  document.getElementById('ntcMode').addEventListener('change', e => { tools.ntcMode = e.target.value; ntcReport(); });
+  on('ntcB', e => { tools.ntcB = num(e.target.value); ntcReport(); });
+  on('ntcR25', e => { tools.ntcR25 = num(e.target.value); ntcReport(); });
+  on('ntcV', e => { tools.ntcV = num(e.target.value); ntcReport(); });
+  on('ntcPu', e => { tools.ntcPu = num(e.target.value); ntcReport(); });
+  on('ntcT', e => { tools.ntcT = num(e.target.value); ntcReport(); });
+  on('ntcVout', e => { tools.ntcVout = num(e.target.value); ntcReport(); });
+  on('pkS', e => { tools.pkS = num(e.target.value); packReport(); });
+  on('pkP', e => { tools.pkP = num(e.target.value); packReport(); });
+  on('pkV', e => { tools.pkV = num(e.target.value); packReport(); });
+  on('pkAh', e => { tools.pkAh = num(e.target.value); packReport(); });
+  on('pkLoad', e => { tools.pkLoad = num(e.target.value); packReport(); });
   document.querySelectorAll('#tools-view .chips .chip[data-l]').forEach(c => c.addEventListener('click', () => { tools.xrdLambda = parseFloat(c.dataset.l); const i = document.getElementById('xrdLambda'); if(i) i.value = c.dataset.l; xrdReport(); }));
   document.querySelectorAll('#tools-view .chips .chip[data-fuel]').forEach(c => c.addEventListener('click', () => { tools.combFuel = c.dataset.fuel; const i = document.getElementById('combFuel'); if(i) i.value = c.dataset.fuel; combReport(); }));
   on('unitVal', e => { tools.uValue = num(e.target.value); unitReport(); });
@@ -5545,7 +5733,7 @@ function renderTools(){
   pipeReport(); cylReport(); acReport(); brgReport(); ledReport(); battReport();
   gearReport(); motReport(); pumpReport(); hxReport(); orifReport(); loopReport(); opaReport(); rcReport();
   weldReport(); keyReport(); manningReport(); weirReport(); whReport(); hsReport(); t55Report(); sgReport(); ceReport();
-  vdivReport(); znrReport(); i2cReport(); smcapReport(); lcrestReport(); buckcReport(); pfcReport(); shuntReport(); adcReport(); cdropReport();
+  vdivReport(); znrReport(); i2cReport(); smcapReport(); lcrestReport(); buckcReport(); pfcReport(); shuntReport(); adcReport(); cdropReport(); tfReport(); ceReport2(); mfReport(); stReport(); ntcReport(); packReport();
 }
 
 /* ---------- full data table ---------- */
