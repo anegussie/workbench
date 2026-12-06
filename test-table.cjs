@@ -1602,6 +1602,226 @@ suite('engineering calculators', async () => {
   }
 });
 
+suite('calculator value accuracy', async () => {
+  const { browser, page, errs } = await launch(SOURCE);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#solOut', { timeout: 10000 });
+
+    const r = await page.evaluate(() => {
+      const BAD = /NaN|Infinity|\bundefined\b/;
+      const set = (id, v) => { const el = document.getElementById(id); el.value = String(v); el.dispatchEvent(new Event('input', { bubbles: true })); };
+      const sel = (id, v) => { const el = document.getElementById(id); el.value = String(v); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
+      const txt = id => document.getElementById(id).textContent;
+      const out = { hits: [] };
+      const bad = (tag, t) => { if (BAD.test(t)) out.hits.push(tag + ' leaks: ' + t.slice(0, 90)); };
+      const want = (tag, t, re) => { if (!re.test(t)) out.hits.push(tag + ': got "' + t.slice(0, 90) + '"'); };
+
+      /* --- solution: molar mass, moles, mL conversion, dilution M1V1 = M2V2 ---
+         NaCl M = 58.44 g/mol. 1 M x 1 L = 58.44 g (1.000 mol). 1 M x 500 mL = 29.22 g (0.500 mol).
+         Dilution: 1 M x 0.5 L = 0.1 M x 5.000 L. */
+      set('solFormula', 'NaCl'); set('solM', 1); set('solV', 1); sel('solVolUnit', 'L');
+      let t = txt('solOut');
+      want('solution 1 L', t, /58\.44 g/); want('solution moles', t, /1\.000 mol/);
+      bad('solution', t);
+      set('solV', 500); sel('solVolUnit', 'mL');
+      t = txt('solOut');
+      want('solution mL', t, /29\.22 g/); want('solution mL moles', t, /0\.500 mol/);
+      bad('solution mL', t);
+      set('solV', 1); sel('solVolUnit', 'L');
+      set('dM1', 1); set('dV1', 0.5); set('dM2', 0.1);
+      t = txt('solOut');
+      want('solution dilution', t, /5\.000 L/);
+      bad('solution dilution', t);
+
+      /* --- gas: ideal gas. CO2 44 g at 298.15 K, 1 atm -> 24.5 L, 1.7988 g/L, 24.47 L/mol.
+         O2 32 g at STP (273.15 K, 1 atm) -> ~22.4 L (the classic molar volume). ---
+         M(CO2) = 44.009, M(O2) = 31.998. */
+      set('gasFormula', 'CO2'); set('gasMass', 44); set('gasT', 298.15); sel('gasTUnit', 'K'); set('gasP', 1); sel('gasPUnit', 'atm');
+      t = txt('gasOut');
+      want('gas CO2 volume', t, /24\.5 L/); want('gas CO2 density', t, /1\.7988 g\/L/); want('gas CO2 molar volume', t, /24\.47 L\/mol/);
+      bad('gas CO2', t);
+      set('gasFormula', 'O2'); set('gasMass', 32); set('gasT', 273.15);
+      t = txt('gasOut');
+      want('gas O2 STP', t, /22\.4/);
+      bad('gas O2', t);
+
+      /* --- phase: Fe melting point 1811 K, boiling 3134 K. Solid below MP, liquid between. --- */
+      sel('phaseEl', 'Fe'); set('phaseT', 1000); sel('phaseTUnit', 'K'); set('phaseP', 1); sel('phasePUnit', 'atm');
+      t = txt('phaseOut');
+      want('phase Fe solid', t, /solid/); want('phase Fe MP', t, /1811/);
+      bad('phase solid', t);
+      set('phaseT', 2000);
+      t = txt('phaseOut');
+      want('phase Fe liquid', t, /liquid/);
+      bad('phase liquid', t);
+
+      /* --- heat: 100 g Al from 298 K to 1273 K (crosses melting) -> 127.1 kJ. --- */
+      sel('heatEl', 'Al'); set('heatMass', 100); set('heatT1', 298); sel('heatT1Unit', 'K'); set('heatT2', 1273); sel('heatT2Unit', 'K');
+      t = txt('heatOut');
+      want('heat Al', t, /127\.1 kJ/);
+      bad('heat', t);
+
+      /* --- radioactivity: Co-60, 1 g. Half-life 5.27 y -> 4.183e13 Bq = 1131 Ci (textbook). --- */
+      sel('actIso', 'Co-60'); set('actMass', 1); set('actTime', 0); sel('actTimeUnit', 'y');
+      t = txt('actOut');
+      want('activity Bq', t, /4\.183e\+13 Bq/); want('activity Ci', t, /1,131 Ci/); want('activity half-life', t, /5\.27/);
+      bad('activity', t);
+
+      /* --- service temperature vs melting: Ni at 600 C = 873 K, Tm 1728 K -> T/Tm 0.51. --- */
+      sel('htEl', 'Ni'); set('htT', 600); sel('htTUnit', 'C');
+      t = txt('htOut');
+      want('ht Ni', t, /T\/Tm = 0\.51/); want('ht Ni Tm', t, /1728/);
+      bad('ht', t);
+
+      /* --- alloy rule of mixtures: Fe 90 / Cr 7 / Ni 3 -> molar mass 55.66, density 7.85. --- */
+      set('alloyIn', 'Fe 90, Cr 7, Ni 3');
+      t = txt('alloyOut');
+      want('alloy molar mass', t, /55\.66 g\/mol/); want('alloy density', t, /7\.85 g\/cm3/);
+      bad('alloy', t);
+
+      /* --- galvanic: Al (E -1.66) vs Fe (E -0.44) -> 1.22 V, severe, Al is the anode. --- */
+      sel('galA', 'Al'); sel('galB', 'Fe');
+      t = txt('galOut');
+      want('galvanic voltage', t, /1\.22 V/); want('galvanic verdict', t, /severe/); want('galvanic anode', t, /Al .*corrodes/);
+      bad('galvanic', t);
+
+      /* --- element substitutes: best specific-modulus stand-in for Re is Ni (22.5 vs 22.0). --- */
+      sel('subEl', 'Re'); sel('subProp', 'spec');
+      t = txt('subOut');
+      want('substitute Re', t, /22\.0 GPa/); want('substitute Ni', t, /Ni/);
+      bad('substitute', t);
+
+      /* --- vapour pressure: Al at 1000 C = 1273 K -> 1.64e-2 Pa (still condensed). --- */
+      sel('vpEl', 'Al'); set('vpT', 1000); sel('vpTUnit', 'C');
+      t = txt('vpOut');
+      want('vapour pressure', t, /1\.64e-2 Pa/);
+      bad('vapour pressure', t);
+
+      /* --- part weight/cost: 304 SS plate 300 x 300 x 10 mm, rho 7.90 -> 900 cm3, 7.110 kg. --- */
+      sel('partM', '304 stainless'); sel('partShape', 'plate'); set('pL', 300); set('pW', 300); set('pT', 10);
+      t = txt('partOut');
+      want('part volume', t, /900\.0 cm3/); want('part mass', t, /7\.110 kg/);
+      bad('part', t);
+
+      /* --- wire: Cu 12 AWG (3.31 mm2), 10 m, 10 A. rho 1.68e-8 -> 50.7 mOhm, 0.51 V drop, 5.07 W. --- */
+      sel('wireM', 'Cu'); sel('wireAwg', 12); set('wireL', 10); set('wireI', 10);
+      t = txt('wireOut');
+      want('wire resistance', t, /50\.7 m/); want('wire drop', t, /0\.51 V/); want('wire heating', t, /5\.07 W/);
+      bad('wire', t);
+
+      /* --- insulation: PU foam k 0.025, 50 mm, 10 m2, 30 K -> R 2.000, 150 W. Aerogel k 0.013 -> 78 W. --- */
+      sel('insM', 'Polyurethane foam'); set('insD', 50); set('insA', 10); set('insDT', 30);
+      t = txt('insOut');
+      want('insulation R', t, /R = 2\.000 m2K\/W/); want('insulation loss', t, /150\.0 W/);
+      bad('insulation', t);
+
+      /* --- thermal stress: 304 SS (CTE 12.07e-6) 20->200 C over 1 m, biaxial.
+         strain 2.173e-3 -> expansion 2.173 mm (NOT 2172 mm: regression guard for the dL x1000 bug),
+         sigma = E alpha dT / (1-nu) = 590.6 MPa. --- */
+      sel('tsA', '304 stainless'); sel('tsMode', 'biaxial'); set('tsT1', 20); set('tsT2', 200); set('tsL', 1000);
+      t = txt('tsOut');
+      want('thermal stress expansion', t, /\+2\.173 mm/); want('thermal stress strain', t, /2\.173 milli-strain/); want('thermal stress sigma', t, /590\.6 MPa/);
+      if (/2172/.test(t)) out.hits.push('thermal stress x1000 bug returned: ' + t.slice(0, 90));
+      bad('thermal stress', t);
+      /* free expansion must also be in mm, not x1000 */
+      sel('tsMode', 'free');
+      t = txt('tsOut');
+      if (/2172/.test(t)) out.hits.push('thermal stress free x1000 bug: ' + t.slice(0, 90));
+      want('thermal stress free', t, /2\.173 mm/);
+      bad('thermal stress free', t);
+      sel('tsMode', 'biaxial');
+
+      /* --- transient conduction: Al plate 50 mm, h 50. Biot 0.005 (lumped), tau 20.2 min, 46.5 min to 90%. --- */
+      sel('trM', 'Al'); sel('trShape', 'plate'); set('trL', 25); set('trH', 50); set('trT1', 20); set('trT2', 200); sel('trF', 0.9);
+      t = txt('trOut');
+      want('transient Biot', t, /Biot number 0\.005/); want('transient tau', t, /20\.2 min/); want('transient 90%', t, /46\.5 min/);
+      bad('transient', t);
+
+      /* --- empirical formula: Fe 70% / O 30% -> Fe2O3, formula mass 159.69 g/mol. --- */
+      set('pctIn', 'Fe 70, O 30');
+      t = txt('pctOut');
+      want('percent formula', t, /Fe2O3/); want('percent mass', t, /159\.69 g\/mol/);
+      bad('percent', t);
+
+      /* --- unit conversion: 1000 kJ/kg = 1.000e+6 J/kg = 0.2778 kWh/kg. Temperature 100 C = 373.15 K = 212 F. --- */
+      sel('unitGroup', 'energy per mass'); set('unitVal', 1000); sel('unitFrom', 'kJ/kg');
+      t = txt('unitOut');
+      want('unit J/kg', t, /1\.000e\+6 J\/kg/); want('unit kWh/kg', t, /0\.2778 kWh\/kg/);
+      bad('unit energy', t);
+      sel('unitGroup', 'temperature'); set('unitVal', 100); sel('unitFrom', 'C');
+      t = txt('unitOut');
+      want('unit temp K', t, /373\.1/); want('unit temp F', t, /212/);
+      bad('unit temperature', t);
+
+      /* --- element selector: 118 elements with no filter; a high minimum melting point narrows it. --- */
+      t = txt('selOut');
+      want('selector all', t, /118 elements match/);
+      set('selMp', 2000);
+      t = txt('selOut');
+      const mm = t.match(/(\d+) elements match/);
+      if (!mm || +mm[1] >= 118 || +mm[1] < 1) out.hits.push('selector filter: ' + t.slice(0, 60));
+      bad('selector', t);
+      set('selMp', '');
+
+      /* --- cell voltage: Daniell (Cu cathode / Zn anode). E = 0.34 - (-0.76) = 1.099 V, n = 2,
+         dG = -nFE = -212.0 kJ/mol at Q = 1. --- */
+      const selEq = (id, eq) => { const el = document.getElementById(id); const o = [...el.options].find(x => x.textContent.startsWith(eq)); el.value = o.value; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
+      selEq('cellCat', 'Cu²⁺ + 2 e⁻ = Cu(s)'); selEq('cellAn', 'Zn²⁺ + 2 e⁻ = Zn(s)'); set('cellQ', 1); set('cellT', 298.15);
+      t = txt('cellOut');
+      want('cell voltage', t, /1\.099 V/); want('cell dG', t, /-212\.0 kJ\/mol/);
+      bad('cell', t);
+
+      /* --- beam bending: 304 SS simply supported, 1 m span, 1 kN at midspan, 50 x 10 mm rect.
+         I = 416.7 mm4, S = 83.3 mm3, M = 250 N m -> sigma 300.0 MPa, deflection 25.9 mm. --- */
+      sel('beamM', '304 stainless'); sel('beamSup', 'simple'); set('beamL', 1000); set('beamP', 1000); sel('beamShape', 'rect'); set('beamB', 50); set('beamH', 10);
+      t = txt('beamOut');
+      want('beam stress', t, /300\.0 MPa/); want('beam deflection', t, /25\.9 mm/);
+      bad('beam', t);
+
+      /* --- Euler buckling: 304 SS pinned-pinned, 1 m, 20 x 20 mm. Imin 13333 mm4.
+         Pe = pi2 E I / L2 = 25.4 kN, critical stress 63.5 MPa, KL/r 173. --- */
+      sel('buckM', '304 stainless'); sel('buckEnd', 'pp'); set('buckL', 1000); sel('buckShape', 'rect'); set('buckB', 20); set('buckH', 20);
+      t = txt('buckOut');
+      want('buckling load', t, /25\.4 kN/); want('buckling stress', t, /63\.5 MPa/); want('buckling slenderness', t, /173/);
+      bad('buckling', t);
+
+      /* --- shaft torsion: 304 SS, dia 20 mm, 500 mm long, 50 N m.
+         tau = 16T/(pi d3) = 31.8 MPa; phi = TL/(GJ) = 1.219 deg. --- */
+      sel('torsM', '304 stainless'); set('torsD', 20); set('torsL', 500); set('torsT', 50);
+      t = txt('torsOut');
+      want('torsion stress', t, /31\.8 MPa/); want('torsion twist', t, /1\.219 deg/);
+      bad('torsion', t);
+
+      /* --- PCB ampacity (IPC-2221): 10 mil, 1 oz, external, 10 C rise.
+         A = 13.8 sq mils, I = 0.048 dT^0.44 A^0.725 = 0.89 A. Internal (k 0.024) must be lower. --- */
+      set('pcbW', 10); sel('pcbOz', 1); set('pcbDT', 10); sel('pcbWhere', 'out');
+      t = txt('pcbOut');
+      want('pcb external', t, /0\.89 A/);
+      bad('pcb external', t);
+      sel('pcbWhere', 'in');
+      t = txt('pcbOut');
+      const ipcb = t.match(/about ([\d.]+) A/);
+      if (!ipcb || +ipcb[1] >= 0.89) out.hits.push('pcb internal not lower: ' + t.slice(0, 60));
+      bad('pcb internal', t);
+      sel('pcbWhere', 'out');
+
+      /* --- rebar (ACI 318): 16 mm bar, 200 mm wall, fck 30, fy 420.
+         As = 0.0012 b fck / fy = 0.864 mm2 -> 1 bar of 201 mm2, spacing cap min(3b, 450) = 450 mm. --- */
+      set('rebarD', 16); set('rebarCover', 40); set('rebarW', 200); sel('rebarFy', 420); set('rebarFck', 30);
+      t = txt('rebarOut');
+      want('rebar count', t, /At least 1 bar/); want('rebar As', t, /201 mm2/); want('rebar spacing', t, /450 mm/);
+      bad('rebar', t);
+
+      return out;
+    });
+    check('calculator value accuracy: all expected values match', r.hits.length === 0, r.hits.slice(0, 8).join(' | '));
+    check('no errors', errs.length === 0, errs.join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
 suite('material head-to-head', async () => {
   const { browser, page, errs } = await launch(SOURCE);
   try {

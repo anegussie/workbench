@@ -3689,11 +3689,11 @@ function thermalStressReport(){
   else sigma = sigmaBiaxial;
 
   let h = '<div class="out"><b>'+A.name+'</b> - CTE '+(a.alpha*1e6).toFixed(2)+' 1e-6/K over '+dT.toFixed(1)+' K: '+
-    (strain*1000).toFixed(3)+' milli-strain, '+(dL >= 0 ? '+' : '')+(dL*1000).toFixed(3)+' mm on '+(L/1000).toFixed(L/1000 >= 1 ? 0 : 3)+' m'+(state.units === 'US' ? ' ('+(L/25.4).toFixed(1)+' in)' : '')+'</div>';
+    (strain*1000).toFixed(3)+' milli-strain, '+(dL >= 0 ? '+' : '')+dL.toFixed(3)+' mm on '+(L/1000).toFixed(L/1000 >= 1 ? 0 : 3)+' m'+(state.units === 'US' ? ' ('+(L/25.4).toFixed(1)+' in)' : '')+'</div>';
 
   if(sigma == null){
     h += '<div class="hint">Unrestrained, so no thermal stress develops; the member simply moves '+
-      (dL >= 0 ? 'outward' : 'inward')+' by '+(Math.abs(dL)*1000).toFixed(3)+' mm.</div>';
+      (dL >= 0 ? 'outward' : 'inward')+' by '+Math.abs(dL).toFixed(3)+' mm.</div>';
   } else {
     const MPa = Math.abs(sigma)/1e6;
     const kind = sigma < 0 ? 'compressive' : 'tensile';   /* expansion restrained = compression */
@@ -5998,7 +5998,7 @@ function renderTools(){
   heatReport(); activityReport(); htReport(); phReport(); percentReport(); alloyReport(); unitReport(); cellReport(
 );
   vpReport(); galReport(); subReport(); partReport(); wireReport(); insReport();
-  beamReport(); buckReport(); torsReport(); pcbReport(); rebarReport();
+  beamReport(); buckReport(); torsReport(); pcbReport(); rebarReport(); thermalStressReport(); transientReport();
   pvReport(); boltReport(); sprReport(); skinReport(); xrdReport(); rtdReport(); combReport();
   pipeReport(); cylReport(); acReport(); brgReport(); ledReport(); battReport();
   gearReport(); motReport(); pumpReport(); hxReport(); orifReport(); loopReport(); opaReport(); rcReport();
