@@ -3105,7 +3105,7 @@ const tools = {
   smMode:'size', smIl:0.5, smVr:0.1, smF:'60', smWave:'full', smC:2200,
   /* electrical engineering round 2: transformer, cap energy, MOSFET losses, Schmitt, thermistor, pack */
   tfNp:100, tfNs:10, tfVp:120, tfZs:8,
-  ceC:100, ceV:48, ceR:10, ceT:0.1,
+  cpeC:100, cpeV:48, cpeR:10, cpeT:0.1,
   mfV:48, mfI:10, mfTr:20, mfTf:20, mfF:100, mfQg:50, mfVg:10, mfRds:5,
   stVcc:5, stR1:100000, stR2:100000, stVoh:5, stVol:0,
   ntcB:3950, ntcR25:10000, ntcT:25, ntcMode:'temp', ntcV:5, ntcPu:10000, ntcVout:2.5,
@@ -4907,9 +4907,9 @@ function tfReport(){
     '<div class="out">the '+engFmt(zs, 2)+' &#937; load reflects back as <b>'+engOhm(zp)+'</b>; primary current '+engFmt(ipri*1e3, 1)+' mA, secondary '+engFmt(isec*1e3, 1)+' mA, about '+engFmt(va, 1)+' VA</div>'+
     '<div class="hint">V rises by Np/Ns, current falls by the same factor, and impedance scales with the square: Z<sub>p</sub> = (Np/Ns)&#178;&#183;Z<sub>s</sub>. That is how an output transformer matches a speaker or a tube plate to a load. Real transformers lose a few percent to copper and core losses, and leakage inductance rings with rectifier capacitance.</div>';
 }
-function ceReport2(){
-  const out = document.getElementById('ceOut');
-  const c = num(tools.ceC), v = num(tools.ceV), r = num(tools.ceR), t = num(tools.ceT);
+function cpeReport(){
+  const out = document.getElementById('cpeOut');
+  const c = num(tools.cpeC), v = num(tools.cpeV), r = num(tools.cpeR), t = num(tools.cpeT);
   if(!(isNum(c) && c >= 1e-3 && c <= 1e6)){ out.innerHTML = '<span class="warn-note">Capacitance must be between 1 nF and 1 F.</span>'; return; }
   if(!(isNum(v) && v > 0 && v <= 1e4)){ out.innerHTML = '<span class="warn-note">Voltage must be between 0 and 10,000 V.</span>'; return; }
   if(!(isNum(r) && r >= 1e-3 && r <= 1e9)){ out.innerHTML = '<span class="warn-note">Load resistance must be between 1 m&#937; and 1 G&#937;.</span>'; return; }
@@ -5379,9 +5379,9 @@ function renderTools(){
       '<div class="fields">secondary load <input type="number" id="tfZs" aria-label="Secondary load impedance, ohms" step="any" value="'+tools.tfZs+'"> &#937;</div>'+
       '<div id="tfOut"></div></div>'+
     '<div class="calc"><h4>Capacitor energy and pulse</h4>'+
-      '<div class="fields">capacitance <input type="number" id="ceC" aria-label="Capacitance, microfarads" step="any" value="'+tools.ceC+'"> &#181;F, voltage <input type="number" id="ceV" aria-label="Voltage, volts" step="any" value="'+tools.ceV+'"> V</div>'+
-      '<div class="fields">load resistance <input type="number" id="ceR" aria-label="Load resistance, ohms" step="any" value="'+tools.ceR+'"> &#937;, time <input type="number" id="ceT" aria-label="Time, milliseconds" step="any" value="'+tools.ceT+'"> ms</div>'+
-      '<div id="ceOut"></div></div>'+
+      '<div class="fields">capacitance <input type="number" id="cpeC" aria-label="Capacitance, microfarads" step="any" value="'+tools.cpeC+'"> &#181;F, voltage <input type="number" id="cpeV" aria-label="Voltage, volts" step="any" value="'+tools.cpeV+'"> V</div>'+
+      '<div class="fields">load resistance <input type="number" id="cpeR" aria-label="Load resistance, ohms" step="any" value="'+tools.cpeR+'"> &#937;, time <input type="number" id="cpeT" aria-label="Time, milliseconds" step="any" value="'+tools.cpeT+'"> ms</div>'+
+      '<div id="cpeOut"></div></div>'+
     '<div class="calc"><h4>MOSFET switching and gate losses</h4>'+
       '<div class="fields">bus <input type="number" id="mfV" aria-label="Bus voltage, volts" step="any" value="'+tools.mfV+'"> V, load current <input type="number" id="mfI" aria-label="Load current, amperes" step="any" value="'+tools.mfI+'"> A, frequency <input type="number" id="mfF" aria-label="Switching frequency, kilohertz" step="any" value="'+tools.mfF+'"> kHz</div>'+
       '<div class="fields">rise time <input type="number" id="mfTr" aria-label="Rise time, nanoseconds" step="any" value="'+tools.mfTr+'"> ns, fall time <input type="number" id="mfTf" aria-label="Fall time, nanoseconds" step="any" value="'+tools.mfTf+'"> ns, gate charge <input type="number" id="mfQg" aria-label="Gate charge, nanocoulombs" step="any" value="'+tools.mfQg+'"> nC</div>'+
@@ -5701,10 +5701,10 @@ function renderTools(){
   on('tfNs', e => { tools.tfNs = num(e.target.value); tfReport(); });
   on('tfVp', e => { tools.tfVp = num(e.target.value); tfReport(); });
   on('tfZs', e => { tools.tfZs = num(e.target.value); tfReport(); });
-  on('ceC', e => { tools.ceC = num(e.target.value); ceReport2(); });
-  on('ceV', e => { tools.ceV = num(e.target.value); ceReport2(); });
-  on('ceR', e => { tools.ceR = num(e.target.value); ceReport2(); });
-  on('ceT', e => { tools.ceT = num(e.target.value); ceReport2(); });
+  on('cpeC', e => { tools.cpeC = num(e.target.value); cpeReport(); });
+  on('cpeV', e => { tools.cpeV = num(e.target.value); cpeReport(); });
+  on('cpeR', e => { tools.cpeR = num(e.target.value); cpeReport(); });
+  on('cpeT', e => { tools.cpeT = num(e.target.value); cpeReport(); });
   on('mfV', e => { tools.mfV = num(e.target.value); mfReport(); });
   on('mfI', e => { tools.mfI = num(e.target.value); mfReport(); });
   on('mfTr', e => { tools.mfTr = num(e.target.value); mfReport(); });
@@ -5755,7 +5755,7 @@ function renderTools(){
   pipeReport(); cylReport(); acReport(); brgReport(); ledReport(); battReport();
   gearReport(); motReport(); pumpReport(); hxReport(); orifReport(); loopReport(); opaReport(); rcReport();
   weldReport(); keyReport(); manningReport(); weirReport(); whReport(); hsReport(); t55Report(); sgReport(); ceReport();
-  vdivReport(); znrReport(); i2cReport(); smcapReport(); lcrestReport(); buckcReport(); pfcReport(); shuntReport(); adcReport(); cdropReport(); tfReport(); ceReport2(); mfReport(); stReport(); ntcReport(); packReport();
+  vdivReport(); znrReport(); i2cReport(); smcapReport(); lcrestReport(); buckcReport(); pfcReport(); shuntReport(); adcReport(); cdropReport(); tfReport(); cpeReport(); mfReport(); stReport(); ntcReport(); packReport();
   document.getElementById('toolsSearch').addEventListener('input', e => { toolsFilterQ = e.target.value; toolsFilter(); });
   if(toolsFilterQ.trim()) toolsFilter();
 }

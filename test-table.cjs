@@ -1471,8 +1471,8 @@ suite('engineering calculators', async () => {
 
       /* cap energy: 100 uF at 48 V into 10 ohm, t = 0.1 ms
          -> 115.2 mJ stored, 4.8 A peak, tau 1 ms, 43.43 V at 0.1 ms */
-      sel('ceC', 100); sel('ceV', 48); sel('ceR', 10); sel('ceT', 0.1);
-      t = txt('ceOut');
+      sel('cpeC', 100); sel('cpeV', 48); sel('cpeR', 10); sel('cpeT', 0.1);
+      t = txt('cpeOut');
       if (!/115\.2 mJ/.test(t) || !/4\.8 A/.test(t) || !/43\.43 V/.test(t)) out.hits.push('cap energy: ' + t.slice(0, 90));
       bad('cap energy', t);
 
