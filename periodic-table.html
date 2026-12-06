@@ -151,6 +151,10 @@ body.comparing .table-wrap{padding-right:392px}
 .calc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:10px}
 .calc{background:var(--bg3);border:1px solid var(--border);border-radius:8px;padding:10px}
 .calc h4{font-size:11px;color:var(--blue);margin-bottom:6px}
+.calc-search{display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+.calc-search input{background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:7px 11px;border-radius:6px;font-size:12px;width:100%;max-width:440px}
+.calc-search input:focus{outline:none;border-color:var(--blue)}
+.calc-search-info{font-size:11px;color:var(--muted)}
 .calc .fields{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:6px}
 .calc input[type="text"],.calc input[type="number"],.calc select{background:var(--bg);border:1px solid var(--border);color:var(--text);padding:5px 7px;border-radius:5px;font-size:11px}
 .calc input[type="text"]{min-width:120px}
@@ -5007,9 +5011,27 @@ function packReport(){
     '<div class="out">at '+engFmt(load, 2)+' A that is '+engFmt(cRate, 2)+'C and about '+engFmt(runtime, 2)+' h of runtime</div>'+
     '<div class="hint">Series cells add voltage, parallel cells add capacity: V<sub>pack</sub> = S&#183;V<sub>cell</sub>, Ah<sub>pack</sub> = P&#183;Ah<sub>cell</sub>. C-rate is the load current divided by pack capacity - 1C drains the pack in an hour. Cell matching matters: the weakest cell in a series string sets how far the whole pack can swing before the BMS cuts off.</div>';
 }
+let toolsFilterQ = '';
+function toolsFilter(){
+  const q = toolsFilterQ.trim().toLowerCase();
+  const cards = document.querySelectorAll('#tools-view .calc');
+  let shown = 0;
+  cards.forEach(c => {
+    const h4 = c.querySelector('h4');
+    const hint = c.querySelector('.hint');
+    const hay = ((h4 ? h4.textContent : '') + ' ' + (hint ? hint.textContent : '')).toLowerCase();
+    const match = !q || q.split(/\s+/).every(t => hay.includes(t));
+    c.style.display = match ? '' : 'none';
+    if(match) shown++;
+  });
+  const info = document.getElementById('toolsFilterInfo');
+  if(info) info.textContent = q ? (shown + ' of ' + cards.length + ' calculators match \u201C' + toolsFilterQ.trim() + '\u201D') : '';
+}
 function renderTools(){
   const v = document.getElementById('tools-view');
-  v.innerHTML = '<h2>Calculators</h2><div class="calc-grid">'+
+  v.innerHTML = '<h2>Calculators</h2>'+
+    '<div class="calc-search"><input type="search" id="toolsSearch" aria-label="Filter calculators by name" placeholder="filter calculators - try weld, capacitor, bearing, transformer" value="'+toolsFilterQ.replace(/"/g, '&quot;')+'"><span id="toolsFilterInfo" class="calc-search-info" aria-live="polite"></span></div>'+
+    '<div class="calc-grid">'+
     '<div class="calc"><h4>Molar mass & composition</h4>'+
       '<div class="fields"><input type="text" id="formulaIn" aria-label="Chemical formula" value="'+tools.formula+'">'+
       '<input type="number" id="formulaGrams" aria-label="Grams of the compound" value="'+tools.grams+'" title="grams of the compound">'+
@@ -5734,6 +5756,8 @@ function renderTools(){
   gearReport(); motReport(); pumpReport(); hxReport(); orifReport(); loopReport(); opaReport(); rcReport();
   weldReport(); keyReport(); manningReport(); weirReport(); whReport(); hsReport(); t55Report(); sgReport(); ceReport();
   vdivReport(); znrReport(); i2cReport(); smcapReport(); lcrestReport(); buckcReport(); pfcReport(); shuntReport(); adcReport(); cdropReport(); tfReport(); ceReport2(); mfReport(); stReport(); ntcReport(); packReport();
+  document.getElementById('toolsSearch').addEventListener('input', e => { toolsFilterQ = e.target.value; toolsFilter(); });
+  if(toolsFilterQ.trim()) toolsFilter();
 }
 
 /* ---------- full data table ---------- */

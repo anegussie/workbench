@@ -1609,6 +1609,63 @@ suite('shop floor reference tab', async () => {
   }
 });
 
+suite('tools search filter', async () => {
+  const { browser, page, errs } = await launch(SOURCE);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#toolsSearch', { timeout: 10000 });
+
+    const r = await page.evaluate(() => {
+      const out = { hits: [] };
+      const box = document.getElementById('toolsSearch');
+      const cards = [...document.querySelectorAll('#tools-view .calc')];
+      const total = cards.length;
+      const shown = () => cards.filter(c => c.style.display !== 'none');
+      const type = v => { box.value = v; box.dispatchEvent(new Event('input', { bubbles: true })); };
+      const title = c => ((c.querySelector('h4') || {}).textContent || '');
+
+      if (total < 60) out.hits.push('expected 60+ calculators, got ' + total);
+
+      // single token: weld calculators appear, unrelated ones hide, count is reported
+      type('weld');
+      let vis = shown();
+      if (!vis.some(c => /weld/i.test(title(c)))) out.hits.push('no weld calculator matched');
+      if (vis.length === total) out.hits.push('weld filter hid nothing');
+      if (vis.some(c => /ideal gas/i.test(title(c)))) out.hits.push('unrelated calculator stayed visible');
+      const info = document.getElementById('toolsFilterInfo').textContent;
+      if (!new RegExp('^' + vis.length + ' of ' + total).test(info)) out.hits.push('info count mismatch: ' + info);
+
+      // multi-word AND narrows to the bearing-life card specifically
+      type('bearing life');
+      vis = shown();
+      if (vis.length === 0) out.hits.push('bearing life matched nothing');
+      if (!vis.every(c => /bearing/i.test(title(c)) && /life/i.test(title(c)))) out.hits.push('bearing life over-matched');
+
+      // case-insensitive
+      type('BEARING');
+      if (shown().length === 0) out.hits.push('filter is case sensitive');
+
+      // clearing restores everything and empties the info line
+      type('');
+      if (shown().length !== total) out.hits.push('clearing did not restore all: ' + shown().length + '/' + total);
+      if (document.getElementById('toolsFilterInfo').textContent !== '') out.hits.push('info not cleared');
+
+      // filter survives a tab switch away and back (renderTools rebuilds the view)
+      type('transformer');
+      const beforeSwitch = shown().length;
+      switchTab('table'); switchTab('tools');
+      if (shown().length !== beforeSwitch) out.hits.push('filter did not persist across tab switch');
+      if (!document.getElementById('toolsSearch').value.includes('transformer')) out.hits.push('search text not restored');
+      type('');
+      return out;
+    });
+    check('tools search filters, counts, and persists', r.hits.length === 0, r.hits.join(' | '));
+    check('no errors', errs.length === 0, errs.join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
 (async () => {
   console.log('test-table.cjs\n');
 
