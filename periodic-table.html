@@ -173,6 +173,13 @@ body.comparing .table-wrap{padding-right:392px}
 .rule p{font-size:9px;line-height:1.45;color:var(--text)}
 .rule .eq{font-family:ui-monospace,monospace;font-size:9px;color:var(--muted);margin-top:3px}
 .warn-note{font-size:9px;color:var(--muted);font-style:italic}
+/* resistor colour-code visual */
+.rb-res{display:flex;align-items:center;justify-content:center;margin:8px 0}
+.rb-lead{width:26px;height:2px;background:var(--muted)}
+.rb-body{display:flex;align-items:center;justify-content:center;gap:5px;background:#d8b98a;border-radius:7px;padding:5px 9px;box-shadow:inset 0 -3px 5px rgba(0,0,0,.25), inset 0 3px 5px rgba(255,255,255,.2)}
+.rb-band{width:9px;height:26px;border-radius:2px;box-shadow:0 0 2px rgba(0,0,0,.4)}
+.rb-bandpick{display:inline-flex;align-items:center;gap:3px;font-size:10px;color:var(--muted);margin:0 6px 4px 0}
+.rb-bandpick select{font-size:10px;padding:3px 5px}
 
 /* ---------- generic content blocks ---------- */
 .view{padding:12px}
@@ -3111,6 +3118,12 @@ const tools = {
   ntcB:3950, ntcR25:10000, ntcT:25, ntcMode:'temp', ntcV:5, ntcPu:10000, ntcVout:2.5,
   pkS:4, pkP:1, pkV:3.7, pkAh:3, pkLoad:2,
   cellT:298.15, cellQ:1,
+  /* engineering calculators round 3: resistor colour code, fuse, level shifter, boost, AWG ampacity */
+  rbBands:'4', rbB1:'yellow', rbB2:'violet', rbB3:'orange', rbB4:'gold', rbB5:'red',
+  fsI:5, fsV:32, fsAmb:40, fsType:'slow', fsInrush:0, fsDur:10,
+  lsVlo:3.3, lsVhi:5, lsCbus:200, lsF:400,
+  boVin:12, boVout:24, boIout:1, boFsw:200, boL:47, boEff:0.9,
+  awgG:12, awgLen:10, awgIns:'60C', awgAmb:30, awgBund:0,
   sel:{cat:'', minMp:'', maxRho:'', minYoung:'', minTc:'', sort:'young'}
 };
 const TIME_Y = {y:1, d:1/365.25, h:1/8766, min:1/525960, s:3.15576e-8};
@@ -5011,6 +5024,194 @@ function packReport(){
     '<div class="out">at '+engFmt(load, 2)+' A that is '+engFmt(cRate, 2)+'C and about '+engFmt(runtime, 2)+' h of runtime</div>'+
     '<div class="hint">Series cells add voltage, parallel cells add capacity: V<sub>pack</sub> = S&#183;V<sub>cell</sub>, Ah<sub>pack</sub> = P&#183;Ah<sub>cell</sub>. C-rate is the load current divided by pack capacity - 1C drains the pack in an hour. Cell matching matters: the weakest cell in a series string sets how far the whole pack can swing before the BMS cuts off.</div>';
 }
+
+/* ---- resistor colour code ------------------------------------------------
+   Bands are decoded from left to right: significant digits, then a multiplier
+   (x10^n), then a tolerance. Gold and silver only ever mean multiplier or
+   tolerance, never a digit, so the decoder rejects them in digit positions. */
+const RB_COLORS = {
+  black:{v:0, hex:'#000000', ink:'#e6edf3'}, brown:{v:1, hex:'#7b4a12', ink:'#e6edf3'},
+  red:{v:2, hex:'#d63a31', ink:'#fff'}, orange:{v:3, hex:'#e07b28', ink:'#000'},
+  yellow:{v:4, hex:'#e8c832', ink:'#000'}, green:{v:5, hex:'#2f9e44', ink:'#fff'},
+  blue:{v:6, hex:'#2b6fde', ink:'#fff'}, violet:{v:7, hex:'#8a5cd6', ink:'#fff'},
+  grey:{v:8, hex:'#9aa0a6', ink:'#000'}, white:{v:9, hex:'#f2f2f2', ink:'#000'},
+  gold:{v:null, hex:'#c9a227', ink:'#000'}, silver:{v:null, hex:'#c0c4c9', ink:'#000'}
+};
+const RB_DIGITS = ['black','brown','red','orange','yellow','green','blue','violet','grey','white'];
+const RB_MULT = ['black','brown','red','orange','yellow','green','blue','violet','grey','white','gold','silver'];
+const RB_TOL = ['brown','red','green','blue','violet','grey','gold','silver'];
+const RB_TOL_PCT = {brown:1, red:2, green:0.5, blue:0.25, violet:0.1, grey:0.05, gold:5, silver:10};
+function rbBandRoles(n){
+  if(n === 5) return ['digit','digit','digit','mult','tol'];
+  return ['digit','digit','mult','tol'];
+}
+/* Rebuilds the per-band dropdowns whenever the band count changes, because the
+   valid colours differ by band position (gold/silver are never digits). */
+function rbBuildBands(){
+  const wrap = document.getElementById('rbBandsWrap');
+  if(!wrap) return;
+  const roles = rbBandRoles(tools.rbBands === '5' ? 5 : 4);
+  wrap.innerHTML = roles.map((role, i) =>
+    '<label class="rb-bandpick">'+(i+1)+' <select id="rbB'+(i+1)+'" aria-label="Resistor band '+(i+1)+' ('+role+')">'+
+    (role === 'digit' ? RB_DIGITS : role === 'mult' ? RB_MULT : RB_TOL)
+      .map(c => '<option value="'+c+'"'+(c === tools['rbB'+(i+1)] ? ' selected':'')+'>'+c+'</option>').join('')+
+    '</select></label>').join('');
+  roles.forEach((role, i) => {
+    const el = document.getElementById('rbB'+(i+1));
+    if(el){
+      /* sync state to the DOM: if the stored colour is invalid for this band's
+         new role the select fell back to its first option, so adopt that. */
+      tools['rbB'+(i+1)] = el.value;
+      el.addEventListener('change', e => { tools['rbB'+(i+1)] = e.target.value; rbReport(); });
+    }
+  });
+}
+function rbReport(){
+  const out = document.getElementById('rbOut');
+  const vis = document.getElementById('rbVis');
+  const n = tools.rbBands === '5' ? 5 : 4;
+  const roles = rbBandRoles(n);
+  const cols = [];
+  for(let i = 1; i <= n; i++) cols.push(tools['rbB'+i]);
+  let digits = '';
+  for(let i = 0; i < roles.length; i++){
+    if(roles[i] === 'digit'){
+      const c = RB_COLORS[cols[i]];
+      if(!c || c.v === null){ out.innerHTML = '<span class="warn-note">Band '+(i+1)+' must be a digit colour (black to white); gold and silver are not digits.</span>'; if(vis) vis.innerHTML = ''; return; }
+      digits += c.v;
+    }
+  }
+  const mi = roles.indexOf('mult');
+  if(RB_MULT.indexOf(cols[mi]) < 0){ out.innerHTML = '<span class="warn-note">Multiplier band is not a recognised colour.</span>'; if(vis) vis.innerHTML = ''; return; }
+  const mExp = cols[mi] === 'gold' ? -1 : cols[mi] === 'silver' ? -2 : RB_DIGITS.indexOf(cols[mi]);
+  const value = parseInt(digits, 10)*Math.pow(10, mExp);
+  const ti = roles.indexOf('tol');
+  const tol = RB_TOL_PCT[cols[ti]];
+  if(!(isFinite(value) && value > 0) || !isFinite(tol)){ out.innerHTML = '<span class="warn-note">Those bands do not form a valid resistor value.</span>'; if(vis) vis.innerHTML = ''; return; }
+  const lo = value*(1 - tol/100), hi = value*(1 + tol/100);
+  const near = pickE12(value, false);
+  out.innerHTML = '<div class="out"><b>'+engOhm(value)+' &plusmn;'+tol+'%</b>  (range '+engOhm(lo)+' to '+engOhm(hi)+')</div>'+
+    '<div class="out">'+digits+' &times; 10<sup>'+mExp+'</sup>'+(near ? ' &middot; nearest E12 value '+engOhm(near) : '')+'</div>'+
+    '<div class="hint">Bands read left to right: significant digits, then a multiplier (x10<sup>n</sup>), then tolerance. Gold and silver only mean multiplier or tolerance. '+n+'-band code.</div>';
+  if(vis){
+    const bodyCols = cols.map(c => {
+      const cc = RB_COLORS[c] || {hex:'#888', ink:'#fff'};
+      return '<span class="rb-band" style="background:'+cc.hex+';color:'+cc.ink+'"></span>';
+    }).join('');
+    vis.innerHTML = '<div class="rb-res" aria-hidden="true"><span class="rb-lead"></span><span class="rb-body">'+bodyCols+'</span><span class="rb-lead"></span></div>';
+  }
+}
+
+/* ---- fuse sizing ----------------------------------------------------------
+   A fuse is sized above the continuous load, then checked against ambient
+   temperature (fuses are rated at 25 C and deliver less current as they get
+   hotter) and against inrush, which a fast-acting fuse may not survive. */
+const FUSE_SIZES = [0.5,1,1.5,2,2.5,3,3.5,4,5,6,7.5,8,10,12,15,20,25,30,35,40,50,60,70,80,100,120,150,200,250,300,350,400,500];
+function fsReport(){
+  const out = document.getElementById('fsOut');
+  const I = num(tools.fsI), V = num(tools.fsV), amb = num(tools.fsAmb), inrush = num(tools.fsInrush), dur = num(tools.fsDur);
+  if(!(isNum(I) && I > 0 && I <= 1e4)){ out.innerHTML = '<span class="warn-note">Load current must be positive and at most 10,000 A.</span>'; return; }
+  if(!(isNum(V) && V > 0 && V <= 1e4)){ out.innerHTML = '<span class="warn-note">Circuit voltage must be positive and at most 10,000 V.</span>'; return; }
+  if(!(isNum(amb) && amb >= -55 && amb <= 125)){ out.innerHTML = '<span class="warn-note">Ambient temperature must be between -55 and 125 C.</span>'; return; }
+  const derate = amb <= 25 ? 1 : Math.max(0.5, 1 - 0.005*(amb - 25));
+  const need = I*1.25/derate;
+  let size = null;
+  for(const s of FUSE_SIZES){ if(s >= need){ size = s; break; } }
+  if(size === null){ out.innerHTML = '<span class="warn-note">Load '+engFmt(I,2)+' A needs a fuse above '+FUSE_SIZES[FUSE_SIZES.length-1]+' A - outside the common range, check an industrial-grade device.</span>'; return; }
+  let inrushNote = '';
+  if(isNum(inrush) && inrush > I && isNum(dur) && dur > 0 && dur <= 60){
+    const i2t = inrush*inrush*dur;
+    const type = tools.fsType === 'slow' ? 'slow-blow' : 'fast-acting';
+    inrushNote = ' Inrush of '+engFmt(inrush,1)+' A for '+engFmt(dur,0)+' s is '+engFmt(i2t,0)+' A&sup2;s - a '+type+' fuse at '+size+' A should absorb it; verify against the fuse data sheet I&sup2;t rating.';
+  } else if(tools.fsType === 'fast'){
+    inrushNote = ' You chose fast-acting; if this load has motor or capacitor inrush, use slow-blow instead.';
+  }
+  out.innerHTML = '<div class="out"><b>'+size+' A'+(tools.fsType === 'slow' ? ' slow-blow' : ' fast-acting')+'</b> for a '+engFmt(I,2)+' A load at '+engFmt(V,0)+' V</div>'+
+    '<div class="out">Ambient '+engFmt(amb,0)+' C derates the fuse to '+Math.round(derate*100)+'% of rating, so size for '+engFmt(need,1)+' A continuous.</div>'+
+    '<div class="hint">Fuse rating = load &times; 1.25 headroom, divided by the ambient derating factor. '+inrushNote+' The fuse voltage rating must be at least the circuit voltage ('+engFmt(V,0)+' V).</div>';
+}
+
+/* ---- logic level shifter (BSS138) ----------------------------------------
+   The classic bidirectional level shifter translates a low-voltage domain to a
+   higher one with one N-FET and two pull-ups. The high-side pull-up sets the
+   rise time into the bus capacitance; the low side must stay above the FET
+   gate threshold for the shifter to work. */
+function lsReport(){
+  const out = document.getElementById('lsOut');
+  const vlo = num(tools.lsVlo), vhi = num(tools.lsVhi), cb = num(tools.lsCbus), f = num(tools.lsF);
+  if(!(isNum(vlo) && vlo > 0 && vlo <= 100)){ out.innerHTML = '<span class="warn-note">Low-side voltage must be positive and at most 100 V.</span>'; return; }
+  if(!(isNum(vhi) && vhi > 0 && vhi <= 100)){ out.innerHTML = '<span class="warn-note">High-side voltage must be positive and at most 100 V.</span>'; return; }
+  if(vhi < vlo){ out.innerHTML = '<span class="warn-note">The high side must be at least the low side (this BSS138 circuit shifts up, not down).</span>'; return; }
+  if(vlo < 1){ out.innerHTML = '<span class="warn-note">Low side below 1 V is under the BSS138 gate threshold (~1.4 V at 1 mA) - it will not switch reliably.</span>'; return; }
+  if(!(isNum(cb) && cb > 0 && cb <= 1e6)){ out.innerHTML = '<span class="warn-note">Bus capacitance must be positive and at most 1 uF.</span>'; return; }
+  if(!(isNum(f) && f > 0 && f <= 1e9)){ out.innerHTML = '<span class="warn-note">Bus frequency must be positive and at most 1 GHz.</span>'; return; }
+  /* high-side pull-up charges the bus capacitance: tr ~ 0.8473*R*C. Design rule:
+     keep the rise time inside ~30% of the clock period, then snap to an E12 value
+     at or below the computed maximum so the edge still meets the budget. */
+  const fHz = f*1e3;                       /* input is in kHz */
+  const trMax = 0.3/fHz;                   /* rise-time budget, seconds */
+  const rHighMax = trMax/(0.8473*cb*1e-12);
+  const rHigh = pickE12(Math.max(1000, rHighMax), true);
+  const tr = 0.8473*rHigh*cb*1e-12;
+  const rLow = pickE12(1000, true) || 1000; /* low side: standard 1 k pull-up */
+  out.innerHTML = '<div class="out"><b>'+engFmt(vlo,1)+' V &rarr; '+engFmt(vhi,1)+' V</b> BSS138 bidirectional shifter</div>'+
+    '<div class="out">Pull-ups: low side '+engOhm(rLow)+', high side '+engOhm(rHigh)+' &rarr; rise time about '+engFmt(tr*1e9,0)+' ns (budget at '+engFmt(f,0)+' kHz is '+engFmt(trMax*1e9,0)+' ns)</div>'+
+    '<div class="hint">Gate ties to the low-side supply, source to the low side, drain to the high side. The high-side pull-up sets the rise time into the bus capacitance; keep bus capacitance under ~400 pF for fast edges. This complements the I2C pull-up card, which sizes one side of a single-voltage bus.</div>';
+}
+
+/* ---- boost converter ------------------------------------------------------
+   A boost steps a lower input voltage up to a higher output. Duty cycle, input
+   current and inductor ripple all follow from the power balance. */
+function boReport(){
+  const out = document.getElementById('boOut');
+  const vin = num(tools.boVin), vout = num(tools.boVout), iout = num(tools.boIout), fsw = num(tools.boFsw), L = num(tools.boL), eff = num(tools.boEff);
+  if(!(isNum(vin) && vin > 0 && vin <= 1e4)){ out.innerHTML = '<span class="warn-note">Input voltage must be positive and at most 10,000 V.</span>'; return; }
+  if(!(isNum(vout) && vout > 0 && vout <= 1e4)){ out.innerHTML = '<span class="warn-note">Output voltage must be positive and at most 10,000 V.</span>'; return; }
+  if(vout <= vin){ out.innerHTML = '<span class="warn-note">A boost needs the output above the input (got '+engFmt(vout,1)+' V from '+engFmt(vin,1)+' V) - use a buck instead.</span>'; return; }
+  if(!(isNum(iout) && iout > 0 && iout <= 1e4)){ out.innerHTML = '<span class="warn-note">Output current must be positive and at most 10,000 A.</span>'; return; }
+  if(!(isNum(fsw) && fsw >= 1 && fsw <= 1e4)){ out.innerHTML = '<span class="warn-note">Switching frequency must be between 1 and 10,000 kHz.</span>'; return; }
+  if(!(isNum(L) && L >= 0.1 && L <= 1e4)){ out.innerHTML = '<span class="warn-note">Inductance must be between 0.1 and 10,000 &micro;H.</span>'; return; }
+  if(!(isNum(eff) && eff > 0.3 && eff <= 1)){ out.innerHTML = '<span class="warn-note">Efficiency must be between 0.3 and 1.0.</span>'; return; }
+  const Pout = vout*iout;
+  const Pin = Pout/eff;
+  const Iin = Pin/vin;
+  const D = 1 - vin/vout;
+  const Lh = L*1e-6, f = fsw*1e3;          /* L in uH, fsw in kHz */
+  const IL = Iin/(1 - D);
+  const dI = vin*D/(Lh*f);
+  const Ipeak = IL + dI/2;
+  if(![Pout, Pin, Iin, D, IL, dI, Ipeak].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  out.innerHTML = '<div class="out"><b>'+engFmt(vin,1)+' V &rarr; '+engFmt(vout,1)+' V</b> at '+engFmt(iout,2)+' A &middot; duty cycle '+engFmt(D*100,1)+'%</div>'+
+    '<div class="out">Input current '+engFmt(Iin,2)+' A &middot; inductor '+engFmt(IL,2)+' A average, '+engFmt(dI,2)+' A ripple, peak '+engFmt(Ipeak,2)+' A</div>'+
+    '<div class="hint">Boost duty D = 1 - Vin/Vout. Inductor current is higher than the output current (input current / (1-D)), so rate the inductor and switch for the peak, not the average. Ripple dI = Vin&#183;D/(L&#183;f). Efficiency assumed '+Math.round(eff*100)+'%.</div>';
+}
+
+/* ---- AWG ampacity ---------------------------------------------------------
+   How much current a wire can carry before its insulation runs too hot, with
+   derating for ambient temperature and for bundled conductors. Complements the
+   wire-resistance card, which reports drop and heating for a given gauge. */
+const AWG_INS = {'60C':{t:60, base:1.0}, '75C':{t:75, base:1.15}, '90C':{t:90, base:1.30}};
+function awgReport(){
+  const out = document.getElementById('awgOut');
+  const g = num(tools.awgG), len = num(tools.awgLen), amb = num(tools.awgAmb), bund = num(tools.awgBund);
+  const ins = AWG_INS[tools.awgIns] || AWG_INS['60C'];
+  if(!(isNum(g) && g >= 0 && g <= 60)){ out.innerHTML = '<span class="warn-note">AWG gauge must be between 0 and 60 (lower is thicker).</span>'; return; }
+  if(!(isNum(len) && len > 0 && len <= 1e6)){ out.innerHTML = '<span class="warn-note">Wire length must be positive and at most 1,000 km.</span>'; return; }
+  if(!(isNum(amb) && amb >= -55 && amb <= 125)){ out.innerHTML = '<span class="warn-note">Ambient temperature must be between -55 and 125 C.</span>'; return; }
+  if(!(isNum(bund) && bund >= 0 && bund <= 200)){ out.innerHTML = '<span class="warn-note">Bundled conductors must be between 0 and 200.</span>'; return; }
+  const d = awgDiameter(g);
+  const A = Math.PI*d*d/4;
+  let amp = A*5.7*ins.base;
+  if(amb > 30) amp *= Math.max(0.5, 1 - 0.02*(amb - 30));
+  if(bund > 1) amp *= Math.max(0.3, 1 - 0.05*(bund - 1));
+  amp = Math.max(0, amp);
+  const rPerM = CU_RES/(A*1e-6);
+  const dropPerA = 2*rPerM*len;
+  if(![d, A, amp, rPerM, dropPerA].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  out.innerHTML = '<div class="out"><b>AWG '+g+'</b> ('+d.toFixed(2)+' mm, '+A.toFixed(2)+' mm&sup2;) copper, '+ins.t+' C insulation</div>'+
+    '<div class="out">Ampacity about '+engFmt(amp,1)+' A'+(amb > 30 || bund > 1 ? ' after derating' : '')+' &middot; '+engFmt(rPerM*1000,2)+' m&#937;/m, '+engFmt(dropPerA,3)+' V/A loop at '+engFmt(len,0)+' m</div>'+
+    '<div class="hint">Base ampacity uses the ~5.7 A/mm&sup2; chassis-wiring rule, scaled '+ins.base+'&times; for '+ins.t+' C insulation. Ambient above 30 C and bundled conductors both trap heat and reduce the rating. For building-wire ampacity consult the NEC/IEC tables - this is a reference estimate, not a code compliance figure.</div>';
+}
 let toolsFilterQ = '';
 function toolsFilter(){
   const q = toolsFilterQ.trim().toLowerCase();
@@ -5401,6 +5602,30 @@ function renderTools(){
       '<div class="fields">series cells <input type="number" id="pkS" aria-label="Series cell count" step="1" value="'+tools.pkS+'">S, parallel cells <input type="number" id="pkP" aria-label="Parallel cell count" step="1" value="'+tools.pkP+'">P, cell voltage <input type="number" id="pkV" aria-label="Cell voltage, volts" step="any" value="'+tools.pkV+'"> V</div>'+
       '<div class="fields">cell capacity <input type="number" id="pkAh" aria-label="Cell capacity, amp hours" step="any" value="'+tools.pkAh+'"> Ah, load current <input type="number" id="pkLoad" aria-label="Load current, amperes" step="any" value="'+tools.pkLoad+'"> A</div>'+
       '<div id="packOut"></div></div>'+
+    '<div class="calc"><h4>Resistor colour code</h4>'+
+      '<div class="fields">bands <select id="rbBands" aria-label="Number of resistor bands"><option value="4"'+(tools.rbBands==='4'?' selected':'')+'>4</option><option value="5"'+(tools.rbBands==='5'?' selected':'')+'>5</option></select></div>'+
+      '<div class="fields" id="rbBandsWrap"></div>'+
+      '<div id="rbVis"></div>'+
+      '<div id="rbOut"></div></div>'+
+    '<div class="calc"><h4>Fuse size and derating</h4>'+
+      '<div class="fields">load <input type="number" id="fsI" aria-label="Load current, amperes" step="any" value="'+tools.fsI+'"> A, supply <input type="number" id="fsV" aria-label="Circuit voltage, volts" step="any" value="'+tools.fsV+'"> V</div>'+
+      '<div class="fields">ambient <input type="number" id="fsAmb" aria-label="Ambient temperature, Celsius" step="any" value="'+tools.fsAmb+'"> &deg;C, fuse <select id="fsType" aria-label="Fuse type"><option value="slow"'+(tools.fsType==='slow'?' selected':'')+'>slow-blow</option><option value="fast"'+(tools.fsType==='fast'?' selected':'')+'>fast-acting</option></select></div>'+
+      '<div class="fields">inrush <input type="number" id="fsInrush" aria-label="Inrush current, amperes" step="any" value="'+tools.fsInrush+'"> A for <input type="number" id="fsDur" aria-label="Inrush duration, seconds" step="any" value="'+tools.fsDur+'"> s</div>'+
+      '<div id="fsOut"></div></div>'+
+    '<div class="calc"><h4>Logic level shifter (BSS138)</h4>'+
+      '<div class="fields">low side <input type="number" id="lsVlo" aria-label="Low-side voltage, volts" step="any" value="'+tools.lsVlo+'"> V, high side <input type="number" id="lsVhi" aria-label="High-side voltage, volts" step="any" value="'+tools.lsVhi+'"> V</div>'+
+      '<div class="fields">bus capacitance <input type="number" id="lsCbus" aria-label="Bus capacitance, picofarads" step="any" value="'+tools.lsCbus+'"> pF, speed <input type="number" id="lsF" aria-label="Bus frequency, kilohertz" step="any" value="'+tools.lsF+'"> kHz</div>'+
+      '<div id="lsOut"></div></div>'+
+    '<div class="calc"><h4>Boost converter</h4>'+
+      '<div class="fields">Vin <input type="number" id="boVin" aria-label="Input voltage, volts" step="any" value="'+tools.boVin+'"> V, Vout <input type="number" id="boVout" aria-label="Output voltage, volts" step="any" value="'+tools.boVout+'"> V</div>'+
+      '<div class="fields">Iout <input type="number" id="boIout" aria-label="Output current, amperes" step="any" value="'+tools.boIout+'"> A, fsw <input type="number" id="boFsw" aria-label="Switching frequency, kilohertz" step="any" value="'+tools.boFsw+'"> kHz</div>'+
+      '<div class="fields">L <input type="number" id="boL" aria-label="Inductance, microhenries" step="any" value="'+tools.boL+'"> &micro;H, efficiency <input type="number" id="boEff" aria-label="Efficiency, fraction" step="any" value="'+tools.boEff+'"></div>'+
+      '<div id="boOut"></div></div>'+
+    '<div class="calc"><h4>AWG wire ampacity</h4>'+
+      '<div class="fields">gauge AWG <input type="number" id="awgG" aria-label="AWG gauge" step="1" value="'+tools.awgG+'">, insulation <select id="awgIns" aria-label="Insulation temperature rating"><option value="60C"'+(tools.awgIns==='60C'?' selected':'')+'>60 &deg;C</option><option value="75C"'+(tools.awgIns==='75C'?' selected':'')+'>75 &deg;C</option><option value="90C"'+(tools.awgIns==='90C'?' selected':'')+'>90 &deg;C</option></select></div>'+
+      '<div class="fields">length <input type="number" id="awgLen" aria-label="Wire length, metres" step="any" value="'+tools.awgLen+'"> m, ambient <input type="number" id="awgAmb" aria-label="Ambient temperature, Celsius" step="any" value="'+tools.awgAmb+'"> &deg;C</div>'+
+      '<div class="fields">bundled conductors <input type="number" id="awgBund" aria-label="Number of bundled conductors" step="1" value="'+tools.awgBund+'"></div>'+
+      '<div id="awgOut"></div></div>'+
     '<div class="calc"><h4>Unit converter</h4>'+
       '<div class="fields"><input type="number" id="unitVal" aria-label="Value to convert" value="'+tools.uValue+'"><select id="unitFrom" aria-label="Unit of the input value">'+Object.keys(UNITS[tools.uGroup].u).map(u => '<option value="'+u+'"'+(u===tools.uFrom?' selected':'')+'>'+u+'</option>').join('')+'</select>'+
       '<select id="unitGroup" aria-label="Quantity to convert">'+Object.keys(UNITS).map(g => '<option value="'+g+'"'+(g===tools.uGroup?' selected':'')+'>'+g+'</option>').join('')+'</select></div>'+
@@ -5730,6 +5955,29 @@ function renderTools(){
   on('pkV', e => { tools.pkV = num(e.target.value); packReport(); });
   on('pkAh', e => { tools.pkAh = num(e.target.value); packReport(); });
   on('pkLoad', e => { tools.pkLoad = num(e.target.value); packReport(); });
+  on('rbBands', e => { tools.rbBands = e.target.value; rbBuildBands(); rbReport(); });
+  rbBuildBands();
+  on('fsI', e => { tools.fsI = num(e.target.value); fsReport(); });
+  on('fsV', e => { tools.fsV = num(e.target.value); fsReport(); });
+  on('fsAmb', e => { tools.fsAmb = num(e.target.value); fsReport(); });
+  document.getElementById('fsType').addEventListener('change', e => { tools.fsType = e.target.value; fsReport(); });
+  on('fsInrush', e => { tools.fsInrush = num(e.target.value); fsReport(); });
+  on('fsDur', e => { tools.fsDur = num(e.target.value); fsReport(); });
+  on('lsVlo', e => { tools.lsVlo = num(e.target.value); lsReport(); });
+  on('lsVhi', e => { tools.lsVhi = num(e.target.value); lsReport(); });
+  on('lsCbus', e => { tools.lsCbus = num(e.target.value); lsReport(); });
+  on('lsF', e => { tools.lsF = num(e.target.value); lsReport(); });
+  on('boVin', e => { tools.boVin = num(e.target.value); boReport(); });
+  on('boVout', e => { tools.boVout = num(e.target.value); boReport(); });
+  on('boIout', e => { tools.boIout = num(e.target.value); boReport(); });
+  on('boFsw', e => { tools.boFsw = num(e.target.value); boReport(); });
+  on('boL', e => { tools.boL = num(e.target.value); boReport(); });
+  on('boEff', e => { tools.boEff = num(e.target.value); boReport(); });
+  on('awgG', e => { tools.awgG = num(e.target.value); awgReport(); });
+  on('awgLen', e => { tools.awgLen = num(e.target.value); awgReport(); });
+  document.getElementById('awgIns').addEventListener('change', e => { tools.awgIns = e.target.value; awgReport(); });
+  on('awgAmb', e => { tools.awgAmb = num(e.target.value); awgReport(); });
+  on('awgBund', e => { tools.awgBund = num(e.target.value); awgReport(); });
   document.querySelectorAll('#tools-view .chips .chip[data-l]').forEach(c => c.addEventListener('click', () => { tools.xrdLambda = parseFloat(c.dataset.l); const i = document.getElementById('xrdLambda'); if(i) i.value = c.dataset.l; xrdReport(); }));
   document.querySelectorAll('#tools-view .chips .chip[data-fuel]').forEach(c => c.addEventListener('click', () => { tools.combFuel = c.dataset.fuel; const i = document.getElementById('combFuel'); if(i) i.value = c.dataset.fuel; combReport(); }));
   on('unitVal', e => { tools.uValue = num(e.target.value); unitReport(); });
@@ -5755,7 +6003,7 @@ function renderTools(){
   pipeReport(); cylReport(); acReport(); brgReport(); ledReport(); battReport();
   gearReport(); motReport(); pumpReport(); hxReport(); orifReport(); loopReport(); opaReport(); rcReport();
   weldReport(); keyReport(); manningReport(); weirReport(); whReport(); hsReport(); t55Report(); sgReport(); ceReport();
-  vdivReport(); znrReport(); i2cReport(); smcapReport(); lcrestReport(); buckcReport(); pfcReport(); shuntReport(); adcReport(); cdropReport(); tfReport(); cpeReport(); mfReport(); stReport(); ntcReport(); packReport();
+  vdivReport(); znrReport(); i2cReport(); smcapReport(); lcrestReport(); buckcReport(); pfcReport(); shuntReport(); adcReport(); cdropReport(); tfReport(); cpeReport(); mfReport(); stReport(); ntcReport(); packReport(); rbReport(); fsReport(); lsReport(); boReport(); awgReport();
   document.getElementById('toolsSearch').addEventListener('input', e => { toolsFilterQ = e.target.value; toolsFilter(); });
   if(toolsFilterQ.trim()) toolsFilter();
 }

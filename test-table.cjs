@@ -1514,6 +1514,69 @@ suite('engineering calculators', async () => {
       if (!/14\.80 V/.test(t) || !/44\.4 Wh/.test(t) || !/0\.67C/.test(t) || !/1\.50 h/.test(t)) out.hits.push('pack: ' + t.slice(0, 90));
       bad('pack', t);
 
+      /* --- engineering calculators round 3 --- */
+
+      /* resistor colour code, 4 band: yellow-violet-orange-gold
+         -> 47 x 10^3 = 47.00 k, +/-5%, range 44.65 k to 49.35 k */
+      sel('rbBands', '4'); sel('rbB1', 'yellow'); sel('rbB2', 'violet'); sel('rbB3', 'orange'); sel('rbB4', 'gold');
+      t = txt('rbOut');
+      if (!/47\.00 k/.test(t) || !/5%/.test(t) || !/44\.65 k/.test(t)) out.hits.push('resistor 4-band: ' + t.slice(0, 90));
+      bad('resistor', t);
+      /* 5 band: yellow-violet-orange-red-gold -> 473 x 0.1 = 47.30 ohm, +/-2% */
+      sel('rbBands', '5'); sel('rbB1', 'yellow'); sel('rbB2', 'violet'); sel('rbB3', 'orange'); sel('rbB4', 'gold'); sel('rbB5', 'red');
+      t = txt('rbOut');
+      if (!/47\.30/.test(t) || !/2%/.test(t)) out.hits.push('resistor 5-band: ' + t.slice(0, 90));
+      bad('resistor 5', t);
+      if (document.querySelectorAll('#rbVis .rb-band').length !== 5) out.hits.push('resistor visual: ' + document.querySelectorAll('#rbVis .rb-band').length);
+      sel('rbBands', '4'); sel('rbB1', 'yellow'); sel('rbB2', 'violet'); sel('rbB3', 'orange'); sel('rbB4', 'gold');
+
+      /* fuse: 5 A load, 32 V, 40 C ambient, slow-blow
+         -> derate 93%, need 6.76 A, pick 7.5 A slow-blow */
+      set('fsI', 5); set('fsV', 32); set('fsAmb', 40); sel('fsType', 'slow'); set('fsInrush', 0); set('fsDur', 10);
+      t = txt('fsOut');
+      if (!/7\.5 A slow-blow/.test(t) || !/93%/.test(t) || !/5\.00 A load/.test(t)) out.hits.push('fuse: ' + t.slice(0, 90));
+      bad('fuse', t);
+      set('fsInrush', 20); set('fsDur', 0.5);
+      t = txt('fsOut');
+      if (!/Inrush of 20\.0 A/.test(t)) out.hits.push('fuse inrush: ' + t.slice(0, 90));
+      bad('fuse inrush', t);
+      set('fsInrush', 0);
+
+      /* level shifter: 3.3 -> 5 V, 200 pF bus, 400 kHz
+         -> high-side 3.90 k, rise 661 ns inside the 750 ns budget */
+      set('lsVlo', 3.3); set('lsVhi', 5); set('lsCbus', 200); set('lsF', 400);
+      t = txt('lsOut');
+      if (!/3\.90 k/.test(t) || !/661 ns/.test(t) || !/750 ns/.test(t)) out.hits.push('level shifter: ' + t.slice(0, 90));
+      bad('level shifter', t);
+      set('lsVhi', 2);
+      t = txt('lsOut');
+      if (!/shifts up, not down/i.test(t)) out.hits.push('level shifter guard: ' + t.slice(0, 90));
+      set('lsVhi', 5);
+
+      /* boost: 12 -> 24 V, 1 A, 200 kHz, 47 uH, 90% efficient
+         -> duty 50.0%, input 2.22 A, inductor 4.44 A avg, 0.64 A ripple, 4.76 A peak */
+      set('boVin', 12); set('boVout', 24); set('boIout', 1); set('boFsw', 200); set('boL', 47); set('boEff', 0.9);
+      t = txt('boOut');
+      if (!/50\.0%/.test(t) || !/2\.22 A/.test(t) || !/4\.44 A/.test(t) || !/0\.64 A/.test(t) || !/4\.76 A/.test(t)) out.hits.push('boost: ' + t.slice(0, 90));
+      bad('boost', t);
+      set('boVout', 5);
+      t = txt('boOut');
+      if (!/use a buck instead/i.test(t)) out.hits.push('boost buck guard: ' + t.slice(0, 90));
+      set('boVout', 24);
+
+      /* AWG ampacity: 12 AWG, 10 m, 60 C insulation, 30 C, single conductor
+         -> 2.05 mm, 3.31 mm2, 18.9 A, 5.08 mOhm/m, 0.102 V/A loop */
+      set('awgG', 12); set('awgLen', 10); sel('awgIns', '60C'); set('awgAmb', 30); set('awgBund', 0);
+      t = txt('awgOut');
+      if (!/2\.05 mm/.test(t) || !/3\.31 mm/.test(t) || !/18\.9 A/.test(t) || !/0\.102 V\/A/.test(t)) out.hits.push('awg: ' + t.slice(0, 90));
+      bad('awg', t);
+      /* bundling 4 conductors at 50 C must reduce the rating */
+      set('awgAmb', 50); set('awgBund', 4);
+      t = txt('awgOut');
+      if (!/after derating/.test(t)) out.hits.push('awg derate: ' + t.slice(0, 90));
+      bad('awg derate', t);
+      set('awgAmb', 30); set('awgBund', 0);
+
       return out;
     });
     check('engineering calculators: no NaN/Infinity leaks', r.hits.length === 0, r.hits.slice(0, 6).join(' | '));
