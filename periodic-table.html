@@ -3094,6 +3094,11 @@ const tools = {
   t55R1:4700, t55R2:100000, t55C:100, t55CUnit:'nF',
   sgGF:120, sgEps:1000, sgVex:5, sgBridge:'Quarter',
   ceC:0.35, ceMn:1.2, ceCr:0, ceMo:0, ceV:0, ceNi:0, ceCu:0,
+  /* electrical engineering: loaded divider, zener, I2C pull-up, smoothing cap */
+  vdVin:12, vdR1:10000, vdR2:4700, vdLoad:100000,
+  znVin:12, znVz:5.1, znIl:10, znIz:5,
+  i2cVcc:3.3, i2cCbus:200, i2cTr:1,
+  smMode:'size', smIl:0.5, smVr:0.1, smF:'60', smWave:'full', smC:2200,
   cellT:298.15, cellQ:1,
   sel:{cat:'', minMp:'', maxRho:'', minYoung:'', minTc:'', sort:'young'}
 };
@@ -4683,6 +4688,197 @@ function ceReport(){
   out.innerHTML = '<div class="out"><b>CE(IIW) '+ceIIW.toFixed(3)+', CE(PCM) '+cePCM.toFixed(3)+'</b> - '+cls[0]+'</div>'+
     '<div class="hint">IIW: CE = C + Mn/6 + (Cr + Mo + V)/5 + (Ni + Cu)/15. PCM uses different weights and omits vanadium from the molybdenum term. Under about 0.40 the steel usually welds without preheat at normal heat input; above 0.55 hydrogen cracking and hard martensite in the HAZ become the risk - preheat, low-hydrogen consumables and controlled interpass temperature are the standard defences. These are guidance for carbon and low-alloy steels, not a substitute to the steel producer\'s welding procedure.</div>';
 }
+/* ---------- electrical engineering calculators ---------- */
+function engFmt(v, d){ return isFinite(v) ? (Math.abs(v) >= 1e6 || (Math.abs(v) > 0 && Math.abs(v) < 1e-4) ? v.toExponential(2) : v.toFixed(d)) : '-'; }
+function engOhm(v){ return v >= 1e6 ? engFmt(v/1e6, 2)+' M&#937;' : v >= 1e3 ? engFmt(v/1e3, 2)+' k&#937;' : v >= 1 ? engFmt(v, 2)+' &#937;' : engFmt(v*1e3, 2)+' m&#937;'; }
+function pickE12(need, atMost){
+  const M = [10,12,15,18,22,27,33,39,47,56,68,82];
+  let best = null;
+  for(const m of M) for(let k = -3; k <= 12; k++){
+    const v = m*Math.pow(10, k);
+    if(!isFinite(v) || v <= 0 || (atMost && v > need)) continue;
+    if(best === null || Math.abs(v - need) < Math.abs(best - need)) best = v;
+  }
+  return best;
+}
+function vdivReport(){
+  const out = document.getElementById('vdivOut');
+  const vin = num(tools.vdVin), r1 = num(tools.vdR1), r2 = num(tools.vdR2), rl = num(tools.vdLoad);
+  if(!(isNum(vin) && vin >= 0 && vin <= 1e4)){ out.innerHTML = '<span class="warn-note">Supply voltage must be between 0 and 10,000 V.</span>'; return; }
+  if(!(isNum(r1) && r1 > 0 && r1 <= 1e9) || !(isNum(r2) && r2 > 0 && r2 <= 1e9)){ out.innerHTML = '<span class="warn-note">Divider resistors must be positive and at most 1 G&#937;.</span>'; return; }
+  if(!(isNum(rl) && rl > 0 && rl <= 1e9)){ out.innerHTML = '<span class="warn-note">Load resistance must be positive and at most 1 G&#937;.</span>'; return; }
+  const v0 = vin*r2/(r1 + r2);
+  const rp = r2*rl/(r2 + rl);
+  const v = vin*rp/(r1 + rp);
+  const i = vin/(r1 + rp);
+  const err = v0 !== 0 ? (v - v0)/v0*100 : 0;
+  const p1 = i*i*r1, p2 = v*v/r2;
+  if(![v0, v, i, err, p1, p2].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  out.innerHTML = '<div class="out"><b>'+engFmt(v0, 3)+' V unloaded, '+engFmt(v, 3)+' V under load</b> ('+engFmt(err, 1)+'% droop)</div>'+
+    '<div class="out">source current '+engFmt(i*1e3, 2)+' mA, dissipating '+engFmt(p1*1e3, 1)+' mW in R1 and '+engFmt(p2*1e3, 1)+' mW in R2</div>'+
+    '<div class="hint">A divider only holds its ratio while the load draws far less current than the divider itself. Size the divider current at roughly ten times the load current for a stiff tap, or buffer it with an op-amp. Rate R2 for v&#178;/R2.</div>';
+}
+function znrReport(){
+  const out = document.getElementById('znrOut');
+  const vin = num(tools.znVin), vz = num(tools.znVz), il = num(tools.znIl), iz = num(tools.znIz);
+  if(!(isNum(vin) && vin > 0 && vin <= 1e4)){ out.innerHTML = '<span class="warn-note">Supply voltage must be between 0 and 10,000 V.</span>'; return; }
+  if(!(isNum(vz) && vz >= 0.6 && vz <= 1e4)){ out.innerHTML = '<span class="warn-note">Zener voltage must be between 0.6 and 10,000 V.</span>'; return; }
+  if(!(isNum(il) && il >= 0 && il <= 1e4) || !(isNum(iz) && iz > 0 && iz <= 1e4)){ out.innerHTML = '<span class="warn-note">Currents must be between 0 and 10,000 mA.</span>'; return; }
+  if(vin <= vz){ out.innerHTML = '<div class="hint">Supply '+engFmt(vin, 2)+' V cannot regulate a '+engFmt(vz, 2)+' V Zener - the supply needs headroom above Vz. Raise the supply or use a series regulator.</div>'; return; }
+  const itot = (il + iz)/1000;
+  const rs = (vin - vz)/itot;
+  const prs = (vin - vz)*itot;
+  const izmax = (vin - vz)/rs;
+  const pzk = vz*izmax;
+  const pick = pickE12(rs, false);
+  const izReal = pick ? ((vin - vz)/pick*1000 - il) : null;
+  if(![rs, prs, izmax, pzk].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  out.innerHTML = '<div class="out"><b>Rs = '+engOhm(rs)+'</b>, dissipating '+engFmt(prs*1e3, 1)+' mW (rate at least double that for margin)</div>'+
+    '<div class="out">the Zener sinks '+engFmt(iz, 1)+' mA at full load and up to '+engFmt(izmax*1e3, 0)+' mA at no load - '+engFmt(pzk*1e3, 0)+' mW worst case</div>'+
+    (pick && isFinite(izReal) ? '<div class="out">nearest E12: <b>'+engOhm(pick)+'</b>, giving '+engFmt(izReal, 1)+' mA of Zener current at full load'+(izReal < 0 ? ' - below the minimum, pick a lower value' : '')+'</div>' : '')+
+    '<div class="hint">Rs = (Vin - Vz) / (Iload + Izmin). The Zener must absorb the full resistor current whenever the load disconnects, so check its no-load power before the board goes in. Zener regulation is coarse - for anything precision, follow it with a regulator IC.</div>';
+}
+function i2cReport(){
+  const out = document.getElementById('i2cOut');
+  const vcc = num(tools.i2cVcc), cb = num(tools.i2cCbus), tr = num(tools.i2cTr);
+  if(!(isNum(vcc) && vcc >= 0.9 && vcc <= 36)){ out.innerHTML = '<span class="warn-note">Bus voltage must be between 0.9 and 36 V.</span>'; return; }
+  if(!(isNum(cb) && cb >= 1 && cb <= 1e4)){ out.innerHTML = '<span class="warn-note">Bus capacitance must be between 1 and 10,000 pF.</span>'; return; }
+  if(!(isNum(tr) && tr >= 0.05 && tr <= 100)){ out.innerHTML = '<span class="warn-note">Rise time must be between 0.05 and 100 &#956;s.</span>'; return; }
+  const rmax = tr*1e-6/(0.8473*cb*1e-12);
+  const rmin = (vcc - 0.4)/0.003;
+  if(!isFinite(rmax) || !isFinite(rmin)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  if(rmin >= rmax){ out.innerHTML = '<div class="hint">Rmin ('+engOhm(rmin)+') exceeds Rmax ('+engOhm(rmax)+'): '+cb+' pF of bus capacitance cannot charge fast enough for a '+tr+' &#956;s rise with a 3 mA sink. Split the bus, shorten the wiring, or drop to 100 kHz and allow more rise time.</div>'; return; }
+  const pick = pickE12(rmax, true);
+  out.innerHTML = '<div class="out"><b>'+engOhm(rmin)+' to '+engOhm(rmax)+'</b> for a '+tr+' &#956;s rise on '+cb+' pF</div>'+
+    (pick ? '<div class="out">largest E12 inside the window: <b>'+engOhm(pick)+'</b>'+((pick < rmin) ? ' - below Rmin, the 3 mA sink cannot pull the line low enough' : '')+'</div>' : '<div class="out">no E12 value fits this window - use a custom resistor</div>')+
+    '<div class="hint">Rmax = tr / (0.8473 &#183; Cbus) - the 30-70% rise of an RC charging curve. Rmin keeps the low-level driver inside its 3 mA sink rating: (Vcc - 0.4 V) / 3 mA. Too small a pull-up wastes current on every low; too large one rounds the edges and invites false clocking.</div>';
+}
+function smcapReport(){
+  const out = document.getElementById('smcapOut');
+  const rowVr = document.getElementById('smRowVr'), rowC = document.getElementById('smRowC');
+  if(rowVr) rowVr.style.display = tools.smMode === 'size' ? '' : 'none';
+  if(rowC) rowC.style.display = tools.smMode === 'check' ? '' : 'none';
+  const il = num(tools.smIl), vr = num(tools.smVr);
+  if(!(isNum(il) && il > 0 && il <= 1e4)){ out.innerHTML = '<span class="warn-note">Load current must be between 0 and 10,000 A.</span>'; return; }
+  const full = tools.smWave === 'full';
+  const f = tools.smF === '50' ? 50 : 60;
+  const k = full ? 2 : 1;
+  if(tools.smMode === 'size'){
+    if(!(isNum(vr) && vr >= 0.001 && vr <= 1e4)){ out.innerHTML = '<span class="warn-note">Ripple target must be between 1 mV and 10,000 V.</span>'; return; }
+    const c = il/(k*f*vr);
+    if(!isFinite(c) || c <= 0){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+    out.innerHTML = '<div class="out"><b>'+engFmt(c*1e6, 1)+' &#956;F</b> ('+engFmt(c, 6)+' F) for '+engFmt(il, 2)+' A at '+engFmt(vr*1e3, 0)+' mV ripple</div>'+
+      '<div class="hint">C = Iload / ('+k+' &#183; '+f+' Hz &#183; Vr). '+engFmt(vr*1e3, 0)+' mV p-p after a '+(full ? 'full-wave' : 'half-wave')+' rectifier. Rate the capacitor for at least 1.25 &#215; the peak output voltage, and check its ripple-current rating - the capacitor heats from the charging pulses themselves, not just the ripple voltage.</div>';
+  } else {
+    const uf = num(tools.smC);
+    if(!(isNum(uf) && uf >= 1e-3 && uf <= 1e6)){ out.innerHTML = '<span class="warn-note">Capacitance must be between 1 nF and 1 F.</span>'; return; }
+    const cc = uf*1e-6;
+    const v = il/(k*f*cc);
+    if(!isFinite(v)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+    out.innerHTML = '<div class="out"><b>'+engFmt(v*1e3, 1)+' mV</b> ripple ('+engFmt(v, 5)+' V) for '+engFmt(il, 2)+' A on '+engFmt(uf, 1)+' &#956;F</div>'+
+      '<div class="hint">Vr = Iload / ('+k+' &#183; '+f+' Hz &#183; C). This is the discharge between charging peaks; real ripple also carries an ESR spike of Ipeak &#183; ESR, which often dominates at low ripple voltages.</div>';
+  }
+}
+function lcrestReport(){
+  const out = document.getElementById('lcOut');
+  const lRaw = num(tools.lcL), cRaw = num(tools.lcC), r = num(tools.lcR);
+  const lu = {pH:1e-12, uH:1e-6, mH:1e-3, H:1}[tools.lcLUnit];
+  const cu = {pF:1e-12, nF:1e-9, uF:1e-6}[tools.lcCUnit];
+  if(!(isNum(lRaw) && lRaw > 0 && isFinite(lRaw*lu) && lRaw*lu <= 1e3)){ out.innerHTML = '<span class="warn-note">Inductance must be positive and at most 1 kH.</span>'; return; }
+  if(!(isNum(cRaw) && cRaw > 0 && isFinite(cRaw*cu) && cRaw*cu <= 1)){ out.innerHTML = '<span class="warn-note">Capacitance must be positive and at most 1 F.</span>'; return; }
+  if(!(isNum(r) && r >= 0.001 && r <= 1e6)){ out.innerHTML = '<span class="warn-note">Series resistance must be between 1 m&#937; and 1 M&#937;.</span>'; return; }
+  const L = lRaw*lu, C = cRaw*cu;
+  const w0 = 1/Math.sqrt(L*C);
+  const f0 = w0/(2*Math.PI);
+  const q = w0*L/r;
+  const bw = f0/q;
+  if(![f0, q, bw, w0*L].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  out.innerHTML = '<div class="out"><b>f0 = '+fmtFreq(f0)+'</b>, Q = '+engFmt(q, 1)+', bandwidth '+fmtFreq(bw)+'</div>'+
+    '<div class="out">reactances at resonance: X<sub>L</sub> = X<sub>C</sub> = '+engFmt(w0*L, 3)+' &#937;, cancelling to leave just the '+engFmt(r, 3)+' &#937; of series resistance</div>'+
+    '<div class="hint">f0 = 1 / (2&#960;&#8730;(LC)). Series Q = &#969;0L/R; the -3 dB bandwidth is f0/Q. At resonance the inductor and capacitor exchange energy and the pair looks purely resistive - that is the trick behind tuned tanks, traps and impedance matching.</div>';
+}
+function buckcReport(){
+  const out = document.getElementById('buckcOut');
+  const vin = num(tools.bcVin), vout = num(tools.bcVout), iout = num(tools.bcIout), fsw = num(tools.bcFsw), l = num(tools.bcL);
+  if(!(isNum(vin) && vin > 0 && vin <= 1e4)){ out.innerHTML = '<span class="warn-note">Input voltage must be between 0 and 10,000 V.</span>'; return; }
+  if(!(isNum(vout) && vout > 0 && vout <= 1e4)){ out.innerHTML = '<span class="warn-note">Output voltage must be between 0 and 10,000 V.</span>'; return; }
+  if(vout >= vin){ out.innerHTML = '<div class="hint">A buck converter cannot lift '+engFmt(vin, 2)+' V up to '+engFmt(vout, 2)+' V - duty cycle would exceed 1. Use a boost topology instead.</div>'; return; }
+  if(!(isNum(iout) && iout > 0 && iout <= 1e4)){ out.innerHTML = '<span class="warn-note">Output current must be between 0 and 10,000 A.</span>'; return; }
+  if(!(isNum(fsw) && fsw >= 1 && fsw <= 1e4)){ out.innerHTML = '<span class="warn-note">Switching frequency must be between 1 and 10,000 kHz.</span>'; return; }
+  if(!(isNum(l) && l >= 0.1 && l <= 1e4)){ out.innerHTML = '<span class="warn-note">Inductance must be between 0.1 and 10,000 &#956;H.</span>'; return; }
+  const L = l*1e-6, f = fsw*1e3;
+  const d = vout/vin;
+  const rload = vout/iout;
+  const diL = vout*(1 - d)/(L*f);
+  const lcrit = (1 - d)*rload/(2*f);
+  const ilpk = iout + diL/2;
+  if(![d, diL, lcrit, ilpk].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  out.innerHTML = '<div class="out"><b>D = '+engFmt(d*100, 1)+'%</b>, inductor ripple &#916;I<sub>L</sub> = '+engFmt(diL, 2)+' A, peak switch current '+engFmt(ilpk, 2)+' A</div>'+
+    '<div class="out">critical inductance for continuous conduction: '+engFmt(lcrit*1e6, 1)+' &#956;H - this design is at '+engFmt(L/lcrit, 1)+'&#215; that value</div>'+
+    '<div class="hint">D = Vout/Vin for an ideal buck. &#916;I<sub>L</sub> = Vout(1 - D)/(L&#183;fsw); below L<sub>crit</sub> = (1 - D)R/(2&#183;fsw) the converter enters discontinuous conduction and ripple grows. Rate the inductor saturation current above I<sub>peak</sub>, not just I<sub>out</sub>.</div>';
+}
+function pfcReport(){
+  const out = document.getElementById('pfcOut');
+  const p = num(tools.pfcP), pf1 = num(tools.pfcPf1), pf2 = num(tools.pfcPf2);
+  if(!(isNum(p) && p >= 0 && p <= 1e6)){ out.innerHTML = '<span class="warn-note">Real power must be between 0 and 1,000,000 kW.</span>'; return; }
+  if(!(isNum(pf1) && pf1 > 0 && pf1 <= 1) || !(isNum(pf2) && pf2 > 0 && pf2 <= 1)){ out.innerHTML = '<span class="warn-note">Power factors must be between 0 and 1.</span>'; return; }
+  if(pf2 <= pf1){ out.innerHTML = '<div class="hint">Target power factor '+engFmt(pf2, 2)+' is not an improvement on the existing '+engFmt(pf1, 2)+' - there is nothing to correct. Capacitor banks only pay off when they move a lagging power factor toward unity.</div>'; return; }
+  const q = p*(Math.tan(Math.acos(pf1)) - Math.tan(Math.acos(pf2)));
+  const s1 = p/pf1, s2 = p/pf2;
+  const iRatio = pf1/pf2;
+  if(![q, s1, s2, iRatio].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  out.innerHTML = '<div class="out"><b>'+engFmt(q, 1)+' kVAr</b> of capacitance takes '+engFmt(p, 1)+' kW from '+engFmt(pf1, 2)+' to '+engFmt(pf2, 2)+' pf</div>'+
+    '<div class="out">apparent power falls from '+engFmt(s1, 1)+' to '+engFmt(s2, 1)+' kVA; line current and I&#178;R losses drop by '+engFmt((1 - iRatio)*100, 0)+'%</div>'+
+    '<div class="hint">Q<sub>C</sub> = P&#183;(tan &#966;1 - tan &#966;2). Corrections above about 0.95 pf risk leading power factor at light load, which some utilities penalise and which can destabilise generator excitation. Size the bank for the typical load, not the peak.</div>';
+}
+function shuntReport(){
+  const out = document.getElementById('shuntOut');
+  const imax = num(tools.shImax), vs = num(tools.shVs);
+  if(!(isNum(imax) && imax >= 1e-3 && imax <= 1e5)){ out.innerHTML = '<span class="warn-note">Current must be between 1 mA and 100,000 A.</span>'; return; }
+  if(!(isNum(vs) && vs >= 1 && vs <= 1e4)){ out.innerHTML = '<span class="warn-note">Sense voltage must be between 1 and 10,000 mV.</span>'; return; }
+  const r = vs*1e-3/imax;
+  const pw = imax*imax*r;
+  if(!isFinite(r) || !isFinite(pw)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  const pick = pickE12(r, true);
+  const vsReal = pick ? pick*imax*1e3 : null;
+  out.innerHTML = '<div class="out"><b>'+engOhm(r)+'</b> at '+engFmt(imax, 2)+' A gives '+engFmt(vs, 0)+' mV full scale</div>'+
+    '<div class="out">dissipation '+engFmt(pw, 3)+' W - rate the shunt at least double that, and watch the temperature coefficient (manganin and Zeranin drift far less than copper)</div>'+
+    (pick && isFinite(vsReal) ? '<div class="out">nearest E12 at or below: <b>'+engOhm(pick)+'</b>, giving '+engFmt(vsReal, 1)+' mV at full scale</div>' : '')+
+    '<div class="hint">R = Vsense / Imax. A 50 or 100 mV full scale is the common compromise: low enough to keep the loss down, high enough to stay above amplifier offset and noise. For high-side sensing use a current-sense amplifier; the shunt still sees I&#178;R either way.</div>';
+}
+function adcReport(){
+  const out = document.getElementById('adcOut');
+  const vref = num(tools.adcVref), bits = num(tools.adcBits);
+  if(!(isNum(vref) && vref >= 0.01 && vref <= 1e4)){ out.innerHTML = '<span class="warn-note">Reference voltage must be between 10 mV and 10,000 V.</span>'; return; }
+  if(!(isNum(bits) && bits >= 1 && bits <= 32)){ out.innerHTML = '<span class="warn-note">Resolution must be between 1 and 32 bits.</span>'; return; }
+  const lsb = vref/Math.pow(2, bits);
+  const codes = Math.pow(2, bits);
+  const snr = 6.02*bits + 1.76;
+  if(![lsb, codes, snr].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  out.innerHTML = '<div class="out"><b>'+engFmt(lsb*1e6, 1)+' &#956;V</b> per LSB ('+engFmt(lsb, 6)+' V) on a '+bits+'-bit converter with a '+engFmt(vref, 2)+' V reference</div>'+
+    '<div class="out">'+codes.toLocaleString()+' codes, ideal SNR '+engFmt(snr, 1)+' dB</div>'+
+    '<div class="hint">LSB = Vref / 2^N, and every extra bit halves the step while adding 6.02 dB of ideal SNR. Real converters fall short of the ideal - noise, jitter and reference drift eat the last few bits, so a quiet reference and clean layout matter as much as the bit count.</div>';
+}
+function cdropReport(){
+  const out = document.getElementById('cdropOut');
+  const i = num(tools.cdI), l = num(tools.cdL), vsys = num(tools.cdVsys), pct = num(tools.cdPct);
+  if(!(isNum(i) && i > 0 && i <= 1e5)){ out.innerHTML = '<span class="warn-note">Current must be between 0 and 100,000 A.</span>'; return; }
+  const ft = tools.cdLenUnit === 'ft';
+  if(!(isNum(l) && l > 0 && l <= (ft ? 1e6 : 1e5))){ out.innerHTML = '<span class="warn-note">Cable length must be positive.</span>'; return; }
+  if(!(isNum(vsys) && vsys > 0 && vsys <= 1e4)){ out.innerHTML = '<span class="warn-note">System voltage must be between 0 and 10,000 V.</span>'; return; }
+  if(!(isNum(pct) && pct > 0 && pct <= 50)){ out.innerHTML = '<span class="warn-note">Allowable drop must be between 0 and 50%.</span>'; return; }
+  const L = (ft ? l*0.3048 : l)*2;                 /* round trip: out and back */
+  const rho = tools.cdMetal === 'Al' ? 2.82e-8 : 1.724e-8;
+  const vmax = vsys*pct/100;
+  const aMm2 = rho*L*i/vmax*1e6;
+  if(!isFinite(aMm2) || aMm2 <= 0){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  const std = [1, 1.5, 2.5, 4, 6, 10, 16, 25, 35, 50, 70, 95, 120, 150, 185, 240, 300];
+  let pick = null;
+  for(const s of std) if(s >= aMm2){ pick = s; break; }
+  out.innerHTML = '<div class="out"><b>'+engFmt(aMm2, 2)+' mm&#178;</b> ('+engFmt(aMm2*1.9735, 2)+' kcmil) for '+engFmt(i, 1)+' A over '+(ft ? engFmt(l, 0)+' ft' : engFmt(l, 0)+' m')+' one way, at '+pct+'% drop ('+engFmt(vmax, 2)+' V)</div>'+
+    (pick ? '<div class="out">smallest standard size that fits: <b>'+pick+' mm&#178;</b> ('+engFmt(pick*1.9735, 1)+' kcmil)</div>' : '<div class="out">no standard size reaches this - run conductors in parallel or raise the distribution voltage</div>')+
+    '<div class="hint">A = 2&#183;L&#183;I&#183;&#961; / V<sub>drop</sub> at 20 &#176;C, with &#961;<sub>Cu</sub> = 1.724&#215;10&#8722;&#8310; and &#961;<sub>Al</sub> = 2.82&#215;10&#8722;&#8310; &#937;m. At operating temperature copper is roughly 20% more resistive. Ampacity codes and mechanical minimums can still demand a larger conductor than voltage drop alone.</div>';
+}
 function renderTools(){
   const v = document.getElementById('tools-view');
   v.innerHTML = '<h2>Calculators</h2><div class="calc-grid">'+
@@ -4986,6 +5182,48 @@ function renderTools(){
       '<div class="fields">C <input type="number" id="ceC" aria-label="Carbon, percent" step="any" value="'+tools.ceC+'"> %, Mn <input type="number" id="ceMn" aria-label="Manganese, percent" step="any" value="'+tools.ceMn+'"> %, Cr <input type="number" id="ceCr" aria-label="Chromium, percent" step="any" value="'+tools.ceCr+'"> %</div>'+
       '<div class="fields">Mo <input type="number" id="ceMo" aria-label="Molybdenum, percent" step="any" value="'+tools.ceMo+'"> %, V <input type="number" id="ceV" aria-label="Vanadium, percent" step="any" value="'+tools.ceV+'"> %, Ni <input type="number" id="ceNi" aria-label="Nickel, percent" step="any" value="'+tools.ceNi+'"> %, Cu <input type="number" id="ceCu" aria-label="Copper, percent" step="any" value="'+tools.ceCu+'"> %</div>'+
       '<div id="ceOut"></div></div>'+
+    '<div class="calc"><h4>Voltage divider under load</h4>'+
+      '<div class="fields">Vin <input type="number" id="vdVin" aria-label="Divider supply voltage, volts" step="any" value="'+tools.vdVin+'"> V</div>'+
+      '<div class="fields">R1 <input type="number" id="vdR1" aria-label="Upper divider resistor, ohms" step="any" value="'+tools.vdR1+'"> &Omega;, R2 <input type="number" id="vdR2" aria-label="Lower divider resistor, ohms" step="any" value="'+tools.vdR2+'"> &Omega;</div>'+
+      '<div class="fields">load <input type="number" id="vdLoad" aria-label="Load resistance, ohms" step="any" value="'+tools.vdLoad+'"> &Omega;</div>'+
+      '<div id="vdivOut"></div></div>'+
+    '<div class="calc"><h4>Zener shunt regulator</h4>'+
+      '<div class="fields">Vin <input type="number" id="znVin" aria-label="Supply voltage, volts" step="any" value="'+tools.znVin+'"> V, Zener <input type="number" id="znVz" aria-label="Zener voltage, volts" step="any" value="'+tools.znVz+'"> V</div>'+
+      '<div class="fields">load <input type="number" id="znIl" aria-label="Load current, milliamps" step="any" value="'+tools.znIl+'"> mA, min Zener current <input type="number" id="znIz" aria-label="Minimum Zener current, milliamps" step="any" value="'+tools.znIz+'"> mA</div>'+
+      '<div id="znrOut"></div></div>'+
+    '<div class="calc"><h4>I2C pull-up sizing</h4>'+
+      '<div class="fields">bus <input type="number" id="i2cVcc" aria-label="Bus voltage, volts" step="any" value="'+tools.i2cVcc+'"> V, capacitance <input type="number" id="i2cCbus" aria-label="Bus capacitance, picofarads" step="any" value="'+tools.i2cCbus+'"> pF</div>'+
+      '<div class="fields">target rise time <input type="number" id="i2cTr" aria-label="Target rise time, microseconds" step="any" value="'+tools.i2cTr+'"> &micro;s</div>'+
+      '<div id="i2cOut"></div></div>'+
+    '<div class="calc"><h4>Smoothing capacitor</h4>'+
+      '<div class="fields">mode <select id="smMode" aria-label="Smoothing capacitor mode">'+['size the cap','check the ripple'].map(s => '<option value="'+(s.indexOf('size') === 0 ? 'size' : 'check')+'"'+(s.indexOf('size') === 0 ? (tools.smMode==='size'?' selected':'') : (tools.smMode==='check'?' selected':''))+'>'+s+'</option>').join('')+'</select>, load <input type="number" id="smIl" aria-label="DC load current, amps" step="any" value="'+tools.smIl+'"> A</div>'+
+      '<div class="fields">line <select id="smF" aria-label="Line frequency">'+['50','60'].map(f => '<option value="'+f+'"'+(f===tools.smF?' selected':'')+'>'+f+' Hz</option>').join('')+'</select>, rectifier <select id="smWave" aria-label="Rectifier type">'+['full wave','half wave'].map(w => '<option value="'+(w.indexOf('full') === 0 ? 'full' : 'half')+'"'+(w.indexOf('full') === 0 ? (tools.smWave==='full'?' selected':'') : (tools.smWave==='half'?' selected':''))+'>'+w+'</option>').join('')+'</select></div>'+
+      '<div class="fields" id="smRowVr">ripple target <input type="number" id="smVr" aria-label="Target ripple voltage, volts" step="any" value="'+tools.smVr+'"> V</div>'+
+      '<div class="fields" id="smRowC" style="display:none">capacitance <input type="number" id="smC" aria-label="Smoothing capacitance, microfarads" step="any" value="'+tools.smC+'"> &micro;F</div>'+
+      '<div id="smcapOut"></div></div>'+
+    '<div class="calc"><h4>LC resonance</h4>'+
+      '<div class="fields">L <input type="number" id="lcL" aria-label="Inductance" step="any" value="'+tools.lcL+'"> <select id="lcLUnit" aria-label="Inductance unit">'+['pH','uH','mH','H'].map(u => '<option'+(u===tools.lcLUnit?' selected':'')+'>'+u+'</option>').join('')+'</select>, C <input type="number" id="lcC" aria-label="Capacitance" step="any" value="'+tools.lcC+'"> <select id="lcCUnit" aria-label="Capacitance unit">'+['pF','nF','uF'].map(u => '<option'+(u===tools.lcCUnit?' selected':'')+'>'+u+'</option>').join('')+'</select></div>'+
+      '<div class="fields">series R <input type="number" id="lcR" aria-label="Series resistance, ohms" step="any" value="'+tools.lcR+'"> &Omega;</div>'+
+      '<div id="lcOut"></div></div>'+
+    '<div class="calc"><h4>Buck converter</h4>'+
+      '<div class="fields">Vin <input type="number" id="bcVin" aria-label="Buck input voltage, volts" step="any" value="'+tools.bcVin+'"> V, Vout <input type="number" id="bcVout" aria-label="Buck output voltage, volts" step="any" value="'+tools.bcVout+'"> V</div>'+
+      '<div class="fields">Iout <input type="number" id="bcIout" aria-label="Buck output current, amps" step="any" value="'+tools.bcIout+'"> A, fsw <input type="number" id="bcFsw" aria-label="Switching frequency, kilohertz" step="any" value="'+tools.bcFsw+'"> kHz, L <input type="number" id="bcL" aria-label="Inductor, microhenries" step="any" value="'+tools.bcL+'"> &micro;H</div>'+
+      '<div id="buckcOut"></div></div>'+
+    '<div class="calc"><h4>Power factor correction</h4>'+
+      '<div class="fields">real power <input type="number" id="pfcP" aria-label="Real power, kilowatts" step="any" value="'+tools.pfcP+'"> kW</div>'+
+      '<div class="fields">existing pf <input type="number" id="pfcPf1" aria-label="Existing power factor" step="any" value="'+tools.pfcPf1+'">, target pf <input type="number" id="pfcPf2" aria-label="Target power factor" step="any" value="'+tools.pfcPf2+'"></div>'+
+      '<div id="pfcOut"></div></div>'+
+    '<div class="calc"><h4>Current sense shunt</h4>'+
+      '<div class="fields">full-scale current <input type="number" id="shImax" aria-label="Full-scale current, amps" step="any" value="'+tools.shImax+'"> A</div>'+
+      '<div class="fields">sense voltage <input type="number" id="shVs" aria-label="Sense voltage at full scale, millivolts" step="any" value="'+tools.shVs+'"> mV</div>'+
+      '<div id="shuntOut"></div></div>'+
+    '<div class="calc"><h4>ADC resolution</h4>'+
+      '<div class="fields">reference <input type="number" id="adcVref" aria-label="ADC reference voltage, volts" step="any" value="'+tools.adcVref+'"> V, resolution <input type="number" id="adcBits" aria-label="ADC resolution, bits" step="any" value="'+tools.adcBits+'"> bits</div>'+
+      '<div id="adcOut"></div></div>'+
+    '<div class="calc"><h4>DC cable voltage drop</h4>'+
+      '<div class="fields">current <input type="number" id="cdI" aria-label="Load current, amps" step="any" value="'+tools.cdI+'"> A, system <input type="number" id="cdVsys" aria-label="System voltage, volts" step="any" value="'+tools.cdVsys+'"> V, one-way length <input type="number" id="cdL" aria-label="One-way cable length" step="any" value="'+tools.cdL+'"> <select id="cdLenUnit" aria-label="Cable length unit">'+['m','ft'].map(u => '<option'+(u===tools.cdLenUnit?' selected':'')+'>'+u+'</option>').join('')+'</select></div>'+
+      '<div class="fields">metal <select id="cdMetal" aria-label="Conductor metal">'+['Cu','Al'].map(m => '<option'+(m===tools.cdMetal?' selected':'')+'>'+m+'</option>').join('')+'</select>, allowable drop <input type="number" id="cdPct" aria-label="Allowable voltage drop, percent" step="any" value="'+tools.cdPct+'"> %</div>'+
+      '<div id="cdropOut"></div></div>'+
     '<div class="calc"><h4>Unit converter</h4>'+
       '<div class="fields"><input type="number" id="unitVal" aria-label="Value to convert" value="'+tools.uValue+'"><select id="unitFrom" aria-label="Unit of the input value">'+Object.keys(UNITS[tools.uGroup].u).map(u => '<option value="'+u+'"'+(u===tools.uFrom?' selected':'')+'>'+u+'</option>').join('')+'</select>'+
       '<select id="unitGroup" aria-label="Quantity to convert">'+Object.keys(UNITS).map(g => '<option value="'+g+'"'+(g===tools.uGroup?' selected':'')+'>'+g+'</option>').join('')+'</select></div>'+
@@ -5265,6 +5503,23 @@ function renderTools(){
   on('sgVex', e => { tools.sgVex = num(e.target.value); sgReport(); });
   document.getElementById('sgBridge').addEventListener('change', e => { tools.sgBridge = e.target.value; sgReport(); });
   ['ceC','ceMn','ceCr','ceMo','ceV','ceNi','ceCu'].forEach(id => on(id, e => { tools[id] = num(e.target.value); ceReport(); }));
+  ['vdVin','vdR1','vdR2','vdLoad'].forEach(id => on(id, e => { tools[id] = num(e.target.value); vdivReport(); }));
+  ['znVin','znVz','znIl','znIz'].forEach(id => on(id, e => { tools[id] = num(e.target.value); znrReport(); }));
+  ['i2cVcc','i2cCbus','i2cTr'].forEach(id => on(id, e => { tools[id] = num(e.target.value); i2cReport(); }));
+  ['smIl','smVr','smC'].forEach(id => on(id, e => { tools[id] = num(e.target.value); smcapReport(); }));
+  document.getElementById('smMode').addEventListener('change', e => { tools.smMode = e.target.value; smcapReport(); });
+  document.getElementById('smF').addEventListener('change', e => { tools.smF = e.target.value; smcapReport(); });
+  document.getElementById('smWave').addEventListener('change', e => { tools.smWave = e.target.value; smcapReport(); });
+  ['lcL','lcC','lcR'].forEach(id => on(id, e => { tools[id] = num(e.target.value); lcrestReport(); }));
+  document.getElementById('lcLUnit').addEventListener('change', e => { tools.lcLUnit = e.target.value; lcrestReport(); });
+  document.getElementById('lcCUnit').addEventListener('change', e => { tools.lcCUnit = e.target.value; lcrestReport(); });
+  ['bcVin','bcVout','bcIout','bcFsw','bcL'].forEach(id => on(id, e => { tools[id] = num(e.target.value); buckcReport(); }));
+  ['pfcP','pfcPf1','pfcPf2'].forEach(id => on(id, e => { tools[id] = num(e.target.value); pfcReport(); }));
+  ['shImax','shVs'].forEach(id => on(id, e => { tools[id] = num(e.target.value); shuntReport(); }));
+  ['adcVref','adcBits'].forEach(id => on(id, e => { tools[id] = num(e.target.value); adcReport(); }));
+  ['cdI','cdL','cdVsys','cdPct'].forEach(id => on(id, e => { tools[id] = num(e.target.value); cdropReport(); }));
+  document.getElementById('cdLenUnit').addEventListener('change', e => { tools.cdLenUnit = e.target.value; cdropReport(); });
+  document.getElementById('cdMetal').addEventListener('change', e => { tools.cdMetal = e.target.value; cdropReport(); });
   document.querySelectorAll('#tools-view .chips .chip[data-l]').forEach(c => c.addEventListener('click', () => { tools.xrdLambda = parseFloat(c.dataset.l); const i = document.getElementById('xrdLambda'); if(i) i.value = c.dataset.l; xrdReport(); }));
   document.querySelectorAll('#tools-view .chips .chip[data-fuel]').forEach(c => c.addEventListener('click', () => { tools.combFuel = c.dataset.fuel; const i = document.getElementById('combFuel'); if(i) i.value = c.dataset.fuel; combReport(); }));
   on('unitVal', e => { tools.uValue = num(e.target.value); unitReport(); });
@@ -5290,6 +5545,7 @@ function renderTools(){
   pipeReport(); cylReport(); acReport(); brgReport(); ledReport(); battReport();
   gearReport(); motReport(); pumpReport(); hxReport(); orifReport(); loopReport(); opaReport(); rcReport();
   weldReport(); keyReport(); manningReport(); weirReport(); whReport(); hsReport(); t55Report(); sgReport(); ceReport();
+  vdivReport(); znrReport(); i2cReport(); smcapReport(); lcrestReport(); buckcReport(); pfcReport(); shuntReport(); adcReport(); cdropReport();
 }
 
 /* ---------- full data table ---------- */

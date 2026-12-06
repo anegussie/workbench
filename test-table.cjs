@@ -1378,6 +1378,90 @@ suite('engineering calculators', async () => {
       bad('CE poor', t);
       set('ceC', 0.35); set('ceMn', 1.2);
 
+      /* --- electrical engineering calculators --- */
+
+      /* loaded divider: 12 V, 10k/4.7k into 100k
+         -> 3.837 V unloaded, 3.718 V loaded (-3.1%), 0.83 mA */
+      sel('vdVin', 12); sel('vdR1', 10000); sel('vdR2', 4700); sel('vdLoad', 100000);
+      t = txt('vdivOut');
+      if (!/3\.837 V unloaded/.test(t) || !/3\.718 V under load/.test(t) || !/-3\.1% droop/.test(t)) out.hits.push('vdiv: ' + t.slice(0, 90));
+      bad('vdiv', t);
+
+      /* zener: 12 V in, 5.1 V zener, 10 mA load, 5 mA min
+         -> Rs 460 ohm, 103.5 mW in Rs, 15 mA at no load */
+      sel('znVin', 12); sel('znVz', 5.1); sel('znIl', 10); sel('znIz', 5);
+      t = txt('znrOut');
+      if (!/460\.00/.test(t) || !/103\.5 mW/.test(t) || !/15 mA at no load/.test(t)) out.hits.push('zener: ' + t.slice(0, 90));
+      bad('zener', t);
+      sel('znVin', 5);
+      t = txt('znrOut');
+      if (!/cannot regulate/i.test(t)) out.hits.push('zener headroom: ' + t.slice(0, 90));
+      sel('znVin', 12);
+
+      /* i2c pull-up: 3.3 V, 200 pF, 1 us rise
+         -> 966.67 ohm to 5.90 k, E12 pick 5.60 k */
+      sel('i2cVcc', 3.3); sel('i2cCbus', 200); sel('i2cTr', 1);
+      t = txt('i2cOut');
+      if (!/966\.67/.test(t) || !/5\.90 k/.test(t) || !/5\.60 k/.test(t)) out.hits.push('i2c: ' + t.slice(0, 90));
+      bad('i2c', t);
+
+      /* smoothing cap: 0.5 A, 60 Hz full wave, 0.1 V ripple -> 41666.7 uF;
+         check mode 2200 uF -> 1893.9 mV */
+      sel('smMode', 'size'); sel('smIl', 0.5); sel('smVr', 0.1); sel('smF', '60'); sel('smWave', 'full');
+      t = txt('smcapOut');
+      if (!/41666\.7/.test(t)) out.hits.push('smcap size: ' + t.slice(0, 90));
+      bad('smcap size', t);
+      sel('smMode', 'check'); sel('smC', 2200);
+      t = txt('smcapOut');
+      if (!/1893\.9 mV/.test(t)) out.hits.push('smcap check: ' + t.slice(0, 90));
+      bad('smcap check', t);
+      sel('smMode', 'size'); sel('smVr', 0.1);
+
+      /* LC: 100 uH + 100 nF, R 10 -> f0 50.329 kHz, Q 3.2, BW 15.915 kHz */
+      sel('lcL', 100); sel('lcLUnit', 'uH'); sel('lcC', 100); sel('lcCUnit', 'nF'); sel('lcR', 10);
+      t = txt('lcOut');
+      if (!/50\.329 kHz/.test(t) || !/Q = 3\.2/.test(t) || !/15\.915 kHz/.test(t)) out.hits.push('lc: ' + t.slice(0, 90));
+      bad('lc', t);
+
+      /* buck: 24 -> 5 V, 2 A, 500 kHz, 47 uH
+         -> D 20.8%, ripple 0.17 A, peak 2.08 A, 23.8x critical L */
+      sel('bcVin', 24); sel('bcVout', 5); sel('bcIout', 2); sel('bcFsw', 500); sel('bcL', 47);
+      t = txt('buckcOut');
+      if (!/20\.8%/.test(t) || !/0\.17 A/.test(t) || !/2\.08 A/.test(t) || !/23\.7/.test(t)) out.hits.push('buck: ' + t.slice(0, 90));
+      bad('buck', t);
+      sel('bcVin', 3.3);
+      t = txt('buckcOut');
+      if (!/cannot lift/i.test(t)) out.hits.push('buck boost: ' + t.slice(0, 90));
+      sel('bcVin', 24);
+
+      /* PFC: 50 kW from 0.75 to 0.92 -> 22.8 kVAr, current down 18% */
+      sel('pfcP', 50); sel('pfcPf1', 0.75); sel('pfcPf2', 0.92);
+      t = txt('pfcOut');
+      if (!/22\.8 kVAr/.test(t) || !/18%/.test(t)) out.hits.push('pfc: ' + t.slice(0, 90));
+      bad('pfc', t);
+
+      /* shunt: 10 A full scale, 100 mV -> 10 mOhm, 1 W, E12 pick 10 mOhm */
+      sel('shImax', 10); sel('shVs', 100);
+      t = txt('shuntOut');
+      if (!/10\.00 m/.test(t) || !/1\.000 W/.test(t) || !/100\.0 mV at full scale/.test(t)) out.hits.push('shunt: ' + t.slice(0, 90));
+      bad('shunt', t);
+
+      /* ADC: 3.3 V, 12 bits -> 805.7 uV LSB, 4096 codes, 74.0 dB */
+      sel('adcVref', 3.3); sel('adcBits', 12);
+      t = txt('adcOut');
+      if (!/805\.7/.test(t) || !/4,096 codes/.test(t) || !/74\.0 dB/.test(t)) out.hits.push('adc: ' + t.slice(0, 90));
+      bad('adc', t);
+
+      /* cable: 20 A, 12 V, 10 m one way, Cu, 3% -> 19.16 mm2, 25 mm2 standard */
+      sel('cdI', 20); sel('cdVsys', 12); sel('cdL', 10); sel('cdLenUnit', 'm'); sel('cdMetal', 'Cu'); sel('cdPct', 3);
+      t = txt('cdropOut');
+      if (!/19\.16 mm/.test(t) || !/25 mm/.test(t)) out.hits.push('cable: ' + t.slice(0, 90));
+      bad('cable', t);
+      sel('cdL', 1000); sel('cdLenUnit', 'ft');
+      t = txt('cdropOut');
+      if (!/no standard size reaches/.test(t)) out.hits.push('cable long run: ' + t.slice(0, 90));
+      sel('cdL', 10); sel('cdLenUnit', 'm');
+
       return out;
     });
     check('engineering calculators: no NaN/Infinity leaks', r.hits.length === 0, r.hits.slice(0, 6).join(' | '));
