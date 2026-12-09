@@ -773,9 +773,9 @@ function toTemp(k){
 /* US customary display conversions (SI stays the internal storage) */
 const IMPERIAL = {
   rho:     {f: 62.4305, u: 'lb/ft3', dec: 2},
-  young:   {f: 145.038, u: 'psi',    dec: 0},
-  shear:   {f: 145.038, u: 'psi',    dec: 0},
-  bulk:    {f: 145.038, u: 'psi',    dec: 0},
+  young:   {f: 145.038, u: 'ksi',    dec: 0},
+  shear:   {f: 145.038, u: 'ksi',    dec: 0},
+  bulk:    {f: 145.038, u: 'ksi',    dec: 0},
   vickers: {f: 145.038, u: 'psi',    dec: 0},
   brinell: {f: 145.038, u: 'psi',    dec: 0},
   tensile: {f: 145.038, u: 'psi',    dec: 0},
@@ -1106,7 +1106,13 @@ const WORD_FLAGS = {
   stp: e => e.phase === 'gas', rt: e => e.phase === 'solid'
 };
 /* every unit spelling a person might type, longest first so "g/cm3" wins over "g" */
-const RAW_UNITS = ['kg/m3','g/cm3','g/ml','g/cc','kj/mol','j/mol','kcal/mol','cal/mol','w/m k','w/mk','j/mol k','j/g k',
+/* Every spelling the app itself puts on screen has to be parseable too. US mode shows ksi,
+   lb/ft3, BTU/h ft F, BTU/lb F, uohm cm and ft/s, and the unit converter offers W/cm K,
+   g/L, inHg and cm2/s; if a spelling is missing here the number after it is taken at face
+   value in the stored SI unit, which is silently wrong rather than merely unhelpful. */
+const RAW_UNITS = ['kg/m3','g/cm3','g/ml','g/cc','kj/mol','j/mol','kcal/mol','cal/mol','w/m k','w/mk','w/cm k','j/mol k','j/g k',
+  'btu/h ft f','btu/lb f','lb/ft3','uohm cm','nohm m','bar abs','ft/s','mm2/s','cm2/s','m2/s','kj/kg','kcal/kg','kwh/kg',
+  'cal/g k','kj/mol k','cal/mol k','kg/h','lb/h','l/mol','ml/mol','cm3/mol','ksi','inhg','inch','inches','ft',
   'ohm m','ohm cm','ohm','siemens','mho','m/s','km/s','cm/s','mph','kilograms','kilogram','grams','gram','tonnes','tonne',
   'angstroms','angstrom','micrometre','micrometer','micron','kelvin','celsius','fahrenheit','degrees','degree','atmosphere',
   'years','year','hours','hour','minutes','minute','seconds','second','pounds','pound','percent','atm','bar','kpa','mpa','gpa',
@@ -1298,7 +1304,14 @@ const UNIT_FACTORS = {
   pa:['Pa',1], kpa:['Pa',1e3], mpa:['Pa',1e6], gpa:['Pa',1e9], gpaa:['Pa',1e9], mpaa:['Pa',1e6],
   bar:['Pa',1e5], atm:['Pa',101325], atmosphere:['Pa',101325], atmospheres:['Pa',101325],
   torr:['Pa',133.322], mmhg:['Pa',133.322], psi:['Pa',6894.76],
+  ksi:['Pa',6.894757e6], inhg:['Pa',3386.39], barabs:['Pa',1e5],
   kgm3:['kg/m3',1], gcm3:['kg/m3',1000], gml:['kg/m3',1000], gcc:['kg/m3',1000],
+  lbft3:['kg/m3',16.0185], gl:['kg/m3',1], mlmol:['cm3/mol',1],
+  /* mass flow and per-kilogram heat: no stored property uses these dimensions yet, but
+     declaring them keeps the spelling from being read as a bare number */
+  kgh:['kg/s',2.7777778e-4], lbh:['kg/s',1.2599788e-4],
+  kcalkg:['J/g K',4.184], kwhkg:['J/g K',3600], kwhkgk:['J/g K',3600],
+  ft:['m',0.3048], feet:['m',0.3048], foot:['m',0.3048], in:['m',0.0254], inch:['m',0.0254], inches:['m',0.0254],
   kg:['kg',1], g:['kg',1e-3], mg:['kg',1e-6], u:['kg',1.66053906660e-27], amu:['kg',1.66053906660e-27],
   dalton:['kg',1.66053906660e-27], tonne:['kg',1e3], tonnes:['kg',1e3], ton:['kg',1e3], lb:['kg',0.453592], lbs:['kg',0.453592],
   ev:['J',1.602176634e-19], kev:['J',1.602176634e-16], mev:['J',1.602176634e-13],
@@ -1310,16 +1323,19 @@ const UNIT_FACTORS = {
   d:['s',86400], day:['s',86400], days:['s',86400],
   yr:['s',SEC_YEAR], y:['s',SEC_YEAR], year:['s',SEC_YEAR], years:['s',SEC_YEAR],
   ohmm:['ohm m',1], ohmcm:['ohm m',1e-2], ohm:['ohm m',1], sm:['S/m',1], scm:['S/m',100],
-  msm:['S/m',1e6], msdm:['S/m',1e6],
-  wmK:['W/m K',1], wmk:['W/m K',1], wcmk:['W/m K',100],
-  jmolk:['J/mol K',1], jgk:['J/g K',1], gjk:['J/g K',1],
+  msm:['S/m',1e6], msdm:['S/m',1e6], uohmcm:['ohm m',1e-8], nohmm:['ohm m',1e-9],
+  wmK:['W/m K',1], wmk:['W/m K',1], wcmk:['W/m K',100], btuhftf:['W/m K',1.73073],
+  jmolk:['J/mol K',1], jgk:['J/g K',1], gjk:['J/g K',1], btulbf:['J/g K',4.1868], calgk:['J/g K',4.184],
+  kmolk:['J/mol K',1000], calmolk:['J/mol K',4.184],
   /* specific heat: J/g K is what the table stores, so the common per-kilogram and
      per-gram-Calorie spellings have to declare that same dimension or they silently
      fall through and the typed number is used as-is */
   jkgk:['J/g K',1e-3], kjkg:['J/g K',1], jgc:['J/g K',1], calg:['J/g K',4.184],
   jcm3k:['J/cm3 K',1], cm3mol:['cm3/mol',1], m3mol:['cm3/mol',1e6], lmol:['cm3/mol',1000],
-  mm2s:['mm2/s',1], cms2:['mm2/s',100], m2s:['mm2/s',1e6],
+  /* normUnit('cm2/s') is 'cm2s', not 'cms2' - the old spelling was unreachable */
+  mm2s:['mm2/s',1], cm2s:['mm2/s',100], m2s:['mm2/s',1e6],
   ms:['m/s',1], ms1:['m/s',1], meterspersecond:['m/s',1], kms:['m/s',1000], cmps:['m/s',100], mph:['m/s',0.44704],
+  fts:['m/s',0.3048], fps:['m/s',0.3048],
   ppm:['ppm',1], ppb:['ppm',1e-3], wt:['ppm',1e4], percent:['ppm',1e4], pct:['ppm',1e4], pctl:['ppm',1e4], vol:['ppm',1e4],
   /* tonnes per year (production rates) is a different dimension from the tonne of mass,
      so it gets its own spellings instead of shadowing "tonnes" */
@@ -3008,15 +3024,15 @@ const UNITS = {
   'energy per mass':{base:'J/kg', u:{'J/kg':1, 'kJ/kg':1e3, 'kWh/kg':3.6e6, 'cal/g':4184, 'kcal/kg':4184, 'BTU/lb':2326, 'erg/g':1e-4}},
   'energy':{base:'J', u:{'J':1, 'kJ':1e3, 'kWh':3.6e6, 'cal':4.184, 'kcal':4184, 'BTU':1055.06, 'eV':1.602176634e-19}},
   temperature:{base:'K', u:{'K':1, 'C':1, 'F':1, 'R':1}},
-  pressure:{base:'Pa', u:{'Pa':1, 'kPa':1e3, 'MPa':1e6, 'bar':1e5, 'atm':101325, 'psi':6894.757, 'mmHg':133.322, 'Torr':133.322, 'inHg':3386.39, 'kPound/in2':6894.757, 'bar abs':1e5}},
-  'thermal conductivity':{base:'W/m K', u:{'W/m K':1, 'W/cm K':100, 'BTU/h ft F':1.73073, 'cal/s cm K':4.1868}},
+  pressure:{base:'Pa', u:{'Pa':1, 'kPa':1e3, 'MPa':1e6, 'bar':1e5, 'atm':101325, 'psi':6894.757, 'mmHg':133.322, 'Torr':133.322, 'inHg':3386.39, 'ksi':6.894757e6, 'bar abs':1e5}},
+  'thermal conductivity':{base:'W/m K', u:{'W/m K':1, 'W/cm K':100, 'BTU/h ft F':1.73073, 'cal/s cm K':418.68}},
   'specific heat':{base:'J/kg K', u:{'J/kg K':1, 'J/g K':1000, 'cal/g K':4184, 'BTU/lb F':4186.8, 'kWh/kg K':3.6e6}},
   'molar heat capacity':{base:'J/mol K', u:{'J/mol K':1, 'kJ/mol K':1e3, 'cal/mol K':4.184, 'kWh/mol K':3.6e6}},
   density:{base:'kg/m3', u:{'kg/m3':1, 'g/cm3':1000, 'g/mL':1000, 'lb/ft3':16.0185, 'g/L':1}},
   'thermal diffusivity':{base:'m2/s', u:{'m2/s':1, 'mm2/s':1e-6, 'cm2/s':1e-4}},
-  resistivity:{base:'ohm m', u:{'ohm m':1, 'ohm cm':1e-2, 'uohm cm':1e-6, 'nohm m':1e-9}},
-  power:{base:'W', u:{'W':1, 'kW':1e3, 'MW':1e6, 'BTU/h':0.29307, 'cal/s':4.184, 'hp':745.7, 'kWh/h':3600}},
-  'mass flow':{base:'kg/s', u:{'kg/s':1, 'g/s':1e-3, 'kg/h':1/3600, 't/yr':3.1688e-5, 'lb/h':4.5359e-4}},
+  resistivity:{base:'ohm m', u:{'ohm m':1, 'ohm cm':1e-2, 'uohm cm':1e-8, 'nohm m':1e-9}},
+  power:{base:'W', u:{'W':1, 'kW':1e3, 'MW':1e6, 'BTU/h':0.29307, 'cal/s':4.184, 'hp':745.7, 'kWh/h':1000}},
+  'mass flow':{base:'kg/s', u:{'kg/s':1, 'g/s':1e-3, 'kg/h':1/3600, 't/yr':3.1688e-5, 'lb/h':1.2599788e-4}},
   length:{base:'m', u:{'m':1, 'mm':1e-3, 'um':1e-6, 'nm':1e-9, 'A':1e-10, 'pm':1e-12, 'cm':1e-2, 'km':1e3, 'in':0.0254, 'ft':0.3048}},
   'volume per mole':{base:'L/mol', u:{'L/mol':1, 'cm3/mol':1e-3, 'm3/mol':1e3, 'mL/mol':1e-3}}
 };

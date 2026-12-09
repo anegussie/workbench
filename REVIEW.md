@@ -236,3 +236,69 @@ alphanumerics. The blank predicate now mirrors the comparator's own `isBlank()`.
 "did the order change after one click" is the wrong question for a column already in
 ascending order, so the sortable-table suite clicks twice and requires ascending and
 descending to differ.
+
+## 13. periodic-table.html - unit-factor audit (this session)
+
+Full E2E-verified review pass found six unit-conversion bugs, all reproduced in Chrome
+before fixing and all now covered by regression tests (`test-table.cjs`, 180 checks):
+
+1. **US-mode modulus display 1000x too small.** `IMPERIAL` converted `young`/`shear`/`bulk`
+   with the MPa->psi factor (145.038), but those properties are stored in **GPa**
+   (PROPS confirms: young unit "GPa", min 2.4, max 1050). Iron showed "30603 psi"
+   instead of ~30.6 Mpsi. Fixed by labelling them **ksi** with factor 145.038
+   (211 GPa = 30603 ksi), matching the materials table's own ksi convention.
+   `vickers`/`brinell`/`tensile` are genuinely MPa and keep the psi factor.
+2. **`UNITS['thermal conductivity']['cal/s cm K']` = 4.1868**, off by 100x.
+   1 cal/(s cm K) = 4.1868 W/(cm K) = **418.68 W/(m K)**.
+3. **`UNITS['mass flow']['lb/h']` = 4.5359e-4**, off by 3.6x (looked like lb/1000s).
+   1 lb/h = 0.45359237 kg / 3600 s = **1.2599788e-4 kg/s**.
+4. **`UNITS['power']['kWh/h']` = 3600.** 1 kWh/h = 1 kW = **1000 W**.
+5. **`UNITS['resistivity']['uohm cm']` = 1e-6**, off by 100x.
+   1 uohm cm = 1e-6 ohm x 1e-2 m = **1e-8 ohm m**.
+6. **`UNITS['pressure']['kPound/in2']` = 6894.757** - a psi factor under a "kilo" name,
+   off by 1000x. Renamed to the standard **ksi** with factor 6.894757e6 Pa.
+
+Each fix was verified against independent reference values (NIST-style conversions)
+and through the live unit-converter UI. New tests pin: cal/s cm K -> 418.7 W/m K,
+lb/h -> 0.0001 kg/s, kWh/h -> 1000.0 W, uohm cm -> 1.000e-8 ohm m,
+ksi -> 6.895e+6 Pa = 1000.0 psi, and the Iron dossier showing "Young modulus 30603 ksi"
+in US mode. Bundle rebuilt via `build_table.sh`; `node test-table.cjs` is green.
+
+## 14. periodic-table.html - search parser cannot read the units the app displays
+
+Follow-up sweep after section 13. The unit-converter dropdowns and US mode offer spellings
+that `RAW_UNITS` (the search regex alternation) does not know, so the number after them is
+compared against the **stored SI value** instead of being converted. That is not a cosmetic
+miss: it silently returns the wrong element set, and in practice returns nothing.
+
+Reproduced in Chrome before fixing (`young > 200 GPa` -> 14 elements, `young > 30 ksi` -> 0):
+
+| query | before | after |
+|---|---|---|
+| `young > 30 ksi` | 0 of 118 | 0.2068 GPa, filters |
+| `rho > 450 lb/ft3` | 0 of 118 | 7.21 g/cm3, filters |
+| `tc > 230 BTU/h ft F` | 0 of 118 | 398.1 W/m K, filters |
+| `res < 100 uohm cm` | 0 of 118 | 1.0e-6 ohm m, filters |
+| `sound > 1000 ft/s` | 1000 m/s (3.3x too big) | 304.8 m/s |
+| `tdiff > 1 cm2/s` | 1 mm2/s (100x too small) | 100 mm2/s |
+
+Fixes in `periodic-table.html`:
+
+1. Added the displayed spellings to `RAW_UNITS` so the tokenizer sees them: `ksi`, `lb/ft3`,
+   `btu/h ft f`, `btu/lb f`, `uohm cm`, `nohm m`, `bar abs`, `ft/s`, `w/cm k`, `mm2/s`,
+   `cm2/s`, `m2/s`, `kj/kg`, `kcal/kg`, `kwh/kg`, `cal/g k`, `kj/mol k`, `cal/mol k`,
+   `kg/h`, `lb/h`, `l/mol`, `ml/mol`, `cm3/mol`, `inhg`, `inch`, `inches`, `ft`.
+2. Added matching `UNIT_FACTORS` entries with canonical SI dimensions (`ksi` -> Pa 6.894757e6,
+   `lbft3` -> kg/m3 16.0185, `btuhftf` -> W/m K 1.73073, `btulbf` -> J/g K 4.1868,
+   `uohmcm` -> ohm m 1e-8, `fts` -> m/s 0.3048, `ft`/`in` -> m).
+3. **`cms2` was unreachable**: `normUnit('cm2/s')` is `cm2s`, not `cms2`, so the 100x
+   diffusivity factor could never fire. Renamed to `cm2s`.
+
+New regression checks (197 total): twelve `unitConvert` cases for the new spellings plus
+five grid-filter assertions that each of them no longer yields "0 of 118 shown".
+`node test-table.cjs` -> 197 passed, 0 failed.
+
+Also checked and found clean: `esc()` covers every `innerHTML` interpolation site
+(all attributes are double-quoted, so the unescaped `'` is not exploitable), no
+duplicate object keys remain, no `eval`/`new Function`, and the search-side
+`UNIT_FACTORS` table matches its references.

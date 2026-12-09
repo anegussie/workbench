@@ -259,6 +259,19 @@ suite('unit conversion', async () => {
       push('tc 1 W/cm K -> W/m K', 'tc', 1, 'W/cm K', 100);
       push('ppm 50 vol% -> ppm', 'ppm', 50, 'vol%', 500000);
       push('i1 1 eV/atom -> eV', 'i1', 1, 'eV/atom', 1);
+      /* --- the spellings US mode puts on screen have to be readable by the search --- */
+      push('young 20 ksi -> GPa', 'young', 20, 'ksi', 0.13789514, 1e-9);
+      push('young 30 ksi -> GPa', 'young', 30, 'ksi', 0.20684271, 1e-9);
+      push('rho 450 lb/ft3 -> g/cm3', 'rho', 450, 'lb/ft3', 7.2083, 1e-4);
+      push('rho 62.43 lb/ft3 -> g/cm3', 'rho', 62.43, 'lb/ft3', 1.00003, 1e-5);
+      push('tc 230 BTU/h ft F -> W/m K', 'tc', 230, 'BTU/h ft F', 398.07, 1e-2);
+      push('tc 1 BTU/h ft F', 'tc', 1, 'BTU/h ft F', 1.73073, 1e-5);
+      push('cp_g 1 BTU/lb F -> J/g K', 'cp_g', 1, 'BTU/lb F', 4.1868, 1e-4);
+      push('res 100 uohm cm -> ohm m', 'res', 100, 'uohm cm', 1e-6, 1e-15);
+      push('sound 1000 ft/s -> m/s', 'sound', 1000, 'ft/s', 304.8, 1e-9);
+      push('crit_p 1450 psi -> MPa', 'crit_p', 1450, 'psi', 10.0, 1e-2);
+      push('tdiff 100 mm2/s', 'tdiff', 100, 'mm2/s', 100, 1e-9);
+      push('tdiff 1 cm2/s -> mm2/s', 'tdiff', 1, 'cm2/s', 100, 1e-9);
       return raw;
     });
     for (const c of cases) {
@@ -273,11 +286,23 @@ suite('unit conversion', async () => {
         gpa: run('young 200 GPa'),
         mpa: run('young 200000 MPa'),
         bulk: run('bulk 200000 MPa'),
+        ksi: run('young > 30 ksi'),
+        lbft3: run('rho > 450 lb/ft3'),
+        btu: run('tc > 230 BTU/h ft F'),
+        uohm: run('res < 100 uohm cm'),
+        fts: run('sound > 1000 ft/s'),
       };
     });
     check('MPa query filters the grid', !/^0 of/.test(q.mpa), q.mpa);
     check('GPa and MPa queries agree', q.gpa === q.mpa, q.gpa + ' vs ' + q.mpa);
     check('bulk MPa query filters the grid', !/^0 of/.test(q.bulk), q.bulk);
+    /* each of these used to return "0 of 118 shown": the unit was dropped and the typed
+       number was compared against the stored SI value instead */
+    check('ksi query filters the grid', !/^0 of/.test(q.ksi), q.ksi);
+    check('lb/ft3 query filters the grid', !/^0 of/.test(q.lbft3), q.lbft3);
+    check('BTU/h ft F query filters the grid', !/^0 of/.test(q.btu), q.btu);
+    check('uohm cm query filters the grid', !/^0 of/.test(q.uohm), q.uohm);
+    check('ft/s query filters the grid', !/^0 of/.test(q.ft), q.ft);
     check('no errors', errs.length === 0, errs.join('; '));
   } finally {
     await browser.close();
@@ -287,7 +312,7 @@ suite('unit conversion', async () => {
 /* PHRASE_FLAGS grew by Object.assign over two literals. A key present in both is
    silently dead, and two definitions can disagree about which elements match. */
 suite('phrase flags', async () => {
-  const { browser, page, errs } = await launch(SOURCE);
+  const { browser, page, errs } = await launch(TARGET);
   try {
     const r = await page.evaluate(() => {
       const src = [...document.querySelectorAll('script:not([src])')]
