@@ -114,7 +114,12 @@ def clean(text):
     # parse as 2, and "alpha (alpha-S<sub>8</sub>): 388.36" must not parse as 8.
     t = re.sub(r"<sub[^>]*>[^<]*</sub>", "", t)
     t = re.sub(r"<sup>3</sup>", "3", t)
+    # Line breaks inside infobox values are separators, not nothing: stripping them
+    # raw glues "Michael Sendivogius" to "Carl Wilhelm Scheele" and "colorless"
+    # to "liquid".
+    t = re.sub(r"<br\s*/?>", ", ", t)
     t = re.sub(r"<[^>]+>", "", t)
+    t = re.sub(r"\s*,\s*,\s*", ", ", t)   # collapse doubled separators
     return t.strip()
 
 
@@ -317,7 +322,11 @@ def fields(wikitext):
 
 # ---------------------------------------------------------------- sources
 def load_base():
-    data = json.load(open(os.path.join(HERE, "elements.json")))
+    # the base table lives in archive/; fall back there when it is not at the root
+    path = os.path.join(HERE, "elements.json")
+    if not os.path.exists(path):
+        path = os.path.join(HERE, "archive", "elements.json")
+    data = json.load(open(path))
     return {e["z"]: e for e in data["elems"]}
 
 
@@ -925,7 +934,7 @@ CURATED = {
     },
     # reactivity / handling summary for the "chemistry" tab
     "reactivity": {
-        3: "Fiest of the alkali metals in air; stored under oil.",
+        3: "Fastest of the alkali metals in air; stored under oil.",
         4: "Forms protective oxide; toxic dust.",
         5: "Inert metal; B2O3 glass former.",
         6: "Inert at ambient; oxidises at high T.",

@@ -1769,6 +1769,8 @@ function buildPresets(){
 }
 
 /* ---------- saved filters (persisted in localStorage) ---------- */
+// Escapes text for HTML. Note: single quotes are NOT escaped, so esc() output is only
+// safe inside double-quoted attributes - never put it in a single-quoted attribute.
 function esc(s){ return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
 function loadSaved(){
   try {
@@ -2210,15 +2212,15 @@ function showDetail(el){
     '<div style="margin-bottom:8px">'+bars+'</div>'+
     '<div class="dgrid">'+
       section('Identity &amp; discovery',
-        row('Atomic mass', el.m+' u')+row('Discovery', (el.disc||'-')+(el.disc_by?' ('+el.disc_by+')':''))+
-        row('Standard state', el.phase)+row('Appearance', el.app||'-')+
-        row('Electronegativity', fmtVal('en',el.en))+row('Goldschmidt class', el.gold||'-'))+
+        row('Atomic mass', el.m+' u')+row('Discovery', esc(el.disc||'-')+(el.disc_by?' ('+esc(el.disc_by)+')':''))+
+        row('Standard state', esc(el.phase||'-'))+row('Appearance', esc(el.app||'-'))+
+        row('Electronegativity', fmtVal('en',el.en))+row('Goldschmidt class', esc(el.gold||'-')))+
       section('Electronic structure',
-        '<div class="mono" style="font-size:11px;color:var(--cyan);margin-bottom:4px">'+el.ec+' &nbsp; shells: '+
+        '<div class="mono" style="font-size:11px;color:var(--cyan);margin-bottom:4px">'+esc(el.ec||'')+' &nbsp; shells: '+
         (el.shells||[]).join(', ')+'</div>'+
         row('Ionisation ladder', (el.ies||[]).slice(0,6).map(k => k.toFixed(2)).join(' / ') + ' eV')+
         row('Electron affinity', fmtVal('ea',el.ea))+row('Band gap', fmtVal('bandgap',el.bandgap))+
-        row('Resistivity (20 C)', fmtVal('res',el.res))+row('Magnetism', (el.mag||'-'))+iePlot(el))+
+        row('Resistivity (20 C)', fmtVal('res',el.res))+row('Magnetism', esc(el.mag||'-'))+iePlot(el))+
       section('Chemical behaviour',
         row('Oxidation states', ox)+row('Standard electrode potential', el.epot!=null ? el.epot+' V' : 'not tabulated')+
         row('Common compounds', esc(el.compounds||'-'))+row('Half-reaction', esc(el.half_rxn||'-'))+
@@ -2234,7 +2236,7 @@ function showDetail(el){
         row('Molar heat capacity', fmtVal('hc',el.hc))+row('Thermal conductivity', fmtVal('tc',el.tc))+
         row('Thermal expansion', fmtVal('texp',el.texp)))+
       section('Structure &amp; materials',
-        row('Crystal structure', el.cs||'-')+row('Pearson symbol', el.pearson||'-')+
+        row('Crystal structure', esc(el.cs||'-'))+row('Pearson symbol', esc(el.pearson||'-'))+
         row('Lattice constant', fmtVal('lat',el.lat))+row('Density', fmtVal('rho',el.rho)+(el.rho_gas?' (gas '+el.rho_gas+' g/L)':''))+
         row('Atomic radius', fmtVal('ar',el.ar))+row('Covalent radius', fmtVal('cov',el.cov))+
         row('van der Waals radius', fmtVal('vdw',el.vdw))+row('Young modulus', fmtVal('young',el.young))+
@@ -2244,7 +2246,7 @@ function showDetail(el){
         row('Tensile strength', fmtVal('tensile',el.tensile))+row('Speed of sound', fmtVal('sound',el.sound))+
         row('Specific stiffness (E/rho)', isNum(el.young) && isNum(el.rho) ? fmtNum(0, el.young/el.rho)+' GPa cm3/g':'-')+
         row('T/Tm at 25 C', isNum(el.mp) ? fmtNum(0, 298.15/el.mp) : '-')+
-        row('Material role', el.material||'-'))+
+        row('Material role', esc(el.material||'-')))+
       failureSection(el)+
       section('Nuclear &amp; low-temperature physics',
         row('Neutrons in the main isotope', el.nneu)+row('Nuclear spin', el.spin!=null ? el.spin : '-')+
@@ -2258,7 +2260,7 @@ function showDetail(el){
         row('Superconducting Tc', tempText(el.superconducting)))+
       section('Resources &amp; industry',
         row('Crust abundance', fmtVal('ppm',el.ppm))+row('Annual production', fmtVal('prod',el.prod))+
-        row('Supply risk', el.supply||'-')+row('Recyclability', el.recycle||'-')+
+        row('Supply risk', esc(el.supply||'-'))+row('Recyclability', esc(el.recycle||'-'))+
         row('Approx bulk cost', el.cost != null ? '$'+el.cost+' / kg (order of magnitude)' : 'no reliable figure')+
         row('Industrial processes', esc(el.processes||'-'))+row('Main uses', esc(el.uses||'-')))+
       section('Derived from the data above',
@@ -3090,6 +3092,12 @@ const tools = {
   /* pressure vessel, bolt torque, spring, skin effect, XRD, RTD, combustion */
   pvM:'A36 structural steel', pvD:500, pvP:10, pvE:0.85, pvSF:1.5,
   boltSize:'M10', boltClass:'8.8', boltK:0.2, boltPct:75,
+  /* machine design: belt or chain drive, and a shrink fit. Chain pitches are the
+     ANSI/ISA roller-chain series in millimetres; Lewis Y is a pure geometry number. */
+  bdType:'v', bdD1:100, bdD2:200, bdRpm:1750, bdKw:5, bdSF:1.5, bdC:400,
+  bdPitch:12.7, bdZ1:19, bdZ2:38,
+  fitShaft:'AISI 1020 steel', fitHub:'AISI 1020 steel', fitD:25, fitHubOd:50, fitLen:40, fitDelta:0.025, fitMu:0.15, fitClass:'typed',
+  toothZ:20, toothM:2, toothB:20, toothVt:500, toothMat:'AISI 1020 steel',
   sprM:'Music wire', sprD:2, sprOD:16, sprN:8, sprF:10,
   skinM:'Cu', skinF:1, skinFUnit:'MHz', skinD:1,
   xrdEl:'Cu', xrdLambda:1.5406, xrdH:1, xrdK:1, xrdL:1,
@@ -3990,6 +3998,9 @@ function cellReport(){
 /* ---------- mechanical, electrical and civil quick tools ---------- */
 /* Shear modulus in Pa: the stored field when present, else E / 2(1+nu) from
    whatever modulus and Poisson data the material carries */
+/* von Mises: shear yield is tensile yield over root 3, the 0.577 behind the
+   0.5-0.6 shop rule for ductile metals. */
+const SQRT3 = Math.sqrt(3);
 function shearModulusPa(m){
   if(!m) return null;
   if(isNum(m.shear) && m.shear > 0) return m.shear*1e9;
@@ -4076,9 +4087,16 @@ function torsReport(){
   const tau = 16*T*1e3/(Math.PI*Math.pow(d,3));          /* MPa, T in N m, d in mm */
   const phi = T*(L/1000)/(G*J)*180/Math.PI;              /* degrees over the length */
   if(!isFinite(tau) || !isFinite(phi)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result; check the diameter and torque.</span>'; return; }
+  /* von Mises puts the shear yield at yield/sqrt(3), about 0.577 of the tensile
+     yield, which is where the 0.5-0.6 shop rule comes from. */
+  const yd = isNum(m.strength) && m.strength > 0 ? m.strength : null;
+  const allow = yd != null ? yd/SQRT3 : null;
+  const sf = allow != null ? allow/tau : null;
   out.innerHTML = '<div class="out"><b>Solid circular shaft - '+m.name+', dia '+d+' mm</b></div>'+
     '<div class="out">max shear stress '+(isNum(tau) ? tau.toFixed(1) : '-')+' MPa, twist '+phi.toFixed(phi >= 10 ? 1 : 3)+' deg over '+L+' mm</div>'+
-    '<div class="hint">No shear-strength figure is stored; for ductile metals the shear yield is roughly 0.5-0.6 of the tensile yield. Elastic torsion only.</div>';
+    (allow != null ? '<div class="out">shear allowable '+allow.toFixed(0)+' MPa ('+yd.toFixed(0)+' MPa yield / '+SQRT3.toFixed(3)+'), safety factor <b>'+(isFinite(sf) ? sf.toFixed(2) : '-')+'</b></div>'+
+      '<div class="warn-note">'+(sf < 1 ? 'Over the shear allowable - the shaft yields in torsion; raise the diameter or cut the torque.' : 'Inside the shear allowable.')+'</div>' : '')+
+    '<div class="hint">Elastic torsion only. The shear allowable assumes a ductile metal at the von Mises limit, yield over root 3, so it is a guess for brittle or cold-worked material. Stress and twist both scale as 1/d cubed and 1/d to the fourth, so a small diameter increase is a large relief.</div>';
 }
 function pcbReport(){
   const out = document.getElementById('pcbOut');
@@ -4131,6 +4149,22 @@ const BRG_REL = [['90',1],['95',0.62],['96',0.53],['97',0.44],['98',0.33],['99',
 const LED_VF = [['Red (1.8 V)',1.8],['Amber (2.0 V)',2.0],['Green (2.2 V)',2.2],['Blue (3.0 V)',3.0],['White (3.2 V)',3.2],['UV (3.4 V)',3.4],['Infrared (1.2 V)',1.2]];
 /* standard spur gear modules (mm), ISO 54 preferred series; module = pitch diameter / teeth */
 const GEAR_MODS = [1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12];
+/* ANSI/ISA roller chain pitch, mm, by chain number. */
+const CHAIN_PITCH = {25:6.35, 35:9.53, 40:12.7, 50:15.88, 60:19.05, 80:25.4, 100:31.75, 120:38.1, 160:50.8, 200:63.5};
+/* Lewis form factor for a 20 deg full-depth involute tooth, from the classic
+   tables; it is pure geometry and says nothing about the material. */
+const LEWIS_Y = {12:0.224, 13:0.240, 14:0.254, 15:0.266, 16:0.276, 17:0.285, 18:0.293, 19:0.300,
+  20:0.307, 22:0.318, 24:0.327, 26:0.335, 28:0.342, 30:0.348, 34:0.357, 38:0.364, 44:0.374,
+  50:0.381, 60:0.389, 75:0.397, 100:0.405, 150:0.413, 200:0.417, 300:0.421, 400:0.424};
+/* Interference fit classes as a fraction of shaft diameter; actual fits come from an
+   ISO or ASME fit table for the diameter step, this is the shop-rule version. */
+const FIT_CLASSES = [
+  ['locational', 0.0004, 'locational, hand-assemblable: 0.04% of diameter'],
+  ['light',      0.0010, 'light drive fit, arbor press: 0.10%'],
+  ['medium',     0.0018, 'medium fit, press or light interference: 0.18%'],
+  ['heavy',      0.0030, 'heavy shrink fit, heat the hub: 0.30%'],
+  ['typed',      0,      'type your own diametral interference'],
+];
 /* orifice discharge coefficient Cd by primary element */
 const ORIFICE_CD = [['Venturi tube',0.98],['Flow nozzle',0.96],['Sharp-edged orifice plate',0.61]];
 /* SMAW electrode strength, [name, nominal tensile MPa]; weld shear allowable = 0.3 x nominal */
@@ -4430,6 +4464,125 @@ function gearReport(){
     '<div class="out">pitch diameters '+L(d1)+' and '+L(d2)+', tips '+L(d1+2*m)+' / '+L(d2+2*m)+', roots '+L(d1-2.5*m)+' / '+L(d2-2.5*m)+', centre distance '+L(c)+'</div>'+
     (spin ? '<div class="out">wheel turns at '+(n1/i).toFixed(0)+' rpm, mesh frequency '+(n1*N1/60).toFixed(1)+' Hz</div>' : '')+
     '<div class="hint">Standard full-depth teeth: addendum = 1 module, dedendum = 1.25 modules. Torque multiplies by the ratio, minus roughly 1-2% per mesh for friction. Mesh frequency = pinion rpm x teeth / 60 - keep it away from shaft and housing resonances. Undercutting starts below 17 teeth at a 20 degree pressure angle; profile-shift or add teeth if the pinion is smaller.</div>';
+}
+/* Belt and chain drive sizing. The driver is always the pulley or sprocket named
+   D1/Z1; the driven one is D2/Z2. Chain pitch diameters come from the roller-chain
+   geometry PD = p / sin(pi/Z), so a chain card needs teeth and pitch, not diameters.
+   The two input rows are mutually exclusive, so only one is ever shown. */
+function bdRowToggle(){
+  const vRow = document.getElementById('bdRowV'), cRow = document.getElementById('bdRowChain');
+  if(!vRow || !cRow) return;
+  const chain = tools.bdType === 'chain';
+  vRow.style.display = chain ? 'none' : '';
+  cRow.style.display = chain ? '' : 'none';
+}
+function bdReport(){
+  const out = document.getElementById('bdOut');
+  const chain = tools.bdType === 'chain';
+  const n = num(tools.bdRpm), kW = num(tools.bdKw), sf = num(tools.bdSF), C = num(tools.bdC);
+  if(!(isNum(n) && n > 0 && n <= 1e5)){ out.innerHTML = '<span class="warn-note">Driver speed must be between 0 and 100,000 rpm.</span>'; return; }
+  if(!(isNum(kW) && kW > 0 && kW <= 1e4)){ out.innerHTML = '<span class="warn-note">Transmitted power must be between 0 and 10,000 kW.</span>'; return; }
+  if(!(isNum(sf) && sf >= 0.5 && sf <= 4)){ out.innerHTML = '<span class="warn-note">Service factor must be between 0.5 and 4.</span>'; return; }
+  if(!(isNum(C) && C > 0 && C <= 1e4)){ out.innerHTML = '<span class="warn-note">Centre distance must be between 0 and 10,000 mm.</span>'; return; }
+  let D1, D2, label, pitch = null;
+  if(chain){
+    const p = num(tools.bdPitch), z1 = num(tools.bdZ1), z2 = num(tools.bdZ2);
+    if(!(isNum(p) && p >= 3 && p <= 100)){ out.innerHTML = '<span class="warn-note">Chain pitch must be between 3 and 100 mm.</span>'; return; }
+    if(!(isNum(z1) && z1 >= 9 && z1 <= 200)){ out.innerHTML = '<span class="warn-note">Driver sprocket teeth must be between 9 and 200.</span>'; return; }
+    if(!(isNum(z2) && z2 >= 9 && z2 <= 200)){ out.innerHTML = '<span class="warn-note">Driven sprocket teeth must be between 9 and 200.</span>'; return; }
+    pitch = p;
+    D1 = p/Math.sin(Math.PI/z1); D2 = p/Math.sin(Math.PI/z2);
+    label = p + ' mm chain, ' + z1 + ' / ' + z2 + ' teeth';
+  } else {
+    D1 = num(tools.bdD1); D2 = num(tools.bdD2);
+    if(!(isNum(D1) && D1 >= 20 && D1 <= 2000)){ out.innerHTML = '<span class="warn-note">Driver pitch diameter must be between 20 and 2000 mm.</span>'; return; }
+    if(!(isNum(D2) && D2 >= 20 && D2 <= 2000)){ out.innerHTML = '<span class="warn-note">Driven pitch diameter must be between 20 and 2000 mm.</span>'; return; }
+    label = 'V-belt, ' + D1 + ' / ' + D2 + ' mm pitch diameters';
+  }
+  if(!isFinite(D1) || !isFinite(D2)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  /* the wrap angle uses the diameter difference over twice the centre distance, so the
+     pulleys must be far enough apart for that ratio to stay inside [-1, 1] */
+  const Dbig = Math.max(D1, D2), Dsmall = Math.min(D1, D2);
+  if(C < (Dbig - Dsmall)/2){ out.innerHTML = '<span class="warn-note">Centre distance is shorter than the radius difference; the pulleys would overlap.</span>'; return; }
+  const ratio = D2/D1;
+  const driven = n/ratio;
+  const v = Math.PI*(D1/1000)*n/60;                     /* m/s, belt or chain speed */
+  const torque = 9550*kW/n;                            /* N m on the driver shaft */
+  const designKw = kW*sf;
+  const designTorque = torque*sf;
+  const wrap = 180 - 2*Math.asin((Dbig - Dsmall)/(2*C))*180/Math.PI;  /* degrees on the small pulley */
+  /* open-drive length: two straight spans plus the arcs, simplified to the classic form */
+  const length = 2*C + Math.PI*(D1 + D2)/2 + (D2 - D1)*(D2 - D1)/(4*C);
+  const links = chain ? length/pitch : null;
+  const speedWord = chain ? 'chain speed' : 'belt speed';
+  out.innerHTML = '<div class="out"><b>'+label+' - ratio '+ratio.toFixed(3)+':1</b></div>'+
+    '<div class="out">driven speed <b>'+driven.toFixed(0)+' rpm</b>, '+speedWord+' <b>'+v.toFixed(1)+' m/s</b></div>'+
+    '<div class="out">driver torque '+torque.toFixed(1)+' N m, design torque with service factor '+designTorque.toFixed(1)+' N m ('+designKw.toFixed(1)+' kW)</div>'+
+    '<div class="out">centre distance '+C.toFixed(0)+' mm: drive length <b>'+length.toFixed(0)+' mm</b>'+ (chain ? ', about <b>'+Math.round(links)+' links</b> (round to an even count)' : '')+', wrap on the small sprocket or pulley <b>'+wrap.toFixed(1)+'&deg;</b></div>'+
+    '<div class="warn-note">'+(wrap < 120 ? 'Wrap below 120 degrees on the small pulley costs grip - move the driver closer or add an idler.' : (chain ? 'Wrap above 120 degrees on the small sprocket, plenty of teeth in contact.' : 'Wrap above 120 degrees, the classic minimum for a V-belt.'))+'</div>'+
+    '<div class="hint">Ratio = D2/D1, so driven speed is driver speed divided by it. Belt speed above roughly 25 m/s wastes capacity on centrifugal tension and throws V-belts off the groove; below about 5 m/s the drive is oversized, and chain above about 12 m/s starts to whip and hammer the sprockets. Service factor covers the duty: 1.0-1.2 smooth, 1.3-1.5 light shock, 1.5-1.8 moderate shock, 1.8-2.5 heavy shock. Length is the classic open-drive approximation and assumes C is many times the diameter difference; verify against a real belt or chain before ordering. Chain link count rounds to a whole number, and an even count avoids an offset link.</div>';
+}
+/* Interference (shrink or press) fit. Two cylinders pressed together develop a
+   contact pressure from Lame thick-cylinder theory; the assembly force is that
+   pressure times the interface area times friction. Both parts need a modulus and
+   the hub needs Poisson, so alloys inherit those from their base element. */
+function fitReport(){
+  const out = document.getElementById('fitOut');
+  const sh = matOf(tools.fitShaft), hu = matOf(tools.fitHub);
+  if(!sh || !hu){ out.innerHTML = '<span class="warn-note">Pick a shaft material and a hub material.</span>'; return; }
+  const a = siProps(sh), b = siProps(hu);
+  if(a.E == null || b.E == null || a.nu == null || b.nu == null){
+    out.innerHTML = '<span class="warn-note">'+(a.E == null ? sh.name : hu.name)+' is missing a modulus or Poisson ratio, so no contact pressure can be computed.</span>';
+    return;
+  }
+  const d = num(tools.fitD), od = num(tools.fitHubOd), L = num(tools.fitLen), delta = num(tools.fitDelta), mu = num(tools.fitMu);
+  if(!(isNum(d) && d >= 1 && d <= 2000)){ out.innerHTML = '<span class="warn-note">Shaft diameter must be between 1 and 2000 mm.</span>'; return; }
+  if(!(isNum(od) && od > d && od <= 4000)){ out.innerHTML = '<span class="warn-note">Hub outside diameter must be larger than the shaft and under 4000 mm.</span>'; return; }
+  if(!(isNum(L) && L >= 1 && L <= 5000)){ out.innerHTML = '<span class="warn-note">Fit length must be between 1 and 5000 mm.</span>'; return; }
+  if(!(isNum(delta) && delta >= 0 && delta <= 0.05*d)){ out.innerHTML = '<span class="warn-note">Interference must be between 0 and 5% of the shaft diameter.</span>'; return; }
+  if(!(isNum(mu) && mu >= 0 && mu <= 0.5)){ out.innerHTML = '<span class="warn-note">Friction coefficient must be between 0 and 0.5.</span>'; return; }
+  /* Lame, plane stress. Shaft radius r, hub outer radius R. Diametral interference
+     splits into a radial interference of delta/2 at the interface, shared between the
+     hub bore growing outward and the solid shaft surface being squeezed inward. */
+  const r = d/2, R = od/2, nuh = b.nu, nus = a.nu;
+  /* compliance of each part: radial movement per unit contact pressure */
+  const hubCompliance = r*((1 + nuh)*R - (1 - nuh)*r)/(b.E*(R + r));
+  const shaftCompliance = r*(1 - nus)/a.E;
+  const denom = hubCompliance + shaftCompliance;
+  if(denom <= 0){ out.innerHTML = '<span class="warn-note">Modulus combination is non-physical; check the materials.</span>'; return; }
+  const p = (delta/2)/denom;                            /* contact pressure, Pa (mm cancels) */
+  if(!isFinite(p) || p <= 0){ out.innerHTML = '<span class="warn-note">Enter a positive interference to get a contact pressure.</span>'; return; }
+  const areaMm2 = Math.PI*d*L;
+  const FkN = p*areaMm2*mu*1e-9;                              /* Pa x mm2 x 1e-9 = kN */
+  const hoop = p*(R*R + r*r)/(R*R - r*r)/1e6;                     /* tensile hoop at the hub bore, MPa */
+  const hubYield = isNum(hu.strength) ? hu.strength : null;        /* MPa */
+  out.innerHTML = '<div class="out"><b>'+d+' mm shaft in a '+od+' mm hub over '+L+' mm - '+Math.round(delta*1000)+' µm interference</b></div>'+
+    '<div class="out">contact pressure <b>'+(p/1e6).toFixed(1)+' MPa</b>, assembly force <b>'+FkN.toFixed(1)+' kN</b></div>'+
+    '<div class="out">interface area '+areaMm2.toFixed(0)+' mm2, hoop stress at the hub bore '+hoop.toFixed(1)+' MPa'+(hubYield != null ? ' against '+hubYield.toFixed(0)+' MPa yield' : '')+'</div>'+
+    '<div class="warn-note">'+(hubYield != null && hoop > hubYield ? 'Hoop stress exceeds the hub yield - the fit will relax or the hub will crack; reduce the interference.' : 'Hoop stress is inside the hub yield.')+'</div>'+
+    '<div class="hint">Contact pressure comes from Lame thick-cylinder theory: the interference is split between hub bore growth and shaft compression, so the stiffer part takes more of it. Assembly force is pressure times interface area times friction and is the number that sizes the press - a 25 mm steel shaft, 50 mm hub and 40 mm long at 25 µm wants about 70 kN, which is a hydraulic press, not a hammer. Friction mu is roughly 0.1 oiled, 0.15 dry steel-on-steel, 0.3 for press fits that gall. Above roughly 0.1% of the diameter the interface starts to yield, so check the hoop stress against the hub yield; heat the hub rather than forcing a heavy fit. Forces fall as the fit closes, so the last millimetres need less than the first.</div>';
+}
+/* Lewis form-factor tooth bending. The classic check treats a tooth as a cantilever
+   loaded at the pitch point; Y is pure geometry for a 20 degree full-depth tooth. */
+function toothReport(){
+  const out = document.getElementById('toothOut');
+  const z = num(tools.toothZ), m = num(tools.toothM), b = num(tools.toothB), vt = num(tools.toothVt);
+  const mat = matOf(tools.toothMat);
+  if(!(isNum(z) && z >= 12 && z <= 400)){ out.innerHTML = '<span class="warn-note">Tooth count must be between 12 and 400.</span>'; return; }
+  if(!(isNum(m) && m >= 0.5 && m <= 50)){ out.innerHTML = '<span class="warn-note">Module must be between 0.5 and 50 mm.</span>'; return; }
+  if(!(isNum(b) && b > 0 && b <= 1000)){ out.innerHTML = '<span class="warn-note">Face width must be between 0 and 1000 mm.</span>'; return; }
+  if(!(isNum(vt) && vt > 0 && vt <= 1e4)){ out.innerHTML = '<span class="warn-note">Tangential load must be between 0 and 10,000 N.</span>'; return; }
+  if(!mat || !isNum(mat.tensile)){ out.innerHTML = '<span class="warn-note">'+(mat ? mat.name : 'That material')+' has no strength figure, so the allowable cannot be checked.</span>'; return; }
+  const Y = LEWIS_Y[Math.round(z)] !== undefined ? LEWIS_Y[Math.round(z)] : null;
+  if(Y == null){ out.innerHTML = '<span class="warn-note">No Lewis form factor tabulated for '+Math.round(z)+' teeth; the table covers 12 to 400 in the standard steps.</span>'; return; }
+  const sigma = vt/(b*m*Y);                             /* MPa, since N / (mm x mm) = MPa */
+  const allow = mat.tensile;
+  const sf = allow/sigma;
+  out.innerHTML = '<div class="out"><b>'+Math.round(z)+' teeth, module '+m+' mm, face '+b+' mm - Lewis Y '+Y.toFixed(3)+'</b></div>'+
+    '<div class="out">root stress <b>'+sigma.toFixed(1)+' MPa</b> from '+vt.toFixed(0)+' N at the pitch line, allowable '+allow.toFixed(0)+' MPa ('+mat.name+')</div>'+
+    '<div class="out">static safety factor <b>'+sf.toFixed(2)+'</b></div>'+
+    '<div class="warn-note">'+(sf < 1 ? 'Over the allowable - widen the face, raise the module, or cut the load.' : 'Inside the static allowable.')+'</div>'+
+    '<div class="hint">Lewis: sigma = Ft / (b m Y), with Ft in N, b and m in mm giving MPa. Y is a pure geometry factor for a 20 degree full-depth tooth and says nothing about the material. This is a static check only: gear teeth fail in bending fatigue long before a single static overload, so use it for sizing and then apply a fatigue or life factor on top. Face width above roughly 3 times the module invites uneven load across the face; derate it.</div>';
 }
 function motReport(){
   const out = document.getElementById('motOut');
@@ -5410,6 +5563,23 @@ function renderTools(){
       [[1,'seamless / 100% radiography'],[0.85,'spot radiated / 85%'],[0.7,'no radiography / 70%']].map(o => '<option value="'+o[0]+'"'+(o[0]===tools.pvE?' selected':'')+'>'+o[1]+'</option>').join('')+'</select>'+
       ' safety factor <input type="number" id="pvSF" aria-label="Safety factor" step="any" value="'+tools.pvSF+'"></div>'+
       '<div id="pvOut"></div></div>'+
+    '<div class="calc"><h4>Belt or chain drive sizing</h4>'+
+      '<div class="fields">drive <select id="bdType" aria-label="Drive type"><option value="v"'+(tools.bdType==='v'?' selected':'')+'>V-belt</option><option value="chain"'+(tools.bdType==='chain'?' selected':'')+'>roller chain</option></select>'+', speed <input type="number" id="bdRpm" aria-label="Driver speed, rpm" step="any" value="'+tools.bdRpm+'"> rpm, power <input type="number" id="bdKw" aria-label="Transmitted power, kilowatts" step="any" value="'+tools.bdKw+'"> kW</div>'+
+      '<div class="fields" id="bdRowV">driver pitch dia <input type="number" id="bdD1" aria-label="Driver pitch diameter, millimetres" step="any" value="'+tools.bdD1+'"> mm, driven <input type="number" id="bdD2" aria-label="Driven pitch diameter, millimetres" step="any" value="'+tools.bdD2+'"> mm</div>'+
+      '<div class="fields" id="bdRowChain" style="display:none">chain <select id="bdPitch" aria-label="Chain pitch, millimetres">'+Object.keys(CHAIN_PITCH).map(p => '<option value="'+p+'"'+(+p===tools.bdPitch?' selected':'')+'>'+p+' mm</option>').join('')+'</select>'+', teeth <input type="number" id="bdZ1" aria-label="Driver sprocket teeth" step="1" value="'+tools.bdZ1+'"> / <input type="number" id="bdZ2" aria-label="Driven sprocket teeth" step="1" value="'+tools.bdZ2+'"></div>'+
+      '<div class="fields">centre distance <input type="number" id="bdC" aria-label="Centre distance, millimetres" step="any" value="'+tools.bdC+'"> mm, service factor <input type="number" id="bdSF" aria-label="Service factor" step="any" value="'+tools.bdSF+'"></div>'+
+      '<div id="bdOut"></div></div>'+
+    '<div class="calc"><h4>Interference (shrink or press) fit</h4>'+
+      '<div class="fields">shaft <select id="fitShaft" aria-label="Shaft material">'+matOptions(tools.fitShaft)+'</select>'+', hub <select id="fitHub" aria-label="Hub material">'+matOptions(tools.fitHub)+'</select></div>'+
+      '<div class="fields">shaft dia <input type="number" id="fitD" aria-label="Shaft diameter, millimetres" step="any" value="'+tools.fitD+'"> mm, hub OD <input type="number" id="fitHubOd" aria-label="Hub outside diameter, millimetres" step="any" value="'+tools.fitHubOd+'"> mm, fit length <input type="number" id="fitLen" aria-label="Fit length, millimetres" step="any" value="'+tools.fitLen+'"> mm</div>'+
+      '<div class="fields">fit class <select id="fitClass" aria-label="Interference fit class">'+
+      FIT_CLASSES.map(c => '<option value="'+c[0]+'"'+(c[0]===tools.fitClass?' selected':'')+'>'+c[2]+'</option>').join('')+'</select></div>'+
+      '<div class="fields">interference <input type="number" id="fitDelta" aria-label="Diametral interference, millimetres" step="any" value="'+tools.fitDelta+'"> mm, friction <input type="number" id="fitMu" aria-label="Friction coefficient" step="any" value="'+tools.fitMu+'"></div>'+
+      '<div id="fitOut"></div></div>'+
+    '<div class="calc"><h4>Gear tooth bending (Lewis)</h4>'+
+      '<div class="fields">teeth <input type="number" id="toothZ" aria-label="Tooth count" step="1" value="'+tools.toothZ+'">, module <input type="number" id="toothM" aria-label="Gear module, millimetres" step="any" value="'+tools.toothM+'"> mm, face width <input type="number" id="toothB" aria-label="Face width, millimetres" step="any" value="'+tools.toothB+'"> mm</div>'+
+      '<div class="fields">tangential load <input type="number" id="toothVt" aria-label="Tangential load at the pitch line, newtons" step="any" value="'+tools.toothVt+'"> N, material <select id="toothMat" aria-label="Gear material">'+matOptions(tools.toothMat)+'</select></div>'+
+      '<div id="toothOut"></div></div>'+
     '<div class="calc"><h4>Bolt tightening torque</h4>'+
       '<div class="fields">size <select id="boltSize" aria-label="Bolt size">'+Object.keys(BOLT_PITCH).map(s => '<option value="M'+s+'"'+(s===tools.boltSize?' selected':'')+'>M'+s+'</option>').join('')+'</select>'+
       ' class <select id="boltClass" aria-label="Property class">'+Object.keys(BOLT_CLASS).map(c => '<option value="'+c+'"'+(c===tools.boltClass?' selected':'')+'>'+c+'</option>').join('')+'</select></div>'+
@@ -5790,6 +5960,39 @@ function renderTools(){
   on('pvP', e => { tools.pvP = num(e.target.value); pvReport(); });
   document.getElementById('pvE').addEventListener('change', e => { tools.pvE = +e.target.value; pvReport(); });
   on('pvSF', e => { tools.pvSF = num(e.target.value); pvReport(); });
+  on('bdType', e => { tools.bdType = e.target.value; bdRowToggle(); bdReport(); });
+  on('bdRpm', e => { tools.bdRpm = num(e.target.value); bdReport(); });
+  on('bdKw', e => { tools.bdKw = num(e.target.value); bdReport(); });
+  on('bdD1', e => { tools.bdD1 = num(e.target.value); bdReport(); });
+  on('bdD2', e => { tools.bdD2 = num(e.target.value); bdReport(); });
+  on('bdPitch', e => { tools.bdPitch = num(e.target.value); bdReport(); });
+  on('bdZ1', e => { tools.bdZ1 = num(e.target.value); bdReport(); });
+  on('bdZ2', e => { tools.bdZ2 = num(e.target.value); bdReport(); });
+  on('bdC', e => { tools.bdC = num(e.target.value); bdReport(); });
+  on('bdSF', e => { tools.bdSF = num(e.target.value); bdReport(); });
+  on('fitClass', e => {
+    tools.fitClass = e.target.value;
+    const cls = FIT_CLASSES.find(c => c[0] === tools.fitClass);
+    /* a class is a shop-rule fraction of the diameter; typing your own keeps it */
+    if(cls && cls[1] > 0){
+      tools.fitDelta = +(cls[1]*num(tools.fitD)).toFixed(4);
+      const el = document.getElementById('fitDelta');
+      if(el) el.value = tools.fitDelta;
+    }
+    fitReport();
+  });
+  on('fitShaft', e => { tools.fitShaft = e.target.value; fitReport(); });
+  on('fitHub', e => { tools.fitHub = e.target.value; fitReport(); });
+  on('fitD', e => { tools.fitD = num(e.target.value); fitReport(); });
+  on('fitHubOd', e => { tools.fitHubOd = num(e.target.value); fitReport(); });
+  on('fitLen', e => { tools.fitLen = num(e.target.value); fitReport(); });
+  on('fitDelta', e => { tools.fitDelta = num(e.target.value); fitReport(); });
+  on('fitMu', e => { tools.fitMu = num(e.target.value); fitReport(); });
+  on('toothZ', e => { tools.toothZ = num(e.target.value); toothReport(); });
+  on('toothM', e => { tools.toothM = num(e.target.value); toothReport(); });
+  on('toothB', e => { tools.toothB = num(e.target.value); toothReport(); });
+  on('toothVt', e => { tools.toothVt = num(e.target.value); toothReport(); });
+  on('toothMat', e => { tools.toothMat = e.target.value; toothReport(); });
   on('boltSize', e => { tools.boltSize = e.target.value; boltReport(); });
   on('boltClass', e => { tools.boltClass = e.target.value; boltReport(); });
   on('boltK', e => { tools.boltK = num(e.target.value); boltReport(); });
@@ -6017,11 +6220,13 @@ function renderTools(){
   beamReport(); buckReport(); torsReport(); pcbReport(); rebarReport(); thermalStressReport(); transientReport();
   pvReport(); boltReport(); sprReport(); skinReport(); xrdReport(); rtdReport(); combReport();
   pipeReport(); cylReport(); acReport(); brgReport(); ledReport(); battReport();
+  bdReport(); fitReport(); toothReport();
   gearReport(); motReport(); pumpReport(); hxReport(); orifReport(); loopReport(); opaReport(); rcReport();
   weldReport(); keyReport(); manningReport(); weirReport(); whReport(); hsReport(); t55Report(); sgReport(); ceReport();
   vdivReport(); znrReport(); i2cReport(); smcapReport(); lcrestReport(); buckcReport(); pfcReport(); shuntReport(); adcReport(); cdropReport(); tfReport(); cpeReport(); mfReport(); stReport(); ntcReport(); packReport(); rbReport(); fsReport(); lsReport(); boReport(); awgReport();
   document.getElementById('toolsSearch').addEventListener('input', e => { toolsFilterQ = e.target.value; toolsFilter(); });
   if(toolsFilterQ.trim()) toolsFilter();
+  bdRowToggle();
 }
 
 /* ---------- full data table ---------- */

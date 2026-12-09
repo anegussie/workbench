@@ -17,12 +17,24 @@
 const path = require('path');
 const fs = require('fs');
 
-const PW_PATH = '/opt/homebrew/lib/node_modules/@playwright/cli/node_modules/playwright';
-let pw;
-try {
-  pw = require(PW_PATH);
-} catch (e) {
-  console.error('test-table.cjs: cannot load Playwright from\n  ' + PW_PATH + '\n' + e.message);
+// Playwright may be installed locally or globally via @playwright/cli; try the
+// normal resolution first, then known global locations.
+const PW_CANDIDATES = [
+  'playwright',
+  '/opt/homebrew/lib/node_modules/@playwright/cli/node_modules/playwright',
+  path.join(process.env.HOME || '', '.npm-global/lib/node_modules/@playwright/cli/node_modules/playwright'),
+];
+let pw, pwErr;
+for (const p of PW_CANDIDATES) {
+  try {
+    pw = require(p);
+    break;
+  } catch (e) {
+    pwErr = pwErr || e;
+  }
+}
+if (!pw) {
+  console.error('test-table.cjs: cannot load Playwright from any of:\n  ' + PW_CANDIDATES.join('\n  ') + '\n' + (pwErr ? pwErr.message : ''));
   process.exit(2);
 }
 
@@ -41,6 +53,11 @@ for (let i = 2; i < process.argv.length; i++) {
   if (a.startsWith('--only=')) { only = a.slice(7); continue; }
 }
 const WANT_BUNDLE = process.argv.includes('--bundle');
+/* Every behaviour suite runs against TARGET, so --bundle re-checks the whole suite
+   against the built standalone file rather than only the bundle-specific suite.
+   A few suites stay pinned to SOURCE: the orphan-directory test, the bundle suite's
+   source comparison page, and the MATERIALS markup parse. */
+const TARGET = WANT_BUNDLE ? BUNDLE : SOURCE;
 
 function suite(name, fn) {
   if (only && !name.toLowerCase().includes(only.toLowerCase())) return;
@@ -109,7 +126,7 @@ async function allTabsText(page) {
 /* ------------------------------------------------------------------ suites --- */
 
 suite('load & render', async () => {
-  const { browser, page, errs } = await launch(SOURCE);
+  const { browser, page, errs } = await launch(TARGET);
   try {
     const n = await page.evaluate(() => document.querySelectorAll('#pt .cell').length);
     check('118 element cells render', n === 118, 'got ' + n);
@@ -135,7 +152,7 @@ suite('load & render', async () => {
 /* A truncated percent-escape in a share link used to throw an uncaught URIError inside
    restoreHash(), which runs before the grid is drawn, leaving a completely blank page. */
 suite('malformed share links', async () => {
-  const { browser, page, errs } = await launch(SOURCE);
+  const { browser, page, errs } = await launch(TARGET);
   try {
     const cases = [
       '#q=%E0%A4%A', '#q=%', '#q=a%b', '#q=%ZZ', '#q=%E0%A4%A%FF',
@@ -143,7 +160,7 @@ suite('malformed share links', async () => {
     ];
     for (const h of cases) {
       await page.evaluate(hash => { location.hash = ''; restoreHash(); }, h);
-      await page.goto('file://' + SOURCE + h);
+      await page.goto('file://' + TARGET + h);
       await page.waitForSelector('#pt .cell', { timeout: 15000 });
       const n = await page.evaluate(() => document.querySelectorAll('#pt .cell').length);
       check('hash ' + JSON.stringify(h) + ' still renders the grid', n === 118, 'got ' + n + ' cells');
@@ -158,7 +175,7 @@ suite('malformed share links', async () => {
    of a calculation as NaN/Infinity/undefined. The regex excludes NaN inside real
    formulas such as NaNO3 and the element names NO2 / N2O. */
 suite('no NaN / Infinity in rendered text', async () => {
-  const { browser, page, errs } = await launch(SOURCE);
+  const { browser, page, errs } = await launch(TARGET);
   try {
     const SUSPECT = /(?<![A-Za-z])NaN(?!O3)|Infinity|\[object |\bundefined\b/g;
     const texts = await allTabsText(page);
@@ -193,7 +210,7 @@ suite('no NaN / Infinity in rendered text', async () => {
    a unit whose dimension is a display string such as 'GPa' instead of the canonical
    'Pa', silently disable conversion for every property in that dimension. */
 suite('unit conversion', async () => {
-  const { browser, page, errs } = await launch(SOURCE);
+  const { browser, page, errs } = await launch(TARGET);
   try {
     /* UNIT_FACTORS lives in script scope, not on window, so duplicate keys have to be
        found in the source text: a duplicate is invisible once the object is built. */
@@ -359,7 +376,7 @@ suite('phrase flags', async () => {
    Infinity/Infinity produced NaN, which was printed straight into the heat calculator.
    The guard is a magnitude clamp at 1e15. */
 suite('calculator edge values', async () => {
-  const { browser, page, errs } = await launch(SOURCE);
+  const { browser, page, errs } = await launch(TARGET);
   try {
     await page.evaluate(() => switchTab('tools'));
     await page.waitForSelector('#formulaOut', { timeout: 10000 });
@@ -411,7 +428,7 @@ suite('calculator edge values', async () => {
    input is also fed the real min/max/spread of every numeric property across all 118
    elements. This is what caught the dilute-base pH underflow. */
 suite('calculators against real element data', async () => {
-  const { browser, page, errs } = await launch(SOURCE);
+  const { browser, page, errs } = await launch(TARGET);
   try {
     await page.evaluate(() => switchTab('tools'));
     await page.waitForSelector('#formulaOut', { timeout: 10000 });
@@ -459,7 +476,7 @@ suite('calculators against real element data', async () => {
 /* For a conjugate base thinner than ~1e-7 M, oh underflowed to exactly 0 and
    Math.log10(0) gave -Infinity, which was printed as "pH -Infinity". */
 suite('pH calculator', async () => {
-  const { browser, page, errs } = await launch(SOURCE);
+  const { browser, page, errs } = await launch(TARGET);
   try {
     const r = await page.evaluate(() => {
       switchTab('tools');
@@ -515,7 +532,7 @@ suite('pH calculator', async () => {
    holding a double quote was escaped to "" but left unquoted - malformed for a strict
    reader. It also leaked the blob object URL for the life of the document. */
 suite('CSV export', async () => {
-  const { browser, page, errs } = await launch(SOURCE);
+  const { browser, page, errs } = await launch(TARGET);
   try {
     const r = await page.evaluate(() => {
       const cols = [...new Set(DATA_COLS.concat(numProps()))];
@@ -598,7 +615,7 @@ suite('CSV export', async () => {
    attachSort(), which compares text with localeCompare and never claimed to sink blanks,
    so those are only checked to still re-order on click. */
 suite('data table sorting', async () => {
-  const { browser, page, errs } = await launch(SOURCE);
+  const { browser, page, errs } = await launch(TARGET);
   try {
     await page.evaluate(() => switchTab('data'));
     const r = await page.evaluate(() => {
@@ -663,7 +680,7 @@ suite('data table sorting', async () => {
 /* Every other .sortable table is wired by attachSort(). It has no blank-sinking
    contract, but a header that stopped re-ordering at all would be a silent regression. */
 suite('sortable tables re-order', async () => {
-  const { browser, page, errs } = await launch(SOURCE);
+  const { browser, page, errs } = await launch(TARGET);
   try {
     const r = await page.evaluate(() => {
       const out = { tables: 0, dead: [] };
@@ -713,7 +730,7 @@ suite('sortable tables re-order', async () => {
    aria-label or title, so a screen reader announced "edit" with no indication of what to
    type. 68 of 72 controls were unnamed. */
 suite('accessible names', async () => {
-  const { browser, page, errs } = await launch(SOURCE);
+  const { browser, page, errs } = await launch(TARGET);
   try {
     const r = await page.evaluate(() => {
       const out = { unnamed: [], total: 0, liveRegions: 0, labelled: 0 };
@@ -751,7 +768,7 @@ suite('responsive layout', async () => {
     for (const w of [360, 390, 420, 480, 540, 640, 760, 1024]) {
       const page = await browser.newPage({ viewport: { width: w, height: 900 } });
       const errs = watch(page);
-      await page.goto('file://' + SOURCE);
+      await page.goto('file://' + TARGET);
       await page.waitForSelector('#pt .cell', { timeout: 20000 });
       const worst = await page.evaluate(() => {
         let max = 0, who = '';
@@ -892,7 +909,7 @@ suite('standalone bundle', async () => {
    Several views are also re-rendered by control handlers that never go through
    switchTab, so each renderer wraps its own tables. */
 suite('wide tables are scroll-contained', async () => {
-  const { browser, page, errs } = await launch(SOURCE);
+  const { browser, page, errs } = await launch(TARGET);
   try {
     await page.setViewportSize({ width: 360, height: 800 });
     const r = await page.evaluate(() => {
@@ -981,6 +998,30 @@ suite('data integrity', () => {
     .map(z => byZ[z].s + ' m ' + byZ[z].m + ' != ' + MASS[z]);
   check('7 frozen atomic masses intact (0.5%)', badMass.length === 0, badMass.join('; '));
 
+  /* Separator freeze: gen_data.py's clean() used to strip <br/> tags with no
+     separator, gluing infobox lines together ("SendivogiusCarl Wilhelm Scheele",
+     "colorlessliquid"). These values must keep their ", " separators. */
+  const SEP = {
+    8:  { app: 'gas: colorless, liquid and solid: pale blue',
+          disc_by: 'Michael Sendivogius, Carl Wilhelm Scheele' },
+    9:  { app: 'gas: very pale yellow, liquid: bright yellow, solid: alpha is opaque, beta is transparent' },
+    50: { mag_note: 'white (β): paramagnetic, gray (α): diamagnetic' },
+    52: { app: 'silvery lustrous gray (crystalline), brown-black powder (amorphous)' },
+    113: { disc_by: 'Riken (Japan, first undisputed claim 2004), JINR (Russia) and Livermore (US, first announcement 2003)' },
+  };
+  const badSep = [];
+  for (const z of Object.keys(SEP)) {
+    for (const k of Object.keys(SEP[z])) {
+      if (byZ[z][k] !== SEP[z][k]) badSep.push(byZ[z].s + ' ' + k + ' ' + JSON.stringify(byZ[z][k]));
+    }
+  }
+  check('infobox line separators intact (no glued words)', badSep.length === 0, badSep.join('; '));
+
+  /* curated reactivity text: "Fiest" was a typo for "Fastest" */
+  check('curated Li reactivity spelled correctly',
+    byZ[3].reactivity === 'Fastest of the alkali metals in air; stored under oil.',
+    JSON.stringify(byZ[3].reactivity));
+
   /* materials table structure, parsed straight from the source markup */
   const html = fs.readFileSync(SOURCE, 'utf8');
   const mm = html.match(/const MATERIALS = \[([\s\S]*?)\n\];/);
@@ -1032,7 +1073,7 @@ suite('firefox smoke', async () => {
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     const errs = watch(page);
-    await page.goto('file://' + SOURCE);
+    await page.goto('file://' + TARGET);
     await page.waitForSelector('#pt .cell', { timeout: 30000 });
 
     const n = await page.evaluate(() => document.querySelectorAll('#pt .cell').length);
@@ -1068,6 +1109,9 @@ suite('firefox smoke', async () => {
     await page.evaluate(() => showDetail(elByZ(26)));
     const dpText = await page.evaluate(() => document.getElementById('dp').innerText);
     check('firefox: dossier opens with Iron', /Iron/.test(dpText));
+    /* Young modulus is stored in GPa: in US mode it must convert with the GPa factor
+       (211 GPa = 30603 ksi), not the 1000x-smaller MPa factor. */
+    check('firefox: US dossier converts GPa moduli with the right factor', /Young modulus\s*30603 ksi/.test(dpText), dpText.slice(0, 200));
 
     check('firefox: no page or console errors', errs.length === 0, errs.join('; '));
   } finally {
@@ -1076,7 +1120,7 @@ suite('firefox smoke', async () => {
 });
 
 suite('engineering calculators', async () => {
-  const { browser, page, errs } = await launch(SOURCE);
+  const { browser, page, errs } = await launch(TARGET);
   try {
     await page.evaluate(() => switchTab('tools'));
     await page.waitForSelector('#pvOut', { timeout: 10000 });
@@ -1627,8 +1671,152 @@ suite('engineering calculators', async () => {
   }
 });
 
+suite('machine design calculators', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#bdOut', { timeout: 10000 });
+
+    const r = await page.evaluate(() => {
+      const BAD = /NaN|Infinity|\bundefined\b/;
+      const set = (id, v) => { const el = document.getElementById(id); el.value = String(v); el.dispatchEvent(new Event('input', { bubbles: true })); };
+      const sel = (id, v) => { const el = document.getElementById(id); el.value = String(v); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
+      const txt = id => document.getElementById(id).textContent;
+      const out = { hits: [], rows: {} };
+      const bad = (tag, t) => { if (BAD.test(t)) out.hits.push(tag + ' leaks: ' + t.slice(0, 90)); };
+
+      /* V-belt at the defaults: 100/200 mm pitch diameters, 1750 rpm, 5 kW, SF 1.5,
+         C = 400 mm. Ratio 2.000, driven 875 rpm, speed 9.2 m/s, driver torque
+         9550*5/1750 = 27.3 N m, design torque 40.9 N m,
+         wrap = 180 - 2*asin(100/800) = 165.6 deg,
+         length = 800 + pi*300/2 + 100^2/1600 = 1277 mm. */
+      sel('bdType', 'v');
+      let t = txt('bdOut');
+      if (!/ratio 2\.000:1/.test(t)) out.hits.push('vbelt ratio: ' + t.slice(0, 90));
+      if (!/875 rpm/.test(t)) out.hits.push('vbelt driven: ' + t.slice(0, 90));
+      if (!/9\.2 m\/s/.test(t)) out.hits.push('vbelt speed: ' + t.slice(0, 90));
+      if (!/27\.3 N m/.test(t) || !/40\.9 N m/.test(t)) out.hits.push('vbelt torque: ' + t.slice(0, 90));
+      if (!/165\.6&deg;|165\.6°/.test(t) && !/165\.6/.test(t)) out.hits.push('vbelt wrap: ' + t.slice(0, 90));
+      if (!/1277 mm/.test(t)) out.hits.push('vbelt length: ' + t.slice(0, 90));
+      bad('vbelt', t);
+
+      /* chain: 12.7 mm pitch, 19/38 teeth. Pitch diameters come from PD = p/sin(pi/Z):
+         77.159 and 153.791 mm, ratio 1.993, length 1166 mm -> 92 links. */
+      sel('bdType', 'chain');
+      out.rows.chainVisible = document.getElementById('bdRowChain').style.display;
+      out.rows.vHidden = document.getElementById('bdRowV').style.display;
+      t = txt('bdOut');
+      if (!/12\.7 mm chain/.test(t)) out.hits.push('chain label: ' + t.slice(0, 90));
+      if (!/1\.993:1/.test(t)) out.hits.push('chain ratio: ' + t.slice(0, 90));
+      if (!/878 rpm/.test(t)) out.hits.push('chain driven: ' + t.slice(0, 90));
+      if (!/1166 mm/.test(t)) out.hits.push('chain length: ' + t.slice(0, 90));
+      if (!/92 links/.test(t)) out.hits.push('chain links: ' + t.slice(0, 90));
+      bad('chain', t);
+
+      /* interference fit, AISI 1020 steel in steel (E = 200 GPa, nu = 0.29 from Fe),
+         25 mm shaft in a 50 mm hub, 40 mm long, 25 µm diametral interference.
+         Lame compliance: hub 12.5*((1.29*25)-(0.71*12.5))/(200e9*37.5) = 3.896e-11 m/Pa,
+         shaft 12.5*0.71/200e9 = 4.438e-11 m/Pa; sum 8.333e-11.
+         p = 0.0125/8.333e-11 = 150.0 MPa. Area = pi*25*40 = 3142 mm2.
+         F = 150e6*3142*0.15*1e-9 = 70.7 kN. Hoop = 150*781.25/468.75 = 250.0 MPa
+         against 350 MPa yield, so inside. */
+      sel('fitShaft', 'AISI 1020 steel'); sel('fitHub', 'AISI 1020 steel');
+      set('fitD', 25); set('fitHubOd', 50); set('fitLen', 40); set('fitDelta', 0.025); set('fitMu', 0.15);
+      t = txt('fitOut');
+      if (!/150\.0 MPa/.test(t)) out.hits.push('fit pressure: ' + t.slice(0, 90));
+      if (!/70\.7 kN/.test(t)) out.hits.push('fit force: ' + t.slice(0, 90));
+      if (!/3142 mm2/.test(t)) out.hits.push('fit area: ' + t.slice(0, 90));
+      if (!/250\.0 MPa/.test(t)) out.hits.push('fit hoop: ' + t.slice(0, 90));
+      if (!/inside the hub yield/i.test(t)) out.hits.push('fit yield note: ' + t.slice(0, 90));
+      bad('fit', t);
+
+      /* a heavy fit must trip the yield warning: 3% interference pushes the hoop well past 350 MPa */
+      set('fitDelta', 0.75);
+      t = txt('fitOut');
+      if (!/exceeds the hub yield/.test(t)) out.hits.push('fit heavy yield: ' + t.slice(0, 90));
+      bad('fit heavy', t);
+      set('fitDelta', 0.025);
+
+      /* the fit class preset writes interference from the diameter fraction */
+      sel('fitClass', 'heavy');
+      out.rows.classDelta = document.getElementById('fitDelta').value;
+      sel('fitClass', 'typed');
+
+      /* Lewis tooth bending: 20 teeth, module 2, face 20 mm, 500 N tangential.
+         Y = 0.307, sigma = 500/(20*2*0.307) = 40.7 MPa, sf = 350/40.7 = 8.60. */
+      set('toothZ', 20); set('toothM', 2); set('toothB', 20); set('toothVt', 500);
+      sel('toothMat', 'AISI 1020 steel');
+      t = txt('toothOut');
+      if (!/Y 0\.307/.test(t)) out.hits.push('tooth Y: ' + t.slice(0, 90));
+      if (!/40\.7 MPa/.test(t)) out.hits.push('tooth stress: ' + t.slice(0, 90));
+      if (!/8\.60/.test(t)) out.hits.push('tooth sf: ' + t.slice(0, 90));
+      if (!/Inside the static allowable/.test(t)) out.hits.push('tooth verdict: ' + t.slice(0, 90));
+      bad('tooth', t);
+
+      /* a big load must fail the check */
+      set('toothVt', 5000);
+      t = txt('toothOut');
+      if (!/Over the allowable/.test(t)) out.hits.push('tooth overload: ' + t.slice(0, 90));
+      bad('tooth hi', t);
+      set('toothVt', 500);
+
+      /* torsion at the defaults: 304 stainless (215 MPa yield), 20 mm, 500 mm,
+         50 N m. tau = 16*50e3/(pi*20^3) = 31.8 MPa, allowable 215/sqrt(3) = 124.1 MPa,
+         safety factor 3.90. */
+      sel('torsM', '304 stainless'); set('torsD', 20); set('torsL', 500); set('torsT', 50);
+      t = txt('torsOut');
+      if (!/31\.8 MPa/.test(t)) out.hits.push('tors stress: ' + t.slice(0, 90));
+      if (!/124 MPa/.test(t)) out.hits.push('tors allowable: ' + t.slice(0, 90));
+      if (!/3\.90/.test(t)) out.hits.push('tors sf: ' + t.slice(0, 90));
+      if (!/Inside the shear allowable/.test(t)) out.hits.push('tors verdict: ' + t.slice(0, 90));
+      bad('tors', t);
+
+      /* enough torque to yield it: a 20 mm shaft at 400 N m gives tau = 254.6 MPa */
+      set('torsT', 400);
+      t = txt('torsOut');
+      if (!/254\.6 MPa/.test(t)) out.hits.push('tors hi stress: ' + t.slice(0, 90));
+      if (!/yields in torsion/.test(t)) out.hits.push('tors hi verdict: ' + t.slice(0, 90));
+      bad('tors hi', t);
+      set('torsT', 50);
+
+      /* a material with no stored strength must skip the check, not divide by zero */
+      sel('torsM', 'Au');
+      t = txt('torsOut');
+      if (/NaN|Infinity/.test(t)) out.hits.push('tors Au: ' + t.slice(0, 90));
+      sel('torsM', '304 stainless');
+
+      /* out-of-range inputs must warn instead of leaking NaN */
+      sel('bdType', 'v'); set('bdRpm', 0); bad('vbelt rpm0', txt('bdOut'));
+      set('bdRpm', 1750); set('bdC', 0); bad('vbelt C0', txt('bdOut'));
+      set('bdC', 400); set('bdD1', 5); bad('vbelt D1', txt('bdOut'));
+      set('bdD1', 100);
+      set('fitD', 0); bad('fit d0', txt('fitOut'));
+      set('fitD', 25); set('fitHubOd', 10); bad('fit od<d', txt('fitOut'));
+      set('fitHubOd', 50); set('fitMu', 9); bad('fit mu', txt('fitOut'));
+      set('fitMu', 0.15);
+      set('toothZ', 5); bad('tooth z', txt('toothOut'));
+      set('toothZ', 20); set('toothM', 0); bad('tooth m', txt('toothOut'));
+      set('toothM', 2);
+      sel('toothMat', 'Diamond'); bad('tooth mat', txt('toothOut'));
+      sel('toothMat', 'AISI 1020 steel');
+
+      return out;
+    });
+    check('v-belt drive maths', r.hits.filter(h => h.startsWith('vbelt')).length === 0, r.hits.filter(h => h.startsWith('vbelt')).join('; '));
+    check('roller chain pitch diameters and link count', r.hits.filter(h => h.startsWith('chain')).length === 0, r.hits.filter(h => h.startsWith('chain')).join('; '));
+    check('interference fit contact pressure', r.hits.filter(h => h.startsWith('fit')).length === 0, r.hits.filter(h => h.startsWith('fit')).join('; '));
+    check('Lewis tooth bending stress', r.hits.filter(h => h.startsWith('tooth')).length === 0, r.hits.filter(h => h.startsWith('tooth')).join('; '));
+    check('torsion shear allowable', r.hits.filter(h => h.startsWith('tors')).length === 0, r.hits.filter(h => h.startsWith('tors')).join('; '));
+    check('chain rows swap with the drive type', r.rows.chainVisible === '' && r.rows.vHidden === 'none', JSON.stringify(r.rows));
+    check('fit class preset fills the interference', r.rows.classDelta === '0.075', r.rows.classDelta);
+    check('no errors', errs.length === 0, errs.join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
 suite('calculator value accuracy', async () => {
-  const { browser, page, errs } = await launch(SOURCE);
+  const { browser, page, errs } = await launch(TARGET);
   try {
     await page.evaluate(() => switchTab('tools'));
     await page.waitForSelector('#solOut', { timeout: 10000 });
@@ -1779,6 +1967,29 @@ suite('calculator value accuracy', async () => {
       want('unit temp K', t, /373\.1/); want('unit temp F', t, /212/);
       bad('unit temperature', t);
 
+      /* --- unit factors against independent references: 1 cal/s cm K = 418.68 W/m K,
+         1 lb/h = 1.26e-4 kg/s, 1 kWh/h = 1000 W, 1 uohm cm = 1e-8 ohm m, 1 ksi = 1000 psi. --- */
+      sel('unitGroup', 'thermal conductivity'); set('unitVal', 1); sel('unitFrom', 'cal/s cm K');
+      t = txt('unitOut');
+      want('unit cal/s cm K', t, /418\.7 W\/m K/);
+      bad('unit thermal conductivity', t);
+      sel('unitGroup', 'mass flow'); set('unitVal', 1); sel('unitFrom', 'lb/h');
+      t = txt('unitOut');
+      want('unit lb/h', t, /0\.0001 kg\/s/);
+      bad('unit mass flow', t);
+      sel('unitGroup', 'power'); set('unitVal', 1); sel('unitFrom', 'kWh/h');
+      t = txt('unitOut');
+      want('unit kWh/h', t, /1000\.0 W/);
+      bad('unit power', t);
+      sel('unitGroup', 'resistivity'); set('unitVal', 1); sel('unitFrom', 'uohm cm');
+      t = txt('unitOut');
+      want('unit uohm cm', t, /1\.000e\-8 ohm m/);
+      bad('unit resistivity', t);
+      sel('unitGroup', 'pressure'); set('unitVal', 1); sel('unitFrom', 'ksi');
+      t = txt('unitOut');
+      want('unit ksi', t, /6\.895e\+6 Pa/); want('unit ksi psi', t, /1000\.0 psi/);
+      bad('unit pressure ksi', t);
+
       /* --- element selector: 118 elements with no filter; a high minimum melting point narrows it. --- */
       t = txt('selOut');
       want('selector all', t, /118 elements match/);
@@ -1848,7 +2059,7 @@ suite('calculator value accuracy', async () => {
 });
 
 suite('material head-to-head', async () => {
-  const { browser, page, errs } = await launch(SOURCE);
+  const { browser, page, errs } = await launch(TARGET);
   try {
     await page.evaluate(() => switchTab('mats'));
     await page.waitForSelector('#matCmpOut', { timeout: 10000 });
@@ -1892,7 +2103,7 @@ suite('material head-to-head', async () => {
 /* ------------------------------------------------------------------ runner --- */
 
 suite('shop floor reference tab', async () => {
-  const { browser, page, errs } = await launch(SOURCE);
+  const { browser, page, errs } = await launch(TARGET);
   try {
     await page.evaluate(() => switchTab('shop'));
     await page.waitForFunction(() => document.getElementById('shop-view').innerText.length > 0, { timeout: 10000 });
@@ -1918,7 +2129,7 @@ suite('shop floor reference tab', async () => {
 });
 
 suite('tools search filter', async () => {
-  const { browser, page, errs } = await launch(SOURCE);
+  const { browser, page, errs } = await launch(TARGET);
   try {
     await page.evaluate(() => switchTab('tools'));
     await page.waitForSelector('#toolsSearch', { timeout: 10000 });
@@ -1975,7 +2186,9 @@ suite('tools search filter', async () => {
 });
 
 (async () => {
-  console.log('test-table.cjs\n');
+  console.log('test-table.cjs');
+  console.log('target: ' + (WANT_BUNDLE ? 'dist/periodic-table-standalone.html (--bundle)' : 'periodic-table.html (source)'));
+  console.log('');
 
   for (const s of suites) {
     console.log('\n' + s.name);
