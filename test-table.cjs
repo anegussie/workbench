@@ -1800,12 +1800,87 @@ suite('machine design calculators', async () => {
       sel('toothMat', 'Diamond'); bad('tooth mat', txt('toothOut'));
       sel('toothMat', 'AISI 1020 steel');
 
+      /* Psychrometrics at the defaults: 20 C dry bulb, 50% RH, 101.325 kPa.
+         The Magnus fit gives saturation 23.33 hPa and vapour pressure 11.66 hPa;
+         inverting it puts the dew point at 9.26 C, the psychrometer root at
+         13.85 C, the humidity ratio at 7.24 g/kg, enthalpy at 38.5 kJ/kg and
+         specific volume at 0.840 m3/kg. These were checked against an independent
+         implementation before freezing them here. */
+      const grab = (id, re) => { const m = txt(id).match(re); return m ? m[1] : 'MISSING'; };
+      set('psyT', 20); set('psyRH', 50); set('psyP', 101.325);
+      const psy = {
+        es: grab('psyOut', /saturation ([\d.]+) hPa/),
+        e: grab('psyOut', /vapour pressure ([\d.]+) hPa/),
+        td: grab('psyOut', /dew point (-?[\d.]+) C/),
+        tw: grab('psyOut', /wet bulb (-?[\d.]+) C/),
+        W: grab('psyOut', /humidity ratio ([\d.]+) g\/kg/),
+        h: grab('psyOut', /enthalpy (-?[\d.]+) kJ\/kg/),
+        sv: grab('psyOut', /specific volume ([\d.]+) m3\/kg/),
+      };
+      bad('psy defaults', txt('psyOut'));
+      /* Below freezing the constants switch to the ice pair; at -10 C saturation
+         is 2.60 hPa over ice and the dew point lands at -15.63 C. */
+      set('psyT', -10); set('psyRH', 60);
+      const psyIce = { es: grab('psyOut', /saturation ([\d.]+) hPa/), td: grab('psyOut', /dew point (-?[\d.]+) C/) };
+      bad('psy ice', txt('psyOut'));
+      /* Saturated air must collapse dew point and wet bulb onto the dry bulb. */
+      set('psyT', 25); set('psyRH', 100);
+      const psySat = { es: grab('psyOut', /saturation ([\d.]+) hPa/), td: grab('psyOut', /dew point (-?[\d.]+) C/), tw: grab('psyOut', /wet bulb (-?[\d.]+) C/) };
+      bad('psy saturated', txt('psyOut'));
+      set('psyT', 20); set('psyRH', 50);
+      /* Valve coefficient: Kv is defined as m3/h of water at 1 bar, so 20 m3/h
+         across 100 kPa of water is exactly Kv 20, and Cv = 1.156 Kv = 23.12. */
+      set('valveQ', 20); set('valveDp', 100); set('valveSG', 1);
+      const valve = { kv: grab('valveOut', /Kv ([\d.]+) m3\/h bar/), cv: grab('valveOut', /Cv ([\d.]+) gpm psi/) };
+      bad('valve', txt('valveOut'));
+      set('valveSG', 1.2);
+      const valveDense = grab('valveOut', /Kv ([\d.]+) m3\/h bar/);
+      bad('valve dense', txt('valveOut'));
+      set('valveSG', 1);
+      /* Critical speed: 20 mm x 500 mm of 304 stainless with 10 kg at midspan.
+         Dunkerley must land below both the disc-only and shaft-only speeds. */
+      set('critM', 10); set('critL', 500); set('critD', 20); set('critRpm', 1500);
+      sel('critMat', '304 stainless');
+      const crit = {
+        N: grab('critOut', /critical speed ([\d.]+) rpm/),
+        nd: grab('critOut', /([\d.]+) rpm from the disc alone/),
+        ns: grab('critOut', /([\d.]+) rpm from the shaft alone/),
+      };
+      bad('crit', txt('critOut'));
+      /* guards */
+      set('psyT', 305); const psyHot = /must be between -80 and 300/.test(txt('psyOut'));
+      set('psyT', 20); set('psyRH', 0); const psyDry = /above 0 and at most 100/.test(txt('psyOut'));
+      set('psyRH', 50); set('psyP', 5); const psyVac = /between 10 and 300/.test(txt('psyOut'));
+      set('psyP', 101.325);
+      set('valveSG', 0); const valveDry = /between 0 and 3/.test(txt('valveOut'));
+      set('valveSG', 1);
+      set('critL', 5); const critShort = /between 10 and 10,000/.test(txt('critOut'));
+      set('critL', 500); sel('critMat', 'S'); const critNoMod = /no elastic modulus/.test(txt('critOut'));
+      sel('critMat', '304 stainless');
+      /* running speed inside the band must be called out as a resonance */
+      set('critRpm', 2100); const inBand = /inside the critical band/.test(txt('critOut'));
+      set('critRpm', 1500);
+
+      out.psy = psy; out.psyIce = psyIce; out.psySat = psySat;
+      out.valve = valve; out.valveDense = valveDense;
+      out.crit = crit;
+      out.psyHot = psyHot; out.psyDry = psyDry; out.psyVac = psyVac;
+      out.valveDry = valveDry; out.critShort = critShort; out.critNoMod = critNoMod;
+      out.inBand = inBand;
+
       return out;
     });
     check('v-belt drive maths', r.hits.filter(h => h.startsWith('vbelt')).length === 0, r.hits.filter(h => h.startsWith('vbelt')).join('; '));
     check('roller chain pitch diameters and link count', r.hits.filter(h => h.startsWith('chain')).length === 0, r.hits.filter(h => h.startsWith('chain')).join('; '));
     check('interference fit contact pressure', r.hits.filter(h => h.startsWith('fit')).length === 0, r.hits.filter(h => h.startsWith('fit')).join('; '));
     check('Lewis tooth bending stress', r.hits.filter(h => h.startsWith('tooth')).length === 0, r.hits.filter(h => h.startsWith('tooth')).join('; '));
+    check('psychrometrics at the defaults', r.psy.es === '23.33' && r.psy.e === '11.66' && r.psy.td === '9.26' && r.psy.tw === '13.85' && r.psy.W === '7.24' && r.psy.h === '38.5' && r.psy.sv === '0.840', JSON.stringify(r.psy));
+    check('psychrometrics switches to the ice constants below freezing', r.psyIce.es === '2.60' && r.psyIce.td === '-15.63', JSON.stringify(r.psyIce));
+    check('saturated air collapses dew point and wet bulb onto the dry bulb', r.psySat.es === '31.60' && r.psySat.td === '25.00' && r.psySat.tw === '25.00', JSON.stringify(r.psySat));
+    check('valve flow coefficient Kv and Cv', r.valve.kv === '20.00' && r.valve.cv === '23.12' && r.valveDense === '21.91', JSON.stringify({ ...r.valve, valveDense: r.valveDense }));
+    check('Dunkerley critical speed sits below both single-mass speeds', r.crit.N === '2219' && +r.crit.N < +r.crit.nd && +r.crit.N < +r.crit.ns, JSON.stringify(r.crit));
+    check('critical band warning fires near the first critical', r.inBand, String(r.inBand));
+    check('humid air and valve guards reject bad inputs', r.psyHot && r.psyDry && r.psyVac && r.valveDry && r.critShort && r.critNoMod, JSON.stringify({ psyHot: r.psyHot, psyDry: r.psyDry, psyVac: r.psyVac, valveDry: r.valveDry, critShort: r.critShort, critNoMod: r.critNoMod }));
     check('torsion shear allowable', r.hits.filter(h => h.startsWith('tors')).length === 0, r.hits.filter(h => h.startsWith('tors')).join('; '));
     check('chain rows swap with the drive type', r.rows.chainVisible === '' && r.rows.vHidden === 'none', JSON.stringify(r.rows));
     check('fit class preset fills the interference', r.rows.classDelta === '0.075', r.rows.classDelta);

@@ -3098,6 +3098,11 @@ const tools = {
   bdPitch:12.7, bdZ1:19, bdZ2:38,
   fitShaft:'AISI 1020 steel', fitHub:'AISI 1020 steel', fitD:25, fitHubOd:50, fitLen:40, fitDelta:0.025, fitMu:0.15, fitClass:'typed',
   toothZ:20, toothM:2, toothB:20, toothVt:500, toothMat:'AISI 1020 steel',
+  /* humid air, valve flow coefficient, shaft whirling. Magnus constants are the
+     WMO fit over water and over ice; Kv is the metric flow coefficient in m3/h. */
+  psyT:20, psyRH:50, psyP:101.325,
+  valveQ:20, valveDp:100, valveSG:1,
+  critMat:'304 stainless', critD:20, critL:500, critM:10, critRpm:1500,
   sprM:'Music wire', sprD:2, sprOD:16, sprN:8, sprF:10,
   skinM:'Cu', skinF:1, skinFUnit:'MHz', skinD:1,
   xrdEl:'Cu', xrdLambda:1.5406, xrdH:1, xrdK:1, xrdL:1,
@@ -4584,6 +4589,101 @@ function toothReport(){
     '<div class="warn-note">'+(sf < 1 ? 'Over the allowable - widen the face, raise the module, or cut the load.' : 'Inside the static allowable.')+'</div>'+
     '<div class="hint">Lewis: sigma = Ft / (b m Y), with Ft in N, b and m in mm giving MPa. Y is a pure geometry factor for a 20 degree full-depth tooth and says nothing about the material. This is a static check only: gear teeth fail in bending fatigue long before a single static overload, so use it for sizing and then apply a fatigue or life factor on top. Face width above roughly 3 times the module invites uneven load across the face; derate it.</div>';
 }
+/* ---------- humid air ---------- */
+/* Magnus saturation vapour pressure. Above freezing the fit is over liquid water,
+   below freezing over ice. Both constant pairs are tuned so the curve passes
+   through 6.112 hPa at 0 C, which keeps the dew point continuous across the
+   changeover instead of jumping when the branch switches. */
+const PSY_WATER = [17.62, 243.12];
+const PSY_ICE = [22.46, 272.62];
+function satVPa(T){
+  const c = T < 0 ? PSY_ICE : PSY_WATER;
+  return 6.112*Math.exp(c[0]*T/(c[1]+T));
+}
+function dewPointPa(e){
+  const c = e < 6.112 ? PSY_ICE : PSY_WATER;
+  const l = Math.log(e/6.112);
+  return c[1]*l/(c[0] - l);
+}
+function psychReport(){
+  const out = document.getElementById('psyOut');
+  const T = num(tools.psyT), RH = num(tools.psyRH), Pk = num(tools.psyP);
+  if(!(isNum(T) && T >= -80 && T <= 300)){ out.innerHTML = '<span class="warn-note">Dry-bulb temperature must be between -80 and 300 C.</span>'; return; }
+  if(!(isNum(RH) && RH > 0 && RH <= 100)){ out.innerHTML = '<span class="warn-note">Relative humidity must be above 0 and at most 100 percent; at exactly zero the vapour pressure and dew point go to zero.</span>'; return; }
+  if(!(isNum(Pk) && Pk >= 10 && Pk <= 300)){ out.innerHTML = '<span class="warn-note">Barometric pressure must be between 10 and 300 kPa.</span>'; return; }
+  const Ph = Pk*10;                                    /* kPa -> hPa */
+  const es = satVPa(T), e = RH/100*es;
+  const W = 0.622*e/(Ph - e);                          /* kg water per kg dry air */
+  if(!isFinite(W) || W <= 0 || W >= 1){ out.innerHTML = '<span class="warn-note">At '+T+' C the saturation pressure is above '+Pk+' kPa barometric; that is boiling, not humid air.</span>'; return; }
+  const h = 1.006*T + W*(2501 + 1.86*T);                /* kJ per kg dry air */
+  const td = dewPointPa(e);
+  /* wet bulb from the ventilated psychrometer relation, solved by bisection */
+  let lo = -80, hi = T + 10;
+  for(let i = 0; i < 200; i++){
+    const mid = (lo + hi)/2;
+    const g = satVPa(mid) - 6.633e-4*Ph*(T - mid) - e;
+    if(g > 0) hi = mid; else lo = mid;
+  }
+  const tw = (lo + hi)/2;
+  const sv = 0.287042*(T + 273.15)*(1 + 1.60786*W)/Pk;  /* m3 per kg of moist air */
+  const abs = W*1000/sv;                                /* grams of water per m3 */
+  out.innerHTML = '<div class="out"><b>'+T+' C dry bulb at '+RH+'% RH, '+Pk+' kPa</b></div>'+
+    '<div class="out">vapour pressure <b>'+e.toFixed(2)+' hPa</b>, saturation '+es.toFixed(2)+' hPa</div>'+
+    '<div class="out">dew point <b>'+td.toFixed(2)+' C</b>, wet bulb <b>'+tw.toFixed(2)+' C</b>, depression '+(T - tw).toFixed(2)+' C</div>'+
+    '<div class="out">humidity ratio <b>'+(W*1000).toFixed(2)+' g/kg</b>, absolute '+(abs).toFixed(2)+' g/m3</div>'+
+    '<div class="out">enthalpy <b>'+h.toFixed(1)+' kJ/kg</b> dry air, specific volume '+sv.toFixed(3)+' m3/kg</div>'+
+    '<div class="warn-note">'+(RH >= 99 ? 'Saturated: dew point, wet bulb and dry bulb all coincide.' : 'Anything colder than '+td.toFixed(1)+' C will condense moisture.')+'</div>'+
+    '<div class="hint">Magnus fit for saturation vapour pressure, over water above 0 C and over ice below. Humidity ratio W = 0.622 e/(P - e) and enthalpy h = 1.006 T + W (2501 + 1.86 T) in kJ per kg of dry air. The wet bulb comes from the ventilated-psychrometer relation and is the temperature evaporative cooling reaches, so it is what an evaporative cooler or cooling tower approaches. Dew point is the number that matters for condensation: size insulation and cold-room surfaces against it, not against the dry bulb. Valid roughly -40 to 200 C at ordinary pressures; above a few hundred C the low-pressure steam tables are the better source.</div>';
+}
+/* ---------- valve flow coefficient ---------- */
+function valveReport(){
+  const out = document.getElementById('valveOut');
+  const Q = num(tools.valveQ), dPk = num(tools.valveDp), SG = num(tools.valveSG);
+  if(!(isNum(Q) && Q > 0 && Q <= 1e5)){ out.innerHTML = '<span class="warn-note">Flow must be between 0 and 100,000 m3/h.</span>'; return; }
+  if(!(isNum(dPk) && dPk > 0 && dPk <= 1e4)){ out.innerHTML = '<span class="warn-note">Pressure drop must be between 0 and 10,000 kPa.</span>'; return; }
+  if(!(isNum(SG) && SG > 0 && SG <= 3)){ out.innerHTML = '<span class="warn-note">Specific gravity must be between 0 and 3.</span>'; return; }
+  const dPbar = dPk/100;
+  const Kv = Q*Math.sqrt(SG/dPbar);                     /* m3/h of water at 1 bar */
+  const Cv = Kv*1.156;
+  out.innerHTML = '<div class="out"><b>'+Q+' m3/h across '+dPk+' kPa of '+SG.toFixed(2)+' SG fluid</b></div>'+
+    '<div class="out">required <b>Kv '+Kv.toFixed(2)+' m3/h bar</b>, US <b>Cv '+Cv.toFixed(2)+' gpm psi</b></div>'+
+    '<div class="out">at 1 bar the same valve passes '+Kv.toFixed(2)+' m3/h of water; at '+dPbar+' bar, '+Q.toFixed(2)+' m3/h of this fluid</div>'+
+    '<div class="hint">Kv is by definition the m3/h of water at 1 bar pressure drop; Q = Kv sqrt(dP/SG) with dP in bar, so Kv = Q sqrt(SG/dP). Cv = 1.156 Kv, the US coefficient measured in gpm at 1 psi. This sizing equation assumes turbulent, non-flashing, non-cavitating liquid flow. If the actual drop exceeds the choked drop the flow stops rising with dP and the required Kv is understated - check the valve\'s pressure recovery and the vapour pressure of the fluid before trusting it near saturation.</div>';
+}
+/* ---------- shaft critical speed ---------- */
+function critReport(){
+  const out = document.getElementById('critOut');
+  const m = matOf(tools.critMat), p = siProps(m);
+  const M = num(tools.critM), L = dim(tools.critL), D = dim(tools.critD), rpm = num(tools.critRpm);
+  if(!(isNum(M) && M >= 0 && M <= 1e5)){ out.innerHTML = '<span class="warn-note">Disc mass must be between 0 and 100,000 kg.</span>'; return; }
+  if(!(isNum(L) && L >= 10 && L <= 1e4)){ out.innerHTML = '<span class="warn-note">Shaft length must be between 10 and 10,000 mm.</span>'; return; }
+  if(!(isNum(D) && D >= 1 && D <= 1000)){ out.innerHTML = '<span class="warn-note">Shaft diameter must be between 1 and 1000 mm.</span>'; return; }
+  if(!(isNum(rpm) && rpm >= 0 && rpm <= 1e5)){ out.innerHTML = '<span class="warn-note">Operating speed must be between 0 and 100,000 rpm.</span>'; return; }
+  if(!m || !isNum(p.E) || !isNum(p.rho)){
+    const missing = !isNum(p.E) && !isNum(p.rho) ? 'elastic modulus or density'
+      : !isNum(p.E) ? 'elastic modulus' : 'density';
+    out.innerHTML = '<span class="warn-note">'+(m ? m.name : 'That material')+' has no '+missing+', so the critical speed cannot be computed.</span>';
+    return;
+  }
+  const Lm = L/1000, Dm = D/1000, g = 9.80665;
+  const I = Math.PI*Math.pow(Dm, 4)/64, area = Math.PI*Math.pow(Dm, 2)/4;
+  /* Dunkerley: the disc and the shaft\'s own weight each bend the span, and their
+     compliances add. Static deflections at midspan for a simply supported span. */
+  const dd = M*g*Math.pow(Lm, 3)/(48*p.E*I);
+  const ds = 5*(p.rho*area)*g*Math.pow(Lm, 4)/(384*p.E*I);
+  if(!(dd > 0) || !(ds > 0)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  const wd = Math.sqrt(g/dd), ws = Math.sqrt(g/ds);
+  const w = 1/Math.sqrt(1/(wd*wd) + 1/(ws*ws));
+  const N = 60*w/(2*Math.PI);
+  const nd = 60*wd/(2*Math.PI), ns = 60*ws/(2*Math.PI);
+  out.innerHTML = '<div class="out"><b>'+D+' mm x '+L+' mm '+m.name+', '+M+' kg at midspan</b></div>'+
+    '<div class="out">critical speed <b>'+N.toFixed(0)+' rpm</b> (Dunkerley), '+nd.toFixed(0)+' rpm from the disc alone, '+ns.toFixed(0)+' rpm from the shaft alone</div>'+
+    '<div class="out">static sag '+((dd + ds)*1000).toFixed(3)+' mm under its own load</div>'+
+    (isNum(rpm) && rpm > 0
+      ? '<div class="warn-note">'+(rpm < 0.8*N ? 'Running at '+rpm.toFixed(0)+' rpm, well below critical - safe.' : rpm > 1.25*N ? 'Running at '+rpm.toFixed(0)+' rpm, above the first critical - stiffen the span or shorten it.' : 'Running at '+rpm.toFixed(0)+' rpm, inside the critical band. Do not dwell here; cross it quickly or change the span.')
+      : '')+
+    '<div class="hint">Dunkerley adds the compliance of the concentrated mass and of the shaft\'s own distributed weight, so the answer sits below both individual speeds. It ignores gyroscopic stiffening, bearing flexibility and the fact that real discs sit off midspan, so treat it as a first-pass number: a shaft running near its first critical is a resonance, and the fix is a stiffer or shorter span, since I scales with d^4. A second or third critical matters too once the disc dominates.</div>';
+}
 function motReport(){
   const out = document.getElementById('motOut');
   const poles = num(tools.motPoles), f = num(tools.motHz), n = num(tools.motRpm), P = num(tools.motP);
@@ -5580,6 +5680,19 @@ function renderTools(){
       '<div class="fields">teeth <input type="number" id="toothZ" aria-label="Tooth count" step="1" value="'+tools.toothZ+'">, module <input type="number" id="toothM" aria-label="Gear module, millimetres" step="any" value="'+tools.toothM+'"> mm, face width <input type="number" id="toothB" aria-label="Face width, millimetres" step="any" value="'+tools.toothB+'"> mm</div>'+
       '<div class="fields">tangential load <input type="number" id="toothVt" aria-label="Tangential load at the pitch line, newtons" step="any" value="'+tools.toothVt+'"> N, material <select id="toothMat" aria-label="Gear material">'+matOptions(tools.toothMat)+'</select></div>'+
       '<div id="toothOut"></div></div>'+
+    '<div class="calc"><h4>Humid air (psychrometrics)</h4>'+
+      '<div class="fields">dry bulb <input type="number" id="psyT" aria-label="Dry-bulb temperature, degrees C" step="any" value="'+tools.psyT+'"> &deg;C, relative humidity <input type="number" id="psyRH" aria-label="Relative humidity, percent" step="any" value="'+tools.psyRH+'"> %</div>'+
+      '<div class="fields">barometric pressure <input type="number" id="psyP" aria-label="Barometric pressure, kilopascals" step="any" value="'+tools.psyP+'"> kPa</div>'+
+      '<div id="psyOut"></div></div>'+
+    '<div class="calc"><h4>Valve flow coefficient (Kv / Cv)</h4>'+
+      '<div class="fields">flow <input type="number" id="valveQ" aria-label="Flow rate, cubic metres per hour" step="any" value="'+tools.valveQ+'"> m&#393;/h, pressure drop <input type="number" id="valveDp" aria-label="Pressure drop across the valve, kilopascals" step="any" value="'+tools.valveDp+'"> kPa</div>'+
+      '<div class="fields">specific gravity <input type="number" id="valveSG" aria-label="Specific gravity of the fluid" step="any" value="'+tools.valveSG+'"> (water = 1)</div>'+
+      '<div id="valveOut"></div></div>'+
+    '<div class="calc"><h4>Shaft critical speed (whirling)</h4>'+
+      '<div class="fields">material <select id="critMat" aria-label="Shaft material">'+matOptions(tools.critMat)+'</select>'+', diameter <input type="number" id="critD" aria-label="Shaft diameter, millimetres" step="any" value="'+tools.critD+'"> mm</div>'+
+      '<div class="fields">length <input type="number" id="critL" aria-label="Shaft length between bearings, millimetres" step="any" value="'+tools.critL+'"> mm, mass at midspan <input type="number" id="critM" aria-label="Mass at midspan, kilograms" step="any" value="'+tools.critM+'"> kg</div>'+
+      '<div class="fields">operating speed <input type="number" id="critRpm" aria-label="Operating speed, rpm" step="any" value="'+tools.critRpm+'"> rpm</div>'+
+      '<div id="critOut"></div></div>'+
     '<div class="calc"><h4>Bolt tightening torque</h4>'+
       '<div class="fields">size <select id="boltSize" aria-label="Bolt size">'+Object.keys(BOLT_PITCH).map(s => '<option value="M'+s+'"'+(s===tools.boltSize?' selected':'')+'>M'+s+'</option>').join('')+'</select>'+
       ' class <select id="boltClass" aria-label="Property class">'+Object.keys(BOLT_CLASS).map(c => '<option value="'+c+'"'+(c===tools.boltClass?' selected':'')+'>'+c+'</option>').join('')+'</select></div>'+
@@ -5993,6 +6106,17 @@ function renderTools(){
   on('toothB', e => { tools.toothB = num(e.target.value); toothReport(); });
   on('toothVt', e => { tools.toothVt = num(e.target.value); toothReport(); });
   on('toothMat', e => { tools.toothMat = e.target.value; toothReport(); });
+  on('psyT', e => { tools.psyT = num(e.target.value); psychReport(); });
+  on('psyRH', e => { tools.psyRH = num(e.target.value); psychReport(); });
+  on('psyP', e => { tools.psyP = num(e.target.value); psychReport(); });
+  on('valveQ', e => { tools.valveQ = num(e.target.value); valveReport(); });
+  on('valveDp', e => { tools.valveDp = num(e.target.value); valveReport(); });
+  on('valveSG', e => { tools.valveSG = num(e.target.value); valveReport(); });
+  on('critMat', e => { tools.critMat = e.target.value; critReport(); });
+  on('critD', e => { tools.critD = num(e.target.value); critReport(); });
+  on('critL', e => { tools.critL = num(e.target.value); critReport(); });
+  on('critM', e => { tools.critM = num(e.target.value); critReport(); });
+  on('critRpm', e => { tools.critRpm = num(e.target.value); critReport(); });
   on('boltSize', e => { tools.boltSize = e.target.value; boltReport(); });
   on('boltClass', e => { tools.boltClass = e.target.value; boltReport(); });
   on('boltK', e => { tools.boltK = num(e.target.value); boltReport(); });
@@ -6220,7 +6344,7 @@ function renderTools(){
   beamReport(); buckReport(); torsReport(); pcbReport(); rebarReport(); thermalStressReport(); transientReport();
   pvReport(); boltReport(); sprReport(); skinReport(); xrdReport(); rtdReport(); combReport();
   pipeReport(); cylReport(); acReport(); brgReport(); ledReport(); battReport();
-  bdReport(); fitReport(); toothReport();
+  bdReport(); fitReport(); toothReport(); psychReport(); valveReport(); critReport();
   gearReport(); motReport(); pumpReport(); hxReport(); orifReport(); loopReport(); opaReport(); rcReport();
   weldReport(); keyReport(); manningReport(); weirReport(); whReport(); hsReport(); t55Report(); sgReport(); ceReport();
   vdivReport(); znrReport(); i2cReport(); smcapReport(); lcrestReport(); buckcReport(); pfcReport(); shuntReport(); adcReport(); cdropReport(); tfReport(); cpeReport(); mfReport(); stReport(); ntcReport(); packReport(); rbReport(); fsReport(); lsReport(); boReport(); awgReport();
