@@ -3045,7 +3045,94 @@ suite('pathological inputs never print a bare number', async () => {
   }
 });
 
-(async () => {
+suite('sizing verdicts and the design sheet', async () => {
+  /* The sizing lines are algebra, so each is pinned against a hand calculation rather
+     than against whatever the code prints. Beam defaults: 304 stainless (E 193 GPa,
+     strength 215 MPa), 50 x 10 mm rectangle, 1000 mm span, 1000 N at midspan.
+     I = 50*10^3/12 = 4166.7 mm4, S = 50*100/6 = 833.3 mm3, M = 250 N m, so
+     sigma = 300 MPa (SF 0.72, fails) and dmax = 1000/(48*193e9*4166.7e-12) = 25.9 mm
+     (span/39, fails). Required S at SF 1.5 = 250/(215e6/1.5) = 1744 mm3, needing 14.5 mm
+     of depth; required I at span/250 = 250*1000/(48*193e9) = 26,983 mm4, needing 18.7 mm.
+     Max span = sqrt(48*193e9*4166.7e-12/(250*1000)) = 393 mm; the load caps are 478 N on
+     stress and 48*193e9*4166.7e-12/250 = 154 N on deflection. */
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#beamOut', { timeout: 10000 });
+    const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
+    const text = id => page.evaluate(i => document.getElementById(i).innerText.replace(/\n/g, ' | '), id);
+
+    const beamTxt = await text('beamOut');
+    check('a 50 x 10 mm beam under 1000 N over 1 m is flagged FAIL on both stress and deflection',
+      /stress FAIL: SF 0\.72/.test(beamTxt) && /deflection FAIL/.test(beamTxt), beamTxt.slice(0, 200));
+    check('required section modulus is 1744 mm3 at SF 1.5',
+      Math.abs(num(/required section modulus ([\d]+) mm3/, beamTxt) - 1744) <= 2, beamTxt.slice(0, 240));
+    check('minimum depth is 18.7 mm, set by span/250 deflection rather than stress',
+      Math.abs(num(/Minimum depth ([\d.]+) mm/, beamTxt) - 18.7) < 0.15, beamTxt.slice(0, 240));
+    check('max span before span/250 bites is 393 mm',
+      Math.abs(num(/Max span before span\/250 bites: ([\d]+) mm/, beamTxt) - 393) <= 2, beamTxt.slice(0, 260));
+    check('max load is 154 N, capped by deflection rather than the 478 N stress cap',
+      Math.abs(num(/Max load at this span and section: ([\d]+) N/, beamTxt) - 154) <= 1 && /stress cap 478/.test(beamTxt),
+      beamTxt.slice(0, 300));
+
+    await page.evaluate(() => { const el = document.getElementById('beamH'); el.value = '20'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+    const beamTxt2 = await text('beamOut');
+    check('a 50 x 20 mm beam drops to 75.0 MPa and 3.24 mm: SF 2.87 is OK, span/309 is only marginal',
+      /stress OK: SF 2\.87/.test(beamTxt2) && /deflection marginal/.test(beamTxt2), beamTxt2.slice(0, 220));
+
+    await page.evaluate(() => { const el = document.getElementById('beamSF'); el.value = '-1'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+    check('a negative safety factor is refused instead of sizing to a negative section',
+      /Safety factor must be a positive number/.test(await text('beamOut')), (await text('beamOut')).slice(0, 160));
+
+    /* Vessel defaults: A36 (250 MPa, E 200 GPa), 500 mm ID, 10 MPa, E 0.85, SF 1.5.
+       S = 166.7 MPa, t = 10*250/(166.7*0.85 - 6) = 18.43 -> 18.5 mm, r/t = 13.5 so the
+       thin-wall rule holds, and that wall carries 18.5*166.7*0.85/(250 + 11.1) = 10.0 MPa. */
+    const pvTxt = await text('pvOut');
+    check('the 18.5 mm wall is judged valid and carries 10.0 MPa, sparing 1.00x the design',
+      /thin-wall rule valid at r\/t = 13\.5/.test(pvTxt) && /carries up to 10\.0 MPa/.test(pvTxt) && /spares 1\.00x/.test(pvTxt),
+      pvTxt.slice(0, 240));
+    await page.evaluate(() => { const el = document.getElementById('pvP'); el.value = '40'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+    check('40 MPa needs 85 mm of wall, where r/t = 2.9 invalidates the thin-wall rule',
+      /required wall 84\.99 mm/.test(await text('pvOut')) && /thin-wall rule invalid at r\/t = 2\.9/.test(await text('pvOut')),
+      (await text('pvOut')).slice(0, 240));
+
+    /* Wire defaults: Cu AWG 12, 10 m, 10 A. d = 0.127*92^(24/39) = 2.051 mm,
+       A = 3.31 mm2, ampacity 19 A so the margin is 1.9x; the 10 A load needs
+       10/5.7 = 1.75 mm2 = 1.49 mm diameter, gauge 36 - 39*ln(11.76)/ln(92) = 14.7. */
+    const wireTxt = await text('wireOut');
+    check('AWG 12 at 10 A is judged OK with a 1.9x ampacity margin',
+      /ampacity OK: 19 A clears 125%/.test(wireTxt) && /margin 1\.90x/.test(wireTxt), wireTxt.slice(0, 220));
+    check('the required gauge for 10 A is AWG 14.7 over 1.75 mm2',
+      Math.abs(num(/about AWG ([\d.]+) \(/, wireTxt) - 14.7) < 0.2 && Math.abs(num(/([\d.]+) mm2\)/, wireTxt) - 1.75) < 0.02,
+      wireTxt.slice(0, 240));
+    await page.evaluate(() => { const el = document.getElementById('wireAwg'); el.value = '24'; el.dispatchEvent(new Event('change', { bubbles: true })); });
+    check('AWG 24 at 10 A is flagged FAIL because its ampacity is below the load',
+      /ampacity FAIL/.test(await text('wireOut')), (await text('wireOut')).slice(0, 220));
+
+    /* design sheet: capture, persistence across a reload, CSV shape, and clear */
+    await page.evaluate(() => document.getElementById('sheetCapture').click());
+    const rows = await page.evaluate(() => document.querySelectorAll('#sheetList .sheet-row').length);
+    check('capturing writes the sizing verdicts onto the sheet', rows >= 3, 'got ' + rows);
+    const csv = await page.evaluate(() => sheetCSV());
+    const lines = csv.trim().split('\n');
+    check('the CSV has a header plus one row per logged verdict, quoted',
+      lines.length === rows + 1 && /^"/.test(lines[1]) && lines.join(',').includes('Beam bending'), csv.slice(0, 160));
+    const before = await page.evaluate(() => designSheet.length);
+    await page.reload();
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#beamOut', { timeout: 10000 });
+    const after = await page.evaluate(() => designSheet.length);
+    check('the sheet survives a reload', after === before && after > 0, 'was ' + before + ', now ' + after);
+    check('the sheet is drawn back after the reload',
+      await page.evaluate(() => document.querySelectorAll('#sheetList .sheet-row').length) === after);
+    await page.evaluate(() => document.getElementById('sheetClear').click());
+    check('clear empties both the log and the list',
+      await page.evaluate(() => designSheet.length === 0 && document.querySelectorAll('#sheetList .sheet-row').length === 0));
+    check('no errors', errs.length === 0, errs.slice(0, 3).join('; '));
+  } finally {
+    await browser.close();
+  }
+});(async () => {
   console.log('test-table.cjs');
   console.log('target: ' + (WANT_BUNDLE ? 'dist/periodic-table-standalone.html (--bundle)' : 'periodic-table.html (source)'));
   console.log('');

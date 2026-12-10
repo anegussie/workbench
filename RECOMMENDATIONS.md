@@ -15,6 +15,51 @@ auditing the element data itself; see "What the data audit found".
 
 ---
 
+## Priority 0 - Make the tool useful inside a design workflow - MOSTLY DONE
+
+The calculators answered "what is the number", not "is this part acceptable".
+An engineer still had to compare the number against a limit, redo the algebra
+backwards, and retype the inputs for whoever reviews the work.
+
+**Action taken - sizing verdicts.** `beamReport`, `buckReport`, `pvReport` and
+`wireReport` now print a PASS / marginal / FAIL badge with the reason attached:
+- beam: deflection ratio against span/360 (brittle ceilings) and span/250
+  (general), and stress against the usual SF 1.5 target;
+- buckling: whether elastic Euler applies, plus KL/r when the column is so slender
+  that Euler is optimistic;
+- vessel wall: whether the ASME thin-cylinder rule is even valid (r/t > 10) and what
+  pressure the rounded-up wall actually carries;
+- wire: ampacity margin against the 125% continuous-load bar.
+
+**Action taken - reverse sizing.** Each panel now runs the algebra backwards from
+the same terms it already computed: required section modulus `S = M/sigma_allow`,
+minimum depth or diameter (stating which limit governs), maximum span before
+span/250 bites, maximum load at the current section with the stress and
+deflection caps separately, the length before yielding rather than buckling
+governs, and the AWG gauge and cross section a given current actually needs.
+
+**Action taken - design sheet.** A persisted log in `localStorage` (key
+`ptDesignSheet`, alongside the saved filters) holds title, timestamp, verdict,
+inputs and the sizing reasoning, with capture / export CSV / clear / per-row
+remove. Captures are explicit rather than automatic so typing in a field does not
+pile up rows, and an identical re-capture is skipped.
+
+**Action taken - guard units.** `pipeReport` divided the flow into m3/s and then
+checked it against a limit written in L/min, so a legal 200 L/min was refused by
+a message claiming the ceiling was 120 L/min. The message now matches the field.
+
+Tests: `sizing verdicts and the design sheet` pins every sizing number against a
+hand calculation (1744 mm3 required modulus, 18.7 mm minimum depth, 393 mm maximum
+span, 154 N deflection-capped load, 10.0 MPa carried at r/t = 13.5, AWG 14.7 for
+10 A), plus a negative-safety-factor refusal, CSV shape, reload persistence and
+clear. 350 checks pass.
+
+Still open on this priority: calculator defaults are not persisted (only filters
+are), panels are not chained (a torque result cannot feed the shaft or key panel),
+and the verdict layer covers four panels rather than all of them.
+
+---
+
 ## Priority 1 - Guard the exact bug classes we just fixed (cheap, high value)
 
 ### 1. Add a "no empty calculator output on load" test - DONE
@@ -178,11 +223,15 @@ lazy-render off-screen calculators.
 
 ## Suggested order of attack
 
-1. **#3/#4** finish the independent-reference and scaling coverage for rebar, welds,
-   vessel heads and psychrometrics. The unit audit (#5) and the fuzz sweep (#6) are now
-   in place: 332 checks run in about 30 seconds through one shared Chromium instance.
-2. The generator follow-ups above (live re-fetch once the network is reachable, and a
+1. Persist calculator inputs and chain panels, so a torque result can feed the
+   shaft, key and bearing panels and a reload does not reset 130 defaults.
+2. Extend the verdict layer beyond beam / buckling / vessel / wire to bolts, fuses,
+   PCB traces, bearings and the remaining mechanical panels.
+3. **#3/#4** finish the independent-reference and scaling coverage for rebar, welds,
+   vessel heads and psychrometrics. 350 checks run in about 35 seconds through one
+   shared Chromium instance.
+4. The generator follow-ups above (live re-fetch once the network is reachable, and a
    vapour-pressure consistency warning at generation time rather than only in the UI).
-3. Imperial free-text queries in search ("0.5 inch", "3/4 in") - the calculators agree
+5. Imperial free-text queries in search ("0.5 inch", "3/4 in") - the calculators agree
    with themselves across units, but the query parser still does not read them.
-4. The rest as capacity allows.
+6. The rest as capacity allows.

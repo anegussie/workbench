@@ -127,6 +127,12 @@ body.comparing .table-wrap{padding-right:392px}
 .vpform input{background:var(--bg);border:1px solid var(--border);color:var(--text);padding:4px 6px;border-radius:5px;font-size:10px;width:70px}
 .vpresult{font-size:10px;color:var(--cyan);font-weight:600}
 .fine{font-size:9px;color:var(--muted);margin-top:6px;line-height:1.4}
+.sheet-row{border-bottom:1px solid var(--border);padding:6px 0}
+.sheet-row:last-child{border-bottom:none}
+.sheet-head{font-size:11px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:2px}
+.sheet-head b{font-size:12px}
+.sheet-del{background:none;border:1px solid var(--border);color:var(--muted);font-size:9px;border-radius:4px;padding:1px 6px;cursor:pointer;margin-top:4px}
+.sheet-del:hover{color:var(--red);border-color:var(--red)}
 .cb{position:absolute;top:8px;right:10px;background:none;border:none;color:var(--muted);font-size:20px;cursor:pointer}
 .cb:hover{color:var(--text)}
 
@@ -3132,7 +3138,7 @@ const tools = {
   /* transient thermal response */
   trM:'Al', trShape:'plate', trL:25, trH:50, trT1:20, trT2:200, trF:0.9,
   /* beam bending, column buckling, shaft torsion, PCB traces, rebar spacing */
-  beamM:'304 stainless', beamSup:'simple', beamL:1000, beamP:1000, beamShape:'rect', beamB:50, beamH:10,
+  beamM:'304 stainless', beamSup:'simple', beamL:1000, beamP:1000, beamShape:'rect', beamB:50, beamH:10, beamSF:1.5,
   buckM:'304 stainless', buckEnd:'pp', buckL:1000, buckShape:'rect', buckB:20, buckH:20,
   torsM:'304 stainless', torsD:20, torsL:500, torsT:50,
   pcbW:10, pcbOz:1, pcbDT:10, pcbWhere:'out',
@@ -3751,8 +3757,25 @@ function wireReport(){
   const A = Math.PI*d*d/4;            // mm2
   const R = el.res * L / (A*1e-6);    // ohm
   const mass = A*L*el.rho;          // grams (mm2 x m = cm3, x g/cm3)
-  out.innerHTML = '<div class="out"><b>'+el.s+', AWG '+n+' ('+d.toFixed(2)+' mm), '+L+' m</b> - resistance '+fmtOhm(R)+' ('+fmtOhm(el.res*(1/(A*1e-6)))+' per metre)'+(I > 0 ? ', drop '+fmtNum(2, I*R)+' V at '+I+' A, heating '+fmtNum(1, I*I*R)+' W' : '')+'</div>'+
+  /* sizing verdict: what gauge does this current actually need, and does the
+     chosen one carry it with margin? Continuous loads are commonly sized at
+     125% of the load, so that is the pass bar here. */
+  let sizing = '', vCls = 'mid', vTxt = 'no verdict';
+  if(I > 0){
+    const amp = awgAmpacity(el, A);
+    const margin = amp/I;
+    const Areq = I/(5.7*(CU_RES/el.res));                 // mm2 at the ampacity rule
+    const dreq = Math.sqrt(4*Areq/Math.PI);
+    const nreq = 36 - 39*Math.log(dreq/0.127)/Math.log(92);
+    sizing = ' Required gauge for '+I+' A: about AWG '+nreq.toFixed(1)+' ('+dreq.toFixed(2)+' mm, '+Areq.toFixed(2)+' mm2); this wire carries about '+amp+' A, margin '+margin.toFixed(2)+'x.';
+    if(margin >= 1.25){ vCls = 'ok'; vTxt = 'ampacity OK: '+amp+' A clears 125% of the '+I+' A load'; }
+    else if(margin >= 1){ vCls = 'mid'; vTxt = 'ampacity marginal: '+amp+' A covers '+I+' A but not the 125% continuous-load bar'; }
+    else { vCls = 'warn'; vTxt = 'ampacity FAIL: '+amp+' A is below the '+I+' A load'; }
+  }
+  out.innerHTML = '<div class="out"><b>'+el.s+', AWG '+n+' ('+d.toFixed(2)+' mm), '+L+' m</b> - resistance '+fmtOhm(R)+' ('+fmtOhm(el.res*(1/(A*1e-6)))+' per metre)'+(I > 0 ? ', drop '+fmtNum(2, I*R)+' V at '+I+' A, heating '+fmtNum(1, I*I*R)+' W '+verdict(vCls, vTxt) : '')+'</div>'+
+    (sizing ? '<div class="out">'+sizing+'</div>' : '')+
     '<div class="hint">Rough ampacity for this '+el.s+' wire is about '+awgAmpacity(el, A)+' A (rule of thumb: copper carries ~5.7 A/mm2, rescaled by '+el.s+'\u0027s resistivity; insulation and ambient temperature change this a lot). Wire weighs '+fmtNum(1, mass)+' g.</div>';
+  verdictCache.wire = {title:'Wire ampacity', cls:vCls, verdict:vTxt, inputs:el.s+' AWG '+n+', '+L+' m, '+I+' A', notes:sizing};
 }
 function insReport(){
   const out = document.getElementById('insOut');
@@ -4122,6 +4145,63 @@ function shearModulusPa(m){
    exponent (1e-300 mm cubed underflows to nothing) must never reach the
    arithmetic, or a derived stress or deflection comes out Infinity. */
 function dim(v){ return isNum(v) && v >= 1e-6 && v <= 1e9 ? v : null; }
+/* ---------- sizing verdicts: turn a computed number into a decision ---------- */
+function verdict(cls, label){ return '<span class="flag '+cls+'">'+esc(label)+'</span>'; }
+/* Design log: every sizing verdict lands here so an engineer can hand the sheet
+   to someone else instead of re-explaining the inputs. Persisted in localStorage
+   alongside the saved filters. */
+const SHEET_KEY = 'ptDesignSheet';
+let designSheet = [];
+/* the four sizing panels record their verdict here as they compute; the sheet
+   button pushes them in, so typing in a field does not spam the log */
+const verdictCache = {};
+function captureVerdicts(){
+  const keys = ['beam', 'buck', 'pv', 'wire'];
+  let n = 0;
+  for(const k of keys){
+    const e = verdictCache[k];
+    if(!e) continue;
+    /* skip an identical re-capture so repeated clicks do not pile up duplicates */
+    const dup = designSheet.some(d => d.title === e.title && d.inputs === e.inputs && d.verdict === e.verdict);
+    if(dup) continue;
+    designSheet.unshift(Object.assign({ at: new Date().toISOString().slice(0, 16).replace('T', ' ') }, e));
+    n++;
+  }
+  if(designSheet.length > 200) designSheet.length = 200;
+  saveSheet();
+  return n;
+}
+function loadSheet(){
+  try { designSheet = JSON.parse(localStorage.getItem(SHEET_KEY) || '[]'); } catch(e){ designSheet = []; }
+  if(!Array.isArray(designSheet)) designSheet = [];
+  renderSheet();
+}
+function saveSheet(){
+  try { localStorage.setItem(SHEET_KEY, JSON.stringify(designSheet)); } catch(e) {}
+  renderSheet();
+}
+function logDesign(entry){
+  designSheet.unshift(entry);
+  if(designSheet.length > 200) designSheet.length = 200;
+  saveSheet();
+}
+function clearSheet(){ designSheet = []; saveSheet(); }
+function sheetCSV(){
+  const q = s => '"'+String(s).replace(/"/g, '""')+'"';
+  const lines = ['title,when,verdict,inputs,notes'];
+  for(const e of designSheet) lines.push([q(e.title), q(e.at || ''), q(e.verdict), q(e.inputs), q(e.notes)].join(','));
+  return lines.join('\n');
+}
+function renderSheet(){
+  const box = document.getElementById('sheetList');
+  if(!box) return;
+  if(!designSheet.length){ box.innerHTML = '<div class="warn-note">Empty - run a sizing calculator (beam, buckling, vessel wall, wire ampacity) and its verdict lands here.</div>'; return; }
+  box.innerHTML = designSheet.map((e, i) => '<div class="sheet-row"><div class="sheet-head">'+
+    '<b>'+esc(e.title)+'</b><span class="flag '+esc(e.cls)+'">'+esc(e.verdict)+'</span>'+((e.at) ? '<span class="fine">'+esc(e.at)+'</span>' : '')+'</div>'+
+    '<div class="fine">'+esc(e.inputs)+'</div><div class="fine">'+esc(e.notes)+'</div>'+
+    '<button class="sheet-del" data-i="'+i+'" aria-label="Remove entry">remove</button></div>').join('');
+  box.querySelectorAll('.sheet-del').forEach(b => b.addEventListener('click', () => { designSheet.splice(+b.dataset.i, 1); saveSheet(); }));
+}
 /* second moment of area and section modulus for a rect (width a x depth b) or
    circle (diameter a), all in mm-based units */
 function sectionProps(shape, a, b){
@@ -4155,10 +4235,62 @@ function beamReport(){
   if(!isFinite(dmax) || !isFinite(sigma)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result; check the dimensions and load.</span>'; return; }
   const sf = isNum(p.tensile) && p.tensile > 0 && isNum(sigma) && sigma > 0 ? p.tensile/sigma : null;
   const deflLabel = tools.beamSup === 'cant' ? 'tip deflection' : 'midspan deflection';
+  /* serviceability verdict: common deflection limits are span/250 for general
+     beams and span/360 where a brittle ceiling hangs below. Both are rules of
+     thumb, not codes; say which one the answer clears. */
+  const lim = dmax > 0 ? Lm/dmax : null;
+  const verdicts = [];
+  let vCls = 'ok';
+  const worse = c => { if(c === 'warn') vCls = 'warn'; else if(c === 'mid' && vCls !== 'warn') vCls = 'mid'; };
+  if(isNum(lim)){
+    if(lim >= 360){ verdicts.push('deflection OK: span/'+Math.round(lim)+' clears the span/360 ceiling limit'); }
+    else if(lim >= 250){ verdicts.push('deflection marginal: clears span/250 but not span/360 (brittle ceiling)'); worse('mid'); }
+    else { verdicts.push('deflection FAIL: worse than span/250'); worse('warn'); }
+  }
+  if(isNum(sf)){
+    if(sf >= 1.5) verdicts.push('stress OK: SF '+sf.toFixed(2)+' clears the usual 1.5 target');
+    else if(sf >= 1.0){ verdicts.push('stress marginal: SF '+sf.toFixed(2)+' is above yield but below 1.5'); worse('mid'); }
+    else { verdicts.push('stress FAIL: SF '+sf.toFixed(2)+' means the beam yields'); worse('warn'); }
+  } else verdicts.push('no stress verdict: tensile strength not stored for this material');
+  /* reverse sizing: what section does the load actually need, and what can this
+     section carry before stress or serviceability governs? */
+  let sizing = '', sfNote = '';
+  const SFreq = num(tools.beamSF);
+  if(isNum(p.tensile) && p.tensile > 0 && P > 0 && isNum(lim)){
+    if(!(isNum(SFreq) && SFreq > 0)){
+      sfNote = ' Safety factor must be a positive number, so no sizing line is shown.';
+    } else {
+      const k = tools.beamSup === 'cant' ? 3 : 48;
+      const allow = p.tensile/SFreq;                   /* Pa */
+      const Sreq = Mmax/allow;                         /* m3 */
+      const Ireq = 250*P*Math.pow(Lm,2)/(k*p.E);      /* m4 at the span/250 limit */
+      let depthTxt = '';
+      if(tools.beamShape === 'rect'){
+        const b = dim(tools.beamB);
+        if(b && b > 0){
+          const depthS = Math.sqrt(6*Sreq*1e9/b);      /* mm, stress governs */
+          const depthD = Math.cbrt(12*Ireq*1e12/b);    /* mm, deflection governs */
+          depthTxt = ' Minimum depth '+Math.max(depthS, depthD).toFixed(1)+' mm at '+b+' mm width (stress needs '+depthS.toFixed(1)+', span/250 deflection needs '+depthD.toFixed(1)+')';
+        }
+      } else {
+        const dS = Math.cbrt(32*Sreq*1e9/Math.PI);
+        const dD = Math.pow(64*Ireq*1e12/Math.PI, 0.25);
+        depthTxt = ' Minimum diameter '+Math.max(dS, dD).toFixed(1)+' mm (stress '+dS.toFixed(1)+', span/250 deflection needs '+dD.toFixed(1)+')';
+      }
+      const Lmax = Math.sqrt(k*p.E*Im/(250*P))*1000;   /* mm, before span/250 bites */
+      const Pst = allow*Sm/(tools.beamSup === 'cant' ? Lm : Lm/4);   /* N */
+      const Pdefl = k*p.E*Im/(250*Lm*Lm);              /* N */
+      sizing = ' Sizing at SF '+SFreq+': required section modulus '+Math.round(Sreq*1e9)+' mm3'+depthTxt+'. Max span before span/250 bites: '+Lmax.toFixed(0)+' mm. Max load at this span and section: '+Math.min(Pst, Pdefl).toFixed(0)+' N (stress cap '+Pst.toFixed(0)+', deflection cap '+Pdefl.toFixed(0)+').';
+    }
+  }
   out.innerHTML = '<div class="out"><b>'+support+' - '+m.name+'</b></div>'+
     '<div class="out">max bending stress '+(isNum(sigma) ? (sigma/1e6).toFixed(1)+' MPa'+(state.units === 'US' ? ' ('+(sigma/1e6*145.038).toFixed(0)+' psi)' : '') : '-')+', '+deflLabel+' '+(dmax*1000).toFixed(dmax*1000 >= 10 ? 1 : 3)+' mm'+(state.units === 'US' ? ' ('+(dmax*39.37).toFixed(2)+' in)' : '')+'</div>'+
     (isNum(sf) ? '<div class="out">Safety factor against the ~'+Math.round(p.tensile/1e6)+' MPa strength: <b>'+sf.toFixed(2)+'</b></div>' : '<div class="hint">No tensile strength stored for this material, so no safety factor.</div>')+
-    '<div class="hint">'+sec.note+' section. Small-deflection Euler-Bernoulli beam theory; check shear, lateral-torsional buckling and deflection limits for real designs.</div>';
+    '<div class="out">'+verdict(vCls, verdicts.join('; '))+'</div>'+
+    (sizing ? '<div class="out">'+sizing+'</div>' : '')+
+    (sfNote ? '<div class="warn-note">'+sfNote+'</div>' : '')+
+    '<div class="hint">'+sec.note+' section. Small-deflection Euler-Bernoulli beam theory; check shear and lateral-torsional buckling for real designs.</div>';
+  verdictCache.beam = {title:'Beam bending', cls:vCls, verdict:verdicts.join('; '), inputs:m.name+' '+sec.note+', span '+L+' mm, load '+P+' N, '+support, notes:sizing};
 }
 function buckReport(){
   const out = document.getElementById('buckOut');
@@ -4179,11 +4311,25 @@ function buckReport(){
   const r = Math.sqrt(sec.Imin/sec.A);                  /* mm, radius of gyration */
   const slend = Le*1000/r;
   const elastic = !isNum(p.tensile) || scr == null || scr <= p.tensile;
+  /* sizing verdict: how long can this section be before the material yields
+     before it buckles elastically, and is the slenderness sane? */
+  let sizing = '', vCls = 'ok', vTxt = '';
+  if(elastic){ vTxt = 'elastic buckling governs (critical stress below stored strength)'; }
+  else { vCls = 'warn'; vTxt = 'inelastic: critical stress exceeds strength, Pe is an upper bound only'; }
+  if(isNum(p.tensile) && p.tensile > 0 && Am > 0){
+    const LeYield = Math.PI*Math.sqrt(p.E*Im/(p.tensile*Am));   /* m */
+    const Lmax = LeYield/K*1000;                                /* mm */
+    sizing = ' Maximum length before yielding governs instead of Euler: '+Lmax.toFixed(0)+' mm (KL/r there = '+Math.round(LeYield*1000/r)+').';
+  }
+  if(slend > 200) sizing += ' KL/r '+Math.round(slend)+' is very slender: Euler theory is optimistic, real columns fail lower.';
   out.innerHTML = '<div class="out"><b>Euler critical load - '+m.name+', '+sec.note+', K = '+K+'</b></div>'+
     '<div class="out">Pe = '+(Pe/1000).toFixed(Pe/1000 >= 100 ? 0 : 1)+' kN'+(state.units === 'US' ? ' ('+(Pe*0.224809).toFixed(0)+' lbf)' : '')+', critical stress '+(isNum(scr) ? (scr/1e6).toFixed(1)+' MPa'+(state.units === 'US' ? ' ('+(scr/1e6*145.038).toFixed(0)+' psi)' : '') : '-')+', slenderness KL/r '+slend.toFixed(0)+'</div>'+
+    '<div class="out">'+verdict(vCls, vTxt)+'</div>'+
+    (sizing ? '<div class="out">'+sizing+'</div>' : '')+
     (elastic ? '<div class="hint">Elastic buckling applies (critical stress is below the stored strength).</div>'
              : '<div class="warn-note">Critical stress exceeds the material strength: inelastic buckling or yielding governs before Euler applies. Treat Pe as an upper bound.</div>')+
     '<div class="hint">End fixity: pinned-pinned K=1, fixed-fixed K=0.5, fixed-pinned K=0.7, fixed-free K=2.</div>';
+  verdictCache.buck = {title:'Column buckling', cls:vCls, verdict:vTxt+(slend > 200 ? '; very slender KL/r '+Math.round(slend) : ''), inputs:m.name+' '+sec.note+', length '+L+' mm, K='+K, notes:sizing};
 }
 function torsReport(){
   const out = document.getElementById('torsOut');
@@ -4310,9 +4456,18 @@ function pvReport(){
   const hoop = P*(r + t/2)/t;
   const massM = Math.PI/4*(Math.pow(D + 2*tUp, 2) - D*D)*1e-6*m.rho*1000;   /* kg per m of shell */
   const us = state.units === 'US';
+  /* verdicts: is the thin-wall rule even valid here, and what pressure can the
+     rounded-up wall actually carry? */
+  const rt = r/tUp;
+  const thinOK = rt > 10;
+  const Pmax = tUp*S*E/(r + 0.6*tUp);                  /* MPa the chosen wall carries */
+  const vCls = thinOK ? 'ok' : 'warn';
+  const vTxt = !thinOK ? 'thin-wall rule invalid at r/t = '+rt.toFixed(1)+' (need above 10): use a thick-wall solution'
+    : 'thin-wall rule valid at r/t = '+rt.toFixed(1)+': the '+tUp+' mm wall carries up to '+Pmax.toFixed(1)+' MPa, spares '+(Pmax/P).toFixed(2)+'x the '+P+' MPa design';
   out.innerHTML = '<div class="out"><b>'+m.name+', ID '+D+' mm at '+P+' MPa</b></div>'+
-    '<div class="out">required wall '+t.toFixed(2)+' mm (use '+tUp+' mm), hoop stress '+hoop.toFixed(0)+' MPa vs allowable '+S.toFixed(0)+' MPa'+(isNum(m.rho) && m.rho > 0 && isFinite(massM) ? ', shell weighs '+massM.toFixed(1)+' kg/m'+(us ? ' ('+(massM*0.67197).toFixed(1)+' lb/ft)' : '') : '')+'</div>'+
+    '<div class="out">required wall '+t.toFixed(2)+' mm (use '+tUp+' mm), hoop stress '+hoop.toFixed(0)+' MPa vs allowable '+S.toFixed(0)+' MPa '+verdict(vCls, vTxt)+(isNum(m.rho) && m.rho > 0 && isFinite(massM) ? ', shell weighs '+massM.toFixed(1)+' kg/m'+(us ? ' ('+(massM*0.67197).toFixed(1)+' lb/ft)' : '') : '')+'</div>'+
     '<div class="hint">ASME UG-27 thin-cylinder rule t = P r / (S E - 0.6 P), with S = '+S0.toFixed(0)+' MPa strength / SF '+SF+' and E = '+E+' weld joint efficiency. Rule of thumb: valid while r/t &gt; 10; add corrosion allowance and check heads and nozzles separately.</div>';
+  verdictCache.pv = {title:'Pressure vessel wall', cls:vCls, verdict:vTxt, inputs:m.name+', ID '+D+' mm, '+P+' MPa, E='+E+', SF '+SF, notes:'required wall '+t.toFixed(2)+' mm, use '+tUp+' mm, max pressure for that wall '+Pmax.toFixed(1)+' MPa'};
 }
 function boltReport(){
   const out = document.getElementById('boltOut');
@@ -4448,7 +4603,7 @@ function pipeReport(){
   if(!fl || !rg){ out.innerHTML = '<span class="warn-note">Pick a fluid and a pipe material.</span>'; return; }
   const D = num(tools.pipeID)/1000, Q = num(tools.pipeQ)/60000, L = num(tools.pipeL);
   if(!(isNum(D) && D >= 1e-6 && D <= 1)){ out.innerHTML = '<span class="warn-note">Pipe bore must be between 0.001 and 1000 mm.</span>'; return; }
-  if(!(isNum(Q) && Q > 0 && Q <= 2)){ out.innerHTML = '<span class="warn-note">Flow rate must be between 0 and 120 L/min.</span>'; return; }
+  if(!(isNum(Q) && Q > 0 && Q <= 2)){ out.innerHTML = '<span class="warn-note">Flow rate must be between 0 and 120,000 L/min.</span>'; return; }
   if(!(isNum(L) && L > 0 && L <= 100000)){ out.innerHTML = '<span class="warn-note">Pipe length must be between 0 and 100 km.</span>'; return; }
   const rho = fl[1], mu = fl[2];
   const A = Math.PI*D*D/4, v = Q/A, Re = rho*v*D/mu, rel = (rg[1]/1000)/D;
@@ -5606,6 +5761,9 @@ function renderTools(){
   const v = document.getElementById('tools-view');
   v.innerHTML = '<h2>Calculators</h2>'+
     '<div class="calc-search"><input type="search" id="toolsSearch" aria-label="Filter calculators by name" placeholder="filter calculators - try weld, capacitor, bearing, transformer" value="'+toolsFilterQ.replace(/"/g, '&quot;')+'"><span id="toolsFilterInfo" class="calc-search-info" aria-live="polite"></span></div>'+
+    '<div class="calc"><h4>Design sheet</h4>'+
+      '<div class="fields"><button id="sheetCapture">Capture verdicts</button><button id="sheetExport">Export CSV</button><button id="sheetClear">Clear</button><span class="hint">Beam, buckling, vessel and wire verdicts land here and survive a reload, so the sheet can be handed to someone else.</span></div>'+
+      '<div id="sheetList"></div></div>'+
     '<div class="calc-grid">'+
     '<div class="calc"><h4>Molar mass & composition</h4>'+
       '<div class="fields"><input type="text" id="formulaIn" aria-label="Chemical formula" value="'+tools.formula+'">'+
@@ -5729,7 +5887,7 @@ function renderTools(){
       '<div class="fields">section <select id="beamShape" aria-label="Cross-section shape">'+
       [['rect','rectangle'],['circle','circle']].map(o => '<option value="'+o[0]+'"'+(o[0]===tools.beamShape?' selected':'')+'>'+o[1]+'</option>').join('')+'</select>'+
       '<span class="hint">rect: width x depth; circle: diameter</span></div>'+
-      '<div class="fields"><input type="number" id="beamB" aria-label="Section width or diameter, millimetres" step="any" value="'+tools.beamB+'"> x <input type="number" id="beamH" aria-label="Section depth, millimetres" step="any" value="'+tools.beamH+'"> mm</div>'+
+      '<div class="fields"><input type="number" id="beamB" aria-label="Section width or diameter, millimetres" step="any" value="'+tools.beamB+'"> x <input type="number" id="beamH" aria-label="Section depth, millimetres" step="any" value="'+tools.beamH+'"> mm safety factor <input type="number" id="beamSF" aria-label="Safety factor" step="any" value="'+tools.beamSF+'"></div>'+
       '<div id="beamOut"></div></div>'+
     '<div class="calc"><h4>Column buckling (Euler)</h4>'+
       '<div class="fields">material <select id="buckM" aria-label="Column material">'+matOptions(tools.buckM)+'</select>'+
@@ -6050,6 +6208,7 @@ function renderTools(){
       '<div id="selOut"></div></div>'+
     '</div>';
   v.querySelectorAll('[id$="Out"]').forEach(el => el.setAttribute('aria-live', 'polite'));
+  renderSheet();
   const on = (id, handler) => document.getElementById(id).addEventListener('input', handler);
   on('formulaIn', e => { tools.formula = e.target.value; formulaReport(); });
   on('formulaGrams', e => { tools.grams = num(e.target.value); formulaReport(); });
@@ -6154,6 +6313,7 @@ function renderTools(){
   document.getElementById('beamShape').addEventListener('change', e => { tools.beamShape = e.target.value; beamReport(); });
   on('beamB', e => { tools.beamB = num(e.target.value); beamReport(); });
   on('beamH', e => { tools.beamH = num(e.target.value); beamReport(); });
+  on('beamSF', e => { tools.beamSF = num(e.target.value); beamReport(); });
   on('buckM', e => { tools.buckM = e.target.value; buckReport(); });
   document.getElementById('buckEnd').addEventListener('change', e => { tools.buckEnd = e.target.value; buckReport(); });
   on('buckL', e => { tools.buckL = num(e.target.value); buckReport(); });
@@ -6454,6 +6614,21 @@ function renderTools(){
   weldReport(); keyReport(); manningReport(); weirReport(); whReport(); hsReport(); t55Report(); sgReport(); ceReport();
   vdivReport(); znrReport(); i2cReport(); smcapReport(); lcrestReport(); buckcReport(); pfcReport(); shuntReport(); adcReport(); cdropReport(); tfReport(); cpeReport(); mfReport(); stReport(); ntcReport(); packReport(); rbReport(); fsReport(); lsReport(); boReport(); awgReport();
   document.getElementById('toolsSearch').addEventListener('input', e => { toolsFilterQ = e.target.value; toolsFilter(); });
+  document.getElementById('sheetCapture').addEventListener('click', () => {
+    const n = captureVerdicts();
+    const btn = document.getElementById('sheetCapture');
+    btn.textContent = n ? (n + ' logged') : 'nothing to log';
+    setTimeout(() => { btn.textContent = 'Capture verdicts'; }, 1500);
+  });
+  document.getElementById('sheetExport').addEventListener('click', () => {
+    const blob = new Blob([sheetCSV()], {type: 'text/csv'});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'design-sheet.csv';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+  document.getElementById('sheetClear').addEventListener('click', clearSheet);
   if(toolsFilterQ.trim()) toolsFilter();
   bdRowToggle();
 }
@@ -6660,6 +6835,7 @@ function init(){
   buildSelects();
   buildPresets();
   loadSaved();
+  loadSheet();
   renderSaved();
   restoreHash();
   applyState();
