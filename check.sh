@@ -13,6 +13,10 @@ echo "== build bundle =="
 bash build_table.sh
 
 echo
+echo "== generator tests =="
+python3 test_gen_data.py
+
+echo
 echo "== regression suite =="
 node test-table.cjs
 

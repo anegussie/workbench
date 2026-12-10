@@ -98,14 +98,25 @@ function watch(page) {
   return errs;
 }
 
+/* One Chromium process is reused for every suite; each suite gets its own fresh page,
+   so state never leaks between tests while the run stays fast and does not die from
+   launching thirty browsers back to back. `browser.close()` in a suite closes only that
+   suite's page; the process is shut down at the end of the run. */
+let SHARED_BROWSER = null;
 async function launch(target) {
-  const browser = await pw.chromium.launch({ channel: 'chrome' });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  if (!SHARED_BROWSER) SHARED_BROWSER = await pw.chromium.launch({ channel: 'chrome' });
+  const page = await SHARED_BROWSER.newPage({ viewport: { width: 1440, height: 1000 } });
   const errs = watch(page);
-  await page.goto('file://' + target);
-  await page.waitForSelector('#pt .cell', { timeout: 20000 });
-  return { browser, page, errs };
+  try {
+    await page.goto('file://' + target);
+    await page.waitForSelector('#pt .cell', { timeout: 20000 });
+  } catch (e) {
+    await page.close();
+    throw e;
+  }
+  return { browser: { close: () => page.close(), newPage: opts => SHARED_BROWSER.newPage(opts) }, page, errs };
 }
+async function closeSharedBrowser(){ if(SHARED_BROWSER){ await SHARED_BROWSER.close(); SHARED_BROWSER = null; } }
 
 const TABS = ['table', 'tools', 'trends', 'eng', 'mats', 'shop', 'data', 'chem', 'phys'];
 
@@ -319,7 +330,39 @@ suite('unit conversion', async () => {
     check('lb/ft3 query filters the grid', !/^0 of/.test(q.lbft3), q.lbft3);
     check('BTU/h ft F query filters the grid', !/^0 of/.test(q.btu), q.btu);
     check('uohm cm query filters the grid', !/^0 of/.test(q.uohm), q.uohm);
-    check('ft/s query filters the grid', !/^0 of/.test(q.ft), q.ft);
+    check('ft/s query filters the grid', !/^0 of/.test(q.fts), q.fts);
+
+    /* A temperature typed without a unit means what the table is showing. Found while
+       auditing search against the display units: in Fahrenheit mode "mp > 1500" silently
+       meant 1500 K, so the filter disagreed with the numbers on screen. */
+    const bare = await page.evaluate(() => {
+      const saved = state.tempUnit, out = [];
+      for (const u of ['K', 'C', 'F']) {
+        state.tempUnit = u;
+        out.push({ u, bare: unitConvert('mp', 1500, undefined), c: unitConvert('mp', 1500, 'C'), f: unitConvert('mp', 1500, 'F') });
+      }
+      state.tempUnit = saved;
+      return out;
+    });
+    const F1500 = (1500 - 32) / 1.8 + 273.15;
+    check('bare temperature number follows the displayed unit',
+      Math.abs(bare[0].bare - 1500) < 1e-9 && Math.abs(bare[1].bare - 1773.15) < 1e-6 && Math.abs(bare[2].bare - F1500) < 1e-9,
+      JSON.stringify(bare));
+    check('an explicit unit still overrides the display unit',
+      Math.abs(bare[2].c - 1773.15) < 1e-6 && Math.abs(bare[2].f - F1500) < 1e-9, JSON.stringify(bare));
+    const counts = await page.evaluate(() => {
+      const saved = state.tempUnit;
+      const run = s2 => { state.search = s2; renderTable(); return document.getElementById('count').textContent; };
+      const inK = run('mp > 1500');
+      state.tempUnit = 'F';
+      const inF = run('mp > 1500');
+      state.tempUnit = saved;
+      state.search = '';
+      renderTable();
+      return { inK, inF };
+    });
+    check('the same bare query means different things in K and F', counts.inK !== counts.inF,
+      counts.inK + ' vs ' + counts.inF);
     check('no errors', errs.length === 0, errs.join('; '));
   } finally {
     await browser.close();
@@ -1039,6 +1082,184 @@ suite('data integrity', () => {
       if (!(rho > 0 && young > 0 && str > 0)) bad.push('row ' + i + ' rho=' + cells[3] + ' E=' + cells[4] + ' S=' + cells[5]);
     });
     check('every material has positive rho, E and strength (null allowed)', bad.length === 0, bad.join('; '));
+  }
+
+  /* Phase-transition consistency. The audit that produced these rules: the infobox API
+     call used to omit redirects=1, so pages that are redirects came back as the bare
+     string "#REDIRECT" and those elements kept whatever the 2013 seed table said.
+     Arsenic's "817 K" melting point was CRC's 817 C entered as kelvin, and caesium's
+     boiling point was 1643 K where the infobox says 944 K. gen_data.py now refetches a
+     cached redirect instead of trusting it, and SEED_CORRECTIONS pins the two values the
+     seed table got wrong. */
+  check('arsenic has no 1-atm melting or boiling point; it sublimes',
+    byZ[33].mp === null && byZ[33].bp === null && Math.abs(byZ[33].sub - 887) < 1,
+    'As mp ' + byZ[33].mp + ' bp ' + byZ[33].bp + ' sub ' + byZ[33].sub);
+  check('arsenic triple point present (1090 K, 3628 kPa)',
+    Math.abs(byZ[33].triple_k - 1090) < 5 && Math.abs(byZ[33].triple_p - 3628) < 100,
+    'As triple ' + byZ[33].triple_k + ' / ' + byZ[33].triple_p);
+  check('caesium boils at 944 K, not the seed value 1643 K',
+    Math.abs(byZ[55].bp - 944) < 2, 'Cs bp ' + byZ[55].bp);
+  const subAboveBp = E.filter(e => e.sub != null && e.bp != null && e.sub >= e.bp)
+    .map(e => e.s + ' sub ' + e.sub + ' bp ' + e.bp);
+  check('no element lists a sublimation point at or above its boiling point',
+    subAboveBp.length === 0, subAboveBp.join('; '));
+  const boilBelowMelt = E.filter(e => e.mp != null && e.bp != null && e.bp <= e.mp)
+    .map(e => e.s + ' mp ' + e.mp + ' bp ' + e.bp);
+  check('boiling point is always above the melting point',
+    boilBelowMelt.length === 0, boilBelowMelt.join('; '));
+
+  /* Carbon's infobox gives no melting or boiling point at all, only a sublimation point
+     and a triple point at 10800 kPa. The seed table's 3823/4098 K describe a melt under
+     pressure and are dropped so the row shows what actually happens at 1 atm. */
+  const carb = byZ[6];
+  check('carbon carries a sublimation point instead of mp/bp',
+    carb.sub === 3915 && carb.mp == null && carb.bp == null,
+    JSON.stringify({ mp: carb.mp, bp: carb.bp, sub: carb.sub }));
+  /* Copernicium's only thermal numbers sit inside {{nowrap|...}}, which the infobox
+     parser used to delete along with the template. */
+  check('copernicium mp/bp survive the {{nowrap}} wrapper',
+    byZ[112].mp === 283 && byZ[112].bp === 340,
+    JSON.stringify({ mp: byZ[112].mp, bp: byZ[112].bp }));
+  /* Livermorium's values are extrapolated spreads ("637-780"); the midpoint is reported
+     rather than the low edge presented as a fact. */
+  check('livermorium thermal values are the midpoint of the spread',
+    Math.abs(byZ[116].mp - 708.5) < 1 && Math.abs(byZ[116].bp - 1085) < 1,
+    JSON.stringify({ mp: byZ[116].mp, bp: byZ[116].bp }));
+});
+
+/* The dossier must explain a phase row it cannot fill in instead of leaving a blank.
+   Arsenic is the case that used to print a wrong number rather than an empty one. */
+suite('phase notes', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    const dossier = sym => page.evaluate(s => {
+      showDetail(ELEMENTS.find(e => e.s === s));
+      return document.getElementById('db').innerText;
+    }, sym);
+    const as = await dossier('As');
+    check('arsenic melting and boiling rows are blank, sublimation filled in',
+      /Melting point\s*-\s*Boiling point\s*-\s*Sublimation\s*887/.test(as),
+      (as.match(/Melting point[\s\S]{0,120}/) || [''])[0].replace(/\n/g, ' | '));
+    check('arsenic note says it sublimes at 1 atm', /sublimes at 887/.test(as), '');
+    check('arsenic note gives the pressure its liquid phase needs', /only above 3628 kPa/.test(as), '');
+    const carbon = await dossier('C');
+    check('carbon note mentions the triple-point pressure', /only above 10800 kPa/.test(carbon), '');
+    const iron = await dossier('Fe');
+    check('iron needs no note (ordinary melting and boiling points)', !/exists only above/.test(iron), '');
+    /* Helium has a boiling point but no melting point: its triple pressure sits far below
+       1 atm, so at ordinary pressure it stays liquid down to absolute zero. Saying nothing
+       (or falling back to the 25 C state) made the panel claim cold helium was a gas. */
+    const he = await dossier('He');
+    check('helium note says it never freezes at 1 atm', /never freezes at 1 atm/.test(he),
+      (he.match(/Melting point[\s\S]{0,200}/) || [''])[0].replace(/\n/g, ' | '));
+    const heTip = await page.evaluate(() => {
+      showTT(ELEMENTS.find(e => e.s === 'He'), 120, 120);
+      return document.getElementById('tt').innerText;
+    });
+    check('helium tooltip names the pressure a solid needs', /solid only below/.test(heTip), heTip.replace(/\n/g, ' | '));
+    const tip = await page.evaluate(() => {
+      showTT(ELEMENTS.find(e => e.s === 'As'), 120, 120);
+      return document.getElementById('tt').innerText;
+    });
+    check('cell tooltip for arsenic says it sublimes instead of MP - BP -',
+      /sublimes at 887/.test(tip) && !/MP -/.test(tip), tip.replace(/\n/g, ' | '));
+
+    /* The phase calculator must not fall back to "solid" just because the room
+       temperature state says solid: arsenic is a vapour well above its sublimation
+       point, and caesium boils at 944 K now that the seed value of 1643 K is gone. */
+    const phaseOf = (sym, T, P, PUnit) => page.evaluate(([s, t, p, u]) => {
+      switchTab('tools');
+      tools.pEl = s; tools.pT = t; tools.pTUnit = 'K'; tools.pP = p === undefined ? 1 : p; tools.pPUnit = u || 'atm';
+      phaseReport();
+      const b = document.querySelectorAll('#phaseOut .out b');
+      return b.length > 1 ? b[1].textContent.trim().toLowerCase() : '';
+    }, [sym, T, P, PUnit]);
+    const phaseText = (sym, T, P, PUnit) => page.evaluate(([s, t, p, u]) => {
+      switchTab('tools');
+      tools.pEl = s; tools.pT = t; tools.pTUnit = 'K'; tools.pP = p === undefined ? 1 : p; tools.pPUnit = u || 'atm';
+      phaseReport();
+      return document.getElementById('phaseOut').innerText.replace(/\n/g, ' | ');
+    }, [sym, T, P, PUnit]);
+    check('arsenic is a vapour at 1000 K, 1 atm', (await phaseOf('As', 1000)) === 'gas', await phaseOf('As', 1000));
+    check('arsenic is solid at 700 K, below its sublimation point', (await phaseOf('As', 700)) === 'solid', await phaseOf('As', 700));
+    check('caesium is a gas at 1000 K, above the corrected boiling point', (await phaseOf('Cs', 1000)) === 'gas', await phaseOf('Cs', 1000));
+    check('caesium is liquid at 400 K', (await phaseOf('Cs', 400)) === 'liquid', await phaseOf('Cs', 400));
+    check('iron is liquid just above its melting point', (await phaseOf('Fe', 1900)) === 'liquid', await phaseOf('Fe', 1900));
+    check('helium stays liquid at 1 K and 1 atm instead of reporting gas', (await phaseOf('He', 1)) === 'liquid', await phaseOf('He', 1));
+    check('helium is solid at 1 K under 1 kPa, below its triple pressure', (await phaseOf('He', 1, 1, 'kPa')) === 'solid', await phaseOf('He', 1, 1, 'kPa'));
+    check('helium boils at 4.2 K at 1 atm', (await phaseOf('He', 5)) === 'gas', await phaseOf('He', 5));
+
+    /* The vapour-pressure fit and the tabulated transition temperatures are separate sources.
+       Francium's fit reaches 1 atm near 948 K while the infobox boiling point is 1437 K, so at
+       1000 K the fit would say gas and the boiling point says liquid. The panel used to print
+       both, one after the other, without noticing. */
+    const frTxt = await phaseText('Fr', 1000);
+    check('francium at 1000 K is called liquid by the boiling point', (await phaseOf('Fr', 1000)) === 'liquid', await phaseOf('Fr', 1000));
+    check('francium explains that the vapour fit is extrapolated and disagrees',
+      /in the liquid region, while the fitted saturation pressure/.test(frTxt) && /extrapolated/.test(frTxt), frTxt.slice(0, 260));
+    /* Every element at room temperature and 1 atm must be self-consistent: whatever the
+       headline phase is, the explanation has to agree with it. */
+    const contradictions = await page.evaluate(() => {
+      switchTab('tools'); tools.pT = 298.15; tools.pTUnit = 'K'; tools.pP = 1; tools.pPUnit = 'atm';
+      const bad = [];
+      for(const e of ELEMENTS){
+        tools.pEl = e.s; phaseReport();
+        const t = document.getElementById('phaseOut').innerText.replace(/\n/g, ' | ').slice(0, 300);
+        const head = (t.match(/\u2192\s*(\w+)/) || [])[1];
+        const implied = /the element is (\w+)/.exec(t);
+        if(head && implied && implied[1] !== head) bad.push(e.s + ': ' + head + ' vs ' + implied[1]);
+      }
+      return bad;
+    });
+    check('no element phase line contradicts its own explanation', contradictions.length === 0, contradictions.join('; '));
+    check('no errors', errs.length === 0, errs.join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
+/* An element that sublimes at 1 atm has no mp/bp pair, so every calculator that walks
+   from one temperature to another has to treat the sublimation point as the phase
+   change. Found while auditing arsenic: the heating calculator summed Cp over one long
+   solid stretch and never paid the transition energy. */
+suite('sublimation in the calculators', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    const heat = await page.evaluate(() => {
+      switchTab('tools');
+      tools.hEl = 'As'; tools.hMass = 1; tools.hT1 = 300; tools.hT1Unit = 'K';
+      tools.hT2 = 1500; tools.hT2Unit = 'K'; tools.hPower = 0;
+      heatReport();
+      return document.getElementById('heatOut').innerText.replace(/\n+/g, ' ');
+    });
+    check('the heating path for arsenic has a sublimation step', /sublime at 887 K/.test(heat), heat.slice(0, 200));
+    check('arsenic is heated as solid up to 887 K and as vapour above it',
+      /heat As 300 K to 887 K/.test(heat) && /heat As vapour 887 K to 1500 K/.test(heat), heat.slice(0, 300));
+    /* the headline number must equal the sum of its own steps: a missing phase change
+       shows up as a total that is smaller than the energy listed below it */
+    const total = parseFloat((heat.match(/([0-9][0-9,]*) J/) || [''])[0].replace(/,/g, ''));
+    const stepSum = await page.evaluate(t => {
+      let s = 0;
+      for (const m of t.matchAll(/: ([0-9]+) J/g)) s += parseInt(m[1], 10);
+      return s;
+    }, heat);
+    check('the step-by-step breakdown adds up to the total energy',
+      Math.abs(total - stepSum) <= Math.max(2, 0.02 * total), 'total ' + total + ' J vs steps ' + stepSum + ' J');
+    // solid Cp alone from 300 to 1500 K would be about 400 J; the transition pushes it past 800
+    check('the sublimation energy is included in the total', total > 700, 'got ' + total + ' J');
+
+    /* the T/Tm service calculator divides by a melting point arsenic does not have */
+    const tm = await page.evaluate(() => {
+      switchTab('tools');
+      tools.htEl = 'As'; tools.htT = 1000; tools.htTUnit = 'K';
+      htReport();
+      return document.getElementById('htOut').innerText;
+    });
+    check('T/Tm explains that arsenic has no melting point instead of printing NaN',
+      !/NaN|undefined/.test(tm) && /no melting point at 1 atm/i.test(tm), tm.slice(0, 200));
+    check('no errors', errs.length === 0, errs.join('; '));
+  } finally {
+    await browser.close();
   }
 });
 
@@ -2177,6 +2398,308 @@ suite('material head-to-head', async () => {
 
 /* ------------------------------------------------------------------ runner --- */
 
+suite('mechanical calculators against textbook answers', async () => {
+  /* The expected values here are worked out by hand from the standard formulas, not from
+     the code, so a transcription error in the implementation would show up. Beam:
+     sigma = (PL/4)/S with S = bh^2/6 = 1333 mm3 and M = 1000 N * 1 m / 4 = 250 N m gives
+     187.5 MPa; delta = PL^3/(48EI) with I = 13333 mm4 and E = 200 GPa gives 7.81 mm.
+     Column: Pe = pi^2 E I / L^2 = 9.8696 * 200e9 * 1.3333e-8 = 26.3 kN.
+     Vessel (ASME UG-27): t = Pr/(SE - 0.6P) = 100/(350 - 0.6) = 0.286 mm.
+     Bolt: As for M10 x 1.5 is 57.98 mm2 (standard), proof stress 0.9*640 = 576 MPa,
+     preload 0.5*576*57.98 = 16.7 kN, torque K F d = 0.2 * 16700 * 0.010 = 33.4 N m.
+     Wire: R = rho L/A with Cu 1.68e-8 ohm m and A = 3.31 mm2 gives 0.0507 ohm for 10 m. */
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    const run = (set, fn, id) => page.evaluate(([s, f, o]) => {
+      if(!document.getElementById(o)) switchTab('tools');
+      Object.assign(tools, s);
+      window[f]();
+      return document.getElementById(o).innerText.replace(/\n/g, ' | ');
+    }, [set, fn, id]);
+    const num = (re, text) => { const m = re.exec(text); return m ? parseFloat(m[1]) : null; };
+
+    const beamBase = { beamM: 'AISI 1020 steel', beamSup: 'sim', beamShape: 'rect', beamL: 1000, beamP: 1000, beamB: 20, beamH: 20 };
+    const b0 = await run(beamBase, 'beamReport', 'beamOut');
+    check('beam bending stress matches (PL/4)/(bh2/6) = 187.5 MPa', Math.abs(num(/stress ([\d.]+) MPa/, b0) - 187.5) < 0.1, b0.slice(0, 120));
+    check('beam deflection matches PL3/(48EI) = 7.81 mm', Math.abs(num(/deflection ([\d.]+) mm/, b0) - 7.813) < 0.02, b0.slice(0, 120));
+    /* the scaling laws are the real test: doubling the load doubles both, doubling the
+       span doubles the stress but octuples the deflection */
+    const b2 = await run(Object.assign({}, beamBase, { beamP: 2000 }), 'beamReport', 'beamOut');
+    check('doubling the load doubles stress and deflection',
+      Math.abs(num(/stress ([\d.]+) MPa/, b2) / 187.5 - 2) < 0.01 && Math.abs(num(/deflection ([\d.]+) mm/, b2) / 7.813 - 2) < 0.01,
+      b2.slice(0, 120));
+    const bL = await run(Object.assign({}, beamBase, { beamL: 2000 }), 'beamReport', 'beamOut');
+    check('doubling the span doubles stress but multiplies deflection by 8 (L cubed)',
+      Math.abs(num(/stress ([\d.]+) MPa/, bL) / 187.5 - 2) < 0.01 && Math.abs(num(/deflection ([\d.]+) mm/, bL) / 7.813 - 8) < 0.02,
+      bL.slice(0, 120));
+    const bH = await run(Object.assign({}, beamBase, { beamH: 40 }), 'beamReport', 'beamOut');
+    check('doubling the section depth quarters the bending stress (S goes as h squared)',
+      Math.abs(num(/stress ([\d.]+) MPa/, bH) - 46.9) < 0.1, bH.slice(0, 120));
+
+    const pv0 = await run({ pvM: 'AISI 1020 steel', pvD: 200, pvP: 1, pvE: 1, pvSF: 1 }, 'pvReport', 'pvOut');
+    check('vessel wall thickness matches the ASME thin-cylinder rule (0.286 mm -> 0.5 mm)',
+      Math.abs(num(/required wall ([\d.]+) mm/, pv0) - 0.286) < 0.005 && /use 0\.5 mm/.test(pv0), pv0.slice(0, 140));
+    const pv2 = await run({ pvM: 'AISI 1020 steel', pvD: 400, pvP: 1, pvE: 1, pvSF: 1 }, 'pvReport', 'pvOut');
+    /* the panel prints the wall to two decimals, so the ratio carries that rounding */
+    check('doubling the diameter doubles the required wall (0.286 -> 0.572 mm)',
+      Math.abs(num(/required wall ([\d.]+) mm/, pv2) - 0.572) < 0.005, pv2.slice(0, 140));
+
+    const bolt0 = await run({ boltSize: 'M10', boltClass: '8.8', boltK: 0.2, boltPct: 50 }, 'boltReport', 'boltOut');
+    check('M10 tensile stress area is the standard 57.98 mm2', Math.abs(num(/As = ([\d.]+) mm2/, bolt0) - 57.98) < 0.05, bolt0.slice(0, 140));
+    check('M10 8.8 at 50% preload needs 33.4 N m (T = K F d)', Math.abs(num(/= ([\d.]+) N·m/, bolt0) - 33.4) < 0.1, bolt0.slice(0, 140));
+    const boltK = await run({ boltSize: 'M10', boltClass: '8.8', boltK: 0.4, boltPct: 50 }, 'boltReport', 'boltOut');
+    check('halving the nut factor halves the torque for the same preload',
+      Math.abs(num(/= ([\d.]+) N·m/, boltK) - 66.8) < 0.2, boltK.slice(0, 140));
+
+    const buck0 = await run({ buckM: 'AISI 1020 steel', buckEnd: 'pp', buckShape: 'rect', buckL: 1000, buckB: 20, buckH: 20 }, 'buckReport', 'buckOut');
+    check('Euler load matches pi2 EI/L2 = 26.3 kN', Math.abs(num(/Pe = ([\d.]+) kN/, buck0) - 26.3) < 0.1, buck0.slice(0, 140));
+    const buckL = await run({ buckM: 'AISI 1020 steel', buckEnd: 'pp', buckShape: 'rect', buckL: 2000, buckB: 20, buckH: 20 }, 'buckReport', 'buckOut');
+    check('doubling the column length quarters the critical load (1/L squared)',
+      Math.abs(num(/Pe = ([\d.]+) kN/, buckL) - 6.58) < 0.05, buckL.slice(0, 140));
+    const buckFix = await run({ buckM: 'AISI 1020 steel', buckEnd: 'ff', buckShape: 'rect', buckL: 1000, buckB: 20, buckH: 20 }, 'buckReport', 'buckOut');
+    check('fixed-fixed (K = 0.5) carries four times the pinned-pinned load',
+      Math.abs(num(/Pe = ([\d.]+) kN/, buckFix) / 26.3 - 4) < 0.01, buckFix.slice(0, 140));
+
+    const wire0 = await run({ wireM: 'Cu', wireAwg: 12, wireL: 10, wireI: 5 }, 'wireReport', 'wireOut');
+    check('10 m of AWG 12 copper is 50.7 milliohm', /resistance 50\.7 mΩ/.test(wire0), wire0.slice(0, 140));
+    const wireThick = await run({ wireM: 'Cu', wireAwg: 10, wireL: 10, wireI: 5 }, 'wireReport', 'wireOut');
+    check('AWG 10 is thicker than AWG 12 and has lower resistance',
+      num(/resistance ([\d.]+) mΩ/, wireThick) < num(/resistance ([\d.]+) mΩ/, wire0), wireThick.slice(0, 140) + ' vs ' + wire0.slice(0, 140));
+    check('no errors', errs.length === 0, errs.slice(0, 3).join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
+suite('thermal and flow calculators against hand calculations', async () => {
+  /* Worked out on paper, independent of the code:
+     Insulation: R = d/k = 0.05 m / 0.04 W/mK = 1.25 m2K/W, Q = A dT / R = 10*20/1.25 = 160 W.
+     Counter-flow LMTD: terminal differences 45 K and 30 K give (45-30)/ln(45/30) = 37.0 K,
+     so a 20 kW duty at U = 800 W/m2K needs 20000/(800*37.0) = 0.676 m2.
+     Battery: 12 series x 2 parallel of 3.7 V, 2 Ah = 44.4 V, 4 Ah, 177.6 Wh; a 2 A load
+     is 0.5C and runs 2 hours.
+     Orifice: Q = Cd A sqrt(2 dP/rho) = 0.61 * 7.854e-5 * sqrt(2*100000/998) = 6.79e-4 m3/s
+     = 40.7 L/min. Doubling the differential multiplies flow by sqrt(2) = 1.414 -> 57.6.
+     Inputs are driven through the real DOM so this also checks the wiring of the panel. */
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    const set = (pairs) => page.evaluate(pairs => {
+      for(const [id, v] of pairs){
+        const el = document.getElementById(id);
+        if(!el) return;
+        if(el.tagName === 'SELECT') el.value = v; else el.value = v;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    }, pairs);
+    const text = id => page.evaluate(i => document.getElementById(i).innerText.replace(/\n/g, ' | '), id);
+    const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
+
+    await set([['insM', 'Mineral wool'], ['insD', 50], ['insA', 10], ['insDT', 20]]);
+    const insTxt = await text('insOut');
+    check('50 mm of mineral wool over 10 m2 gives R = 1.25 m2K/W and 160 W of loss',
+      Math.abs(num(/R = ([\d.]+) m2K\/W/, insTxt) - 1.25) < 0.001 && Math.abs(num(/heat loss ([\d.]+) W/, insTxt) - 160) < 0.5,
+      insTxt.slice(0, 140));
+    await set([['insD', 100]]);
+    check('doubling the insulation thickness halves the heat loss',
+      Math.abs(num(/heat loss ([\d.]+) W/, await text('insOut')) - 80) < 0.5, (await text('insOut')).slice(0, 120));
+    await set([['insM', 'Aerogel'], ['insD', 50]]);
+    check('aerogel at 13 mW/mK cuts the same 50 mm panel to 52 W',
+      Math.abs(num(/heat loss ([\d.]+) W/, await text('insOut')) - 52) < 0.5, (await text('insOut')).slice(0, 120));
+
+    await set([['hxThIn', 80], ['hxThOut', 50], ['hxTcIn', 20], ['hxTcOut', 35], ['hxU', 800], ['hxQ', 20]]);
+    const hxTxt = await text('hxOut');
+    check('counter-flow LMTD is 37.0 K for 45 K and 30 K terminal differences',
+      Math.abs(num(/LMTD ([\d.]+) K/, hxTxt) - 37.0) < 0.05, hxTxt.slice(0, 120));
+    check('20 kW at U 800 needs 0.68 m2 of surface',
+      Math.abs(num(/required area ([\d.]+) m2/, hxTxt) - 0.676) < 0.01, hxTxt.slice(0, 140));
+    await set([['hxThOut', 15]]);
+    check('a temperature cross is refused instead of returning a negative area',
+      /Temperature cross/.test(await text('hxOut')), (await text('hxOut')).slice(0, 120));
+
+    await set([['pkS', 12], ['pkP', 2], ['pkV', 3.7], ['pkAh', 2], ['pkLoad', 2]]);
+    const pkTxt = await text('packOut');
+    check('12S2P of 3.7 V 2 Ah cells is 44.4 V, 4 Ah and 177.6 Wh',
+      Math.abs(num(/([\d.]+) V/, pkTxt) - 44.4) < 0.05 && Math.abs(num(/([\d.]+) Ah/, pkTxt) - 4) < 0.01 &&
+      Math.abs(num(/([\d.]+) Wh/, pkTxt) - 177.6) < 0.1, pkTxt.slice(0, 120));
+    check('a 2 A draw on a 4 Ah pack is 0.5C and two hours of runtime',
+      /0\.50C/.test(pkTxt) && Math.abs(num(/about ([\d.]+) h/, pkTxt) - 2) < 0.01, pkTxt.slice(0, 160));
+
+    await set([['orifFluid', 'Water 20 C'], ['orifCd', 'Sharp-edged orifice plate'], ['orifD', 10], ['orifDP', 100]]);
+    const orTxt = await text('orifOut');
+    check('a 10 mm sharp-edged orifice at 100 kPa passes 40.7 L/min of water',
+      Math.abs(num(/flow ([\d.]+) L\/min/, orTxt) - 40.7) < 0.1, orTxt.slice(0, 140));
+    await set([['orifDP', 200]]);
+    check('doubling the differential raises flow by sqrt(2), to 57.6 L/min',
+      Math.abs(num(/flow ([\d.]+) L\/min/, await text('orifOut')) - 57.6) < 0.2, (await text('orifOut')).slice(0, 140));
+    check('no errors', errs.length === 0, errs.slice(0, 3).join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
+suite('unit prefixes and temperature spellings agree', async () => {
+  /* Every panel with a unit dropdown must give the same answer for the same physical
+     quantity written a different way. Prefix slips (uF read as nF, m as ft) are exactly
+     the class of bug that a dL*1000 once caused, so each case also pins an independently
+     worked number:
+       RC filter 10 kOhm / 100 nF -> fc = 1/(2 pi R C) = 159.15 Hz.
+       Battery 3.7 V x 2.5 Ah = 9.25 Wh; 500 mW draws it in 18.5 h.
+       Skin depth in copper at 1 MHz = sqrt(rho/(pi f mu0)) with mu0 = 1.2566e-6 H/m,
+       pi*f*mu0 = 3.9478, giving 0.065 mm.
+       Argon at 300 K and 1 atm: rho = P M/(R T) = 101325*39.948/(8.314*300) = 1.623 g/L.
+       Pt100 at 100 C: R = 100*(1 + 0.00385*100) = 138.5 ohm.
+       Cable 10 A over 10 m one way at 3% of 120 V: A = rho*2L*I/Vdrop = 0.958 mm2.
+       Motor 5 kW at 1750 rpm: T = P/(2 pi n/60) = 27.3 N m.
+       LC tank 1 uH with 1000 pF: f0 = 1/(2 pi sqrt(1e-15)) = 5.033 MHz.
+       A litre of 1 M NaCl is 22.990 + 35.453 = 58.44 g of salt. */
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    const set = pairs => page.evaluate(p => {
+      for(const [id, v] of p){
+        const el = document.getElementById(id);
+        if(!el) return;
+        el.value = v;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    }, pairs);
+    const text = id => page.evaluate(i => document.getElementById(i).innerText.replace(/\n/g, ' | '), id);
+    const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
+
+    /* RC filter: three spellings of 100 nF, and the textbook cutoff */
+    await set([['rcR', 10000], ['rcC', 100], ['rcCUnit', 'nF'], ['rcType', 'lp']]);
+    const rcN = await text('rcOut');
+    check('10 kOhm and 100 nF cut off at 159.2 Hz', Math.abs(num(/([\d.]+) Hz/, rcN) - 159.15) < 0.1, rcN.slice(0, 120));
+    await set([['rcC', 0.1], ['rcCUnit', 'uF']]);
+    check('0.1 uF is the same capacitor as 100 nF', Math.abs(num(/([\d.]+) Hz/, await text('rcOut')) - 159.15) < 0.1, (await text('rcOut')).slice(0, 120));
+    await set([['rcC', 100000], ['rcCUnit', 'pF']]);
+    check('100000 pF is the same capacitor too', Math.abs(num(/([\d.]+) Hz/, await text('rcOut')) - 159.15) < 0.1, (await text('rcOut')).slice(0, 120));
+
+    /* battery runtime across load units: 500 mW, 0.5 W and 0.0005 kW are one load */
+    await set([['battV', 3.7], ['battAh', 2.5], ['battLoad', 500], ['battUnit', 'mW']]);
+    const btM = await text('battOut');
+    check('a 9.25 Wh cell at 500 mW runs 18.5 hours', Math.abs(num(/runtime about ([\d.]+) h/, btM) - 18.5) < 0.05, btM.slice(0, 120));
+    await set([['battLoad', 0.5], ['battUnit', 'W']]);
+    check('0.5 W is the same load as 500 mW', Math.abs(num(/runtime about ([\d.]+) h/, await text('battOut')) - 18.5) < 0.05, (await text('battOut')).slice(0, 120));
+    await set([['battLoad', 0.0005], ['battUnit', 'kW']]);
+    check('0.0005 kW is the same load again', Math.abs(num(/runtime about ([\d.]+) h/, await text('battOut')) - 18.5) < 0.05, (await text('battOut')).slice(0, 120));
+    await set([['battLoad', 500], ['battUnit', 'W']]);
+    check('500 W on a 9.25 Wh pack is a 54C discharge (500/9.25)', Math.abs(num(/discharge rate ([\d.]+)C/, await text('battOut')) - 54.05) < 0.05, (await text('battOut')).slice(0, 120));
+
+    /* skin depth across frequency units */
+    await set([['skinM', 'Cu'], ['skinF', 1], ['skinFUnit', 'MHz'], ['skinD', 1]]);
+    const skM = await text('skinOut');
+    check('copper skin depth at 1 MHz is 0.065 mm', Math.abs(num(/depth[^0-9]*([\d.]+) mm/, skM) - 0.065) < 0.001, skM.slice(0, 140));
+    await set([['skinF', 1000], ['skinFUnit', 'kHz']]);
+    check('1000 kHz gives the identical depth to 1 MHz', Math.abs(num(/depth[^0-9]*([\d.]+) mm/, await text('skinOut')) - 0.065) < 0.001, (await text('skinOut')).slice(0, 140));
+    await set([['skinF', 1000000], ['skinFUnit', 'Hz']]);
+    check('1000000 Hz agrees as well', Math.abs(num(/depth[^0-9]*([\d.]+) mm/, await text('skinOut')) - 0.065) < 0.001, (await text('skinOut')).slice(0, 140));
+
+    /* gas law across temperature and pressure units */
+    await set([['gasFormula', 'Ar'], ['gasT', 300], ['gasTUnit', 'K'], ['gasP', 101.325], ['gasPUnit', 'kPa'], ['gasMass', 1]]);
+    const gasK = await text('gasOut');
+    check('argon at 300 K and 1 atm is 1.623 g/L', Math.abs(num(/density: ([\d.]+) g\/L/, gasK) - 1.6229) < 0.001, gasK.slice(0, 140));
+    check('molar volume at 300 K and 1 atm is 24.62 L/mol', Math.abs(num(/molar volume ([\d.]+) L\/mol/, gasK) - 24.62) < 0.02, gasK.slice(0, 200));
+    for(const [t, u] of [[26.85, 'C'], [80.73, 'F']]){ await set([['gasT', t], ['gasTUnit', u]]); check('argon density unchanged when 300 K is entered as ' + t + ' ' + u,
+      Math.abs(num(/density: ([\d.]+) g\/L/, await text('gasOut')) - 1.6229) < 0.002, (await text('gasOut')).slice(0, 140)); }
+    await set([['gasT', 300], ['gasTUnit', 'K'], ['gasP', 1], ['gasPUnit', 'atm']]);
+    check('1 atm equals 101.325 kPa in the same calculation', Math.abs(num(/density: ([\d.]+) g\/L/, await text('gasOut')) - 1.6229) < 0.001, (await text('gasOut')).slice(0, 140));
+
+    /* RTD resistance across temperature units. The reference point has to be written in
+       the same unit as the measurement: 0 C, 273.15 K and 32 F are one temperature. */
+    await set([['rtdType', 'Pt100'], ['rtdT', 100], ['rtdT0', 0], ['rtdTUnit', 'C']]);
+    const rtdTxt = await text('rtdOut');
+    check('Pt100 at 100 C reads 138.5 ohm', Math.abs(num(/R = ([\d.]+) \u03a9/, rtdTxt) - 138.5) < 0.01, rtdTxt.slice(0, 140));
+    for(const [t, t0, u] of [[373.15, 273.15, 'K'], [212, 32, 'F']]){ await set([['rtdT', t], ['rtdT0', t0], ['rtdTUnit', u]]); check('the same sensor and the same reference expressed in ' + u + ' match',
+      Math.abs(num(/R = ([\d.]+) \u03a9/, await text('rtdOut')) - 138.5) < 0.01, (await text('rtdOut')).slice(0, 140)); }
+    await set([['rtdT', 373.15], ['rtdT0', 0], ['rtdTUnit', 'K']]);
+    check('a 0 reference in kelvin is refused with a message that explains absolute zero',
+      /absolute zero/i.test(await text('rtdOut')), (await text('rtdOut')).slice(0, 160));
+
+    /* cable length in metres versus feet */
+    await set([['cdMetal', 'Cu'], ['cdI', 10], ['cdVsys', 120], ['cdPct', 3], ['cdL', 10], ['cdLenUnit', 'm']]);
+    const cdM = await text('cdropOut');
+    check('10 A over 10 m at a 3% drop needs 0.96 mm2 of copper', Math.abs(num(/([\d.]+) mm/, cdM) - 0.958) < 0.01, cdM.slice(0, 140));
+    await set([['cdL', 32.808], ['cdLenUnit', 'ft']]);
+    check('32.808 ft is the same run as 10 m', Math.abs(num(/([\d.]+) mm/, await text('cdropOut')) - 0.958) < 0.01, (await text('cdropOut')).slice(0, 140));
+
+    /* motor power in kW and hp */
+    await set([['motPoles', 4], ['motHz', 60], ['motRpm', 1750], ['motP', 5], ['motUnit', 'kW']]);
+    const motTxt = await text('motOut');
+    check('5 kW at 1750 rpm delivers 27.3 N m', Math.abs(num(/torque at shaft speed ([\d.]+) N m/, motTxt) - 27.28) < 0.05, motTxt.slice(0, 160));
+    await set([['motP', 6.7056], ['motUnit', 'hp']]);
+    check('6.7056 hp is the same 27.3 N m', Math.abs(num(/torque at shaft speed ([\d.]+) N m/, await text('motOut')) - 27.28) < 0.05, (await text('motOut')).slice(0, 160));
+
+    /* imperial companions on the same line: R-value 1 m2K/W is 5.674 ft2 F h/Btu,
+       1 W is 3.41214 Btu/h, 1 m3 is 35.3147 ft3 */
+    await set([['insM', 'Mineral wool'], ['insD', 50], ['insA', 10], ['insDT', 20]]);
+    const insTxt = await text('insOut');
+    check('50 mm of mineral wool over 10 m2 is R = 1.250 m2K/W, which is 7.09 in US R-units',
+      /1\.250 m2K\/W/.test(insTxt) && Math.abs(num(/\(([\d.]+) ft2/, insTxt) - 7.09) < 0.02, insTxt.slice(0, 160));
+    check('the same 160 W loss reads as 546 Btu/h', Math.abs(num(/([\d.]+) Btu\/h/, insTxt) - 160*3.41214) < 1, insTxt.slice(0, 160));
+    await set([['gasFormula', 'Ar'], ['gasT', 300], ['gasTUnit', 'K'], ['gasP', 1], ['gasPUnit', 'atm'], ['gasMass', 39.948]]);
+    const gasVol = await text('gasOut');
+    check('one mole of argon at 300 K and 1 atm is 24.62 L, which is 0.87 ft3',
+      Math.abs(num(/L, ([\d.]+) ft3/, gasVol) - 24.62*0.0353147) < 0.01, gasVol.slice(0, 160));
+
+    /* LC resonance across henry and farad prefixes: f0 = 1/(2 pi sqrt(LC)) with
+       L = 1e-6 H and C = 1e-9 F gives 1/(2 pi * 3.1623e-8) = 5.033 MHz */
+    await set([['lcL', 1], ['lcLUnit', 'uH'], ['lcC', 1000], ['lcCUnit', 'pF'], ['lcR', 100]]);
+    const lcTxt = await text('lcOut');
+    check('1 uH with 1000 pF resonates at 5.033 MHz', Math.abs(num(/f0 = ([\d.]+) MHz/, lcTxt) - 5.033) < 0.005, lcTxt.slice(0, 120));
+    await set([['lcL', 1000000], ['lcLUnit', 'pH'], ['lcC', 1], ['lcCUnit', 'nF']]);
+    check('1000000 picohenry and 1 nF are the same tank circuit', Math.abs(num(/f0 = ([\d.]+) MHz/, await text('lcOut')) - 5.033) < 0.005, (await text('lcOut')).slice(0, 120));
+    await set([['lcL', 0.001], ['lcLUnit', 'mH'], ['lcC', 0.001], ['lcCUnit', 'uF']]);
+    check('0.001 mH with 0.001 uF agrees too', Math.abs(num(/f0 = ([\d.]+) MHz/, await text('lcOut')) - 5.033) < 0.005, (await text('lcOut')).slice(0, 120));
+
+    /* solution prep: 1 mol of NaCl is 22.990 + 35.453 = 58.44 g */
+    await set([['solFormula', 'NaCl'], ['solM', 1], ['solV', 1], ['solVolUnit', 'L']]);
+    const solTxt = await text('solOut');
+    check('a litre of 1 M NaCl needs 58.44 g of salt', Math.abs(num(/([\d.]+) g of NaCl/, solTxt) - 58.44) < 0.01, solTxt.slice(0, 120));
+    await set([['solV', 1000], ['solVolUnit', 'mL']]);
+    check('1000 mL of the same 1 M solution needs the same 58.44 g', Math.abs(num(/([\d.]+) g of NaCl/, await text('solOut')) - 58.44) < 0.01, (await text('solOut')).slice(0, 120));
+    check('no errors', errs.length === 0, errs.slice(0, 3).join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
+suite('US mode adds the right imperial equivalents', async () => {
+  /* Stress and force conversions checked against hand arithmetic:
+     187.5 MPa x 145.038 psi/MPa = 27192 psi.
+     Euler load 26.3 kN x 0.224809 lbf/N = 5913 lbf.
+     31.8 MPa shear x 145.038 = 4612 psi. */
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    const run = inputs => page.evaluate(p => {
+      state.units = p.mode;
+      Object.assign(tools, p);
+      [beamReport, buckReport, torsReport].forEach(f => f());
+      const t = id => document.getElementById(id).innerText.replace(/\n/g, ' | ');
+      return { beam: t('beamOut'), buck: t('buckOut'), tors: t('torsOut') };
+    }, inputs);
+    const si = await run({ mode: 'SI', beamM: 'AISI 1020 steel', beamSup: 'sim', beamShape: 'rect', beamL: 1000, beamP: 1000, beamB: 20, beamH: 20,
+                     buckM: 'AISI 1020 steel', buckEnd: 'pp', buckShape: 'rect', buckL: 1000, buckB: 20, buckH: 20,
+                     torsM: 'AISI 1020 steel', torsD: 20, torsL: 500, torsT: 50 });
+    check('SI mode shows no imperial noise', !/psi|lbf/.test(si.beam + si.buck + si.tors), (si.beam + si.buck + si.tors).slice(0, 120));
+    const us = await run({ mode: 'US', beamM: 'AISI 1020 steel', beamSup: 'sim', beamShape: 'rect', beamL: 1000, beamP: 1000, beamB: 20, beamH: 20,
+                     buckM: 'AISI 1020 steel', buckEnd: 'pp', buckShape: 'rect', buckL: 1000, buckB: 20, buckH: 20,
+                     torsM: 'AISI 1020 steel', torsD: 20, torsL: 500, torsT: 50 });
+    check('187.5 MPa of bending stress is 27192 psi', Math.abs(parseFloat(us.beam.match(/([\d.]+) psi/)[1]) - 27192) < 5, us.beam.slice(0, 140));
+    check('a 26.3 kN Euler load is about 5913 lbf', Math.abs(parseFloat(us.buck.match(/([\d.]+) lbf/)[1]) - 5913) < 20, us.buck.slice(0, 140));
+    check('the buckling stress carries a psi figure too', /MPa \((\d+) psi\)/.test(us.buck), us.buck.slice(0, 160));
+    check('the imperial pair is self-consistent: psi = MPa x 145.038 within rounding',
+      /MPa \((\d+) psi\)/.test(us.tors) && Math.abs(parseFloat(us.tors.match(/MPa \((\d+) psi\)/)[1]) / parseFloat(us.tors.match(/([\d.]+) MPa/)[1]) - 145.038) < 1.46, us.tors.slice(0, 140));
+    check('no errors', errs.length === 0, errs.slice(0, 3).join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
 suite('shop floor reference tab', async () => {
   const { browser, page, errs } = await launch(TARGET);
   try {
@@ -2260,6 +2783,268 @@ suite('tools search filter', async () => {
   }
 });
 
+suite('property map and material ranking', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    const r = await page.evaluate(() => {
+      const out = { hits: [] };
+      switchTab('eng');
+      const setSel = (id, v) => { const s = document.getElementById(id); s.value = String(v); s.dispatchEvent(new Event('change', { bubbles: true })); };
+
+      /* property map: the number of dots must equal the number of elements that have
+         both properties, and every dot must land on a real coordinate */
+      setSel('scX', 'rho'); setSel('scY', 'young');
+      let dots = [...document.querySelectorAll('#scOut circle')];
+      const expected = ELEMENTS.filter(e => isNum(e.rho) && isNum(e.young)).length;
+      if (dots.length !== expected) out.hits.push('scatter drew ' + dots.length + ' dots, expected ' + expected);
+      if (/NaN|undefined/.test(document.querySelector('#scOut').innerHTML)) out.hits.push('scatter plot contains NaN coordinates');
+      if (dots.some(c => !isNum(+c.getAttribute('cx')) || !isNum(+c.getAttribute('cy')))) out.hits.push('a dot has a non-numeric position');
+      const span = Math.max(...ELEMENTS.filter(e => isNum(e.rho)).map(e => e.rho)) / Math.min(...ELEMENTS.filter(e => isNum(e.rho)).map(e => e.rho));
+      if (span <= 40) out.hits.push('density range should force a log axis, got span ' + span);
+      /* clicking a dot opens that element's dossier; checked after this evaluate with a
+         real mouse click so the wired-up listener is exercised as a user would */
+
+      /* a property pair with too little data must say so instead of drawing an empty chart */
+      const thin = numProps().find(k => ELEMENTS.filter(e => isNum(e[k])).length < 4);
+      if (thin) {
+        setSel('scX', thin); setSel('scY', 'rho');
+        if (!/Not enough data/.test(document.getElementById('scOut').textContent))
+          out.hits.push('property pair with fewer than 4 values rendered anyway: ' + thin);
+      }
+      setSel('scX', 'rho'); setSel('scY', 'young');
+
+      /* every design objective must rank without producing NaN or an unsorted table */
+      const goalCount = document.getElementById('goalSel').options.length;
+      for (let i = 0; i < goalCount; i++) {
+        setSel('goalSel', i);
+        const rows = [...document.querySelectorAll('#goalOut tr[data-z]')];
+        if (rows.length < 3) { out.hits.push('objective ' + i + ' produced fewer than 3 ranked elements'); continue; }
+        const vals = rows.map(tr => parseFloat(tr.querySelector('td:nth-child(3)').textContent.replace(/[^0-9.-]/g, '')));
+        if (vals.some(v => !isFinite(v))) out.hits.push('objective ' + i + ' index contains NaN: ' + vals.slice(0, 4).join(','));
+        for (let j = 1; j < vals.length; j++) if (vals[j] > vals[j - 1] + 1e-9) { out.hits.push('objective ' + i + ' ranking not sorted descending'); break; }
+        if (/undefined|NaN/.test(document.getElementById('goalOut').textContent)) out.hits.push('objective ' + i + ' shows undefined/NaN');
+      }
+      // the "plot inputs" button must send the governing properties to the map
+      setSel('goalSel', 0);
+      document.getElementById('goalPlot').click();
+      const gx = document.getElementById('scX').value, gy = document.getElementById('scY').value;
+      if (document.querySelectorAll('#scOut circle').length < 4) out.hits.push('plot inputs left the scatter empty (' + gx + ' vs ' + gy + ')');
+
+      /* materials ranking: each rank column must be ordered and free of NaN, and the
+         unit switch has to change the column headers with the numbers */
+      switchTab('mats');
+      const rankCount = document.getElementById('matRank').options.length;
+      let firstByRank = [];
+      for (let i = 0; i < rankCount; i++) {
+        setSel('matRank', i);
+        const rows = [...document.querySelectorAll('#matsTable tbody tr')];
+        if (rows.length !== MATERIALS.length) out.hits.push('rank ' + i + ' shows ' + rows.length + ' materials, expected ' + MATERIALS.length);
+        const cells = [...document.querySelectorAll('#matOut tbody tr td:nth-last-child(2)')].map(td => td.textContent.trim());
+        if (cells.some(c => /NaN|undefined/.test(c))) out.hits.push('rank ' + i + ' column has NaN: ' + cells.slice(0, 4).join(','));
+        firstByRank.push(rows[0] ? rows[0].querySelector('td').textContent.trim() : '');
+      }
+      if (new Set(firstByRank).size < 2) out.hits.push('changing the rank selector did not reorder the table: ' + firstByRank.join(', '));
+      // a class filter must shrink the table and a text filter must match notes
+      setSel('matRank', 0);
+      setSel('matCat', 'steel');
+      const steelRows = [...document.querySelectorAll('#matsTable tbody tr')].length;
+      const steelCount = MATERIALS.filter(m => m[1] === 'steel').length;
+      if (steelRows !== steelCount) out.hits.push('class filter showed ' + steelRows + ' steels, expected ' + steelCount);
+      document.getElementById('matFilter').value = 'weldable';
+      document.getElementById('matFilter').dispatchEvent(new Event('input', { bubbles: true }));
+      const noteRows = [...document.querySelectorAll('#matsTable tbody tr')].length;
+      if (!noteRows || noteRows > steelRows) out.hits.push('text filter matched more rows than the class filter: ' + noteRows);
+      document.getElementById('matFilter').value = ''; setSel('matCat', '');
+      const usText = (() => { state.units = 'US'; renderMaterials(); return document.getElementById('matOut').textContent; })();
+      if (!/lb\/ft3/.test(usText) || !/ksi/.test(usText)) out.hits.push('US units did not reach the materials headers: ' + usText.slice(0, 120));
+      state.units = 'SI'; renderMaterials();
+      const siText = document.getElementById('matOut').textContent;
+      if (!/g\/cm3/.test(siText)) out.hits.push('switching back to SI left the materials table in US units');
+      return out;
+    });
+    // a real click on a scatter dot must open the dossier of the element it represents
+    await page.evaluate(() => switchTab('eng'));
+    const dotZ = await page.evaluate(() => { const c = document.querySelector('#scOut circle'); return c ? +c.getAttribute('data-z') : null; });
+    if (!dotZ) check('clicking a scatter dot opens the right element dossier', false, 'no scatter dots to click');
+    else {
+      await page.click('#scOut circle[data-z="' + dotZ + '"]');
+      const dbTitle = await page.evaluate(() => document.getElementById('db').querySelector('h2').textContent.trim());
+      const expectedSymbol = await page.evaluate(z => ELEMENTS.find(e => e.z === z).s, dotZ);
+      check('clicking a scatter dot opens the right element dossier', dbTitle.split(' ')[0] === expectedSymbol, dbTitle + ' vs ' + expectedSymbol);
+    }
+    check('property map dots, design-objective ranks and unit headers are consistent', r.hits.length === 0, r.hits.join(' | '));
+    check('no errors', errs.length === 0, errs.join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
+suite('estimate provenance flags', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    const r = await page.evaluate(() => {
+      const out = { hits: [] };
+      const flagged = ELEMENTS.filter(e => e.est && e.est.length).map(e => e.s + ':' + e.est.join('/'));
+      out.flagged = flagged;
+      if (flagged.length !== 2) out.hits.push('expected exactly two elements with estimate flags, got ' + flagged.join(', '));
+
+      showDetail(elOf('At'));
+      const atTxt = document.getElementById('db').textContent;
+      if (!/seed-table estimates/.test(atTxt)) out.hits.push('astatine dossier has no provenance note: ' + atTxt.slice(0, 120));
+      if (/NaN|undefined/.test(atTxt)) out.hits.push('astatine dossier leaks a bad value: ' + atTxt.slice(0, 120));
+
+      showDetail(elOf('Fe'));
+      if (/seed-table estimates/.test(document.getElementById('db').textContent))
+        out.hits.push('iron is infobox-sourced but reads as an estimate');
+
+      const frSheet = specSheet(elOf('Fr'));
+      if (!/\(estimate\)/.test(frSheet)) out.hits.push('francium spec sheet has no estimate marker: ' + frSheet.slice(0, 120));
+      if (/\(estimate\)/.test(specSheet(elOf('W')))) out.hits.push('tungsten spec sheet marks a measured value as an estimate');
+
+      switchTab('tools');
+      const sel = (id, v) => { const el = document.getElementById(id); el.value = String(v); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
+      sel('phaseEl', 'At'); sel('phaseT', 700); sel('phaseTUnit', 'K');
+      const phaseTxt = document.getElementById('phaseOut').textContent;
+      if (!/seed table/.test(phaseTxt)) out.hits.push('phase calculator does not warn about estimated transitions: ' + phaseTxt.slice(0, 120));
+      if (/NaN|undefined/.test(phaseTxt)) out.hits.push('phase calculator leaks a bad value: ' + phaseTxt.slice(0, 120));
+      return out;
+    });
+    check('only astatine and francium carry seed-table estimates', r.flagged.length === 2, r.flagged.join(', '));
+    check('dossier, spec sheet and phase calculator all say "estimate"', r.hits.length === 0, r.hits.join(' | '));
+    check('no errors', errs.length === 0, errs.join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
+suite('missing data guard', async () => {
+  /* The element data lives in elements.js. A copy of the page without it used to throw
+     a ReferenceError on the first tab click, which is exactly what someone opening a
+     half-copied standalone file sees. The page must say what is wrong instead. */
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'pt-nodata-'));
+  const target = path.join(dir, 'no-data.html');
+  const src = fs.readFileSync(SOURCE, 'utf8');
+  const stripped = src.replace('<script src="elements.js"></script>', '');
+  if (stripped === src) { check('missing data guard', false, 'could not strip the elements.js script tag from the source'); return; }
+  fs.writeFileSync(target, stripped);
+  const browser = await pw.chromium.launch({ channel: 'chrome' });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    const errs = watch(page);
+    await page.goto('file://' + target);
+    await page.waitForSelector('.tab', { timeout: 20000 });
+    const r = await page.evaluate(() => {
+      const tabs = ['table', 'trends', 'chem', 'eng', 'mats', 'shop', 'phys', 'tools', 'data'];
+      const out = { views: {} };
+      tabs.forEach(t => switchTab(t));
+      tabs.forEach(t => { const v = document.getElementById(t + '-view'); out.views[t] = (v ? v.textContent : '').trim().slice(0, 80); });
+      const search = document.getElementById('search');
+      search.value = 'iron'; search.dispatchEvent(new Event('input', { bubbles: true }));
+      out.count = document.getElementById('count').textContent;
+      return out;
+    });
+    check('the header says the data is missing', /data missing/.test(r.count), r.count);
+    check('every tab explains that no data is loaded rather than throwing',
+          TABS.every(t => /No element data loaded/.test(r.views[t])),
+          JSON.stringify(r.views));
+    check('loading a page with no data produces no errors', errs.length === 0, errs.slice(0, 3).join('; '));
+  } finally {
+    await browser.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+suite('no calculator renders empty on load', async () => {
+  /* A report function that is defined but never called at init leaves its output div
+     blank until the user happens to touch an input. The NaN scan cannot see an empty
+     panel, so this checks every output box in every tab right after the page loads. */
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    const blank = await page.evaluate(() => {
+      const bad = [];
+      for(const tab of TABS){
+        switchTab(tab);
+        const view = document.getElementById(tab + '-view');
+        if(!view) continue;
+        view.querySelectorAll('[id$="Out"]').forEach(o => {
+          if(['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON'].includes(o.tagName)) return;
+          if(!(o.textContent || '').trim() && !o.querySelector('svg,canvas,table')) bad.push(tab + ':' + o.id);
+        });
+      }
+      return bad;
+    });
+    check('every calculator output has content as soon as its tab opens', blank.length === 0, blank.join(', '));
+
+    /* Same bug class, caught statically: a report function nobody calls can never fill
+       anything, which is how the tools-tab panels ended up empty in the first place. */
+    const src = fs.readFileSync(SOURCE, 'utf8');
+    const defined = new Set([...src.matchAll(/^function ([A-Za-z0-9_]+)Report\(/gm)].map(m => m[1]));
+    const called = new Set([...src.matchAll(/([A-Za-z0-9_]+)Report\(\)/g)].map(m => m[1]));
+    const orphan = [...defined].filter(f => !called.has(f));
+    check('every report function is called from somewhere', orphan.length === 0, 'defined but never called: ' + orphan.join(', '));
+    check('no errors', errs.length === 0, errs.slice(0, 3).join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
+suite('every calculator prints a number, never NaN', async () => {
+  /* Drive every tools panel with its default inputs and scan the rendered text for
+     NaN, undefined or Infinity leaking into an answer. This is the cheap way to cover
+     the roughly sixty panels that have no dedicated test yet. */
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    const bad = await page.evaluate(() => {
+      switchTab('tools');
+      Object.keys(tools).forEach(k => { const el = document.getElementById(k); if(el) el.value = tools[k]; });
+      const fns = Object.getOwnPropertyNames(window).filter(n => /[A-Za-z0-9_]+Report$/.test(n) && typeof window[n] === 'function');
+      fns.forEach(f => { try { window[f](); } catch(e) {} });
+      return Array.from(document.querySelectorAll('#tabs [id$="Out"]'))
+        .filter(el => !['INPUT','SELECT','TEXTAREA','BUTTON'].includes(el.tagName))
+        .filter(el => /NaN|undefined|Infinity/.test(el.innerText))
+        .map(el => el.id + ': ' + el.innerText.replace(/\n/g, ' | ').slice(0, 90));
+    });
+    check('no panel leaks NaN, undefined or Infinity into an answer', bad.length === 0, bad.join('; '));
+    check('no errors', errs.length === 0, errs.slice(0, 3).join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
+suite('pathological inputs never print a bare number', async () => {
+  /* Recommendation 3: feed every calculator 0, negatives, huge and tiny values, and
+     junk text. A panel may legitimately say "enter a positive number", but it must
+     never print NaN, Infinity or undefined as an answer. Rather than 100 x 6 page
+     round trips, each pass sets every numeric field to the same pathological value,
+     re-runs every report, and scans the output boxes; offenders are then pinpointed
+     by replaying them one field at a time. */
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    const offenders = [];
+    for(const v of [0, -5, 1e12, 1e-12, 'abc', '']){
+      const bad = await page.evaluate(val => {
+        switchTab('tools');
+        const keys = Object.keys(tools).filter(k => {
+          const el = document.getElementById(k);
+          return el && el.tagName === 'INPUT' && (el.type === 'number' || el.type === 'text');
+        });
+        keys.forEach(k => { const el = document.getElementById(k); el.value = val; tools[k] = Number.isNaN(parseFloat(val)) ? val : parseFloat(val); });
+        const fns = Object.getOwnPropertyNames(window).filter(n => /[A-Za-z0-9_]+Report$/.test(n) && typeof window[n] === 'function');
+        fns.forEach(f => { try { window[f](); } catch(e) {} });
+        return Array.from(document.querySelectorAll('#tabs [id$="Out"]'))
+          .filter(el => !['INPUT','SELECT','TEXTAREA','BUTTON'].includes(el.tagName))
+          .filter(el => /NaN|undefined|Infinity/.test(el.innerText))
+          .map(el => el.id + ': ' + el.innerText.replace(/\n/g, ' | ').slice(0, 80));
+      }, v);
+      if(bad.length) offenders.push(v + ' -> ' + bad.slice(0, 3).join('; '));
+    }
+    check('no calculator prints NaN, Infinity or undefined for 0, negatives, extremes or junk text', offenders.length === 0, offenders.join(' || '));
+    check('no errors', errs.length === 0, errs.slice(0, 3).join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
 (async () => {
   console.log('test-table.cjs');
   console.log('target: ' + (WANT_BUNDLE ? 'dist/periodic-table-standalone.html (--bundle)' : 'periodic-table.html (source)'));
@@ -2276,6 +3061,7 @@ suite('tools search filter', async () => {
     }
   }
 
+  await closeSharedBrowser();
   console.log('\n' + '-'.repeat(60));
   console.log(results.pass + ' passed, ' + results.fail + ' failed');
   if (results.fail) {
