@@ -223,6 +223,9 @@ lazy-render off-screen calculators.
 
 ## Suggested order of attack
 
+For the next round of work on making the app useful *inside* a design workflow, see
+`ENGINEER_PLAN.md`, which supersedes the engineer-usability part of this document.
+
 1. Persist calculator inputs and chain panels, so a torque result can feed the
    shaft, key and bearing panels and a reload does not reset 130 defaults.
 2. Extend the verdict layer beyond beam / buckling / vessel / wire to bolts, fuses,
