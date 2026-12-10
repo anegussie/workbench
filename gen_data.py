@@ -104,6 +104,10 @@ def clean(text):
     t = re.sub(r"<ref[^>]*>.*?</ref>", "", text, flags=re.S)
     t = re.sub(r"<ref[^/]*/>", "", t)
     t = re.sub(r"\{\{efn.*?\}\}", "", t, flags=re.S)
+    # {{nowrap|283 ± 11}} is a formatting wrapper around a real number. The generic
+    # template strip below deletes anything inside braces, so unwrapped first,
+    # otherwise copernicium's melting point (the only one it has) disappears.
+    t = re.sub(r"\{\{nowrap\|([^{}]*)\}\}", r"\1", t)
     t = re.sub(r"\{\{[^{}]*\}\}", "", t)                 # simple templates
     t = re.sub(r"<!--.*?-->", "", t, flags=re.S)
     t = re.sub(r"\[\[([^\]|]*)\|([^\]]*)\]\]", r"\2", t)   # [[link|text]] -> text
@@ -161,7 +165,12 @@ SANITY = {
     "mohs": (0.1, 10), "vickers": (10, 10000), "brinell": (10, 5000),
     "tensile": (1, 2000), "young": (1, 1200), "shear": (0.5, 500), "bulk": (1, 700),
     "poisson": (0.0, 0.6), "sound": (100, 20000), "lat": (100, 3000),
-    "texp": (0.1, 120), "hc": (2, 200), "hf": (0.001, 200), "hv": (0.01, 600),
+    "texp": (0.1, 120), "hc": (2, 200), "hf": (0.001, 200),
+    # The old ceiling of 600 kJ/mol silently threw away the refractory metals: tungsten
+    # 774, tantalum 753, rhenium 704, niobium 690. Those are enthalpies of atomisation at
+    # 298 K quoted by the infoboxes, and no element vapourises with more than the
+    # strongest of them, so 800 is a physical limit rather than a filter guess.
+    "hv": (0.01, 800),
     "crit_k": (1, 10000), "crit_p": (0.01, 1000), "susceptibility": (-2e6, 2e6),
     "bandgap": (0.001, 12), "wf": (1, 8), "cov": (2, 300), "vdw": (70, 400),
     "ar": (20, 350), "i1": (2, 30), "i2": (5, 100), "i3": (10, 200),
@@ -306,6 +315,83 @@ def to_shorthand(config):
     return "[%s] %s" % (cut[1], " ".join(tokens[cut[0] + 1:]))
 
 
+def parse_temp(text):
+    """A temperature out of an infobox field.
+
+    Unmeasured elements are written as a spread (livermorium "637-780") rather than a
+    single number. Taking the low end of a spread states one edge of an uncertainty as
+    though it were the value, so the midpoint is used instead. Ranges inside a footnote
+    are not a spread: refs are stripped before looking for a dash.
+    """
+    t = html.unescape(str(text or "")).replace("\u2013", "-").replace("\u2014", "-")
+    t = re.sub(r"<ref[^>]*>.*?</ref>", "", t, flags=re.S)
+    t = re.sub(r"<ref[^/]*/>", "", t)
+    m = re.search(r"(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)", t)
+    if m:
+        a, b = float(m.group(1)), float(m.group(2))
+        if b > a:
+            return (a + b) / 2.0
+    return parse_val(text)
+
+
+def apply_thermal(rec, f, seed, z):
+    """Melting, boiling and sublimation points for one element.
+
+    Order of trust: the Wikipedia infobox, then SEED_CORRECTIONS, then the old seed
+    table. Returns the values that ended up coming from the seed table with nothing
+    behind them, plus any seed value that had to be thrown away, which main() prints
+    as a provenance warning.
+    """
+    # field names come out of fields() already lowercased, hence the .lower()
+    g = lambda k: f.get(k.lower(), "")
+    mp_inf = parse_temp(g("melting point K"))
+    bp_inf = parse_temp(g("boiling point K"))
+    fix = SEED_CORRECTIONS.get(z, {})
+    rec["mp"] = mp_inf if mp_inf is not None else fix.get("mp", seed.get("mp"))
+    rec["bp"] = bp_inf if bp_inf is not None else fix.get("bp", seed.get("bp"))
+    rec["sub"] = sub_inf = parse_temp(g("sublimation point K"))
+    if rec["sub"] is not None and rec["bp"] is not None and rec["sub"] >= rec["bp"]:
+        # Two sources describing the same transition. When the boiling point came from the
+        # seed table and matches the infobox sublimation temperature, the seed row was the
+        # misfiled one (arsenic's "bp" is its 1-atm sublimation point), so drop it rather
+        # than print a boiling point that does not exist. Otherwise the sublimation line
+        # refers to another allotrope or pressure and is unusable next to the bp.
+        if rec["bp"] == seed.get("bp") and abs(rec["bp"] - rec["sub"]) <= 1:
+            rec["bp"] = None
+        else:
+            rec["sub"] = None
+    rec["triple_k"] = parse_temp(g("triple point K"))
+    rec["triple_p"] = parse_temp(g("triple point kPa"))
+    unsourced = []
+    # An infobox that lists a sublimation point and no boiling point is saying the
+    # element has no liquid phase at 1 atm. A seed-table mp/bp for such an element
+    # describes a melt under pressure (carbon's 3823/4098 K) which contradicts the
+    # sublimation line sitting next to it, so it is dropped rather than displayed.
+    if bp_inf is None and sub_inf is not None:
+        if rec["bp"] is not None:
+            unsourced.append("%s seed bp %s dropped, infobox gives sublimation %s instead"
+                            % (seed.get("s"), rec["bp"], sub_inf))
+            rec["bp"] = None
+        if mp_inf is None and rec["mp"] is not None:
+            unsourced.append("%s seed mp %s dropped, nothing melts at 1 atm below its sublimation %s"
+                            % (seed.get("s"), rec["mp"], sub_inf))
+            rec["mp"] = None
+    # A value pinned in SEED_CORRECTIONS was checked by hand against the infobox that
+    # could not be fetched; only numbers inherited from the old seed table are unverified.
+    # Those carry an `est` flag so the UI can say "estimate" instead of presenting them
+    # as measured data (astatine and francium are the only ones left).
+    est = []
+    if mp_inf is None and "mp" not in fix and rec["mp"] is not None:
+        unsourced.append("%s mp %s" % (seed.get("s"), rec["mp"]))
+        est.append("mp")
+    if bp_inf is None and "bp" not in fix and rec["bp"] is not None:
+        unsourced.append("%s bp %s" % (seed.get("s"), rec["bp"]))
+        est.append("bp")
+    if est:
+        rec["est"] = est
+    return unsourced
+
+
 def fields(wikitext):
     """Parse `|key=value` lines of an infobox into a dict (last value wins per key)."""
     f = {}
@@ -345,11 +431,20 @@ def load_infoboxes(names):
     out = {}
     for z, name in names.items():
         path = os.path.join(CACHE, "infobox_%d.json" % z)
-        if os.path.exists(path):
-            body = open(path).read()
-        else:
-            body = get("https://en.wikipedia.org/w/api.php?action=parse&prop=wikitext&format=json&formatversion=2&page="
-                       + "Template:Infobox%20" + name.lower(), path)
+        url = ("https://en.wikipedia.org/w/api.php?action=parse&prop=wikitext&format=json"
+               + "&formatversion=2&redirects=1&page=Template:Infobox%20" + name.lower())
+        body = open(path).read() if os.path.exists(path) else ""
+        # A cached "#REDIRECT" stub carries no infobox fields at all: without redirects=1
+        # the API returns the redirect line as the wikitext, so those elements silently
+        # kept whatever the old seed table said (caesium's boiling point stayed 1643 K
+        # instead of the infobox's 944 K). Refetch and overwrite the stub, but only when
+        # the refetch actually returns content - a failed fetch must not throw away the
+        # cache and leave the element with no source at all.
+        if "#REDIRECT" in body[:200] or not body:
+            fresh = get(url)
+            if fresh and "#REDIRECT" not in fresh[:200]:
+                open(path, "w").write(fresh)
+                body = fresh
             time.sleep(0.35)
         try:
             out[z] = json.loads(body)["parse"]["wikitext"]
@@ -584,6 +679,21 @@ UNIT_S = {"nanosecond": 1e-9, "microsecond": 1e-6, "millisecond": 1e-3, "second"
 
 # elements whose standard state is a diatomic molecule
 DIATOMIC = {"H", "N", "O", "F", "Cl", "Br", "I"}
+
+# Seed-table (archive/elements.json) thermal values that are wrong, with the reason.
+# They apply only when the Wikipedia infobox is silent, so a fetched value always wins.
+SEED_CORRECTIONS = {
+    # Arsenic sublimes at 887 K at 1 atm and has no melting point at ordinary pressure.
+    # CRC gives 817 C, which the seed table stored as 817 K - an eight-unit-off kelvin
+    # typo that showed up in every As screen. The only melting point arsenic has is at
+    # the triple point, 1090 K at 3628 kPa (Gokcen, Bull. Alloy Phase Diagrams 10, 1989),
+    # which the infobox supplies directly and the dossier reports separately.
+    33: {"mp": None},
+    # Caesium: the infobox says 944 K; the seed table's 1643 K is unsupported and 700 K
+    # too high. Pinned here so the number is right even when the infobox cache still
+    # holds the redirect stub (see load_infoboxes).
+    55: {"bp": 944},
+}
 
 
 def load_half_lives(names, symbols):
@@ -1056,6 +1166,7 @@ def main():
     NXS = load_neutron({b["s"] for b in base.values()})
 
     out = []
+    seed_only = []   # thermal numbers with no live source, reported at the end
     for z in range(1, 119):
         b = base[z]
         w = fields(box[z])
@@ -1108,15 +1219,7 @@ def main():
 
         # thermal. parse_val() rather than first() so that "9.43x10^-3" and
         # "(N2) 0.72" do not read as 9.43 and 2.
-        rec["mp"] = parse_val(gv("melting point K")) or b.get("mp")
-        rec["bp"] = parse_val(gv("boiling point K")) or b.get("bp")
-        rec["sub"] = parse_val(gv("sublimation point K"))
-        if rec["sub"] is not None and rec["bp"] is not None and rec["sub"] >= rec["bp"]:
-            # a sublimation temperature above the boiling point is the infobox quoting a
-            # different allotrope or a different pressure; it is not usable data
-            rec["sub"] = None
-        rec["triple_k"] = parse_val(gv("triple point K"))
-        rec["triple_p"] = parse_val(gv("triple point kPa"))
+        seed_only += apply_thermal(rec, w, b, z)
         rec["crit_k"] = parse_val(gv("critical point K"))
         rec["crit_p"] = parse_val(gv("critical point MPa"))
         rec["hf"] = parse_val(gv("heat fusion"))
@@ -1356,6 +1459,12 @@ def main():
     lines.append("const PROPS = " + json.dumps(stats) + ";")
     lines.append("const POS = " + json.dumps(pos, separators=(",", ":")) + ";")
     text = "\n".join(lines)
+    if seed_only:
+        # A thermal number with no live source is a legacy seed-table value, and those
+        # are the ones nobody checks. Surface them in the build log instead of letting
+        # them survive quietly into elements.js.
+        print("thermal values needing attention (%d): %s" % (len(seed_only), ", ".join(seed_only)))
+
     dest = os.path.join(HERE, "elements.js")
     open(dest, "w").write(text)
     json.dump(out, open(os.path.join(CACHE, "elements_full.json"), "w"), indent=1)
