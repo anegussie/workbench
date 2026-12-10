@@ -800,9 +800,40 @@ function tempText(v){
   if(state.tempUnit === 'F') return ((v-273.15)*1.8+32).toFixed(0)+' F ('+v.toFixed(0)+' K)';
   return (v-273.15).toFixed(1)+' C ('+v.toFixed(1)+' K)';
 }
+/* The melting and boiling points in the table are 1-atm numbers, and several elements
+   do not have one: arsenic sublimes before it melts, carbon's liquid phase exists only
+   above ten thousand kilopascals. Without this note the empty rows read as missing data
+   rather than as a fact about the element. */
+function phaseNote(el){
+  const bits = [];
+  /* Values inherited from the old seed table with nothing in the current infobox behind
+   them are flagged at generation time; saying so beats printing a number that looks
+   as solid as a measured one. */
+  const est = el.est || [];
+  if(est.length)
+    bits.push((est.map(k => k === 'mp' ? 'melting point' : k === 'bp' ? 'boiling point' : k).join(' and ')) +
+      (est.length > 1 ? ' are' : ' is') + ' legacy seed-table estimates - the infobox lists no value');
+  if(isNum(el.triple_p) && el.triple_p > 150)
+    bits.push('liquid '+el.s.toLowerCase()+' exists only above '+el.triple_p+' kPa ('+(el.triple_p/101.325).toFixed(1)+' atm)');
+  if(!isNum(el.bp) && isNum(el.sub))
+    bits.push('no boiling point at 1 atm - it sublimes at '+tempText(el.sub));
+  else if(!isNum(el.mp) && isNum(el.sub))
+    bits.push('no melting point at 1 atm - it sublimes at '+tempText(el.sub));
+  else if(!isNum(el.mp) && isNum(el.bp) && isNum(el.triple_k) && isNum(el.triple_p) && el.triple_p < 101.325)
+    bits.push('it never freezes at 1 atm - solid '+el.s.toLowerCase()+' needs a pressure below '+el.triple_p+' kPa ('+(el.triple_p/101.325).toFixed(2)+' atm) near '+tempText(el.triple_k));
+  return bits.length ? '<div class="hint">'+bits.join('; ')+'.</div>' : '';
+}
+/* The cell tooltip for an element with no 1-atm melting or boiling point says what the
+   element does instead of printing two dashes. */
+function phaseSummary(el){
+  if(isNum(el.mp) && isNum(el.bp)) return 'MP '+tempText(el.mp)+' &middot; BP '+tempText(el.bp);
+  if(isNum(el.sub)) return 'sublimes at '+tempText(el.sub);
+  if(!isNum(el.mp) && isNum(el.bp) && isNum(el.triple_k) && isNum(el.triple_p) && el.triple_p < 101.325)
+    return 'BP '+tempText(el.bp)+' - solid only below '+tempText(el.triple_k)+' at '+el.triple_p+' kPa';
+  return 'MP '+tempText(el.mp)+' &middot; BP '+tempText(el.bp);
+}
 function fmtOv(ov){
-  if(!ov || !ov.length) return 'none tabulated';
-  return ov.map(o => o > 0 ? '+'+o : String(o)).join(', ');
+  if(!ov || !ov.length) return 'none tabulated';  return ov.map(o => o > 0 ? '+'+o : String(o)).join(', ');
 }
 function fmtHalf(el){
   if(el.half) return el.half;
@@ -812,7 +843,8 @@ function fmtHalf(el){
    and temperature settings so what you copy is what the screen shows */
 function specSheet(el){
   const L = [];
-  const row = (label, k) => { if(isNum(el[k])) L.push(label.padEnd(26,' ')+fmtVal(k, el[k])); };
+  const est = el.est || [];
+  const row = (label, k) => { if(isNum(el[k])) L.push(label.padEnd(26,' ')+fmtVal(k, el[k]) + (est.includes(k) ? '  (estimate)' : '')); };
   L.push(el.s+' - '+el.n+' (Z '+el.z+')');
   L.push(CAT_NAMES[el.cat]+', '+el.blk+'-block, group '+el.grp+', period '+el.per+', '+el.phase+' at 25 C');
   if(el.cas) L.push('CAS '+el.cas);
@@ -1350,13 +1382,20 @@ const ENERGY_TO_EV = {ev: 1, kev: 1e3, mev: 1e6, j: 1/EV_JOULE, kj: 1e3/EV_JOULE
   jmolv: 1/(AVOG*EV_JOULE), kjmolv: 1000/(AVOG*EV_JOULE), calmolv: 4.184/(AVOG*EV_JOULE), kcalmolv: 4184/(AVOG*EV_JOULE)};
 /* convert a value typed in some unit into the unit the data actually stores */
 function unitConvert(key, v, u){
-  if(!u || !isFinite(v)) return v;
+  if(!isFinite(v)) return v;
   if(TEMP_KEYS.includes(key)){
     const nu = normUnit(u);
     if(nu === 'c' || nu === 'celsius') return v + 273.15;
     if(nu === 'f' || nu === 'fahrenheit') return (v - 32) / 1.8 + 273.15;
+    /* No unit written means the number was read off the table, so it is in whatever
+       temperature unit the table is showing. "mp > 1500" in Fahrenheit mode has to
+       mean 1500 F, not 1500 K, or the same query returns different rows depending on
+       a menu the user never touched. */
+    if(!nu && state.tempUnit === 'C') return v + 273.15;
+    if(!nu && state.tempUnit === 'F') return (v - 32) / 1.8 + 273.15;
     return v;                       /* the table is stored in kelvin */
   }
+  if(!u) return v;
   const src = UNIT_FACTORS[normUnit(u)];
   const dstKey = PROPS[key] ? normUnit(PROPS[key].unit) : null;
   const dst = dstKey ? UNIT_FACTORS[dstKey] : null;
@@ -1592,9 +1631,11 @@ function parseQuery(q){
    the cache can never go stale. */
 const queryCache = new Map();
 function parseQueryCached(q){
-  if(queryCache.has(q)) return queryCache.get(q);
+  /* "mp > 1500" means different things in K and in F, so the unit belongs in the key */
+  const key = q + '|' + state.tempUnit;
+  if(queryCache.has(key)) return queryCache.get(key);
   const r = parseQuery(q);
-  if(queryCache.size < 400) queryCache.set(q, r);
+  if(queryCache.size < 400) queryCache.set(key, r);
   return r;
 }
 
@@ -1917,7 +1958,7 @@ function showTT(el, x, y){
   const t = document.getElementById('tt');
   t.innerHTML = '<strong>'+el.s+'</strong> '+el.n+' &middot; Z='+el.z+' &middot; '+el.m+' u<br>'+
     CAT_NAMES[el.cat]+' &middot; '+el.blk+'-block &middot; group '+el.grp+', period '+el.per+' &middot; '+el.phase+'<br>'+
-    'EN '+fmtVal('en',el.en)+' &middot; MP '+tempText(el.mp)+' &middot; BP '+tempText(el.bp)+' &middot; rho '+fmtVal('rho',el.rho)+'<br>'+
+    'EN '+fmtVal('en',el.en)+' &middot; '+phaseSummary(el)+' &middot; rho '+fmtVal('rho',el.rho)+'<br>'+
     'supply risk '+el.risk.toFixed(1)+' ('+riskVerdict(el.risk)+')';
   t.style.display = 'block';
   t.style.left = Math.max(8, Math.min(window.innerWidth-340, x+12))+'px';
@@ -2075,20 +2116,28 @@ function allHalfReactions(){
   return HALF_CACHE;
 }
 
-function vpAt(el, T){
-  const pts = (el.vp || []).map(([p,t]) => ({p,t})).sort((a,b) => a.t-b.t);
+/* The Clausius-Clapeyron straight line used at temperature T, as {A, B} with
+   ln p = A - B/T. vpAt is just that segment evaluated, so anything that needs to know
+   how far the fit is being stretched can ask for the segment itself. */
+function vpSegment(el, T){
+  const pts = (el.vp || []).map(([p, t]) => ({ p, t })).sort((a, b) => a.t - b.t);
   if(pts.length < 2 || !isNum(T) || T <= 0) return null;
   let pair = null;
-  for(let i=0;i<pts.length-1;i++){
-    if(pts[i].t <= T && T <= pts[i+1].t){ pair = [pts[i], pts[i+1]]; break; }
+  for(let i = 0; i < pts.length - 1; i++){
+    if(pts[i].t <= T && T <= pts[i + 1].t){ pair = [pts[i], pts[i + 1]]; break; }
   }
-  if(!pair) pair = (T < pts[0].t) ? [pts[0], pts[1]] : [pts[pts.length-2], pts[pts.length-1]];
-  const [a,b] = pair;
+  const extrapolated = pair === null;
+  if(!pair) pair = (T < pts[0].t) ? [pts[0], pts[1]] : [pts[pts.length - 2], pts[pts.length - 1]];
+  const [a, b] = pair;
   if(a.t === b.t || a.p <= 0 || b.p <= 0) return null;
-  const B = Math.log(b.p/a.p) / (1/a.t - 1/b.t);
+  const B = Math.log(b.p / a.p) / (1 / a.t - 1 / b.t);
   if(B <= 0) return null;
-  const A = Math.log(a.p) + B/a.t;
-  return Math.exp(A - B/T);
+  return { A: Math.log(a.p) + B / a.t, B, lo: pts[0].t, hi: pts[pts.length - 1].t, extrapolated };
+}
+
+function vpAt(el, T){
+  const seg = vpSegment(el, T);
+  return seg ? Math.exp(seg.A - seg.B / T) : null;
 }
 
 function vpFit(el){
@@ -2228,9 +2277,7 @@ function showDetail(el){
       section('Phase diagram &amp; thermodynamics',
         row('Melting point', tempText(el.mp))+row('Boiling point', tempText(el.bp))+
         row('Sublimation', tempText(el.sub))+row('Triple point', el.triple_k!=null ? tempText(el.triple_k)+(el.triple_p!=null ? ', '+el.triple_p+' kPa' : '') : '-')+
-        /* carbon, for instance, has a triple point thousands of kelvin above its
-           1-atm melting point; without this the two numbers look contradictory */
-        (el.triple_k!=null && isNum(el.mp) && el.triple_k > el.mp + 5 ? '<div class="hint">The triple point lies at '+(el.triple_p!=null ? el.triple_p+' kPa' : 'well above 1 atm')+', so it is hotter than the melting point quoted at ordinary pressure.</div>' : '')+
+        phaseNote(el)+
         row('Critical point', el.crit_k!=null ? tempText(el.crit_k)+(el.crit_p!=null ? ', '+el.crit_p+' MPa' : '') : '-')+
         row('Enthalpy of fusion', fmtVal('hf',el.hf))+row('Enthalpy of vapourisation', fmtVal('hv',el.hv))+
         row('Molar heat capacity', fmtVal('hc',el.hc))+row('Thermal conductivity', fmtVal('tc',el.tc))+
@@ -2585,7 +2632,7 @@ function renderChemistry(){
     ['Metallic character','increases down and to the left; the B-Si-Ge-As-Sb-Te staircase is the borderline','metalloids sit exactly on the diagonal'],
     ['Oxidation states','the group number gives the maximum; down the p-block the inert ns2 pair makes the lower state the durable one','Pb2+ outlives Pb4+, Tl+ beats Tl3+, Bi3+ beats Bi5+'],
     ['Ionic radius','cations are smaller than the parent atom, anions larger; in an isoelectronic series radius shrinks as Z rises','O2- > F- > Ne > Na+ > Mg2+ (all 10 electrons)'],
-    ['Melting point','molecular elements low, network solids high, transition metals peak at groups 5-6 where the d band is half filled','C 3823 K is the highest in this table and W 3695 K the highest metal; Hg 234 K is the lowest melting metal'],
+    ['Melting point','molecular elements low, network solids high, transition metals peak at groups 5-6 where the d band is half filled','W 3695 K is the highest melting metal in this table; carbon has no melting point at 1 atm and sublimes at 3915 K instead; Hg 234 K is the lowest melting metal'],
     ['Acidity of hydrated cations','charge over size controls hydrolysis; small highly charged cations acidify water','[Al(H2O)6]3+ around pH 3.5, Na+ neutral']
   ];
   h += '<div class="qr-section"><h4>Trend cheat sheet</h4>'+rules.map(r => '<div class="rule"><h4>'+r[0]+'</h4><p>'+r[1]+'</p><div class="eq">'+r[2]+'</div></div>').join('')+'</div>';
@@ -3281,7 +3328,7 @@ function gasReport(){
   const V = (n === null ? null : n*RGAS*T/P);          // RGAS J/mol K, P in Pa -> m3
   const rho = P*M/(RGAS*T)/1000;                    // g/L
   const molarVol = RGAS*T/P*1000;                   // L/mol
-  out.innerHTML = '<div class="out"><b>'+(V === null ? '-' : V.toFixed(4)+' m3 ('+(V*1000).toFixed(1)+' L)')+'</b> from '+ 
+  out.innerHTML = '<div class="out"><b>'+(V === null ? '-' : V.toFixed(4)+' m3 ('+(V*1000).toFixed(1)+' L, '+(V*35.3147).toFixed(2)+' ft3)')+'</b> from '+ 
     (V === null ? 'unknown mass' : num(tools.gMass)+' g of '+tools.gFormula)+' at '+T.toFixed(1)+' K, '+tools.gP+' '+tools.gPUnit+
     ' (M = '+M.toFixed(3)+' g/mol, '+fmtSig(n, 4)+' mol)</div>'+ 
     '<div class="out">Ideal-gas density: <b>'+rho.toFixed(4)+' g/L</b> - molar volume '+molarVol.toFixed(2)+' L/mol '+ 
@@ -3297,24 +3344,61 @@ function phaseReport(){
   if(!isNum(T) || T <= 0 || !isNum(P) || P <= 0){ out.innerHTML = '<span class="warn-note">Give a positive temperature and pressure.</span>'; return; }
   const noLine = isNum(el.crit_k) && T > el.crit_k;
   const psat = noLine ? null : vpAt(el, T);
-  let phase;
+  let phase, basis;
   if(isNum(el.mp) && isNum(el.bp)){
-    if(T < el.mp) phase = 'solid';
-    else if(T < el.bp) phase = 'liquid';
-    else phase = 'gas';
-  } else phase = el.phase;
+    phase = T < el.mp ? 'solid' : T < el.bp ? 'liquid' : 'gas';
+    basis = 'melting point '+tempText(el.mp)+' and boiling point '+tempText(el.bp);
+  } else if(isNum(el.sub)){
+    /* Arsenic has no 1-atm melting or boiling point: below its triple pressure it goes
+       straight from solid to vapour at the sublimation temperature. Falling back to the
+       tabulated room-temperature state would call it a solid at 1500 K. */
+    if(isNum(el.triple_p) && P > el.triple_p * 1000){
+      phase = T < (isNum(el.triple_k) ? el.triple_k : el.sub) ? 'solid' : 'liquid';
+      basis = 'triple point '+tempText(el.triple_k)+' at '+el.triple_p+' kPa';
+    } else {
+      phase = T < el.sub ? 'solid' : 'gas';
+      basis = 'sublimation at '+tempText(el.sub);
+    }
+  } else if(!isNum(el.mp) && isNum(el.bp) && isNum(el.triple_k)){
+    /* Helium has no 1-atm melting point at all: its triple pressure is far below 1 atm,
+     so at ordinary pressure it stays liquid all the way down to absolute zero. The old
+     fallback printed "gas" for cold helium, contradicting the same panel's own note. */
+    if(T < el.triple_k){
+      phase = (isNum(el.triple_p) && P < el.triple_p * 1000) ? 'solid' : 'liquid';
+      basis = 'triple point '+tempText(el.triple_k)+' at '+el.triple_p+' kPa';
+    } else if(T < el.bp){ phase = 'liquid'; basis = 'boiling point '+tempText(el.bp); }
+    else { phase = 'gas'; basis = 'boiling point '+tempText(el.bp); }
+  } else { phase = el.phase; basis = 'the tabulated state at 25 C'; }
   // above Tc there is no liquid-gas line, but a fluid is only supercritical when
   // the pressure is above the critical pressure too
   if(noLine) phase = (isNum(el.crit_p) && P > el.crit_p * 1e6) ? 'supercritical fluid' : 'gas';
+  /* The vapour-pressure table and the tabulated transition temperatures are separate
+     sources, and the straight-line Clausius-Clapeyron fit through the table does not always
+     reach 1 atm at the stated boiling point (francium's fit gets there near 948 K while the
+     infobox says 1437 K). Where the two disagree the transition temperatures decide the
+     phase, and the panel says so instead of printing "liquid" next to "the element is gas". */
+  const implied = psat === null ? null : (P < psat ? 'gas' : (isNum(el.mp) && T < el.mp ? 'solid' : 'liquid'));
+  const clash = psat !== null && implied !== phase && phase !== 'supercritical fluid';
+  const seg = clash ? vpSegment(el, T) : null;
+  const oneAtm = seg && seg.A > Math.log(101325) ? seg.B / (seg.A - Math.log(101325)) : null;
   const cond = psat === null ? 'no coexistence line' : (P < psat ? 'gas' : P > psat ? (isNum(el.mp) && T < el.mp ? 'solid' : 'liquid') : 'on the coexistence line');
-  const why = psat !== null
+  const why = clash
+    ? ' - the '+basis+' put this temperature in the '+phase+' region, while the fitted saturation pressure here is '+
+      psat.toExponential(3)+' Pa'+(oneAtm ? ' (that fit reaches 1 atm near '+tempText(oneAtm)+')' : '')+
+      (seg.extrapolated ? '; the fit only covers '+Math.round(seg.lo)+'-'+Math.round(seg.hi)+' K, so it is being extrapolated'
+                        : '; the transition temperatures win')
+    : psat !== null
     ? ' - saturation pressure '+psat.toExponential(3)+' Pa ('+(psat/1000).toFixed(3)+' kPa), so at this pressure the element is '+cond
     : noLine ? ' - above the critical temperature '+tempText(el.crit_k)+' there is no liquid-gas line: at '+tools.pP+' '+tools.pPUnit+(isNum(el.crit_p) ? ' (critical pressure '+el.crit_p+' MPa) it is a plain gas' : ' it is a gas')
+             : isNum(el.sub) ? ' - no vapour-pressure fit is tabulated, but '+el.s+' sublimes at '+tempText(el.sub)+' at 1 atm, '+
+                             (T > el.sub ? 'so this temperature is above it and the element is a vapour'
+                                         : 'so at this temperature it is still solid')
              : ' - no vapour-pressure data is tabulated for this element, so the phase comes from the tabulated state at 25 C';
   out.innerHTML = '<div class="out"><b>'+el.s+' at '+tempText(T)+', '+tools.pP+' '+tools.pPUnit+'</b> '+ 
     '&rarr; <b>'+phase+'</b>'+why+'</div>'+ 
-    '<div class="hint">MP '+tempText(el.mp)+' - BP '+tempText(el.bp)+' - triple '+(el.triple_k ? tempText(el.triple_k)+(el.triple_p ? ' / '+el.triple_p+' kPa' : '') : '-')+ 
-    ' - critical '+(el.crit_k ? tempText(el.crit_k)+(el.crit_p ? ' / '+el.crit_p+' MPa' : '') : '-')+'. Clausius-Clapeyron fit of the infobox points; long extrapolations are order-of-magnitude only.</div>';
+    '<div class="hint">'+phaseSummary(el)+' - triple '+(el.triple_k ? tempText(el.triple_k)+(el.triple_p ? ' / '+el.triple_p+' kPa' : '') : '-')+ 
+    ' - critical '+(el.crit_k ? tempText(el.crit_k)+(el.crit_p ? ' / '+el.crit_p+' MPa' : '') : '-')+'. Clausius-Clapeyron fit of the infobox points; long extrapolations are order-of-magnitude only.'+
+    (el.est && el.est.length ? '<br>Melting/boiling points marked as estimates have no value in the current infobox - they date from the original seed table.' : '')+'</div>';
 }
 
 function heatReport(){
@@ -3327,25 +3411,38 @@ function heatReport(){
   }
   if(!isNum(el.cp_g)){ out.innerHTML = '<span class="warn-note">No heat-capacity data for '+el.s+'.</span>'; return; }
   const pts = [T1];
+  /* an element with no 1-atm melting or boiling point still changes phase: arsenic
+     sublimes at 887 K, so the path needs that step or the energy comes out too low */
+  const trans = isNum(el.bp) ? el.bp : el.sub;
   if(isNum(el.mp) && el.mp > T1 && el.mp < T2) pts.push(el.mp);
   if(isNum(el.bp) && el.bp > T1 && el.bp < T2) pts.push(el.bp);
+  else if(!isNum(el.bp) && isNum(trans) && trans > T1 && trans < T2) pts.push(trans);
   pts.push(T2);
   const cpGasMolar = MOL2.has(el.s) ? 3.5*RGAS : 2.5*RGAS;   // ideal-gas Cp: 7R/2 for the diatomic molecules, 5R/2 for monatomic vapour
   const cpGas = cpGasMolar/stdMass(el);                      // per gram
   let E = 0;
   const steps = [];
+  const gaps = [];   /* transitions whose enthalpy the table does not carry */
   for(let i = 1; i < pts.length; i++){
-    const vapour = isNum(el.bp) && pts[i-1] >= el.bp;
+    const vapour = isNum(trans) && pts[i-1] >= trans;
     const q = (vapour ? cpGas : el.cp_g)*(pts[i] - pts[i-1])*m;
     E += q;
     steps.push('heat '+el.s+(vapour ? ' vapour ' : ' ')+tempText(pts[i-1])+' to '+tempText(pts[i])+': '+q.toFixed(0)+' J');
     if(pts[i] === el.mp && isNum(el.hf)){
       const q = el.hf/stdMass(el)*1000*m; E += q;
       steps.push('melt at '+tempText(el.mp)+': '+q.toFixed(0)+' J (fusion '+el.hf+' kJ/mol of '+el.s+(MOL2.has(el.s)?'2':'')+')');
+    } else if(pts[i] === el.mp){
+      gaps.push('melting at '+tempText(el.mp));
+      steps.push('melt at '+tempText(el.mp)+': heat of fusion not tabulated for '+el.s+' - not counted');
     }
-    if(pts[i] === el.bp && isNum(el.hv)){
-      const q = el.hv/stdMass(el)*1000*m; E += q;
-      steps.push('vaporise at '+tempText(el.bp)+': '+q.toFixed(0)+' J (vapourisation '+el.hv+' kJ/mol of '+el.s+(MOL2.has(el.s)?'2':'')+')');
+    if(pts[i] === trans){
+      if(isNum(el.hv)){
+        const q = el.hv/stdMass(el)*1000*m; E += q;
+        steps.push((isNum(el.bp) ? 'vaporise' : 'sublime')+' at '+tempText(trans)+': '+q.toFixed(0)+' J ('+(isNum(el.bp) ? 'vapourisation' : 'sublimation')+' '+el.hv+' kJ/mol of '+el.s+(MOL2.has(el.s)?'2':'')+')');
+      } else {
+        gaps.push((isNum(el.bp) ? 'vaporising at ' : 'subliming at ')+tempText(trans));
+        steps.push((isNum(el.bp) ? 'vaporise' : 'sublime')+' at '+tempText(trans)+': heat of vapourisation not tabulated for '+el.s+' - not counted');
+      }
     }
   }
   out.innerHTML = '<div class="out"><b>'+fmtSig(E,0)+' J</b> = '+(E/1000).toFixed(1)+' kJ = '+(E/3600).toFixed(2)+' Wh = '+(E/4184).toFixed(1)+' kcal '+
@@ -3353,7 +3450,8 @@ function heatReport(){
     '<div class="out">specific energy <b>'+(E/m).toFixed(1)+' kJ/kg</b> ('+(E/(m*3600)).toFixed(3)+' kWh/kg)'+
     (isNum(P) && P > 0 ? ' - a '+P+' W heater needs <b>'+fmtDuration(E/P)+'</b>, losses aside' : '')+'</div>'+
     '<div class="out-list">'+steps.map(s => '<div class="hint">'+s+'</div>').join('')+'</div>'+
-    '<div class="hint">Cp is the 298 K solid/liquid value; near the melting point it is a few percent higher. Above the boiling point the ideal-gas value is used (5R/2 per mole of atoms for a monatomic vapour, 7R/2 for the diatomic gases). Cooling is the same number with the sign reversed.</div>';
+    (gaps.length ? '<div class="warn-note">The total leaves out '+gaps.join(' and ')+' because no enthalpy is tabulated for '+el.s+'; add that term yourself before using the number for a real furnace load.</div>' : '')+
+    '<div class="hint">Cp is the 298 K solid/liquid value; near the melting point it is a few percent higher. Above the boiling point the ideal-gas value is used (5R/2 per mole of atoms for a monatomic vapour, 7R/2 for the diatomic gases). For an element with no 1-atm boiling point, such as arsenic, the transition is treated as sublimation using the tabulated vapourisation enthalpy. Cooling is the same number with the sign reversed.</div>';
 }
 
 function halfYears(str){
@@ -3391,7 +3489,13 @@ function htReport(){
   const out = document.getElementById('htOut');
   const el = elOf(tools.htEl);
   const T = toKelvinRaw(num(tools.htT) || 0, tools.htTUnit);
-  if(!el || !isNum(el.mp)){ out.innerHTML = '<span class="warn-note">Pick an element with melting data.</span>'; return; }
+  if(!el || !isNum(el.mp)){
+    /* arsenic sublimes rather than melts at 1 atm, so there is no Tm to divide by */
+    out.innerHTML = '<span class="warn-note">' + (el && isNum(el.sub)
+      ? el.s + ' has no melting point at 1 atm (it sublimes at ' + tempText(el.sub) + '), so there is no Tm to compare against.'
+      : 'Pick an element with melting data.') + '</span>';
+    return;
+  }
   if(!(T > 0)){ out.innerHTML = '<span class="warn-note">Enter a service temperature above 0 K.</span>'; return; }
   const r = T / el.mp;
   const regime = r < 0.3 ? 'well below the creep range; bulk behaviour is elastic'
@@ -3657,7 +3761,7 @@ function insReport(){
   if(!(d > 0 && A > 0 && dT > 0)){ out.innerHTML = '<span class="warn-note">Enter positive thickness, area and temperature difference.</span>'; return; }
   const R = d/m[9], W = A*dT/R;
   const fmtW = w => w >= 1000 ? (w/1000).toFixed(2)+' kW' : w.toFixed(1)+' W';
-  let h = '<div class="out"><b>'+m[0]+', '+d*1000+' mm over '+A+' m2, '+dT+' K difference</b> - R = '+R.toFixed(3)+' m2K/W, heat loss '+fmtW(W)+'</div>';
+  let h = '<div class="out"><b>'+m[0]+', '+d*1000+' mm over '+A+' m2, '+dT+' K difference</b> - R = '+R.toFixed(3)+' m2K/W ('+(R*5.674).toFixed(2)+' ft2&#183;&#176;F&#183;h/Btu), heat loss '+fmtW(W)+' ('+(W*3.41214).toFixed(0)+' Btu/h)</div>';
   if(m[9] > 5) h += '<div class="warn-note">'+m[0]+' is a metal; it conducts rather than insulates. Even 50 mm of steel dumps '+fmtW(W)+'.</div>';
   const alts = MATERIALS.filter(x => isNum(x[9]) && x[9] < 1 && x[0] !== m[0]).sort((x, y) => x[9] - y[9]).slice(0, 4);
   if(alts.length) h += '<div class="hint">Same thickness, same area: '+alts.map(x => x[0]+' '+fmtW(A*dT/(d/x[9]))+' (k = '+x[9]+')').join('; ')+'. Steady-state conduction only, ignoring radiation and convection.</div>';
@@ -4051,7 +4155,7 @@ function beamReport(){
   const sf = isNum(p.tensile) && p.tensile > 0 && isNum(sigma) && sigma > 0 ? p.tensile/sigma : null;
   const deflLabel = tools.beamSup === 'cant' ? 'tip deflection' : 'midspan deflection';
   out.innerHTML = '<div class="out"><b>'+support+' - '+m.name+'</b></div>'+
-    '<div class="out">max bending stress '+(isNum(sigma) ? (sigma/1e6).toFixed(1)+' MPa' : '-')+', '+deflLabel+' '+(dmax*1000).toFixed(dmax*1000 >= 10 ? 1 : 3)+' mm'+(state.units === 'US' ? ' ('+(dmax*39.37).toFixed(2)+' in)' : '')+'</div>'+
+    '<div class="out">max bending stress '+(isNum(sigma) ? (sigma/1e6).toFixed(1)+' MPa'+(state.units === 'US' ? ' ('+(sigma/1e6*145.038).toFixed(0)+' psi)' : '') : '-')+', '+deflLabel+' '+(dmax*1000).toFixed(dmax*1000 >= 10 ? 1 : 3)+' mm'+(state.units === 'US' ? ' ('+(dmax*39.37).toFixed(2)+' in)' : '')+'</div>'+
     (isNum(sf) ? '<div class="out">Safety factor against the ~'+Math.round(p.tensile/1e6)+' MPa strength: <b>'+sf.toFixed(2)+'</b></div>' : '<div class="hint">No tensile strength stored for this material, so no safety factor.</div>')+
     '<div class="hint">'+sec.note+' section. Small-deflection Euler-Bernoulli beam theory; check shear, lateral-torsional buckling and deflection limits for real designs.</div>';
 }
@@ -4075,7 +4179,7 @@ function buckReport(){
   const slend = Le*1000/r;
   const elastic = !isNum(p.tensile) || scr == null || scr <= p.tensile;
   out.innerHTML = '<div class="out"><b>Euler critical load - '+m.name+', '+sec.note+', K = '+K+'</b></div>'+
-    '<div class="out">Pe = '+(Pe/1000).toFixed(Pe/1000 >= 100 ? 0 : 1)+' kN, critical stress '+(isNum(scr) ? (scr/1e6).toFixed(1)+' MPa' : '-')+', slenderness KL/r '+slend.toFixed(0)+'</div>'+
+    '<div class="out">Pe = '+(Pe/1000).toFixed(Pe/1000 >= 100 ? 0 : 1)+' kN'+(state.units === 'US' ? ' ('+(Pe*0.224809).toFixed(0)+' lbf)' : '')+', critical stress '+(isNum(scr) ? (scr/1e6).toFixed(1)+' MPa'+(state.units === 'US' ? ' ('+(scr/1e6*145.038).toFixed(0)+' psi)' : '') : '-')+', slenderness KL/r '+slend.toFixed(0)+'</div>'+
     (elastic ? '<div class="hint">Elastic buckling applies (critical stress is below the stored strength).</div>'
              : '<div class="warn-note">Critical stress exceeds the material strength: inelastic buckling or yielding governs before Euler applies. Treat Pe as an upper bound.</div>')+
     '<div class="hint">End fixity: pinned-pinned K=1, fixed-fixed K=0.5, fixed-pinned K=0.7, fixed-free K=2.</div>';
@@ -4098,7 +4202,7 @@ function torsReport(){
   const allow = yd != null ? yd/SQRT3 : null;
   const sf = allow != null ? allow/tau : null;
   out.innerHTML = '<div class="out"><b>Solid circular shaft - '+m.name+', dia '+d+' mm</b></div>'+
-    '<div class="out">max shear stress '+(isNum(tau) ? tau.toFixed(1) : '-')+' MPa, twist '+phi.toFixed(phi >= 10 ? 1 : 3)+' deg over '+L+' mm</div>'+
+    '<div class="out">max shear stress '+(isNum(tau) ? tau.toFixed(1)+' MPa'+(state.units === 'US' ? ' ('+(tau*145.038).toFixed(0)+' psi)' : '') : '-')+', twist '+phi.toFixed(phi >= 10 ? 1 : 3)+' deg over '+L+' mm</div>'+
     (allow != null ? '<div class="out">shear allowable '+allow.toFixed(0)+' MPa ('+yd.toFixed(0)+' MPa yield / '+SQRT3.toFixed(3)+'), safety factor <b>'+(isFinite(sf) ? sf.toFixed(2) : '-')+'</b></div>'+
       '<div class="warn-note">'+(sf < 1 ? 'Over the shear allowable - the shaft yields in torsion; raise the diameter or cut the torque.' : 'Inside the shear allowable.')+'</div>' : '')+
     '<div class="hint">Elastic torsion only. The shear allowable assumes a ductile metal at the von Mises limit, yield over root 3, so it is a guess for brittle or cold-worked material. Stress and twist both scale as 1/d cubed and 1/d to the fourth, so a small diameter increase is a large relief.</div>';
@@ -4304,7 +4408,7 @@ function rtdReport(){
   const T = num(tools.rtdT), T0 = num(tools.rtdT0);
   if(!t){ out.innerHTML = '<span class="warn-note">Pick a sensor type.</span>'; return; }
   const K = toKelvinRaw(T, tools.rtdTUnit), K0 = toKelvinRaw(T0, tools.rtdTUnit);
-  if(!isNum(K) || !isNum(K0) || K < 1 || K0 < 1){ out.innerHTML = '<span class="warn-note">Enter temperatures above 1 K.</span>'; return; }
+  if(!isNum(K) || !isNum(K0) || K < 1 || K0 < 1){ out.innerHTML = '<span class="warn-note">' + (tools.rtdTUnit === 'C' ? 'Temperatures must be above absolute zero (-273.15 C).' : 'Both temperatures are read in '+tools.rtdTUnit+': entering 0 there means absolute zero, not the 0 C a Celsius reference would give.') + '</span>'; return; }
   const dT = K - K0;                                   /* platinum RTDs are linear enough here */
   const R = t[1]*(1 + t[2]*dT);
   if(!isFinite(R) || R <= 0){ out.innerHTML = '<span class="warn-note">That temperature is out of range for a linear RTD model.</span>'; return; }
@@ -5170,7 +5274,7 @@ function cdropReport(){
   for(const s of std) if(s >= aMm2){ pick = s; break; }
   out.innerHTML = '<div class="out"><b>'+engFmt(aMm2, 2)+' mm&#178;</b> ('+engFmt(aMm2*1.9735, 2)+' kcmil) for '+engFmt(i, 1)+' A over '+(ft ? engFmt(l, 0)+' ft' : engFmt(l, 0)+' m')+' one way, at '+pct+'% drop ('+engFmt(vmax, 2)+' V)</div>'+
     (pick ? '<div class="out">smallest standard size that fits: <b>'+pick+' mm&#178;</b> ('+engFmt(pick*1.9735, 1)+' kcmil)</div>' : '<div class="out">no standard size reaches this - run conductors in parallel or raise the distribution voltage</div>')+
-    '<div class="hint">A = 2&#183;L&#183;I&#183;&#961; / V<sub>drop</sub> at 20 &#176;C, with &#961;<sub>Cu</sub> = 1.724&#215;10&#8722;&#8310; and &#961;<sub>Al</sub> = 2.82&#215;10&#8722;&#8310; &#937;m. At operating temperature copper is roughly 20% more resistive. Ampacity codes and mechanical minimums can still demand a larger conductor than voltage drop alone.</div>';
+    '<div class="hint">A = 2&#183;L&#183;I&#183;&#961; / V<sub>drop</sub> at 20 &#176;C, with &#961;<sub>Cu</sub> = 1.724&#215;10&#8722;&#8312; and &#961;<sub>Al</sub> = 2.82&#215;10&#8722;&#8312; &#937;m. At operating temperature copper is roughly 20% more resistive. Ampacity codes and mechanical minimums can still demand a larger conductor than voltage drop alone.</div>';
 }
 function tfReport(){
   const out = document.getElementById('tfOut');
@@ -6529,6 +6633,15 @@ function switchTab(tab){
     view.setAttribute('role', 'tabpanel');
     view.setAttribute('aria-hidden', t === tab ? 'false' : 'true');
   });
+  /* Every view below reads ELEMENTS. With elements.js missing or empty there is nothing
+     to render, so say plainly what is wrong instead of throwing on the first tab click. */
+  if(typeof ELEMENTS === 'undefined' || ELEMENTS.length === 0){
+    const view = document.getElementById(tab + '-view');
+    if(view) view.innerHTML = '<div class="warn-note">No element data loaded - elements.js is missing or empty.'+
+      ' Generate it with gen_data.py, or build the standalone file with build_table.sh.</div>';
+    updateHash();
+    return;
+  }
   if(tab === 'trends') renderTrends();
   if(tab === 'chem') renderChemistry();
   if(tab === 'eng') renderEngineering();
