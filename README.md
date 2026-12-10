@@ -14,6 +14,7 @@ to view - open `periodic-table.html` in any browser.
 | `data/` | Source JSON (Wikipedia infoboxes, Bowserinator table, curated notes). |
 | `build_table.sh` | Inlines `elements.js` into `dist/periodic-table-standalone.html`. |
 | `test-table.cjs` | Regression suite (Playwright + Chrome). |
+| `test_gen_data.py` | Offline tests for the data pipeline: redirect stubs, thermal rules. |
 | `check.sh` | Build + test in one command. |
 | `scripts/probe-calc.cjs` | Headless smoke probe for the calculators. |
 | `archive/` | One-off audit/QA scripts and artifacts from earlier sessions. |
@@ -24,10 +25,11 @@ but are unrelated; their files are at the root and in `REVIEW.md` / `todo.md`.
 ## Commands
 
 ```sh
-sh check.sh                    # build bundle + run full suite (must be green)
+sh check.sh                    # build bundle + generator tests + full suite
 node test-table.cjs            # regression suite only (source file)
 node test-table.cjs --bundle   # ...and re-check the built bundle in a browser
 bash build_table.sh            # rebuild dist/periodic-table-standalone.html
+python3 test_gen_data.py       # data pipeline tests (no network needed)
 node scripts/probe-calc.cjs    # calculator smoke probe
 ```
 
@@ -37,6 +39,18 @@ node scripts/probe-calc.cjs    # calculator smoke probe
 -> `dist/periodic-table-standalone.html`. Never hand-edit `elements.js`; the
 frozen reference values in `test-table.cjs` (`data integrity` suite) catch
 accidental changes.
+
+Infobox pages are cached in `data/` and fetched with `redirects=1`, since the
+API returns only `#REDIRECT` for an alias page - those stubs carry no fields at
+all, so a cached stub is refetched rather than trusted. Where the 2013 seed
+table in `archive/` disagrees with the infobox (arsenic's "melting point" is
+CRC's 817 C typed as kelvin; caesium's boiling point is 1643 K against the
+infobox's 944 K), `SEED_CORRECTIONS` in `gen_data.py` pins the checked value,
+and every thermal number still inherited from the seed table is listed at the
+end of a run so it can be audited. Those numbers carry an `est` flag in the
+generated data so the UI says "estimate" instead of presenting them as measured
+(only astatine and francium still need it - their infoboxes give no melting or
+boiling point at all).
 
 ## Conventions
 

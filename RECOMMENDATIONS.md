@@ -9,59 +9,145 @@ not fixes for anything currently broken. They focus on the two bug classes we
 just hit - a `dL*1000` unit error and two calculators left empty on load because
 they were never wired into the tools init render.
 
+**Status after the follow-up pass (290 tests passing).** Items 1, 2, 3 (partly)
+and 4 (partly) are done as noted below. A whole new bug class surfaced while
+auditing the element data itself; see "What the data audit found".
+
 ---
 
 ## Priority 1 - Guard the exact bug classes we just fixed (cheap, high value)
 
-### 1. Add a "no empty calculator output on load" test
+### 1. Add a "no empty calculator output on load" test - DONE
 The `renderTools` bug left `tsOut`/`trOut` empty until the user first touched an
-input. The existing `no NaN / Infinity in rendered text` suite
-(`test-table.cjs:160`) only scans for `NaN` / `Infinity` / `undefined` /
-`[object` - an *empty* output passes it silently.
+input. The existing `no NaN / Infinity in rendered text` suite only scans for
+those tokens - an *empty* output passes it silently.
 
-**Action:** add a test asserting every `*Out` element is non-empty after
-`switchTab('tools')`. This would have caught the `renderTools` wiring bug
-directly.
+**Action taken:** `suite('no calculator renders empty on load')` walks every tab
+and every `[id$="Out"]` panel and fails if any is blank apart from a plot. All 89
+rendered panels have content the moment their tab opens.
 
-### 2. Add a structural wiring check
+### 2. Add a structural wiring check - DONE (static half)
 New calculators added without being wired into the tools init render are the
 silent-failure mode we just hit.
 
-**Action:** a test (or a lint step in `check.sh`) asserting every `*Report()`
-function is actually invoked in the tools init render
-(`periodic-table.html:5997-6006`).
+**Action taken:** the same suite parses the source and fails if a function named
+`...Report(` is defined but never called anywhere. A dangling `*Out` div with no
+matching report function is still not detected.
 
 ---
 
 ## Priority 2 - Deepen correctness assurance (the `dL*1000` bug exposes a limit)
 
-### 3. Cross-check high-stakes calculators against independent references
+### 3. Cross-check high-stakes calculators against independent references - PARTLY DONE
 Expected values are currently hand-derived, which can encode the *same*
 misconception as the code. For the safety-critical calculators (pressure vessel,
 bolt torque, rebar, beam/buckling), verify against a textbook / NIST known-answer
 rather than re-deriving from the same formula.
 
-### 4. Add property / dimensional tests, not only point values
+**Action taken:** `mechanical calculators against textbook answers` pins beam
+stress and deflection (187.5 MPa and 7.81 mm for a 1 m simply supported 20 x 20 mm
+steel bar under 1 kN), Euler buckling (pi^2 EI/L^2 = 26.3 kN), ASME UG-27 wall
+thickness (0.286 mm), the M10 tensile stress area (57.98 mm2) and AWG 12 copper
+resistance (50.7 milliohm per 10 m). `thermal and flow calculators against hand
+calculations` does the same for insulation R-values, counter-flow LMTD, battery
+pack energy and orifice flow. Still untested against an outside reference: rebar,
+weld sizing, vessel heads, psychrometrics beyond the Magnus equation.
+
+### 4. Add property / dimensional tests, not only point values - PARTLY DONE
 - Monotonicity: "more load -> more deflection".
 - Limit behavior: "L -> 0 => stress -> ...".
 - Dimensional sanity: stress in MPa, length in mm, energy in J.
 
 These catch unit bugs like `dL*1000` without needing exact reference numbers.
 
+**Action taken:** the mechanical suite sweeps scaling laws instead of single
+points: doubling the load doubles stress and deflection, doubling the span doubles
+stress but multiplies deflection by eight (L cubed), doubling the section depth
+quarters the stress (S goes as h squared), doubling column length quarters the
+Euler load, doubling vessel diameter doubles the required wall, and AWG 10 has
+lower resistance than AWG 12. Scaling checks catch exponent and unit errors that a
+single point value cannot.
+
 ### 5. Dedicated unit / temperature audit
 `dL*1000` was a unit bug. Temperature handling (C/K/F/R offsets in
 `convertUnit`, `periodic-table.html:3023`) and mm-vs-m are classic trap doors.
 A focused test per unit path is worth it.
 
+**Done since writing this.** The prefix dropdowns are now cross-checked against each
+other and against numbers worked by hand, in the suite "unit prefixes and temperature
+spellings agree": pF/nF/uF in the RC filter and the LC tank, mW/W/kW in the battery
+time, Hz/kHz/MHz in skin depth, K/C/F and Pa/kPa/atm in the gas law, C/K/F including the
+reference point in the RTD panel, metres versus feet in cable drop, litres versus
+millilitres in solution prep, and kW versus hp in the motor torque.
+Three genuine problems came out of it: the cable-drop hint printed copper resistivity as
+1.724e-6 where the code uses 1.724e-8 ohm m; the RTD panel rejected a kelvin reference of
+0 with a message that did not explain that the unit applies to both temperatures; and
+several panels had no imperial alternative at all. Bending, buckling and torsion stress
+now print psi next to MPa and the Euler load prints lbf in US mode, the insulation panel
+shows the US R-value (ft2 deg F h/Btu) and Btu/h, and the gas calculator quotes ft3 as
+well as m3 and litres.
+A fuzz pass feeds every numeric input 0, -5, 1e12, 1e-12, junk text and an empty string
+and asserts no panel answers with NaN, Infinity or undefined; nothing leaked.
+Still open: imperial queries in free-text search ("0.5 inch", "3/4 in") are not parsed.
+
+---
+
+## What the data audit found (new bug class, Priority 0)
+
+Auditing the element data against the Wikipedia infoboxes turned up problems no UI
+test could see, because they are conflicts between two sources inside one record:
+
+1. **Stale infobox caches from redirects.** `load_infoboxes` fetched page text
+   without `&redirects=1`, so for Z = 55 and 105-111 the cache held a redirect stub
+   and the parser silently fell back to the legacy seed table. Caesium carried a
+   boiling point of 1643 K instead of the infobox value. Stubs are now detected,
+   deleted and refetched, and a cache file is overwritten only when the fetch
+   returned real content (`gen_data.py`).
+2. **Seed values that are physically wrong.** Arsenic's "melting point 817" came
+   from a seed table that mixed Celsius into a kelvin column; arsenic has no 1 atm
+   melting point at all, it sublimes at 887 K. Carbon's seed melt and boil are
+   high-pressure numbers incompatible with 1 atm. Both are handled by explicit
+   `SEED_CORRECTIONS` plus rules in `apply_thermal` that drop a boiling point when
+   the infobox only reports sublimation at that same temperature.
+3. **Temperature spreads read as single numbers.** An infobox range such as
+   `637-780` is treated as an uncertainty band around its midpoint rather than a
+   hard boundary, so single-value calculators stay coherent.
+4. **Provenance is visible.** Values surviving only from the seed table (astatine,
+   francium) carry an `est` flag and the dossier says "estimate".
+5. **Vapour-pressure fits contradict the tabulated transition temperatures.** The
+   Clausius-Clapeyron line through the CRC-style points reaches 1 atm near 948 K for
+   francium while the infobox boiling point is 1437 K; ten elements differ by more
+   than a factor of two at their stated boiling point. Before this fix the phase
+   panel printed "liquid" and then "so at this pressure the element is gas" in one
+   sentence. The transition temperatures now decide the phase, and the panel names
+   the disagreement and how far the fit is extrapolated.
+
+Follow-ups worth doing:
+- Re-run `gen_data.py` with live network access to clear the remaining redirect
+  stubs (Z = 105-111) and confirm the corrections against freshly parsed infoboxes.
+- Decide whether phosphorus should keep its boiling point given the allotrope
+  ambiguity, rather than relying on the current suppression rule.
+- Emit a generator warning whenever the vapour-pressure table implies a 1 atm
+  crossing more than 2x away from the stated boiling point, so bad pairs surface at
+  build time rather than in the UI.
+
 ---
 
 ## Priority 3 - Robustness
 
-### 6. Fuzz edge inputs, not just happy paths
+### 6. Fuzz edge inputs, not just happy paths - DONE
 The value-accuracy suite uses nominal inputs. Run each calculator through
 0 / negative / extreme / empty values and assert the `BAD`
 (`NaN|Infinity|undefined`) regex still holds. Edge checks are currently partial
 and live in a separate `calculator edge values` suite.
+
+**Action taken:** `suite('every calculator prints a number, never NaN')` calls every
+report function with its default inputs and scans all output boxes, and
+`suite('pathological inputs never print a bare number')` sets every numeric field to
+0, -5, 1e12, 1e-12, `"abc"` and the empty string, re-runs all reports and asserts no
+panel answers with NaN, Infinity or undefined. Nothing leaked. The sweep is coarse -
+all fields move together rather than one at a time - so it proves no answer goes
+numeric-on-garbage; per-panel messages for each rejected input are still worth writing.
 
 ---
 
@@ -92,9 +178,11 @@ lazy-render off-screen calculators.
 
 ## Suggested order of attack
 
-1. **#1 + #2** together (~20 lines of test code) - directly protect against the
-   two bugs just fixed.
-2. **#5** unit/temperature audit - the highest-density remaining bug class.
-3. **#3/#4** independent-reference + property tests for the safety-critical
-   calculators.
+1. **#3/#4** finish the independent-reference and scaling coverage for rebar, welds,
+   vessel heads and psychrometrics. The unit audit (#5) and the fuzz sweep (#6) are now
+   in place: 332 checks run in about 30 seconds through one shared Chromium instance.
+2. The generator follow-ups above (live re-fetch once the network is reachable, and a
+   vapour-pressure consistency warning at generation time rather than only in the UI).
+3. Imperial free-text queries in search ("0.5 inch", "3/4 in") - the calculators agree
+   with themselves across units, but the query parser still does not read them.
 4. The rest as capacity allows.
