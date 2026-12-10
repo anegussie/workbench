@@ -225,6 +225,9 @@ lazy-render off-screen calculators.
 
 For the next round of work on making the app useful *inside* a design workflow, see
 `ENGINEER_PLAN.md`, which supersedes the engineer-usability part of this document.
+For the electrical half specifically, see `ELECTRICAL_PLAN.md`, which covers the 36
+electrical panels: verdicts, the ampacity scaling fix, and the missing protection,
+insulation, earthing, signal-integrity and drive categories.
 
 1. Persist calculator inputs and chain panels, so a torque result can feed the
    shaft, key and bearing panels and a reload does not reset 130 defaults.
