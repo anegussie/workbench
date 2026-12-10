@@ -833,7 +833,8 @@ function phaseSummary(el){
   return 'MP '+tempText(el.mp)+' &middot; BP '+tempText(el.bp);
 }
 function fmtOv(ov){
-  if(!ov || !ov.length) return 'none tabulated';  return ov.map(o => o > 0 ? '+'+o : String(o)).join(', ');
+  if(!ov || !ov.length) return 'none tabulated';
+  return ov.map(o => o > 0 ? '+'+o : String(o)).join(', ');
 }
 function fmtHalf(el){
   if(el.half) return el.half;
