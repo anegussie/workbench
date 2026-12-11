@@ -5652,9 +5652,33 @@ function cdropReport(){
   if(!isFinite(aMm2) || aMm2 <= 0){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
   const std = [1, 1.5, 2.5, 4, 6, 10, 16, 25, 35, 50, 70, 95, 120, 150, 185, 240, 300];
   const pick = pickStd(std, aMm2);
+  /* Grade the allowable drop against recommended practice, which is a ceiling on the
+     percentage itself rather than on the answer: 3% for a branch circuit and 5% for
+     the whole installation. These are informational notes in the NEC, so they are
+     guidance and not a requirement, and the wording says so. */
+  const realV = pick ? rho*L*i/(pick*1e-6) : null;
+  const pctReal = realV === null ? null : realV/vsys*100;
+  let vCls, vTxt;
+  if(!pick){
+    vCls = 'warn';
+    vTxt = 'no standard conductor reaches '+engFmt(aMm2, 1)+' mm2 - run conductors in parallel or raise the distribution voltage';
+  } else if(pct <= 3){
+    vCls = 'ok';
+    vTxt = 'drop OK: the '+pick+' mm² pick lands at '+pctReal.toFixed(2)+'%, and '+pct+'% is the recommended branch-circuit ceiling';
+  } else if(pct <= 5){
+    vCls = 'mid';
+    vTxt = 'drop marginal: '+pct+'% is past the recommended 3% branch ceiling though inside the 5% total, and the '+pick+' mm² pick lands at '+pctReal.toFixed(2)+'%';
+  } else {
+    vCls = 'warn';
+    vTxt = 'drop FAIL: '+pct+'% is past the recommended 5% total guidance - split the load or raise the distribution voltage';
+  }
   out.innerHTML = '<div class="out"><b>'+engFmt(aMm2, 2)+' mm&#178;</b> ('+engFmt(aMm2*1.9735, 2)+' kcmil) for '+engFmt(i, 1)+' A over '+(ft ? engFmt(l, 0)+' ft' : engFmt(l, 0)+' m')+' one way, at '+pct+'% drop ('+engFmt(vmax, 2)+' V)</div>'+
-    (pick ? '<div class="out">smallest standard size that fits: <b>'+pick+' mm&#178;</b> ('+engFmt(pick*1.9735, 1)+' kcmil)</div>' : '<div class="out">no standard size reaches this - run conductors in parallel or raise the distribution voltage</div>')+
-    '<div class="hint">A = 2&#183;L&#183;I&#183;&#961; / V<sub>drop</sub> at 20 &#176;C, with &#961;<sub>Cu</sub> = 1.724&#215;10&#8722;&#8312; and &#961;<sub>Al</sub> = 2.82&#215;10&#8722;&#8312; &#937;m. At operating temperature copper is roughly 20% more resistive. Ampacity codes and mechanical minimums can still demand a larger conductor than voltage drop alone.</div>';
+    (pick ? '<div class="out">smallest standard size that fits: <b>'+pick+' mm&#178;</b> ('+engFmt(pick*1.9735, 1)+' kcmil), a real drop of '+engFmt(realV, 2)+' V</div>' : '')+
+    '<div class="out">'+verdict(vCls, vTxt)+'</div>'+
+    '<div class="hint">A = 2&#183;L&#183;I&#183;&#961; / V<sub>drop</sub> at 20 &#176;C, with &#961;<sub>Cu</sub> = 1.724&#215;10&#8722;&#8312; and &#961;<sub>Al</sub> = 2.82&#215;10&#8722;&#8312; &#937;m. At operating temperature copper is roughly 20% more resistive. Ampacity codes and mechanical minimums can still demand a larger conductor than voltage drop alone. The 3% and 5% ceilings are informational notes in the NEC, so they are recommended practice rather than a requirement.</div>';
+  verdictCache.cdrop = {title:'Conductor voltage drop', cls:vCls, verdict:vTxt,
+    inputs:engFmt(i, 1)+' A over '+(ft ? engFmt(l, 0)+' ft' : engFmt(l, 0)+' m')+' of '+tools.cdMetal+' at '+pct+'%',
+    notes:pick ? 'smallest standard size '+pick+' mm2, real drop '+pctReal.toFixed(2)+'%' : 'above the largest standard size'};
 }
 function tfReport(){
   const out = document.getElementById('tfOut');

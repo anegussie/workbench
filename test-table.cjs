@@ -1749,7 +1749,7 @@ suite('engineering calculators', async () => {
       bad('cable', t);
       sel('cdL', 1000); sel('cdLenUnit', 'ft');
       t = txt('cdropOut');
-      if (!/no standard size reaches/.test(t)) out.hits.push('cable long run: ' + t.slice(0, 90));
+      if (!/no standard conductor reaches/.test(t)) out.hits.push('cable long run: ' + t.slice(0, 90));
       sel('cdL', 10); sel('cdLenUnit', 'm');
 
       /* transformer: 100:10 turns, 120 V in, 8 ohm load
@@ -3295,6 +3295,34 @@ suite('electrical sizing verdicts', async () => {
       /resistor rating OK: the E12 pick dissipates 40 mW and a 0\.125 W part is 3\.2x that/.test(ledTxt)
         && /past the 2x bar/.test(ledTxt), ledTxt.slice(0, 220));
 
+    /* Voltage drop default is 10 A, 12 V, 5 m one way of copper at 3%. The round trip
+       is 10 m and the drop budget is 0.36 V, so A = 1.724e-8*10*10/0.36 = 4.79 mm2,
+       which lands on 6 mm2 and really drops 0.287 V = 2.39%. The 240 V / 20 A / 30 m
+       branch needs 2.87 mm2, picks 4 mm2 and drops 5.17 V = 2.15%, which is the
+       worked example in the recommendation. */
+    const cdTxt = await text('cdropOut');
+    check('the drop verdict grades the 6 mm2 pick at its real 2.39% against the 3% ceiling',
+      /smallest standard size that fits: 6 mm/.test(cdTxt) && /a real drop of 0\.29 V/.test(cdTxt)
+        && /drop OK: the 6 mm\u00B2 pick lands at 2\.39%/.test(cdTxt), cdTxt.slice(0, 260));
+    check('the ceiling is named as NEC informational guidance, not a requirement',
+      /informational notes in the NEC/.test(cdTxt) && /recommended practice rather than a requirement/.test(cdTxt),
+      cdTxt.slice(0, 400));
+    await set('cdPct', 4);
+    const cd4 = await text('cdropOut');
+    check('a 4% allowance is past the 3% branch ceiling but inside 5%, so it is marginal',
+      /drop marginal: 4% is past the recommended 3% branch ceiling though inside the 5% total/.test(cd4)
+        && /4 mm\u00B2 pick lands at 3\.59%/.test(cd4), cd4.slice(0, 260));
+    await set('cdPct', 8);
+    const cd8 = await text('cdropOut');
+    check('an 8% allowance is a hard FAIL against the 5% total guidance',
+      /drop FAIL: 8% is past the recommended 5% total guidance/.test(cd8), cd8.slice(0, 260));
+    await set('cdPct', 3); await set('cdVsys', 240); await set('cdI', 20); await set('cdL', 30);
+    const cd240 = await text('cdropOut');
+    check('240 V at 20 A over 30 m needs 2.87 mm2 and the 4 mm2 pick drops 5.17 V',
+      /2\.87 mm/.test(cd240) && /smallest standard size that fits: 4 mm/.test(cd240)
+        && /a real drop of 5\.17 V/.test(cd240) && /lands at 2\.15%/.test(cd240), cd240.slice(0, 300));
+    await set('cdI', 10); await set('cdVsys', 12); await set('cdL', 5);
+
     /* Fault current default is 100 kVA at 480 V with 5.75% impedance. The full-load
        current is 100000/(root-3 x 480) = 120.28 A and the bolted fault is that over
        0.0575 = 2091.8 A, so a 10,000 A device sits at 4.78x and passes. At 6% the
@@ -3327,16 +3355,16 @@ suite('electrical sizing verdicts', async () => {
     /* The sheet must carry every verdict key, not just the four mechanical ones. */
     await page.evaluate(() => document.getElementById('sheetCapture').click());
     const keys = await page.evaluate(() => designSheet.map(r => r.title));
-    for (const t of ['Fault current and interrupting rating', 'Fuse sizing', 'PCB trace', 'Current sense shunt', 'MOSFET losses', 'Transformer core']) {
+    for (const t of ['Conductor voltage drop', 'Fault current and interrupting rating', 'Fuse sizing', 'PCB trace', 'Current sense shunt', 'MOSFET losses', 'Transformer core']) {
       check('capture logs the ' + t + ' verdict', keys.includes(t), keys.join(', '));
     }
-    check('the sheet holds twelve distinct verdicts from twelve panels', new Set(keys).size === 12, keys.join(', '));
+    check('the sheet holds thirteen distinct verdicts from thirteen panels', new Set(keys).size === 13, keys.join(', '));
     /* The empty-state copy only renders while the sheet is empty, so read it after
        clearing rather than while nine rows are on screen. */
     await page.evaluate(() => document.getElementById('sheetClear').click());
     const empty = await text('sheetList');
     check('the empty-state copy names every verdict panel, sorted by title',
-      /Beam bending, Column buckling, Current sense shunt, Fault current and interrupting rating, Fuse sizing, I2C pull-up, LED series resistor, MOSFET losses, PCB trace, Pressure vessel wall, Transformer core, Wire ampacity/.test(empty), empty.slice(0, 300));
+      /Beam bending, Column buckling, Conductor voltage drop, Current sense shunt, Fault current and interrupting rating, Fuse sizing, I2C pull-up, LED series resistor, MOSFET losses, PCB trace, Pressure vessel wall, Transformer core, Wire ampacity/.test(empty), empty.slice(0, 340));
     check('no errors', errs.length === 0, errs.slice(0, 3).join('; '));
   } finally {
     await browser.close();
