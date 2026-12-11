@@ -4823,27 +4823,20 @@ function ledReport(){
   if(Vs <= V0){ out.innerHTML = '<div class="hint">Supply '+Vs+' V cannot forward-bias a '+V0+' V LED - there is nothing left for the resistor. Use a higher supply, or drive the LED from a switching regulator in constant-current mode.</div>'; return; }
   const R = (Vs - V0)*1000/If;                              /* ohm */
   const Pd = (Vs - V0)*If;                                  /* mW in the resistor */
-  const E12 = [10,12,15,18,22,27,33,39,47,56,68,82];
-  let best = null;
-  for(const m of E12) for(const k of [1,10,100,1000,1e4,1e5,1e6,1e7]){
-    const v = m*k;
-    if(!best || Math.abs(v - R) < Math.abs(best - R)) best = v;
-  }
+  const best = pickE12(R, false);
   if(!isFinite(R) || !isFinite(best) || best <= 0){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
   const Ifb = (Vs - V0)/best*1000;
   const Pdb = (Vs - V0)*Ifb;
   /* Standard resistor power ratings in watts. Same bar as the shunt panel: rate the
      resistor at least double what it dissipates, then take the next size up. */
-  const LED_W = [0.125, 0.25, 0.5, 1, 2, 3, 5, 10, 20];
   const needW = Pdb*1e-3*2;
-  let wStd = null;
-  for(const x of LED_W) if(x >= needW){ wStd = x; break; }
+  const wStd = pickStd(STD_WATTS, needW);
   /* wStd is the first standard size at or above twice the dissipation, so a
      found part always clears the bar; only an oversized load fails. */
   const vCls = wStd ? 'ok' : 'warn';
   const vTxt = wStd
     ? 'resistor rating OK: the E12 pick dissipates '+Pdb.toFixed(0)+' mW and a '+wStd+' W part is '+((wStd/(Pdb*1e-3))).toFixed(1)+'x that, past the 2x bar'
-    : 'resistor rating FAIL: '+Pdb.toFixed(0)+' mW needs more than the largest common '+LED_W[LED_W.length-1]+' W part';
+    : 'resistor rating FAIL: '+Pdb.toFixed(0)+' mW needs more than the largest common '+STD_WATTS[STD_WATTS.length-1]+' W part';
   verdictCache.led = {title:'LED series resistor', cls:vCls, verdict:vTxt,
     inputs:Vs+' V supply, '+tools.ledVf+' LED at '+If+' mA', notes:'E12 pick '+best.toLocaleString()+' \u03a9 giving '+Ifb.toFixed(1)+' mA'};
   out.innerHTML = '<div class="out"><b>'+Vs+' V supply, '+tools.ledVf+' LED at '+If+' mA</b></div>'+
@@ -5400,8 +5393,19 @@ function ceReport(){
    reach v.toFixed and throw. isNum rejects null, undefined and strings. */
 function engFmt(v, d){ return isNum(v) ? (Math.abs(v) >= 1e6 || (Math.abs(v) > 0 && Math.abs(v) < 1e-4) ? v.toExponential(2) : v.toFixed(d)) : '-'; }
 function engOhm(v){ return v >= 1e6 ? engFmt(v/1e6, 2)+' M&#937;' : v >= 1e3 ? engFmt(v/1e3, 2)+' k&#937;' : v >= 1 ? engFmt(v, 2)+' &#937;' : engFmt(v*1e3, 2)+' m&#937;'; }
+/* E12 decade mantissas and the common resistor watt ratings, shared so the panels
+   that snap a computed value onto a standard part cannot drift apart. */
+const E12_M = [10,12,15,18,22,27,33,39,47,56,68,82];
+const STD_WATTS = [0.125, 0.25, 0.5, 1, 2, 3, 5, 10, 20];
+/* Smallest standard entry that reaches the required value, or null when even the
+   largest entry falls short. Every panel that picks a part rating goes through this,
+   so the rounding direction and the wording agree across all of them. */
+function pickStd(list, need){
+  for(const s of list) if(s >= need) return s;
+  return null;
+}
 function pickE12(need, atMost){
-  const M = [10,12,15,18,22,27,33,39,47,56,68,82];
+  const M = E12_M;
   let best = null;
   for(const m of M) for(let k = -3; k <= 12; k++){
     const v = m*Math.pow(10, k);
@@ -5570,19 +5574,17 @@ function shuntReport(){
   const vsReal = pick ? pick*imax*1e3 : null;
   /* Standard resistor power ratings in watts. The panel already tells the user to
      rate the shunt at least double the dissipation, so that is the pass bar. */
-  const SHUNT_W = [0.125, 0.25, 0.5, 1, 2, 3, 5, 10, 20];
   const needW = pw*2;
-  let wStd = null;
-  for(const x of SHUNT_W) if(x >= needW){ wStd = x; break; }
+  const wStd = pickStd(STD_WATTS, needW);
   const vCls = wStd ? 'ok' : 'warn';
   const vTxt = wStd ? 'dissipation OK: '+engFmt(pw, 3)+' W fits a '+wStd+' W shunt at the double-rating bar'
-    : 'dissipation FAIL: '+engFmt(pw, 3)+' W needs a shunt above '+SHUNT_W[SHUNT_W.length-1]+' W - use a larger package or split the sense resistor';
+    : 'dissipation FAIL: '+engFmt(pw, 3)+' W needs a shunt above '+STD_WATTS[STD_WATTS.length-1]+' W - use a larger package or split the sense resistor';
   out.innerHTML = '<div class="out"><b>'+engOhm(r)+'</b> at '+engFmt(imax, 2)+' A gives '+engFmt(vs, 0)+' mV full scale</div>'+
     '<div class="out">dissipation '+engFmt(pw, 3)+' W '+verdict(vCls, vTxt)+' - rate the shunt at least double that, and watch the temperature coefficient (manganin and Zeranin drift far less than copper)</div>'+
     (wStd ? '<div class="out">rate it at '+wStd+' W or more.</div>' : '')+
     (pick && isFinite(vsReal) ? '<div class="out">nearest E12 at or below: <b>'+engOhm(pick)+'</b>, giving '+engFmt(vsReal, 1)+' mV at full scale</div>' : '')+
     '<div class="hint">R = Vsense / Imax. A 50 or 100 mV full scale is the common compromise: low enough to keep the loss down, high enough to stay above amplifier offset and noise. For high-side sensing use a current-sense amplifier; the shunt still sees I&#178;R either way.</div>';
-  verdictCache.shunt = {title:'Current sense shunt', cls:vCls, verdict:vTxt, inputs:engFmt(imax, 2)+' A full scale at '+engFmt(vs, 0)+' mV', notes:'dissipation '+engFmt(pw, 3)+' W, rate at '+(wStd ? wStd+' W' : 'above '+SHUNT_W[SHUNT_W.length-1]+' W')};
+  verdictCache.shunt = {title:'Current sense shunt', cls:vCls, verdict:vTxt, inputs:engFmt(imax, 2)+' A full scale at '+engFmt(vs, 0)+' mV', notes:'dissipation '+engFmt(pw, 3)+' W, rate at '+(wStd ? wStd+' W' : 'above '+STD_WATTS[STD_WATTS.length-1]+' W')};
 }
 function adcReport(){
   const out = document.getElementById('adcOut');
@@ -5611,8 +5613,7 @@ function cdropReport(){
   const aMm2 = rho*L*i/vmax*1e6;
   if(!isFinite(aMm2) || aMm2 <= 0){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
   const std = [1, 1.5, 2.5, 4, 6, 10, 16, 25, 35, 50, 70, 95, 120, 150, 185, 240, 300];
-  let pick = null;
-  for(const s of std) if(s >= aMm2){ pick = s; break; }
+  const pick = pickStd(std, aMm2);
   out.innerHTML = '<div class="out"><b>'+engFmt(aMm2, 2)+' mm&#178;</b> ('+engFmt(aMm2*1.9735, 2)+' kcmil) for '+engFmt(i, 1)+' A over '+(ft ? engFmt(l, 0)+' ft' : engFmt(l, 0)+' m')+' one way, at '+pct+'% drop ('+engFmt(vmax, 2)+' V)</div>'+
     (pick ? '<div class="out">smallest standard size that fits: <b>'+pick+' mm&#178;</b> ('+engFmt(pick*1.9735, 1)+' kcmil)</div>' : '<div class="out">no standard size reaches this - run conductors in parallel or raise the distribution voltage</div>')+
     '<div class="hint">A = 2&#183;L&#183;I&#183;&#961; / V<sub>drop</sub> at 20 &#176;C, with &#961;<sub>Cu</sub> = 1.724&#215;10&#8722;&#8312; and &#961;<sub>Al</sub> = 2.82&#215;10&#8722;&#8312; &#937;m. At operating temperature copper is roughly 20% more resistive. Ampacity codes and mechanical minimums can still demand a larger conductor than voltage drop alone.</div>';
@@ -5877,8 +5878,7 @@ function fsReport(){
   if(!(isNum(amb) && amb >= -55 && amb <= 125)){ out.innerHTML = '<span class="warn-note">Ambient temperature must be between -55 and 125 C.</span>'; return; }
   const derate = amb <= 25 ? 1 : Math.max(0.5, 1 - 0.005*(amb - 25));
   const need = I*1.25/derate;
-  let size = null;
-  for(const s of FUSE_SIZES){ if(s >= need){ size = s; break; } }
+  const size = pickStd(FUSE_SIZES, need);
   if(size === null){ out.innerHTML = '<span class="warn-note">Load '+engFmt(I,2)+' A needs a fuse above '+FUSE_SIZES[FUSE_SIZES.length-1]+' A - outside the common range, check an industrial-grade device.</span>'; return; }
   const slow = tools.fsType === 'slow';
   const type = slow ? 'slow-blow' : 'fast-acting';
