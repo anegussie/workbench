@@ -3273,19 +3273,135 @@ suite('electrical sizing verdicts', async () => {
       /core OK: 1\.00 T at 60 Hz stays under the 1\.5 T silicon-steel ceiling/.test(tfOk), tfOk.slice(0, 260));
     await set('tfNp', 100);
 
-    /* The sheet must now carry all nine verdict keys, not just the four mechanical ones. */
+    /* I2C default is 5 V, 200 pF and 1 us. The rise time is past the fast-mode
+       300 ns but exactly at the standard-mode 1000 ns ceiling, and 200 pF is inside
+       the 400 pF limit, so only the rise time is flagged. */
+    const i2cTxt = await text('i2cOut');
+    check('a 1 us rise is flagged outside fast-mode but named as exactly at the standard-mode ceiling',
+      /outside fast-mode I2C: rise time 1/.test(i2cTxt)
+        && /exceeds the fast-mode 0\.3/.test(i2cTxt)
+        && /exactly at that ceiling/.test(i2cTxt) && !/bus capacitance/.test(i2cTxt),
+      i2cTxt.slice(0, 220));
+    await set('i2cTr', 0.3);
+    const i2cOk = await text('i2cOut');
+    check('a 0.3 us rise on 200 pF is within fast-mode and says so with both limits',
+      /within fast-mode I2C/.test(i2cOk) && /300 ns limit/.test(i2cOk) && /400 pF limit/.test(i2cOk),
+      i2cOk.slice(0, 220));
+
+    /* LED default is 5 V, white 3.2 V at 20 mA: R = 90 ohm, and the E12 pick is
+       82 ohm giving 1.8/82 = 21.95 mA and 39.5 mW, so a 0.125 W part is 3.2x. */
+    const ledTxt = await text('ledOut');
+    check('the LED resistor verdict grades the E12 pick against standard power ratings',
+      /resistor rating OK: the E12 pick dissipates 40 mW and a 0\.125 W part is 3\.2x that/.test(ledTxt)
+        && /past the 2x bar/.test(ledTxt), ledTxt.slice(0, 220));
+
+    /* The sheet must carry every verdict key, not just the four mechanical ones. */
     await page.evaluate(() => document.getElementById('sheetCapture').click());
     const keys = await page.evaluate(() => designSheet.map(r => r.title));
     for (const t of ['Fuse sizing', 'PCB trace', 'Current sense shunt', 'MOSFET losses', 'Transformer core']) {
       check('capture logs the ' + t + ' verdict', keys.includes(t), keys.join(', '));
     }
-    check('the sheet holds nine distinct verdicts from nine panels', new Set(keys).size === 9, keys.join(', '));
+    check('the sheet holds eleven distinct verdicts from eleven panels', new Set(keys).size === 11, keys.join(', '));
     /* The empty-state copy only renders while the sheet is empty, so read it after
        clearing rather than while nine rows are on screen. */
     await page.evaluate(() => document.getElementById('sheetClear').click());
     const empty = await text('sheetList');
-    check('the empty-state copy names all nine captured panels',
-      /beam, buckling, vessel wall, wire ampacity, fuse, PCB trace, shunt, MOSFET, transformer/.test(empty), empty.slice(0, 200));
+    check('the empty-state copy names all eleven captured panels',
+      /beam, buckling, vessel wall, wire ampacity, fuse, PCB trace, shunt, MOSFET, transformer, I2C pull-up, LED resistor/.test(empty), empty.slice(0, 260));
+    check('no errors', errs.length === 0, errs.slice(0, 3).join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
+suite('calculator state persists and panels chain', async () => {
+  /* Two things were missing before: a reload reset every calculator to its defaults,
+     and dependent panels had to be retyped by hand. Both are pinned here against
+     hand calculations rather than against whatever the code prints.
+     Battery pack defaults are 4 cells in series at 3.7 V, so the bus is 14.8 V.
+     A copper wire carrying 10 A needs the gauge where the heat balance gives
+     I = pi*sqrt(h*30/(4*1.68e-8))*d^1.5 = 10 A, which is AWG 16.0 (1.29 mm).
+     A 50 mV shunt sense voltage is 0.05 V, the ADC reference it should span. */
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => { localStorage.removeItem('ptTools'); switchTab('tools'); });
+    await page.waitForSelector('#wireOut', { timeout: 10000 });
+    const val = id => page.evaluate(i => document.getElementById(i).value, id);
+    const set = async (id, v) => page.evaluate(([i, x]) => {
+      const el = document.getElementById(i);
+      el.value = String(x);
+      el.dispatchEvent(new Event(el.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
+    }, [id, v]);
+
+    /* chaining: pack bus voltage into the boost converter input */
+    await set('pkS', 4); await set('pkV', 3.7); await set('boVout', 12);
+    await page.click('[data-chain="packV"][data-to="boVin"]');
+    check('the pack chain writes 4 x 3.7 = 14.8 V into the boost input',
+      await val('boVin') === '14.8' && await page.evaluate(() => tools.boVin) === 14.8,
+      'boVin is ' + await val('boVin'));
+
+    /* chaining: the required gauge from the sizing verdict into the AWG panel */
+    await set('wireM', 'Cu'); await set('wireI', 10);
+    await page.click('[data-chain="wireReq"][data-to="awgG"]');
+    const g = await val('awgG');
+    check('a 10 A copper load chains AWG 16.0 into the AWG panel, not a raw float',
+      g === '16', 'awgG is ' + g);
+    const awgTxt = await page.evaluate(() => document.getElementById('awgOut').innerText.replace(/\n/g, ' | '));
+    check('the AWG panel re-ran on the chained gauge and quotes 1.29 mm',
+      /AWG 16/.test(awgTxt) && /1\.29 mm/.test(awgTxt), awgTxt.slice(0, 160));
+
+    /* chaining: shunt sense voltage into the ADC reference */
+    await set('shVs', 50);
+    await page.click('[data-chain="shVs"][data-to="adcVref"]');
+    check('a 50 mV sense voltage chains 0.05 V into the ADC reference',
+      await val('adcVref') === '0.05', 'adcVref is ' + await val('adcVref'));
+
+    /* chaining: converter output current into the fuse and the cable */
+    await set('bcIout', 3);
+    await page.click('[data-chain="bcIout"][data-to="fsI"]');
+    await page.click('[data-chain="bcIout"][data-to="wireI"]');
+    check('the buck output current chains into both the fuse load and the cable current',
+      await val('fsI') === '3' && await val('wireI') === '3',
+      'fsI ' + await val('fsI') + ', wireI ' + await val('wireI'));
+
+    /* persistence: a field survives a reload, and the report re-runs on it */
+    await set('vdVin', 24);
+    await page.waitForTimeout(500);
+    check('the calculator state is written to its own storage key',
+      await page.evaluate(() => !!localStorage.getItem('ptTools')), 'ptTools is missing');
+    await page.reload();
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#wireOut', { timeout: 10000 });
+    check('the voltage divider input survives a reload', await val('vdVin') === '24',
+      'vdVin is ' + await val('vdVin'));
+    check('the restored value also lands in tools, not just the markup',
+      await page.evaluate(() => tools.vdVin) === 24, 'tools.vdVin is ' + await page.evaluate(() => tools.vdVin));
+    /* the report does not echo Vin, so pin the arithmetic instead: 24 V across
+       R1 = 10 k and R2 = 4.7 k gives 24*4700/14700 = 7.6735 V unloaded */
+    const vdivTxt = await page.evaluate(() => document.getElementById('vdivOut').innerText.replace(/\n/g, ' | '));
+    check('the divider report re-ran on the restored 24 V, giving 7.673 V unloaded',
+      /7\.673 V unloaded/.test(vdivTxt), vdivTxt.slice(0, 160));
+    check('the chained gauge also survives, so a design is not lost halfway',
+      await val('awgG') === '16', 'awgG is ' + await val('awgG'));
+
+    /* A stored blob that no longer fits must be refused field by field. The reload
+       path cannot be used here, because the unload flush rewrites storage from the
+       live fields, so the restore pass is driven directly against a garbage blob. */
+    await page.evaluate(() => localStorage.setItem('ptTools', JSON.stringify({
+      vdVin: 'not-a-number', awgIns: '999C', wireI: '1e999', vdR1: '<script>alert(1)</script>'
+    })));
+    await page.evaluate(() => { loadToolsState(); restoreToolsState(); });
+    check('a non-numeric stored value is refused, leaving the field as it was',
+      await val('vdVin') === '24', 'vdVin is ' + await val('vdVin'));
+    check('a stored select value that is not among the options is refused',
+      await page.evaluate(() => document.getElementById('awgIns').value) === '60C',
+      'awgIns is ' + await page.evaluate(() => document.getElementById('awgIns').value));
+    check('an infinite stored value is refused', await val('wireI') === '3',
+      'wireI is ' + await val('wireI'));
+    check('a stored script tag never reaches the markup',
+      await page.evaluate(() => document.querySelectorAll('#tools-view script').length) === 0
+        && await page.evaluate(() => tools.vdR1) === 10000,
+      'vdR1 is ' + await page.evaluate(() => tools.vdR1));
     check('no errors', errs.length === 0, errs.slice(0, 3).join('; '));
   } finally {
     await browser.close();

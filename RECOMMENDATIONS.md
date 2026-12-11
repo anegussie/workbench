@@ -9,7 +9,7 @@ not fixes for anything currently broken. They focus on the two bug classes we
 just hit - a `dL*1000` unit error and two calculators left empty on load because
 they were never wired into the tools init render.
 
-**Status after the follow-up pass (395 tests passing).** Items 1, 2, 3 (partly)
+**Status after the follow-up pass (413 tests passing).** Items 1, 2, 3 (partly)
 and 4 (partly) are done as noted below. A whole new bug class surfaced while
 auditing the element data itself; see "What the data audit found".
 
@@ -48,7 +48,7 @@ pile up rows, and an identical re-capture is skipped.
 checked it against a limit written in L/min, so a legal 200 L/min was refused by
 a message claiming the ceiling was 120 L/min. The message now matches the field.
 
-**Action taken - electrical verdicts.** The verdict layer now covers nine panels,
+**Action taken - electrical verdicts.** The verdict layer now covers eleven panels,
 not four. `fsReport`, `pcbReport`, `shuntReport`, `mfReport` and `tfReport` each grade
 their number against a limit and reverse-size where the algebra allows it, and
 design sheet capture was extended to the same five. The fuse check needed real
@@ -69,12 +69,17 @@ TO-220 limit, 1.50 T and 101 minimum turns). `AWG ampacity is anchored` then pin
 ampacity fit itself: AWG 12 copper at exactly 20.0 A, AWG 8/10/12/14 within 6% of the
 tabulated figures (mean absolute error 2.9%, against 11.5% for the old rule), the
 d^1.5 ratio of 1.42x rather than the 1.59x area ratio, and sqrt-of-rise insulation and
-ambient derating. 395 checks pass.
+ambient derating. 413 checks pass.
 
-Still open on this priority: calculator defaults are not persisted (only filters
-are), panels are not chained (a torque result cannot feed the shaft or key panel),
-and the verdict layer covers nine panels rather than all 83 report functions - bolts,
-bearings, welds and keys are the obvious next ones.
+**Action taken - persistence and chaining.** Calculator inputs now persist under
+`ptTools` and restore after a reload with the same validation the fields use: a
+non-numeric, non-finite, over-long or non-option value is refused and the default
+stands. Panels chain by dispatching the target field's own event, so a chained value is
+validated exactly like a typed one, and the gauge chain is rounded to 0.1 AWG so the
+ampacity panel is not fed raw float noise.
+
+Still open on this priority: the verdict layer covers eleven panels rather than all 83
+report functions - bolts, bearings, welds and keys are the obvious next ones.
 
 ---
 
@@ -267,15 +272,16 @@ For the next round of work on making the app useful *inside* a design workflow, 
 `ENGINEER_PLAN.md`, which supersedes the engineer-usability part of this document.
 For the electrical half specifically, see `ELECTRICAL_PLAN.md`, which covers the 36
 electrical panels: verdicts, the ampacity scaling fix, and the missing protection,
-insulation, earthing, signal-integrity and drive categories. The verdicts and the
-ampacity fix are now done; see the DONE markers in that document.
+insulation, earthing, signal-integrity and drive categories. The verdicts, the ampacity fix, persistence and panel chaining are now done; see
+the DONE markers in that document.
 
-1. Persist calculator inputs and chain panels, so a torque result can feed the
-   shaft, key and bearing panels and a reload does not reset the defaults.
-2. Extend the verdict layer beyond the nine panels that have one to bolts, bearings,
+1. DONE. Calculator inputs persist under `ptTools` and panels chain, so a reload no
+   longer resets the defaults. Mechanical chaining (torque into shaft, key and
+   bearing) is the remaining half of that item.
+2. Extend the verdict layer beyond the eleven panels that have one to bolts, bearings,
    welds, keys and the remaining mechanical panels.
 3. **#5/#6** finish the independent-reference and scaling coverage for rebar, welds,
-   vessel heads and psychrometrics. 395 checks run in about 27 seconds through one
+   vessel heads and psychrometrics. 413 checks run in about 31 seconds through one
    shared Chromium instance.
 4. The generator follow-ups above (live re-fetch once the network is reachable, and a
    vapour-pressure consistency warning at generation time rather than only in the UI).

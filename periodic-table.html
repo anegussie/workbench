@@ -3771,6 +3771,13 @@ const AMP_REF_DT = 30;                          // K of allowable rise at the an
 function awgAmpacity(res, d_mm, dT){ return Math.PI*Math.sqrt(AMP_H*dT/(4*res))*Math.pow(d_mm/1000, 1.5); }
 /* Gauge from a required diameter: the inverse of awgDiameter above. */
 function awgFromDiameter(d_mm){ return 36 - 39*Math.log(d_mm/0.127)/Math.log(92); }
+/* invert I = pi*sqrt(h*dT/(4*rho))*d^1.5 for the gauge that carries a current at
+   the reference condition. Shared by the sizing verdict and the AWG chain, so
+   there is one formula rather than two copies that can drift apart. */
+function wireReqGauge(res, I){
+  if(!isNum(res) || res <= 0 || !isNum(I) || I <= 0) return NaN;
+  return awgFromDiameter(Math.pow(I/(Math.PI*Math.sqrt(AMP_H*AMP_REF_DT/(4*res))), 2/3)*1000);
+}
 function fmtOhm(r){ return r < 0.01 ? (r*1000).toFixed(2)+' m\u03a9' : r < 1 ? (r*1000).toFixed(1)+' m\u03a9' : r.toFixed(3)+' \u03a9'; }
 function wireReport(){
   const out = document.getElementById('wireOut');
@@ -3795,9 +3802,8 @@ function wireReport(){
   if(I > 0){
     const amp = awgAmpacity(el.res, d, AMP_REF_DT);
     const margin = amp/I;
-    /* invert I = pi*sqrt(h*dT/(4*rho))*d^1.5 for the diameter that carries I */
-    const dreq = Math.pow(I/(Math.PI*Math.sqrt(AMP_H*AMP_REF_DT/(4*el.res))), 2/3)*1000;
-    const nreq = awgFromDiameter(dreq);
+    const nreq = wireReqGauge(el.res, I);
+    const dreq = isNum(nreq) ? awgDiameter(nreq) : NaN;
     const Areq = Math.PI*dreq*dreq/4;
     sizing = ' Required gauge for '+I+' A: about AWG '+nreq.toFixed(1)+' ('+dreq.toFixed(2)+' mm, '+Areq.toFixed(2)+' mm2); this wire carries about '+amp.toFixed(1)+' A at a '+AMP_REF_DT+' K rise, margin '+margin.toFixed(2)+'x.';
     if(margin >= 1.25){ vCls = 'ok'; vTxt = 'ampacity OK: '+amp.toFixed(1)+' A clears 125% of the '+I+' A load'; }
@@ -4184,11 +4190,97 @@ function verdict(cls, label){ return '<span class="flag '+cls+'">'+esc(label)+'<
    alongside the saved filters. */
 const SHEET_KEY = 'ptDesignSheet';
 let designSheet = [];
+/* ---------- calculator state (persisted in localStorage) ----------
+   Saved by input id rather than by tools key, because the ids are what the panels
+   render from and what the handlers validate. Restoring walks the rendered fields,
+   checks each stored value against what that field can actually accept - a number
+   field needs a finite number, a select needs one of its own options - and then
+   drives the field's own event, so the existing handler does the parsing and the
+   report re-runs. Nothing is trusted just because it came back from storage, and a
+   field whose stored value no longer fits is left at its default instead of being
+   forced into a state the panel would reject. */
+const TOOLS_KEY = 'ptTools';
+let toolsSaved = {};
+let toolsSaveTimer = null;
+function loadToolsState(){
+  try {
+    const raw = JSON.parse(localStorage.getItem(TOOLS_KEY) || '{}');
+    toolsSaved = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+  } catch(e){ toolsSaved = {}; }
+}
+function toolsSnapshot(){
+  const snap = {};
+  document.querySelectorAll('#tools-view input, #tools-view select').forEach(el => {
+    if(el.id && el.id !== 'toolsSearch') snap[el.id] = el.value;
+  });
+  return snap;
+}
+function saveToolsState(){
+  try { localStorage.setItem(TOOLS_KEY, JSON.stringify(toolsSnapshot())); } catch(e) {}
+}
+function queueToolsSave(){
+  if(toolsSaveTimer) clearTimeout(toolsSaveTimer);
+  toolsSaveTimer = setTimeout(saveToolsState, 300);
+}
+function restoreToolsState(){
+  for(const id in toolsSaved){
+    if(id === 'toolsSearch') continue;
+    const el = document.getElementById(id);
+    if(!el) continue;
+    const v = toolsSaved[id];
+    if(typeof v !== 'string' && typeof v !== 'number') continue;
+    const s = String(v);
+    if(el.tagName === 'SELECT'){
+      let ok = false;
+      for(const o of el.options){ if(o.value === s){ ok = true; break; } }
+      if(!ok) continue;
+    } else if(el.type === 'number'){
+      if(s === '' || !isFinite(Number(s))) continue;
+    } else if(s.length > 400) continue;
+    if(el.value === s) continue;
+    el.value = s;
+    el.dispatchEvent(new Event(el.tagName === 'SELECT' ? 'change' : 'input', {bubbles: true}));
+  }
+}
+/* ---------- chaining panels ----------
+   A battery pack's bus voltage is a converter's input; the current a pack or a
+   converter supplies is what a fuse and a cable have to carry; the gauge the
+   sizing verdict asks for is the gauge the AWG panel then derates for real
+   insulation and ambient. Rather than retyping those numbers by hand, panels
+   offer buttons that write their own result into the dependent panel's field and
+   re-run that panel. The dependent panel's own handler still does the parsing and
+   the guard check, so a chained value is validated exactly like a typed one and
+   nothing bypasses the code that owns the field. */
+function chainTo(id, value){
+  const el = document.getElementById(id);
+  if(!el || !isNum(value)) return false;
+  el.value = value;
+  el.dispatchEvent(new Event(el.tagName === 'SELECT' ? 'change' : 'input', {bubbles: true}));
+  el.scrollIntoView({block:'center', behavior:'smooth'});
+  return true;
+}
+/* the value a panel hands off, computed the same way its own report computes it */
+const CHAIN_OUT = {
+  packV: () => num(tools.pkS)*num(tools.pkV),
+  packLoad: () => num(tools.pkLoad),
+  bcIout: () => num(tools.bcIout),
+  boIout: () => num(tools.boIout),
+  /* rounded to the same gauge precision the sizing verdict quotes, so the AWG
+     panel does not receive a float it would print in full */
+  wireReq: () => { const e = elOf(tools.wireM); const n = e ? wireReqGauge(e.res, num(tools.wireI)) : NaN;
+    return isNum(n) ? Math.round(n*10)/10 : NaN; },
+  /* the shunt's full-scale sense voltage is the range the amplifier or ADC in front
+     of it has to span, so it becomes the ADC reference in volts */
+  shVs: () => num(tools.shVs)/1000
+};
+function chainRow(items){
+  return items.map(it => '<button class="chip" data-chain="'+it.from+'" data-to="'+it.to+'">'+it.label+'</button>').join('');
+}
 /* the four sizing panels record their verdict here as they compute; the sheet
    button pushes them in, so typing in a field does not spam the log */
 const verdictCache = {};
 function captureVerdicts(){
-  const keys = ['beam', 'buck', 'pv', 'wire', 'fuse', 'trace', 'shunt', 'fet', 'xfmr'];
+  const keys = ['beam', 'buck', 'pv', 'wire', 'fuse', 'trace', 'shunt', 'fet', 'xfmr', 'i2c', 'led'];
   let n = 0;
   for(const k of keys){
     const e = verdictCache[k];
@@ -4227,7 +4319,7 @@ function sheetCSV(){
 function renderSheet(){
   const box = document.getElementById('sheetList');
   if(!box) return;
-  if(!designSheet.length){ box.innerHTML = '<div class="warn-note">Empty - run a sizing calculator (beam, buckling, vessel wall, wire ampacity, fuse, PCB trace, shunt, MOSFET, transformer) and its verdict lands here.</div>'; return; }
+  if(!designSheet.length){ box.innerHTML = '<div class="warn-note">Empty - run a sizing calculator (beam, buckling, vessel wall, wire ampacity, fuse, PCB trace, shunt, MOSFET, transformer, I2C pull-up, LED resistor) and its verdict lands here.</div>'; return; }
   box.innerHTML = designSheet.map((e, i) => '<div class="sheet-row"><div class="sheet-head">'+
     '<b>'+esc(e.title)+'</b><span class="flag '+esc(e.cls)+'">'+esc(e.verdict)+'</span>'+((e.at) ? '<span class="fine">'+esc(e.at)+'</span>' : '')+'</div>'+
     '<div class="fine">'+esc(e.inputs)+'</div><div class="fine">'+esc(e.notes)+'</div>'+
@@ -4740,8 +4832,23 @@ function ledReport(){
   if(!isFinite(R) || !isFinite(best) || best <= 0){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
   const Ifb = (Vs - V0)/best*1000;
   const Pdb = (Vs - V0)*Ifb;
+  /* Standard resistor power ratings in watts. Same bar as the shunt panel: rate the
+     resistor at least double what it dissipates, then take the next size up. */
+  const LED_W = [0.125, 0.25, 0.5, 1, 2, 3, 5, 10, 20];
+  const needW = Pdb*1e-3*2;
+  let wStd = null;
+  for(const x of LED_W) if(x >= needW){ wStd = x; break; }
+  /* wStd is the first standard size at or above twice the dissipation, so a
+     found part always clears the bar; only an oversized load fails. */
+  const vCls = wStd ? 'ok' : 'warn';
+  const vTxt = wStd
+    ? 'resistor rating OK: the E12 pick dissipates '+Pdb.toFixed(0)+' mW and a '+wStd+' W part is '+((wStd/(Pdb*1e-3))).toFixed(1)+'x that, past the 2x bar'
+    : 'resistor rating FAIL: '+Pdb.toFixed(0)+' mW needs more than the largest common '+LED_W[LED_W.length-1]+' W part';
+  verdictCache.led = {title:'LED series resistor', cls:vCls, verdict:vTxt,
+    inputs:Vs+' V supply, '+tools.ledVf+' LED at '+If+' mA', notes:'E12 pick '+best.toLocaleString()+' \u03a9 giving '+Ifb.toFixed(1)+' mA'};
   out.innerHTML = '<div class="out"><b>'+Vs+' V supply, '+tools.ledVf+' LED at '+If+' mA</b></div>'+
-    '<div class="out">series resistor <b>'+R.toFixed(1)+' &Omega;</b>, dissipating <b>'+Pd.toFixed(0)+' mW</b> (pick a '+(Pd > 250 ? '1 W' : Pd > 125 ? '0.5 W' : '0.25 W')+' part for margin)</div>'+
+    '<div class="out">'+vTxt+'</div>'+
+    '<div class="out">series resistor <b>'+R.toFixed(1)+' &Omega;</b>, dissipating <b>'+Pd.toFixed(0)+' mW</b></div>'+
     '<div class="out">nearest E12 value: <b>'+best.toLocaleString()+' &Omega;</b>, giving '+Ifb.toFixed(1)+' mA and '+Pdb.toFixed(0)+' mW in the resistor</div>'+
     '<div class="hint">R = (Vsupply - Vf) / If. Never run a LED from a voltage source without a series resistor: forward voltage sags with heat and current runs away. For dimming, use PWM rather than raising the resistance - the colour of white and blue LEDs shifts as current changes.</div>';
 }
@@ -5351,7 +5458,25 @@ function i2cReport(){
   if(!isFinite(rmax) || !isFinite(rmin)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
   if(rmin >= rmax){ out.innerHTML = '<div class="hint">Rmin ('+engOhm(rmin)+') exceeds Rmax ('+engOhm(rmax)+'): '+cb+' pF of bus capacitance cannot charge fast enough for a '+tr+' &#956;s rise with a 3 mA sink. Split the bus, shorten the wiring, or drop to 100 kHz and allow more rise time.</div>'; return; }
   const pick = pickE12(rmax, true);
-  out.innerHTML = '<div class="out"><b>'+engOhm(rmin)+' to '+engOhm(rmax)+'</b> for a '+tr+' &#956;s rise on '+cb+' pF</div>'+
+  /* Fast-mode I2C (UM10204) caps the rise time at 300 ns and the bus capacitance at
+     400 pF. Both are spec limits, not rules of thumb, so the verdict quotes them. */
+  const TR_FAST = 0.3, CB_FAST = 400;
+  let vCls = 'ok', vTxt = '';
+  if(tr > TR_FAST || cb > CB_FAST){
+    const bad = [];
+    if(tr > TR_FAST) bad.push('rise time '+tr+' &#956;s exceeds the fast-mode '+TR_FAST+' &#956;s');
+    if(cb > CB_FAST) bad.push('bus capacitance '+cb+' pF exceeds the fast-mode '+CB_FAST+' pF');
+    vCls = 'warn';
+    const std = tr <= 1.0
+      ? ' - standard mode allows a 1000 ns rise, so '+tr+' &#956;s sits '+((tr === 1.0) ? 'exactly at that ceiling' : 'inside it')
+      : ' - even the standard-mode 1000 ns rise limit is exceeded';
+    vTxt = 'outside fast-mode I2C: '+bad.join(', ')+std;
+  } else {
+    vTxt = 'within fast-mode I2C: rise '+tr+' &#956;s of the 300 ns limit, bus capacitance '+cb+' pF of the 400 pF limit';
+  }
+  verdictCache.i2c = {title:'I2C pull-up', cls:vCls, verdict:vTxt, inputs:vcc+' V, '+cb+' pF, '+tr+' &#956;s', notes:''};
+  out.innerHTML = '<div class="out">'+vTxt+'</div>'+
+    '<div class="out"><b>'+engOhm(rmin)+' to '+engOhm(rmax)+'</b> for a '+tr+' &#956;s rise on '+cb+' pF</div>'+
     (pick ? '<div class="out">largest E12 inside the window: <b>'+engOhm(pick)+'</b>'+((pick < rmin) ? ' - below Rmin, the 3 mA sink cannot pull the line low enough' : '')+'</div>' : '<div class="out">no E12 value fits this window - use a custom resistor</div>')+
     '<div class="hint">Rmax = tr / (0.8473 &#183; Cbus) - the 30-70% rise of an RC charging curve. Rmin keeps the low-level driver inside its 3 mA sink rating: (Vcc - 0.4 V) / 3 mA. Too small a pull-up wastes current on every low; too large one rounds the edges and invites false clocking.</div>';
 }
@@ -5997,7 +6122,9 @@ function renderTools(){
       '<div class="fields"><select id="wireM" aria-label="Conductor element">'+ELEMENTS.filter(e => e.phase === 'solid' && isNum(e.res)).map(e => '<option value="'+e.s+'"'+(e.s===tools.wireM?' selected':'')+'>'+e.s+' '+e.n+'</option>').join('')+'</select>'+
       'AWG <select id="wireAwg" aria-label="AWG gauge">'+[1,2,4,6,8,10,12,14,16,20,24].map(a => '<option value="'+a+'"'+(a===tools.wireAwg?' selected':'')+'>'+a+'</option>').join('')+'</select>'+
       'length <input type="number" id="wireL" aria-label="Wire length, metres" value="'+tools.wireL+'"> m current <input type="number" id="wireI" aria-label="Current, amperes" value="'+tools.wireI+'"> A</div>'+
-      '<div id="wireOut"></div></div>'+
+      '<div id="wireOut"></div>'+
+      '<div class="fields">'+chainRow([
+        {from:'wireReq', to:'awgG', label:'required gauge to AWG panel'}])+'</div></div>'+
     '<div class="calc"><h4>Insulation and heat loss</h4>'+
       '<div class="fields"><select id="insM" aria-label="Insulation material">'+MATERIALS.map(m => '<option value="'+m[0]+'"'+(m[0]===tools.insM?' selected':'')+'>'+m[0]+'</option>').join('')+'</select>'+
       'thickness <input type="number" id="insD" aria-label="Insulation thickness, millimetres" value="'+tools.insD+'"> mm area <input type="number" id="insA" aria-label="Area, square metres" value="'+tools.insA+'"> m2 ' + '\u0394T <input type="number" id="insDT" aria-label="Temperature difference, kelvin" value="'+tools.insDT+'"> K</div>'+
@@ -6267,7 +6394,10 @@ function renderTools(){
     '<div class="calc"><h4>Buck converter</h4>'+
       '<div class="fields">Vin <input type="number" id="bcVin" aria-label="Buck input voltage, volts" step="any" value="'+tools.bcVin+'"> V, Vout <input type="number" id="bcVout" aria-label="Buck output voltage, volts" step="any" value="'+tools.bcVout+'"> V</div>'+
       '<div class="fields">Iout <input type="number" id="bcIout" aria-label="Buck output current, amps" step="any" value="'+tools.bcIout+'"> A, fsw <input type="number" id="bcFsw" aria-label="Switching frequency, kilohertz" step="any" value="'+tools.bcFsw+'"> kHz, L <input type="number" id="bcL" aria-label="Inductor, microhenries" step="any" value="'+tools.bcL+'"> &micro;H</div>'+
-      '<div id="buckcOut"></div></div>'+
+      '<div id="buckcOut"></div>'+
+      '<div class="fields">'+chainRow([
+        {from:'bcIout', to:'fsI', label:'output A to fuse load'},
+        {from:'bcIout', to:'wireI', label:'output A to cable current'}])+'</div></div>'+
     '<div class="calc"><h4>Power factor correction</h4>'+
       '<div class="fields">real power <input type="number" id="pfcP" aria-label="Real power, kilowatts" step="any" value="'+tools.pfcP+'"> kW</div>'+
       '<div class="fields">existing pf <input type="number" id="pfcPf1" aria-label="Existing power factor" step="any" value="'+tools.pfcPf1+'">, target pf <input type="number" id="pfcPf2" aria-label="Target power factor" step="any" value="'+tools.pfcPf2+'"></div>'+
@@ -6275,7 +6405,9 @@ function renderTools(){
     '<div class="calc"><h4>Current sense shunt</h4>'+
       '<div class="fields">full-scale current <input type="number" id="shImax" aria-label="Full-scale current, amps" step="any" value="'+tools.shImax+'"> A</div>'+
       '<div class="fields">sense voltage <input type="number" id="shVs" aria-label="Sense voltage at full scale, millivolts" step="any" value="'+tools.shVs+'"> mV</div>'+
-      '<div id="shuntOut"></div></div>'+
+      '<div id="shuntOut"></div>'+
+      '<div class="fields">'+chainRow([
+        {from:'shVs', to:'adcVref', label:'sense V to ADC reference'}])+'</div></div>'+
     '<div class="calc"><h4>ADC resolution</h4>'+
       '<div class="fields">reference <input type="number" id="adcVref" aria-label="ADC reference voltage, volts" step="any" value="'+tools.adcVref+'"> V, resolution <input type="number" id="adcBits" aria-label="ADC resolution, bits" step="any" value="'+tools.adcBits+'"> bits</div>'+
       '<div id="adcOut"></div></div>'+
@@ -6311,7 +6443,12 @@ function renderTools(){
     '<div class="calc"><h4>Battery pack builder</h4>'+
       '<div class="fields">series cells <input type="number" id="pkS" aria-label="Series cell count" step="1" value="'+tools.pkS+'">S, parallel cells <input type="number" id="pkP" aria-label="Parallel cell count" step="1" value="'+tools.pkP+'">P, cell voltage <input type="number" id="pkV" aria-label="Cell voltage, volts" step="any" value="'+tools.pkV+'"> V</div>'+
       '<div class="fields">cell capacity <input type="number" id="pkAh" aria-label="Cell capacity, amp hours" step="any" value="'+tools.pkAh+'"> Ah, load current <input type="number" id="pkLoad" aria-label="Load current, amperes" step="any" value="'+tools.pkLoad+'"> A</div>'+
-      '<div id="packOut"></div></div>'+
+      '<div id="packOut"></div>'+
+      '<div class="fields">'+chainRow([
+        {from:'packV', to:'bcVin', label:'pack V to buck Vin'},
+        {from:'packV', to:'boVin', label:'pack V to boost Vin'},
+        {from:'packLoad', to:'fsI', label:'load A to fuse load'},
+        {from:'packLoad', to:'wireI', label:'load A to cable current'}])+'</div></div>'+
     '<div class="calc"><h4>Resistor colour code</h4>'+
       '<div class="fields">bands <select id="rbBands" aria-label="Number of resistor bands"><option value="4"'+(tools.rbBands==='4'?' selected':'')+'>4</option><option value="5"'+(tools.rbBands==='5'?' selected':'')+'>5</option></select></div>'+
       '<div class="fields" id="rbBandsWrap"></div>'+
@@ -6330,7 +6467,10 @@ function renderTools(){
       '<div class="fields">Vin <input type="number" id="boVin" aria-label="Input voltage, volts" step="any" value="'+tools.boVin+'"> V, Vout <input type="number" id="boVout" aria-label="Output voltage, volts" step="any" value="'+tools.boVout+'"> V</div>'+
       '<div class="fields">Iout <input type="number" id="boIout" aria-label="Output current, amperes" step="any" value="'+tools.boIout+'"> A, fsw <input type="number" id="boFsw" aria-label="Switching frequency, kilohertz" step="any" value="'+tools.boFsw+'"> kHz</div>'+
       '<div class="fields">L <input type="number" id="boL" aria-label="Inductance, microhenries" step="any" value="'+tools.boL+'"> &micro;H, efficiency <input type="number" id="boEff" aria-label="Efficiency, fraction" step="any" value="'+tools.boEff+'"></div>'+
-      '<div id="boOut"></div></div>'+
+      '<div id="boOut"></div>'+
+      '<div class="fields">'+chainRow([
+        {from:'boIout', to:'fsI', label:'output A to fuse load'},
+        {from:'boIout', to:'wireI', label:'output A to cable current'}])+'</div></div>'+
     '<div class="calc"><h4>AWG wire ampacity</h4>'+
       '<div class="fields">gauge AWG <input type="number" id="awgG" aria-label="AWG gauge" step="1" value="'+tools.awgG+'">, insulation <select id="awgIns" aria-label="Insulation temperature rating"><option value="60C"'+(tools.awgIns==='60C'?' selected':'')+'>60 &deg;C</option><option value="75C"'+(tools.awgIns==='75C'?' selected':'')+'>75 &deg;C</option><option value="90C"'+(tools.awgIns==='90C'?' selected':'')+'>90 &deg;C</option></select></div>'+
       '<div class="fields">length <input type="number" id="awgLen" aria-label="Wire length, metres" step="any" value="'+tools.awgLen+'"> m, ambient <input type="number" id="awgAmb" aria-label="Ambient temperature, Celsius" step="any" value="'+tools.awgAmb+'"> &deg;C</div>'+
@@ -6765,6 +6905,9 @@ function renderTools(){
   gearReport(); motReport(); pumpReport(); hxReport(); orifReport(); loopReport(); opaReport(); rcReport();
   weldReport(); keyReport(); manningReport(); weirReport(); whReport(); hsReport(); t55Report(); sgReport(); ceReport();
   vdivReport(); znrReport(); i2cReport(); smcapReport(); lcrestReport(); buckcReport(); pfcReport(); shuntReport(); adcReport(); cdropReport(); tfReport(); cpeReport(); mfReport(); stReport(); ntcReport(); packReport(); rbReport(); fsReport(); lsReport(); boReport(); awgReport();
+  /* restoring comes last, once every field has its handler, so a stored value drives
+     the real panel rather than only landing in the markup */
+  restoreToolsState();
   document.getElementById('toolsSearch').addEventListener('input', e => { toolsFilterQ = e.target.value; toolsFilter(); });
   document.getElementById('sheetCapture').addEventListener('click', () => {
     const n = captureVerdicts();
@@ -6988,6 +7131,26 @@ function init(){
   buildPresets();
   loadSaved();
   loadSheet();
+  loadToolsState();
+  /* One delegated pair of listeners covers every calculator field, because
+     renderTools() replaces the markup but the container element survives. The
+     filter box is deliberately left out of the snapshot: a reload that hid half
+     the calculators would be more annoying than a reload that forgot them. */
+  const tv = document.getElementById('tools-view');
+  tv.addEventListener('input', queueToolsSave);
+  tv.addEventListener('change', queueToolsSave);
+  tv.addEventListener('click', queueToolsSave);
+  /* chain buttons live inside the panels, so delegation covers them however the
+     markup is rebuilt; the source value comes from CHAIN_OUT, computed the same
+     way the source panel computes it */
+  tv.addEventListener('click', e => {
+    const btn = e.target.closest('[data-chain]');
+    if(!btn) return;
+    const get = CHAIN_OUT[btn.dataset.chain];
+    if(!get) return;
+    chainTo(btn.dataset.to, get());
+  });
+  window.addEventListener('pagehide', saveToolsState);
   renderSaved();
   restoreHash();
   applyState();

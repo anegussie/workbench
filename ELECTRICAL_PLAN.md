@@ -17,9 +17,10 @@ Three findings from reading the code, in order of how much they matter.
 
 At the time of writing `verdictCache` held exactly four keys (`beam`, `buck`, `pv`,
 `wire`); of the 36 electrical panels only `wireReport` emitted a PASS / marginal / FAIL
-badge. It now holds nine. `fsReport`, `pcbReport`, `shuntReport`, `mfReport` and
-`tfReport` grade their number against a limit and reverse-size where the algebra
-allows, and design sheet capture covers the same nine panels.
+badge. It now holds eleven keys: nine electrical panels plus beam bending and column
+buckling. `fsReport`, `pcbReport`, `shuntReport`, `mfReport`, `tfReport`, `ledReport`
+and `i2cReport` grade their number against a limit, and design sheet capture covers
+the same eleven panels.
 
 The fuse panel was the clearest case. It computed the inrush energy as
 `i2t = inrush*inrush*dur` and then said only that the fuse "should absorb it; verify
@@ -181,12 +182,14 @@ work:
 - A voltage divider, shunt, ADC and amplifier chain has to be rebuilt by hand after
   every reload, because each stage's output is the next stage's input.
 - The design sheet used to capture only beam, buckling, vessel and wire. That half is
-  now fixed: capture covers nine panels including fuse, trace, shunt, MOSFET and
-  transformer, so an electrical calculation can be handed on.
+  now fixed: capture covers eleven panels including fuse, trace, shunt, MOSFET,
+  transformer, I2C pull-up and LED resistor, so an electrical calculation can be
+  handed on.
 
-Recommended, still open: persist `tools` under its own localStorage key with the same
-validation the inputs use, and let each panel push its result into the dependent panel's
-field.
+Also DONE: `tools` persists under its own localStorage key (`ptTools`) with the same
+validation the inputs use, so a reload no longer resets the calculators, and dependent
+panels chain into one another - a pack voltage feeds the converter input, a required
+AWG gauge feeds the ampacity panel, a shunt sense voltage feeds the ADC reference.
 
 Worth recording here because it is the same class of bug: six electrical panels had no
 `tools` defaults at all and opened on their guard message with the inputs rendering the
@@ -205,7 +208,8 @@ whose output is a guard message is not a pass, and "not empty" is too weak a tes
 2. DONE. Ampacity now comes from the heat balance I = pi*sqrt(h*dT/(4*rho))*d^1.5,
    anchored on AWG 12 copper at 20 A with h pinned in a test; insulation rating and
    ambient act through the allowable rise alone, and bundling is an explicit allowance.
-3. Persist and chain the electrical panels; extend design sheet capture to them.
+3. DONE. Calculator state now persists under its own storage key and dependent panels
+   chain into one another; design sheet capture covers eleven panels.
 4. Fault current and coordination, then insulation coordination, then earthing.
 5. Signal integrity, harmonics, transformer losses, drive starting methods.
 6. Imperial companions across the electrical panels and imperial literals in search.

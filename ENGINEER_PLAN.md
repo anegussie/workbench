@@ -2,7 +2,7 @@
 
 State of the app as of commit `11730d7`: 89 rendered calculator panels, 83 report
 functions, 85 calculator cards, 382 `tools` state keys (275 numeric inputs, 109 selectors), 36 engineering materials,
-395 passing checks. Nine panels carry a sizing verdict and nine feed the design sheet.
+413 passing checks. Eleven panels carry a sizing verdict and eleven feed the design sheet.
 The app still answers "what is the number" for 74 of the 83 report functions. What an
 engineer actually needs is "is this part acceptable, what do I change, and how do I
 hand it on".
@@ -17,21 +17,22 @@ This plan is ordered by how much it changes daily use, not by cost.
   column buckling, pressure vessel wall, wire ampacity, fuse sizing, PCB trace,
   current sense shunt, MOSFET loss and transformer core**. 9 of 83 report functions.
   The other 74 print a number and leave the judgement to the reader.
-- Reverse sizing on those same 9 panels: required section modulus, minimum depth or
+- Reverse sizing on those same eleven panels: required section modulus, minimum depth or
   diameter naming which limit governs, max span, max load with stress and deflection
   caps separately, length before yielding governs instead of buckling, required AWG
   gauge and cross section, minimum fuse rating for an inrush pulse, required trace
   width in mils, and minimum primary turns to hold flux density under 1.5 T.
 - A persisted, exportable design sheet (`ptDesignSheet` in localStorage): title,
   timestamp, verdict, inputs and reasoning, with capture / CSV export / clear /
-  per-row remove, now covering all nine verdicted panels.
-- Saved element filters persist across reloads. Calculator inputs do not.
+  per-row remove, now covering all eleven verdicted panels.
+- Saved element filters and calculator inputs both persist across reloads; the
+  calculator state lives under its own key (`ptTools`) and is validated on restore.
 
 ---
 
-## Priority 1 - Verdicts everywhere, not on nine panels
+## Priority 1 - Verdicts everywhere, not on eleven panels
 
-The nine verdicted panels prove the pattern works. The value comes from covering the
+The eleven verdicted panels prove the pattern works. The value comes from covering the
 panels where a wrong number is expensive rather than merely inconvenient.
 
 Add a verdict to, in this order:
