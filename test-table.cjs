@@ -3295,19 +3295,48 @@ suite('electrical sizing verdicts', async () => {
       /resistor rating OK: the E12 pick dissipates 40 mW and a 0\.125 W part is 3\.2x that/.test(ledTxt)
         && /past the 2x bar/.test(ledTxt), ledTxt.slice(0, 220));
 
+    /* Fault current default is 100 kVA at 480 V with 5.75% impedance. The full-load
+       current is 100000/(root-3 x 480) = 120.28 A and the bolted fault is that over
+       0.0575 = 2091.8 A, so a 10,000 A device sits at 4.78x and passes. At 6% the
+       fault is 2004.7 A. A 500 kVA transformer gives 601.4 A full load and 10,459 A
+       of fault, which a 7,500 A device cannot interrupt. */
+    const fltTxt = await text('fltOut');
+    check('a 100 kVA transformer at 480 V with 5.75% impedance puts 2,092 A of fault on the busbars',
+      /2,092 A/.test(fltTxt) && /full-load current 120\.28 A/.test(fltTxt), fltTxt.slice(0, 240));
+    check('a 10,000 A device is judged OK against that fault at 4.78x',
+      /interrupting rating OK: a 10,000 A device faces 2,092 A, 4\.78x the fault/.test(fltTxt), fltTxt.slice(0, 240));
+    check('the panel refuses to derive clearing time and says why the melt integral fails here',
+      /meaningless because heat diffuses out of the element/.test(fltTxt)
+        && /manufacturer time-current curve/.test(fltTxt), fltTxt.slice(0, 400));
+    await set('fltZ', 6);
+    const flt6 = await text('fltOut');
+    check('6% impedance on the same transformer gives 2,005 A, not a different order of magnitude',
+      /2,005 A/.test(flt6) && /impedance 6% of base/.test(flt6), flt6.slice(0, 240));
+    await set('fltZ', 5.75); await set('fltAIR', 2500);
+    const fltMid = await text('fltOut');
+    check('a 2,500 A device clears 2,092 A but lands in the marginal band, not OK',
+      /interrupting rating OK: a 2,500 A device faces 2,092 A, 1\.20x the fault/.test(fltMid), fltMid.slice(0, 240));
+    await set('fltKVA', 500); await set('fltAIR', 7500);
+    const fltFail = await text('fltOut');
+    check('a 500 kVA transformer faults at 10,459 A, so a 7,500 A device is a hard FAIL',
+      /10,459 A/.test(fltFail) && /full-load current 601\.41 A/.test(fltFail)
+        && /interrupting rating FAIL: a 7,500 A device faces 10,459 A and cannot interrupt it/.test(fltFail),
+      fltFail.slice(0, 300));
+    await set('fltKVA', 100); await set('fltAIR', 10000);
+
     /* The sheet must carry every verdict key, not just the four mechanical ones. */
     await page.evaluate(() => document.getElementById('sheetCapture').click());
     const keys = await page.evaluate(() => designSheet.map(r => r.title));
-    for (const t of ['Fuse sizing', 'PCB trace', 'Current sense shunt', 'MOSFET losses', 'Transformer core']) {
+    for (const t of ['Fault current and interrupting rating', 'Fuse sizing', 'PCB trace', 'Current sense shunt', 'MOSFET losses', 'Transformer core']) {
       check('capture logs the ' + t + ' verdict', keys.includes(t), keys.join(', '));
     }
-    check('the sheet holds eleven distinct verdicts from eleven panels', new Set(keys).size === 11, keys.join(', '));
+    check('the sheet holds twelve distinct verdicts from twelve panels', new Set(keys).size === 12, keys.join(', '));
     /* The empty-state copy only renders while the sheet is empty, so read it after
        clearing rather than while nine rows are on screen. */
     await page.evaluate(() => document.getElementById('sheetClear').click());
     const empty = await text('sheetList');
-    check('the empty-state copy names all eleven captured panels',
-      /beam, buckling, vessel wall, wire ampacity, fuse, PCB trace, shunt, MOSFET, transformer, I2C pull-up, LED resistor/.test(empty), empty.slice(0, 260));
+    check('the empty-state copy names every verdict panel, sorted by title',
+      /Beam bending, Column buckling, Current sense shunt, Fault current and interrupting rating, Fuse sizing, I2C pull-up, LED series resistor, MOSFET losses, PCB trace, Pressure vessel wall, Transformer core, Wire ampacity/.test(empty), empty.slice(0, 300));
     check('no errors', errs.length === 0, errs.slice(0, 3).join('; '));
   } finally {
     await browser.close();

@@ -3167,6 +3167,7 @@ const tools = {
   pipeFluid:'Water 20 C', pipeRough:'Commercial steel', pipeID:25, pipeQ:20, pipeL:10,
   cylBore:50, cylRod:28, cylP:100, cylQ:20,
   acV:400, acI:10, acPF:0.85, acEff:90,
+  fltKVA:100, fltV:480, fltZ:5.75, fltAIR:10000,
   brgType:'Deep groove ball', brgC:12.7, brgFr:1.5, brgRpm:1500, brgRel:'90',
   ledVs:5, ledVf:'White (3.2 V)', ledIf:20,
   battV:3.7, battAh:2.5, battLoad:500, battUnit:'mW',
@@ -4280,7 +4281,9 @@ function chainRow(items){
    button pushes them in, so typing in a field does not spam the log */
 const verdictCache = {};
 function captureVerdicts(){
-  const keys = ['beam', 'buck', 'pv', 'wire', 'fuse', 'trace', 'shunt', 'fet', 'xfmr', 'i2c', 'led'];
+  /* Every panel that has produced a verdict, in key order, so adding a panel needs
+     no second list to be kept in step with the first. */
+  const keys = Object.keys(verdictCache).sort();
   let n = 0;
   for(const k of keys){
     const e = verdictCache[k];
@@ -4319,7 +4322,11 @@ function sheetCSV(){
 function renderSheet(){
   const box = document.getElementById('sheetList');
   if(!box) return;
-  if(!designSheet.length){ box.innerHTML = '<div class="warn-note">Empty - run a sizing calculator (beam, buckling, vessel wall, wire ampacity, fuse, PCB trace, shunt, MOSFET, transformer, I2C pull-up, LED resistor) and its verdict lands here.</div>'; return; }
+  if(!designSheet.length){
+    const names = Object.values(verdictCache).map(e => e.title).sort();
+    box.innerHTML = '<div class="warn-note">Empty - run a sizing calculator ('+names.join(', ')+') and its verdict lands here.</div>';
+    return;
+  }
   box.innerHTML = designSheet.map((e, i) => '<div class="sheet-row"><div class="sheet-head">'+
     '<b>'+esc(e.title)+'</b><span class="flag '+esc(e.cls)+'">'+esc(e.verdict)+'</span>'+((e.at) ? '<span class="fine">'+esc(e.at)+'</span>' : '')+'</div>'+
     '<div class="fine">'+esc(e.inputs)+'</div><div class="fine">'+esc(e.notes)+'</div>'+
@@ -4794,6 +4801,37 @@ function acReport(){
     '<div class="out">apparent power <b>'+(S/1000).toFixed(2)+' kVA</b>, real power <b>'+(P/1000).toFixed(2)+' kW</b>'+(us ? ' ('+(P/745.7).toFixed(2)+' hp input)' : '')+', reactive '+((Qv/1000).toFixed(2))+' kvar</div>'+
     '<div class="out">shaft output '+(shaft/1000).toFixed(2)+' kW'+(us ? ' ('+(shaft/745.7).toFixed(2)+' hp)' : '')+' at '+eff+'% efficiency</div>'+
     '<div class="hint">Three-phase: S = root-3 x V_LL x I_line, P = S x pf. Correcting pf from '+pf.toFixed(2)+' to 0.95 cuts line current about '+(100*(1 - pf/0.95)).toFixed(0)+'% for the same real power - that is why utilities penalise poor pf. Motor nameplates list output power; input is output divided by efficiency.</div>';
+}
+/* Prospective fault current at the transformer terminals, and whether the device
+   downstream can interrupt it. The impedance comes from the transformer nameplate,
+   so this is the bolted fault at the busbars - the worst case, and the figure an
+   interrupting rating has to be compared against. Nothing here stretches the fuse
+   panel's adiabatic melt integral across fault currents: at these levels that
+   integral predicts tens of microseconds, which is meaningless because heat leaves
+   the element instead of staying in it. Clearing time has to come from the
+   manufacturer's time-current curve, which this app has no data for. */
+function fltReport(){
+  const out = document.getElementById('fltOut');
+  const kva = num(tools.fltKVA), v = num(tools.fltV), z = num(tools.fltZ), air = num(tools.fltAIR);
+  if(!(isNum(kva) && kva > 0 && kva <= 1e4)){ out.innerHTML = '<span class="warn-note">Transformer rating must be between 0 and 10,000 kVA.</span>'; return; }
+  if(!(isNum(v) && v > 0 && v <= 1e6)){ out.innerHTML = '<span class="warn-note">Line voltage must be between 0 and 1 MV.</span>'; return; }
+  if(!(isNum(z) && z > 0 && z <= 25)){ out.innerHTML = '<span class="warn-note">Transformer impedance must be between 0 and 25 percent.</span>'; return; }
+  if(!(isNum(air) && air > 0 && air <= 1e6)){ out.innerHTML = '<span class="warn-note">Interrupting rating must be between 0 and 1 MA.</span>'; return; }
+  const flc = kva*1e3/(Math.sqrt(3)*v);                     /* full-load line current, A */
+  const fault = flc/(z/100);                               /* bolted three-phase fault, A */
+  if(!isFinite(flc) || !isFinite(fault)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  const clears = air >= fault;
+  const ratio = air/fault;
+  const cls = clears ? (ratio >= 1.25 ? 'ok' : 'mid') : 'warn';
+  const txt = clears
+    ? 'interrupting rating OK: a '+air.toLocaleString()+' A device faces '+Math.round(fault).toLocaleString()+' A, '+ratio.toFixed(2)+'x the fault'
+    : 'interrupting rating FAIL: a '+air.toLocaleString()+' A device faces '+Math.round(fault).toLocaleString()+' A and cannot interrupt it';
+  out.innerHTML = '<div class="out"><b>'+Math.round(fault).toLocaleString()+' A</b> prospective fault at '+v+' V from a '+kva+' kVA transformer</div>'+
+    '<div class="out">full-load current '+flc.toFixed(2)+' A, impedance '+z+'% of base</div>'+
+    '<div class="out">'+verdict(cls, txt)+'</div>'+
+    '<div class="hint">I_flt = FLC / Z, where FLC = kVA x 1000 / (root-3 x V). This is the bolted fault at the busbars, so it is the largest the device will ever see; a fault further out sees less because the cable adds impedance. The rating comparison is the one thing a nameplate can settle. Clearing time cannot be derived here - the adiabatic melt integral in the fuse panel would give tens of microseconds at '+Math.round(fault).toLocaleString()+' A, which is meaningless because heat diffuses out of the element - so take the let-through and the clearing time from the manufacturer time-current curve.</div>';
+  verdictCache.fault = {title:'Fault current and interrupting rating', cls:cls, verdict:txt,
+    inputs:kva+' kVA at '+v+' V, '+z+'% impedance', notes:'prospective fault '+Math.round(fault).toLocaleString()+' A against a '+air.toLocaleString()+' A rating'};
 }
 function brgReport(){
   const out = document.getElementById('brgOut');
@@ -6279,6 +6317,10 @@ function renderTools(){
       '<div class="fields">line voltage <input type="number" id="acV" aria-label="Line voltage, volts" step="any" value="'+tools.acV+'"> V, line current <input type="number" id="acI" aria-label="Line current, amperes" step="any" value="'+tools.acI+'"> A</div>'+
       '<div class="fields">power factor <input type="number" id="acPF" aria-label="Power factor" step="any" value="'+tools.acPF+'">, motor efficiency <input type="number" id="acEff" aria-label="Motor efficiency, percent" step="any" value="'+tools.acEff+'"> %</div>'+
       '<div id="acOut"></div></div>'+
+    '<div class="calc"><h4>Fault current and interrupting rating</h4>'+
+      '<div class="fields">transformer <input type="number" id="fltKVA" aria-label="Transformer rating, kilovolt-amperes" step="any" value="'+tools.fltKVA+'"> kVA at <input type="number" id="fltV" aria-label="Line voltage, volts" step="any" value="'+tools.fltV+'"> V</div>'+
+      '<div class="fields">impedance <input type="number" id="fltZ" aria-label="Transformer impedance, percent" step="any" value="'+tools.fltZ+'"> %, device interrupting rating <input type="number" id="fltAIR" aria-label="Interrupting rating, amperes" step="any" value="'+tools.fltAIR+'"> A</div>'+
+      '<div id="fltOut"></div></div>'+
     '<div class="calc"><h4>Bearing life (L10)</h4>'+
       '<div class="fields">bearing <select id="brgType" aria-label="Bearing type">'+BRG_TYPES.map(f => '<option value="'+f[0]+'"'+(f[0]===tools.brgType?' selected':'')+'>'+f[0]+'</option>').join('')+'</select></div>'+
       '<div class="fields">dynamic capacity C <input type="number" id="brgC" aria-label="Dynamic capacity, kilonewtons" step="any" value="'+tools.brgC+'"> kN, radial load <input type="number" id="brgFr" aria-label="Radial load, kilonewtons" step="any" value="'+tools.brgFr+'"> kN</div>'+
@@ -6709,6 +6751,10 @@ function renderTools(){
   on('acI', e => { tools.acI = num(e.target.value); acReport(); });
   on('acPF', e => { tools.acPF = num(e.target.value); acReport(); });
   on('acEff', e => { tools.acEff = num(e.target.value); acReport(); });
+  on('fltKVA', e => { tools.fltKVA = num(e.target.value); fltReport(); });
+  on('fltV', e => { tools.fltV = num(e.target.value); fltReport(); });
+  on('fltZ', e => { tools.fltZ = num(e.target.value); fltReport(); });
+  on('fltAIR', e => { tools.fltAIR = num(e.target.value); fltReport(); });
   document.getElementById('brgType').addEventListener('change', e => { tools.brgType = e.target.value; brgReport(); });
   on('brgC', e => { tools.brgC = num(e.target.value); brgReport(); });
   on('brgFr', e => { tools.brgFr = num(e.target.value); brgReport(); });
@@ -6900,7 +6946,7 @@ function renderTools(){
   vpReport(); galReport(); subReport(); partReport(); wireReport(); insReport();
   beamReport(); buckReport(); torsReport(); pcbReport(); rebarReport(); thermalStressReport(); transientReport();
   pvReport(); boltReport(); sprReport(); skinReport(); xrdReport(); rtdReport(); combReport();
-  pipeReport(); cylReport(); acReport(); brgReport(); ledReport(); battReport();
+  pipeReport(); cylReport(); acReport(); fltReport(); brgReport(); ledReport(); battReport();
   bdReport(); fitReport(); toothReport(); psychReport(); valveReport(); critReport();
   gearReport(); motReport(); pumpReport(); hxReport(); orifReport(); loopReport(); opaReport(); rcReport();
   weldReport(); keyReport(); manningReport(); weirReport(); whReport(); hsReport(); t55Report(); sgReport(); ceReport();
