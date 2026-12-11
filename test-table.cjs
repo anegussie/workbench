@@ -332,6 +332,50 @@ suite('unit conversion', async () => {
     check('uohm cm query filters the grid', !/^0 of/.test(q.uohm), q.uohm);
     check('ft/s query filters the grid', !/^0 of/.test(q.fts), q.fts);
 
+    /* Ranges carry a unit per bound. The pattern used to put one unit after the second
+       number, so "mp 300 C to 500 C" matched nothing and the numbers were left behind as
+       search words. Hand figures: 300 C = 573.15 K, 500 C = 773.15 K; 32 F = 273.15 K and
+       212 F = 373.15 K; 1 y and 10 y are 1 and 10 years. */
+    const ranges = await page.evaluate(() => {
+      const g = q => { const c = parseQueryCached(q); return c; };
+      return {
+        cToC: g('mp 300 c to 500 c'),
+        fToF: g('mp 32 f to 212 f'),
+        between: g('mp between 300 c and 500 c'),
+        kelvin: g('mp 500 k to 1000 k'),
+        years: g('half life 1 y to 10 y'),
+        degF: g('mp 100 deg f'),
+        lbin3: g('density 0.03 lb/in3'),
+      };
+    });
+    const pair = c => [c.conds[0] && c.conds[0][2], c.conds[1] && c.conds[1][2]];
+    check('mp 300 C to 500 C is 573.15 to 773.15 K',
+      JSON.stringify(pair(ranges.cToC)) === '[573.15,773.15]', JSON.stringify(ranges.cToC.conds));
+    check('mp 32 F to 212 F is 273.15 to 373.15 K',
+      JSON.stringify(pair(ranges.fToF)) === '[273.15,373.15]', JSON.stringify(ranges.fToF.conds));
+    check('between takes a unit on each bound too',
+      JSON.stringify(pair(ranges.between)) === '[573.15,773.15]', JSON.stringify(ranges.between.conds));
+    check('bare kelvin bounds no longer leak the second number as a search word',
+      JSON.stringify(pair(ranges.kelvin)) === '[500,1000]' && ranges.kelvin.words.length === 0,
+      JSON.stringify(ranges.kelvin));
+    check('1 y to 10 y is 1 to 10 years with no leftover word',
+      JSON.stringify(pair(ranges.years)) === '[1,10]' && ranges.years.words.length === 0,
+      JSON.stringify(ranges.years));
+    /* "100 deg F" used to read as 100 kelvin, because the degree word was dropped as a
+       search word and the F never reached the converter: 100 F = 310.93 K */
+    const f100 = (100 - 32) / 1.8 + 273.15;
+    check('100 deg F converts to 310.93 K, not to 100 K',
+      Math.abs(ranges.degF.conds[0][2] - f100 * 0.9) < 0.01 && Math.abs(ranges.degF.conds[1][2] - f100 * 1.1) < 0.01,
+      JSON.stringify(ranges.degF.conds));
+    /* a cubic inch is 1/1728 of a cubic foot, so lb/in3 needs its own factor.
+       0.03 lb/in3 = 0.03 x 16.0185 x 1728 = 830 kg/m3, and density is stored in g/cm3,
+       so the lower bound is 0.830 x 0.9 = 0.747 g/cm3. */
+    const lbIn3 = 0.03 * 16.0185 * 1728 / 1000;
+    check('0.03 lb/in3 is 0.830 g/cm3 with no stray unit word left behind',
+      Math.abs(ranges.lbin3.conds[0][2] - lbIn3 * 0.9) < 1e-6
+        && Math.abs(ranges.lbin3.conds[1][2] - lbIn3 * 1.1) < 1e-6 && ranges.lbin3.words.length === 0,
+      JSON.stringify(ranges.lbin3));
+
     /* A temperature typed without a unit means what the table is showing. Found while
        auditing search against the display units: in Fahrenheit mode "mp > 1500" silently
        meant 1500 K, so the filter disagreed with the numbers on screen. */

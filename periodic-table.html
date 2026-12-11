@@ -1155,7 +1155,7 @@ const RAW_UNITS = ['kg/m3','g/cm3','g/ml','g/cc','kj/mol','j/mol','kcal/mol','ca
   'ohm m','ohm cm','ohm','siemens','mho','m/s','km/s','cm/s','mph','kilograms','kilogram','grams','gram','tonnes','tonne',
   'angstroms','angstrom','micrometre','micrometer','micron','kelvin','celsius','fahrenheit','degrees','degree','atmosphere',
   'years','year','hours','hour','minutes','minute','seconds','second','pounds','pound','percent','atm','bar','kpa','mpa','gpa',
-  'torr','mmhg','psi','kev','mev','dalton','ppm','ppb','miles','mile','feet','foot','lbs','lb','kcal','cal','tons','ton','yrs','mins','secs','km','cm','mm','um','nm','pm','hr','sec','min','ev','kj','kg','mg','yr','day','days','hour','m','g','u','a','c','f','%'];
+  'torr','mmhg','psi','kev','mev','dalton','ppm','ppb','miles','mile','feet','foot','lbs','lb','kcal','cal','tons','ton','yrs','mins','secs','km','cm','mm','um','nm','pm','hr','sec','min','ev','kj','kg','mg','yr','y','day','days','hour','m','g','u','a','c','f','k','deg','degf','degc','deg f','deg c','deg k','degrees f','degrees c','deg fahrenheit','deg celsius','lb/in3','%'];
 const UNIT_ALT = RAW_UNITS.sort((x, y) => y.length - x.length).join('|');
 
 function csShorthand(el){
@@ -1345,7 +1345,10 @@ const UNIT_FACTORS = {
   torr:['Pa',133.322], mmhg:['Pa',133.322], psi:['Pa',6894.76],
   ksi:['Pa',6.894757e6], inhg:['Pa',3386.39], barabs:['Pa',1e5],
   kgm3:['kg/m3',1], gcm3:['kg/m3',1000], gml:['kg/m3',1000], gcc:['kg/m3',1000],
-  lbft3:['kg/m3',16.0185], gl:['kg/m3',1], mlmol:['cm3/mol',1],
+  lbft3:['kg/m3',16.0185],
+  /* a cubic inch is 1/1728 of a cubic foot, so the imperial density spelling has to
+     carry its own factor or "0.03 lb/in3" is read as 0.03 kg/m3 */
+  lbin3:['kg/m3',16.0185*1728], gl:['kg/m3',1], mlmol:['cm3/mol',1],
   /* mass flow and per-kilogram heat: no stored property uses these dimensions yet, but
      declaring them keeps the spelling from being read as a bare number */
   kgh:['kg/s',2.7777778e-4], lbh:['kg/s',1.2599788e-4],
@@ -1392,8 +1395,11 @@ function unitConvert(key, v, u){
   if(!isFinite(v)) return v;
   if(TEMP_KEYS.includes(key)){
     const nu = normUnit(u);
-    if(nu === 'c' || nu === 'celsius') return v + 273.15;
-    if(nu === 'f' || nu === 'fahrenheit') return (v - 32) / 1.8 + 273.15;
+    /* "100 deg F" and "100 degF" are how people write it; without these the degree
+       word is dropped as a search word and 100 is read as 100 kelvin, which is
+       silently wrong rather than merely unhelpful */
+    if(nu === 'c' || nu === 'celsius' || nu === 'degc' || nu === 'degcelsius') return v + 273.15;
+    if(nu === 'f' || nu === 'fahrenheit' || nu === 'degf' || nu === 'degfahrenheit') return (v - 32) / 1.8 + 273.15;
     /* No unit written means the number was read off the table, so it is in whatever
        temperature unit the table is showing. "mp > 1500" in Fahrenheit mode has to
        mean 1500 F, not 1500 K, or the same query returns different rows depending on
@@ -1428,7 +1434,7 @@ const UNIT_WORDS = new Set(['ev','electronvolt','electronvolts','kelvin','celsiu
   'millilitre','milliliter','angstrom','angstroms','amu','dalton','tonne','ton','tons','year','years','yrs','day','days',
   'hour','hours','hr','hrs','minute','minutes','min','sec','second','seconds','meter','metre','meters','metres',
   'centimetre','centimeter','millimetre','millimeter','kilometre','kilometer','inch','inches','foot','feet','psi','hz',
-  'hertz','percent','percentage','square','cubic','molar','molal','ppm','pb','cm3','cm','m3','cc','ml','micron','um','cal','calorie','btu','hp','tesla','gauss','mohs','vickers','brinell','rayl','stokes','mobility','thousand','million','billion','trillion']);
+  'hertz','percent','percentage','square','cubic','molar','molal','ppm','pb','cm3','cm','m3','cc','ml','micron','um','cal','calorie','btu','hp','tesla','gauss','mohs','vickers','brinell','rayl','stokes','mobility','kelvin','k','deg','degf','degc','in3','thousand','million','billion','trillion']);
 const STOP_WORDS = new Set(['phase', 'element', 'elements', 'state', 'of', 'the', 'a', 'an', 'with', 'and', 'or', 'has', 'have', 'very', 'find', 'list', 'show', 'which', 'what', 'is', 'are', 'be', 'true', 'false', 'at', 'in', 'on', 'by', 'to', 'for', 'that', 'this', 'well', 'more', 'most', 'least', 'than', 'too', 'also', 'some', 'many', 'used', 'use', 'highly', 'quite', 'rather', 'room', 'temperature', 'ambient', 'conditions', 'standard', 'normally', 'usually', 'material', 'materials', 'only', 'all', 'every', 'both', 'just', 'give', 'me']);
 /* Light stemming: plural and inflected forms map onto the same base word, so
    "batteries", "conductors" and "wiring" match what the records actually say. */
@@ -1552,21 +1558,25 @@ function parseQuery(q){
     else words.push(...parts.filter(w => !STOP_WORDS.has(w) && !UNIT_WORDS.has(w)));
   }
   s = s.replace(opRe, ' ');
-  const addRange = (keyParts, lo, hi, unit) => {
+  /* Each bound carries its own unit, so "mp 500 C to 1000 F" converts both ends.
+     The old pattern put a single unit after the second number, which meant a unit
+     written on the first bound broke the match and the whole range fell through to
+     free text with the numbers left behind as search words. */
+  const addRange = (keyParts, lo, loUnit, hi, hiUnit) => {
     const k = keyInParts(keyParts);
     if(!k.key || !isNumKey(k.key)){ words.push(...keyParts); return; }
-    lo = unitConvert(k.key, lo, unit); hi = unitConvert(k.key, hi, unit);
+    lo = unitConvert(k.key, lo, loUnit); hi = unitConvert(k.key, hi, hiUnit);
     conds.push([k.key, '>=', Math.min(lo, hi)], [k.key, '<=', Math.max(lo, hi)]);
   };
-  /* "mp between 500 and 1000 K" */
-  const rangeRe = new RegExp(KEY + '\\s+between\\s+' + NUM + SCALE_WORD + '\\s+and\\s+' + NUM + SCALE_WORD + UN, 'g');
+  /* "mp between 500 and 1000 K", "mp between 500 C and 1000 F" */
+  const rangeRe = new RegExp(KEY + '\\s+between\\s+' + NUM + SCALE_WORD + UN + '\\s+and\\s+' + NUM + SCALE_WORD + UN, 'g');
   while((m = rangeRe.exec(s)) !== null)
-    addRange(m[1].trim().split(/\s+/), scaledNum(parseFloat(m[2]), m[3]), scaledNum(parseFloat(m[4]), m[5]), m[6]);
+    addRange(m[1].trim().split(/\s+/), scaledNum(parseFloat(m[2]), m[3]), m[4], scaledNum(parseFloat(m[5]), m[6]), m[7]);
   s = s.replace(rangeRe, ' ');
-  /* "atomic number 20-30", "mp 500 to 1000" */
-  const dashRe = new RegExp(KEY + '\\s+' + NUM + SCALE_WORD + '\\s*(?:to|-)\\s*' + NUM + SCALE_WORD + UN, 'g');
+  /* "atomic number 20-30", "mp 500 to 1000", "mp 300 C to 500 C" */
+  const dashRe = new RegExp(KEY + '\\s+' + NUM + SCALE_WORD + UN + '\\s*(?:to|-)\\s*' + NUM + SCALE_WORD + UN, 'g');
   while((m = dashRe.exec(s)) !== null)
-    addRange(m[1].trim().split(/\s+/), scaledNum(parseFloat(m[2]), m[3]), scaledNum(parseFloat(m[4]), m[5]), m[6]);
+    addRange(m[1].trim().split(/\s+/), scaledNum(parseFloat(m[2]), m[3]), m[4], scaledNum(parseFloat(m[5]), m[6]), m[7]);
   s = s.replace(dashRe, ' ');
 
   // "group 17", "period 2", "block d", "phase gas" - key and value with no operator

@@ -159,18 +159,23 @@ currently runs elsewhere:
 
 ## Finding 4 - Electrical panels ignore the units mode
 
-Of the 36 electrical panels, only `skinReport`, `acReport` and `motReport` consult the
-units mode. Everything else prints SI only, so a US-mode user gets no imperial
-companions on voltage drop, cable size, shunt dissipation or transformer ratings, while
-`cdropReport` already carries kcmil and `insReport` already carries R-value and Btu/h.
+Measured: 21 of the 84 report functions consult the units mode, and they are almost all
+mechanical - beam, buckling, torsion, bolt, spring, gear, vessel, pipe, pump, orifice,
+weir, water hammer, critical speed, heat sink, transient and part cost, plus `skinReport`,
+`acReport` and `motReport`. So the electrical half is thin rather than absent: US-mode
+users get no imperial companions on voltage drop, cable size, shunt dissipation or
+transformer ratings, while `cdropReport` already carries kcmil and `insReport` already
+carries R-value and Btu/h.
 
 Recommended: add imperial companions in parentheses after the SI value on the panels
 where US practice differs in kind rather than scale - conductor size in kcmil and AWG
 side by side, cable drop in percent and volts, shunt dissipation in watts, transformer
 rating in kVA. Keep SI mode free of imperial noise, as the existing suites enforce.
 
-Also worth adding: imperial literals in free-text search ("0.5 inch", "3/4 in"), which
-the query engine does not currently parse.
+Also worth adding: imperial literals in free-text search. Fraction literals ("3/4 in")
+are still not parsed, but the unit spellings themselves are now covered: `k`, `y`,
+`lb/in3`, `deg F`, `deg F` written across two tokens and the spelled-out degree forms all
+reach the converter, and each bound of a range carries its own unit.
 
 ---
 
