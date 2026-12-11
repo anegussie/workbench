@@ -2635,6 +2635,27 @@ suite('unit prefixes and temperature spellings agree', async () => {
     await set([['motP', 6.7056], ['motUnit', 'hp']]);
     check('6.7056 hp is the same 27.3 N m', Math.abs(num(/torque at shaft speed ([\d.]+) N m/, await text('motOut')) - 27.28) < 0.05, (await text('motOut')).slice(0, 160));
 
+    /* Star-delta: at 400 V with 2 ohm per phase, delta line current is
+       root-3 x 400 / 2 = 346.4 A and star is 400/(root-3 x 2) = 115.5 A, which is
+       exactly one third. Chaining the star figure into the fuse inrush field makes
+       the fuse panel judge 115.5 A for its own duration against the melting I2t. */
+    await set([['motV', 400], ['motZ', 2], ['motStart', 'DOL']]);
+    const startTxt = await text('motOut');
+    check('direct-on-line at 400 V over 2 ohm per phase is 346.4 A and star is 115.5 A',
+      /direct-on-line 346\.4 A/.test(startTxt) && /star-delta 115\.5 A/.test(startTxt)
+        && /one third of direct-on-line/.test(startTxt), startTxt.slice(0, 240));
+    await set([['motStart', 'star']]);
+    check('the star connection is the one reported as drawing 115.5 A',
+      /the star connection draws 115\.5 A/.test(await text('motOut')), (await text('motOut')).slice(0, 240));
+    await page.evaluate(() => document.querySelector('[data-to="fsInrush"]').click());
+    check('the starting current chains into the fuse inrush field, rounded as printed',
+      (await page.evaluate(() => document.getElementById('fsInrush').value)) === '115.5',
+      await page.evaluate(() => document.getElementById('fsInrush').value));
+    await set([['motStart', 'DOL'], ['motZ', 0]]);
+    check('a zero locked-rotor impedance is refused in the units shown next to the field',
+      /Locked-rotor impedance must be positive and at most 10,000/.test(await text('motOut')), (await text('motOut')).slice(0, 200));
+    await set([['motV', 400], ['motZ', 2], ['motStart', 'DOL']]);
+
     /* imperial companions on the same line: R-value 1 m2K/W is 5.674 ft2 F h/Btu,
        1 W is 3.41214 Btu/h, 1 m3 is 35.3147 ft3 */
     await set([['insM', 'Mineral wool'], ['insD', 50], ['insA', 10], ['insDT', 20]]);

@@ -54,14 +54,16 @@ boiling point at all).
 
 ## Engineering calculators and verdicts
 
-The tools tab carries 89 calculator panels: 275 numeric inputs and 109 selectors, backed by
-382 keys in the `tools` state object. Nine of them
-- beam bending, column buckling, pressure vessel wall, wire ampacity, fuse sizing, PCB
-trace, current sense shunt, MOSFET loss and transformer core - do more than print a
-number: each grades the result against a named limit (PASS / marginal / FAIL), says
-where that limit comes from, and runs the algebra backwards to give the size the design
-actually needs (required section modulus, minimum depth, max span, minimum fuse rating,
-required trace width in mils, minimum primary turns).
+The tools tab carries 86 cards: 84 calculator panels that compute an answer, plus the
+design sheet and a constants reference. They take 281 numeric inputs and 105 selectors,
+backed by 389 keys in the `tools` state object.
+
+Thirteen of the calculators do more than print a number: each grades the result against
+a named limit (PASS / marginal / FAIL), says where that limit comes from, and runs the
+algebra backwards where the design has a size to solve for. They are beam bending,
+column buckling, pressure vessel wall, wire ampacity, conductor voltage drop, fault
+current and interrupting rating, fuse sizing, PCB trace, current sense shunt, MOSFET
+loss, transformer core, I2C pull-up and LED series resistor.
 
 Any verdict can be pushed into a design sheet (`ptDesignSheet` in localStorage, alongside
 the saved filters) holding title, timestamp, verdict, inputs and reasoning, then exported

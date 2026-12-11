@@ -130,12 +130,21 @@ one exists, and name the gap where neither is available.
 
 ---
 
-## Order of attack
+## Order of attack and status
 
-1. Fault current and interrupting rating, with the adiabatic extrapolation explicitly
-   refused.
-2. Voltage drop grading, using the pick-and-grade loop as the template.
-3. One shared standard-size picker across the five panels.
-4. Star-delta starting feeding the fuse inrush comparison.
-5. Imperial companions and imperial literals in search.
-6. Smoothing capacitor ripple and battery C-rate verdicts.
+1. Fault current and interrupting rating - **shipped**. The panel derives full-load
+   current and the bolted fault, grades the device's rating at a 1.25x bar, and refuses
+   to extrapolate the adiabatic melt integral, naming the manufacturer time-current
+   curve instead.
+2. Voltage drop grading - **shipped**. The DC cable panel now reports the real drop of
+   the chosen standard size and grades the allowance against the 3% branch and 5% total
+   ceilings, labelled as NEC informational guidance rather than a requirement.
+3. One shared standard-size picker - **shipped** as `pickStd` over `STD_WATTS` and
+   `E12_M`, used by the LED, shunt, conductor and fuse panels. The trace and AWG panels
+   still hand-roll their loops.
+4. Star-delta starting - **shipped** in the motor panel: direct-on-line and star line
+   currents from supply voltage and per-phase locked-rotor impedance, with a chain chip
+   feeding the fuse inrush field. The impedance is an input, because no NEMA code table
+   is available to derive it.
+5. Imperial companions and imperial literals in search - open.
+6. Smoothing capacitor ripple and battery C-rate verdicts - open.

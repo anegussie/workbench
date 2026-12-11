@@ -3173,7 +3173,7 @@ const tools = {
   battV:3.7, battAh:2.5, battLoad:500, battUnit:'mW',
   /* spur gears, motor torque, pump affinity, heat exchanger, orifice flow, 4-20 mA loop, op-amp gain, RC filter */
   gearN1:17, gearN2:43, gearMod:2, gearRpm:1750,
-  motPoles:4, motHz:60, motRpm:1750, motP:5, motUnit:'kW',
+  motPoles:4, motHz:60, motRpm:1750, motP:5, motUnit:'kW', motV:400, motZ:2, motStart:'DOL',
   pumpN1:1750, pumpQ1:100, pumpH1:30, pumpN2:1450,
   hxThIn:80, hxThOut:50, hxTcIn:20, hxTcOut:35, hxU:800, hxQ:20,
   orifFluid:'Water 20 C', orifCd:'Sharp-edged orifice plate', orifD:25, orifDP:50,
@@ -4272,7 +4272,13 @@ const CHAIN_OUT = {
     return isNum(n) ? Math.round(n*10)/10 : NaN; },
   /* the shunt's full-scale sense voltage is the range the amplifier or ADC in front
      of it has to span, so it becomes the ADC reference in volts */
-  shVs: () => num(tools.shVs)/1000
+  shVs: () => num(tools.shVs)/1000,
+  /* the line current the chosen starting connection draws at lock, which is the
+     inrush figure the fuse panel's I2t comparison needs */
+  motStart: () => { const v = num(tools.motV), z = num(tools.motZ);
+    if(!(isNum(v) && v > 0 && isNum(z) && z > 0)) return NaN;
+    const a = tools.motStart === 'star' ? v/(Math.sqrt(3)*z) : Math.sqrt(3)*v/z;
+    return isNum(a) ? Math.round(a*10)/10 : NaN; }
 };
 function chainRow(items){
   return items.map(it => '<button class="chip" data-chain="'+it.from+'" data-to="'+it.to+'">'+it.label+'</button>').join('');
@@ -5149,6 +5155,19 @@ function motReport(){
     if(isFinite(T) && T > 0){
       html += '<div class="out">torque '+(spin ? 'at shaft speed' : 'at synchronous speed')+' <b>'+T.toFixed(1)+' N m</b>'+(state.units === 'US' ? ' ('+(T*0.737562).toFixed(1)+' lb ft)' : '')+'</div>';
     }
+  }
+  /* Starting current. In delta the winding sees the full line voltage, so the
+     line current is root-3 times the phase current; in star the winding sees
+     V/root-3, and the line current equals the phase current. The ratio between
+     them is exactly one third, independent of V and Z. */
+  const vs = num(tools.motV), zz = num(tools.motZ);
+  if(isNum(vs) && (vs <= 0 || vs > 1e6)){ html += '<div class="warn-note">Supply voltage must be between 0 and 1,000,000 V.</div>'; }
+  else if(isNum(zz) && (zz <= 0 || zz > 1e4)){ html += '<div class="warn-note">Locked-rotor impedance must be positive and at most 10,000 &#937;.</div>'; }
+  else if(isNum(vs) && vs > 0 && isNum(zz) && zz > 0){
+    const idol = Math.sqrt(3)*vs/zz, istar = vs/(Math.sqrt(3)*zz);
+    const sel = tools.motStart === 'star' ? istar : idol;
+    html += '<div class="out">starting current: direct-on-line <b>'+idol.toFixed(1)+' A</b>, star-delta <b>'+istar.toFixed(1)+' A</b> - one third of direct-on-line, and the '+tools.motStart+' connection draws '+sel.toFixed(1)+' A</div>'
+      + '<div class="hint">Star-delta only suits a motor that is already running lightly loaded when the contactor changes over, because in star the winding sees V/root-3 and torque falls with the square of voltage. The changeover transient is not modelled here. If the nameplate gives a locked-rotor current instead of an impedance, use Z = root-3 x V / I. The I&sup2;t comparison in the fuse panel needs the acceleration time as well: a fan reaches speed in a couple of seconds, a high-inertia load takes much longer.</div>';
   }
   html += '<div class="hint">Synchronous speed = 120 x frequency / poles. An induction motor always runs a few percent below synchronous (slip rises with load); a synchronous or PM motor runs exactly at it. Torque = 9550 x kW / rpm, or 5252 x hp / rpm for lb ft.</div>';
   out.innerHTML = html;
@@ -6365,6 +6384,9 @@ function renderTools(){
     '<div class="calc"><h4>Motor torque and synchronous speed</h4>'+
       '<div class="fields">poles <input type="number" id="motPoles" aria-label="Number of poles" step="1" value="'+tools.motPoles+'">, frequency <select id="motHz" aria-label="Line frequency in hertz"><option'+(tools.motHz===50?' selected':'')+'>50</option><option'+(tools.motHz===60?' selected':'')+'>60</option></select> Hz</div>'+
       '<div class="fields">shaft speed <input type="number" id="motRpm" aria-label="Shaft speed, rpm" step="any" value="'+tools.motRpm+'"> rpm, power <input type="number" id="motP" aria-label="Motor power" step="any" value="'+tools.motP+'"> <select id="motUnit" aria-label="Power unit"><option'+(tools.motUnit==='kW'?' selected':'')+'>kW</option><option'+(tools.motUnit==='hp'?' selected':'')+'>hp</option></select></div>'+
+      '<div class="fields">starting: supply <input type="number" id="motV" aria-label="Supply voltage, volts" step="any" value="'+tools.motV+'"> V, per-phase locked-rotor impedance <input type="number" id="motZ" aria-label="Locked-rotor impedance per phase, ohms" step="any" value="'+tools.motZ+'"> &#937;, connection <select id="motStart" aria-label="Starting connection"><option value="DOL"'+(tools.motStart==='DOL'?' selected':'')+'>direct-on-line</option><option value="star"'+(tools.motStart==='star'?' selected':'')+'>star-delta</option></select></div>'+
+      '<div class="fields">'+chainRow([
+        {from:'motStart', to:'fsInrush', label:'starting current to fuse inrush'}])+'</div>'+
       '<div id="motOut"></div></div>'+
     '<div class="calc"><h4>Pump and fan affinity laws</h4>'+
       '<div class="fields">at <input type="number" id="pumpN1" aria-label="Reference speed, rpm" step="any" value="'+tools.pumpN1+'"> rpm: flow <input type="number" id="pumpQ1" aria-label="Reference flow rate" step="any" value="'+tools.pumpQ1+'"> L/min, head <input type="number" id="pumpH1" aria-label="Reference head, metres" step="any" value="'+tools.pumpH1+'"> m</div>'+
@@ -6799,6 +6821,9 @@ function renderTools(){
   document.getElementById('motHz').addEventListener('change', e => { tools.motHz = num(e.target.value); motReport(); });
   on('motRpm', e => { tools.motRpm = num(e.target.value); motReport(); });
   on('motP', e => { tools.motP = num(e.target.value); motReport(); });
+  on('motV', e => { tools.motV = num(e.target.value); motReport(); });
+  on('motZ', e => { tools.motZ = num(e.target.value); motReport(); });
+  document.getElementById('motStart').addEventListener('change', e => { tools.motStart = e.target.value; motReport(); });
   document.getElementById('motUnit').addEventListener('change', e => { tools.motUnit = e.target.value; motReport(); });
   on('pumpN1', e => { tools.pumpN1 = num(e.target.value); pumpReport(); });
   on('pumpQ1', e => { tools.pumpQ1 = num(e.target.value); pumpReport(); });
