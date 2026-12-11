@@ -2,7 +2,7 @@
 
 State of the app as of commit `11730d7`: 89 rendered calculator panels, 83 report
 functions, 85 calculator cards, 382 `tools` state keys (275 numeric inputs, 109 selectors), 36 engineering materials,
-381 passing checks. Nine panels carry a sizing verdict and nine feed the design sheet.
+395 passing checks. Nine panels carry a sizing verdict and nine feed the design sheet.
 The app still answers "what is the number" for 74 of the 83 report functions. What an
 engineer actually needs is "is this part acceptable, what do I change, and how do I
 hand it on".

@@ -55,45 +55,62 @@ already computes, exactly as `beamReport` and `wireReport` do.
 
 ---
 
-## Finding 2 - The ampacity rule has the wrong physical dependence
+## Finding 2 - DONE. The ampacity rule had the wrong physical dependence
 
-`awgAmpacity` is:
+The rule was:
 
 ```js
 function awgAmpacity(el, A_mm2){ return Math.round(A_mm2 * 5.7 * (CU_RES / el.res)); }
 ```
 
-It holds current density fixed at 5.7 A/mm2 for copper and rescales by resistivity.
-That is not how ampacity behaves. Heating goes as I²R, cooling goes as surface area, so
-at fixed geometry the allowable current scales roughly as sqrt(1/ρ), and empirically
-ampacity tracks diameter to about the 1.5 power rather than to area. Rescaling by
-resistivity alone therefore penalises aluminium far too hard and understates small
-gauges badly.
+It held current density fixed at 5.7 A/mm2 for copper and rescaled by resistivity.
+Heating goes as I²R and cooling as surface area, so the allowable current tracks
+diameter to roughly the 1.5 power rather than to area, and falls as 1/sqrt(ρ) rather
+than 1/ρ. Rescaling by resistivity alone penalised aluminium far too hard.
 
-Measured against commonly tabulated copper values (indicative, and worth confirming
-against the actual table before committing):
+### What shipped
 
-| AWG | diameter | app (Cu) | app (Al) | d^1.5 fit (Cu) | d^1.5 fit (Al) |
-|----:|--------:|---------:|---------:|---------------:|---------------:|
-| 10 | 2.588 mm | 30 A | 19 A | 28 A | 23 A |
-| 12 | 2.053 mm | 19 A | 12 A | 20 A | 16 A |
-| 14 | 1.628 mm | 12 A |  8 A | 14 A | 11 A |
-| 16 | 1.291 mm |  7 A |  5 A | 10 A |  8 A |
-| 20 | 0.812 mm |  3 A |  2 A |  5 A |  4 A |
+The heat balance per unit length, ohmic heating against convective cooling:
 
-Mean absolute error against those references: the current rule is about 27% on copper
-and 38% on aluminium; a diameter-based fit anchored on one published point is about
-14% and 13%.
+    I²ρ/A = h·π·d·ΔT,  with A = πd²/4
+    I = π·sqrt(h·ΔT/(4ρ))·d^1.5          (d in metres)
 
-Recommended change:
-- Fit ampacity as `I = k * d^1.5 * sqrt(ρ_ref/ρ)`, anchored on a published table point
-  rather than on a remembered rule of thumb, and pin the anchor in a test.
-- Add the derating factors the panel currently only mentions in prose: insulation
-  temperature rating, ambient, and bundling or conduit fill. There is no ampacity table
-  anywhere in the file and no mention of conductor types, so every wire answer is a bare
-  rule of thumb.
-- Keep the hint that says to consult the NEC/IEC tables, and say in the verdict text
-  whether the number came from a table or from a fit.
+h is not fitted to a curve. It is implied by a single anchor, AWG 12 copper at a 60 C
+rating in a 30 C ambient carrying the tabulated 20 A, which gives
+h = 10.4989 W/m2K - a plausible still-air value. The anchor is pinned in a test, and
+the constant `AMP_H` is that number, so nothing else is tuned to it.
+
+Insulation rating and ambient now enter only through the allowable rise
+ΔT = rating - ambient. The old code applied a 1.15/1.30 rating factor **and** a separate
+linear ambient derate, which double-counted and used factors that are not physical; both
+are gone. Bundling stays an explicit empirical allowance and is labelled as one.
+
+### Measured error, and a correction to the earlier claim
+
+The table below in this document originally compared the old rule against an "app"
+column that was itself the old rule rounded, so its error figures were circular. They
+have been replaced with the commonly tabulated copper figures at 60 C in a 30 C ambient:
+
+| AWG | diameter | tabulated (Cu) | old 5.7 A/mm2 | new d^1.5 fit | new error |
+|----:|--------:|---------------:|--------------:|--------------:|----------:|
+|  8 | 3.264 mm | 40 A | 47.68 A | 40.10 A | +0.3% |
+| 10 | 2.588 mm | 30 A | 29.99 A | 28.32 A | -5.6% |
+| 12 | 2.053 mm | 20 A | 18.86 A | 20.00 A |  0.0% |
+| 14 | 1.628 mm | 15 A | 11.86 A | 14.12 A | -5.8% |
+
+Mean absolute error: old 11.5%, new 2.9%.
+
+Honest caveats, stated rather than hidden:
+
+- AWG 16 and 20 have no building-wire table figure below 14 AWG, so 9.97 A and 4.97 A
+  are extrapolation from the same fit, and they sit above the chassis-wiring rule of
+  thumb (7.5 A and 3.0 A). The fit is least trustworthy at small gauges.
+- Aluminium is unverified here. The model gives 11.25, 15.92, 22.55 and 31.93 A for
+  AWG 14, 12, 10 and 8; a linear resistivity rescaling would have given 12.7 A for
+  AWG 12 instead of 15.9 A. Which is right needs a real table.
+- Both panels still tell the user to consult the NEC/IEC tables. These are reference
+  estimates, not code compliance figures, and the hint now says the number came from a
+  fit rather than from a table.
 
 ---
 
@@ -185,7 +202,9 @@ whose output is a guard message is not a pass, and "not empty" is too weak a tes
 1. DONE. Verdicts on fuse, PCB trace, shunt, MOSFET and transformer, with a derived
    adiabatic melting I²t for the fuse inrush check, and design sheet capture extended
    from four mechanical panels to nine.
-2. Fix the ampacity dependence and add derating factors, with the anchor pinned in a test.
+2. DONE. Ampacity now comes from the heat balance I = pi*sqrt(h*dT/(4*rho))*d^1.5,
+   anchored on AWG 12 copper at 20 A with h pinned in a test; insulation rating and
+   ambient act through the allowable rise alone, and bundling is an explicit allowance.
 3. Persist and chain the electrical panels; extend design sheet capture to them.
 4. Fault current and coordination, then insulation coordination, then earthing.
 5. Signal integrity, harmonics, transformer losses, drive starting methods.

@@ -1855,15 +1855,17 @@ suite('engineering calculators', async () => {
       set('boVout', 24);
 
       /* AWG ampacity: 12 AWG, 10 m, 60 C insulation, 30 C, single conductor
-         -> 2.05 mm, 3.31 mm2, 18.9 A, 5.08 mOhm/m, 0.102 V/A loop */
+         -> 2.05 mm, 3.31 mm2, 20.0 A from the anchored heat-balance fit,
+            5.08 mOhm/m, 0.102 V/A loop */
       set('awgG', 12); set('awgLen', 10); sel('awgIns', '60C'); set('awgAmb', 30); set('awgBund', 0);
       t = txt('awgOut');
-      if (!/2\.05 mm/.test(t) || !/3\.31 mm/.test(t) || !/18\.9 A/.test(t) || !/0\.102 V\/A/.test(t)) out.hits.push('awg: ' + t.slice(0, 90));
+      if (!/2\.05 mm/.test(t) || !/3\.31 mm/.test(t) || !/20\.0 A/.test(t) || !/0\.102 V\/A/.test(t)) out.hits.push('awg: ' + t.slice(0, 90));
       bad('awg', t);
-      /* bundling 4 conductors at 50 C must reduce the rating */
+      /* a 60 C rating at 45 C ambient leaves only 15 K of rise, so the rating
+         falls as sqrt(15/30) = 0.707 of the anchor; bundling cuts it further */
       set('awgAmb', 50); set('awgBund', 4);
       t = txt('awgOut');
-      if (!/after derating/.test(t)) out.hits.push('awg derate: ' + t.slice(0, 90));
+      if (!/after derating/.test(t) || !/Allowable rise 10 K/.test(t)) out.hits.push('awg derate: ' + t.slice(0, 90));
       bad('awg derate', t);
       set('awgAmb', 30); set('awgBund', 0);
 
@@ -3113,14 +3115,15 @@ suite('sizing verdicts and the design sheet', async () => {
       /required wall 84\.99 mm/.test(await text('pvOut')) && /thin-wall rule invalid at r\/t = 2\.9/.test(await text('pvOut')),
       (await text('pvOut')).slice(0, 240));
 
-    /* Wire defaults: Cu AWG 12, 10 m, 10 A. d = 0.127*92^(24/39) = 2.051 mm,
-       A = 3.31 mm2, ampacity 19 A so the margin is 1.9x; the 10 A load needs
-       10/5.7 = 1.75 mm2 = 1.49 mm diameter, gauge 36 - 39*ln(11.76)/ln(92) = 14.7. */
+    /* Wire defaults: Cu AWG 12, 10 m, 10 A. d = 0.127*92^(24/39) = 2.0525 mm,
+       A = 3.31 mm2, ampacity 20.0 A from the anchored fit so the margin is 2.00x.
+       Inverting I = pi*sqrt(h*dT/(4*rho))*d^1.5 for 10 A gives d = 1.292 mm and
+       gauge 36 - 39*ln(1.292/0.127)/ln(92) = 15.99, area 1.31 mm2. */
     const wireTxt = await text('wireOut');
-    check('AWG 12 at 10 A is judged OK with a 1.9x ampacity margin',
-      /ampacity OK: 19 A clears 125%/.test(wireTxt) && /margin 1\.90x/.test(wireTxt), wireTxt.slice(0, 220));
-    check('the required gauge for 10 A is AWG 14.7 over 1.75 mm2',
-      Math.abs(num(/about AWG ([\d.]+) \(/, wireTxt) - 14.7) < 0.2 && Math.abs(num(/([\d.]+) mm2\)/, wireTxt) - 1.75) < 0.02,
+    check('AWG 12 at 10 A is judged OK with a 2.00x ampacity margin',
+      /ampacity OK: 20\.0 A clears 125%/.test(wireTxt) && /margin 2\.00x/.test(wireTxt), wireTxt.slice(0, 220));
+    check('the required gauge for 10 A is AWG 16.0 over 1.31 mm2',
+      Math.abs(num(/about AWG ([\d.]+) \(/, wireTxt) - 15.99) < 0.2 && Math.abs(num(/([\d.]+) mm2\)/, wireTxt) - 1.31) < 0.02,
       wireTxt.slice(0, 240));
     await page.evaluate(() => { const el = document.getElementById('wireAwg'); el.value = '24'; el.dispatchEvent(new Event('change', { bubbles: true })); });
     check('AWG 24 at 10 A is flagged FAIL because its ampacity is below the load',
@@ -3283,6 +3286,115 @@ suite('electrical sizing verdicts', async () => {
     const empty = await text('sheetList');
     check('the empty-state copy names all nine captured panels',
       /beam, buckling, vessel wall, wire ampacity, fuse, PCB trace, shunt, MOSFET, transformer/.test(empty), empty.slice(0, 200));
+    check('no errors', errs.length === 0, errs.slice(0, 3).join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
+suite('AWG ampacity is anchored, not a remembered rule of thumb', async () => {
+  /* The model is the steady-state heat balance per unit length: ohmic heating I2*rho/A
+     against convective cooling h*pi*d*dT, with A = pi*d^2/4. That gives
+     I = pi*sqrt(h*dT/(4*rho))*d^1.5 with d in metres, so the rating tracks diameter to
+     the 1.5 power and falls as 1/sqrt(rho) - not as area and not as 1/rho.
+     h is not fitted to a curve, it is implied by one anchor: AWG 12 copper at a 60 C
+     rating in a 30 C ambient carries the tabulated 20 A, which gives
+     h = 4*(20/(pi*(2.0525e-3)^1.5))^2*1.68e-8/30 = 10.4989 W/m2K, a plausible still-air
+     value. Everything else is then prediction, checked against commonly tabulated
+     copper figures at 60 C in a 30 C ambient: 14 AWG 15 A, 12 AWG 20 A, 10 AWG 30 A,
+     8 AWG 40 A. The model gives 14.12, 20.00, 28.32 and 40.10 A, a mean absolute error
+     of 2.9%; the old 5.7 A/mm2 rule gave 11.86, 18.86, 29.99 and 47.68 A, 11.5%. */
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#awgOut', { timeout: 10000 });
+    const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
+    const text = id => page.evaluate(i => document.getElementById(i).innerText.replace(/\n/g, ' | '), id);
+    const set = (id, v) => page.evaluate(([i, x]) => {
+      const el = document.getElementById(i);
+      el.value = x;
+      el.dispatchEvent(new Event(el.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
+    }, [id, String(v)]);
+
+    await set('awgG', 12); await set('awgLen', 10); await set('awgBund', 0);
+    await set('awgIns', '60C'); await set('awgAmb', 30);
+    /* ampacity at a given gauge, with the other inputs held at the anchor condition */
+    const ampAt = g => page.evaluate(x => {
+      const el = document.getElementById('awgG'); el.value = String(x);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      return document.getElementById('awgOut').innerText.replace(/\n/g, ' | ');
+    }, g);
+
+    const anchorTxt = await ampAt(12);
+    check('the anchor reproduces AWG 12 copper at 20.0 A exactly',
+      /Ampacity about 20\.0 A/.test(anchorTxt), anchorTxt.slice(0, 220));
+    check('the anchor condition is stated as a 30 K allowable rise',
+      /Allowable rise 30 K \(60 C rating minus 30 C ambient\)/.test(anchorTxt), anchorTxt.slice(0, 300));
+
+    /* the published comparison points, each with its error against the tabulated figure:
+       14 AWG 14.12 vs 15 (-5.9%), 12 AWG 20.00 vs 20 (0.0%), 10 AWG 28.32 vs 30 (-5.6%),
+       8 AWG 40.10 vs 40 (+0.3%), a mean absolute error of 2.9%. */
+    const pts = [[14, 15, 14.12], [12, 20, 20.00], [10, 30, 28.32], [8, 40, 40.10]];
+    let bad = '', mae = 0;
+    for (const [g, ref, exact] of pts) {
+      const got = num(/Ampacity about ([\d.]+) A/, await ampAt(g));
+      if (got === null || Math.abs(got - Number(exact.toFixed(1))) > 0.05) bad = 'AWG ' + g + ' printed ' + got;
+      mae += Math.abs(exact - ref) / ref;
+    }
+    check('AWG 8, 10, 12 and 14 land within 6% of the tabulated copper figures',
+      bad === '', bad || 'all four within tolerance');
+    check('the mean absolute error against those figures is 2.9%, not the old rule\'s 11.5%',
+      Math.abs(mae / pts.length - 0.0293) < 0.002, 'MAE ' + (mae / pts.length * 100).toFixed(2) + '%');
+
+    /* the exponent is the point of the fix: rating scales as d^1.5, so AWG 10 over
+       AWG 12 is (2.588/2.0525)^1.5 = 1.416, not the area ratio of 1.589 */
+    const t10 = await ampAt(10), t12 = await ampAt(12);
+    const ratio = num(/Ampacity about ([\d.]+) A/, t10) / num(/Ampacity about ([\d.]+) A/, t12);
+    check('AWG 10 over AWG 12 is 1.42x, the d^1.5 ratio and not the 1.59x area ratio',
+      Math.abs(ratio - 1.4163) < 0.01, 'got ' + ratio.toFixed(4));
+
+    /* insulation rating and ambient now act through the allowable rise alone */
+    await set('awgIns', '75C');
+    const t75 = await text('awgOut');
+    check('a 75 C rating gives sqrt(45/30) = 1.225x the anchor, 24.5 A',
+      /Ampacity about 24\.5 A/.test(t75) && /Allowable rise 45 K/.test(t75), t75.slice(0, 260));
+    await set('awgIns', '90C');
+    const t90 = await text('awgOut');
+    check('a 90 C rating gives sqrt(60/30) = 1.414x the anchor, 28.3 A',
+      /Ampacity about 28\.3 A/.test(t90), t90.slice(0, 220));
+    await set('awgIns', '60C'); await set('awgAmb', 45);
+    const tAmb = await text('awgOut');
+    check('a 60 C rating at 45 C ambient leaves 15 K of rise, so 14.1 A',
+      /Ampacity about 14\.1 A/.test(tAmb) && /Allowable rise 15 K/.test(tAmb), tAmb.slice(0, 260));
+    await set('awgAmb', 60);
+    const tZero = await text('awgOut');
+    check('ambient at the insulation rating leaves no rise and is refused, not scaled to zero',
+      /no allowable temperature rise left/.test(tZero), tZero.slice(0, 260));
+
+    /* bundling stays an empirical allowance and is labelled as one */
+    await set('awgAmb', 30); await set('awgBund', 4);
+    const tBund = await text('awgOut');
+    check('four bundled conductors derate by 0.85 to 17.0 A and say it is not a code factor',
+      /Ampacity about 17\.0 A/.test(tBund) && /empirical allowance for shared heat, not a code factor/.test(tBund), tBund.slice(0, 300));
+    await set('awgBund', 0);
+
+    /* the disclaimer survives, and says the number is a fit rather than a table value */
+    const tHint = await text('awgOut');
+    check('the hint names the anchor and keeps the NEC/IEC warning',
+      /anchored on AWG 12 copper at 20 A, so it is a fit rather than a table value/.test(tHint) && /consult the NEC\/IEC tables/.test(tHint),
+      tHint.slice(0, 400));
+
+    /* resistivity now enters as 1/sqrt(rho), so aluminium is penalised far less than
+       a linear rescaling implies: sqrt(1.68e-8/2.65e-8) = 0.796, i.e. 15.9 A not 12.7 A */
+    const alTxt = await page.evaluate(() => {
+      Object.assign(tools, { wireM: 'Al', wireAwg: 12, wireL: 10, wireI: 5 });
+      wireReport();
+      return document.getElementById('wireOut').innerText.replace(/\n/g, ' | ');
+    });
+    check('aluminium AWG 12 carries 15.9 A, the sqrt-resistivity penalty not a linear one',
+      /carries about 15\.9 A/.test(alTxt), alTxt.slice(0, 320));
+    check('a linear resistivity rescaling would have given 12.7 A instead',
+      !/12\.7 A/.test(alTxt), alTxt.slice(0, 200));
     check('no errors', errs.length === 0, errs.slice(0, 3).join('; '));
   } finally {
     await browser.close();

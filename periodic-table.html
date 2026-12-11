@@ -3752,9 +3752,25 @@ function partReport(){
 /* AWG: exact diameter from the standard formula, so any gauge works, not just
    the four sizes a lookup table would carry */
 function awgDiameter(n){ return 0.127 * Math.pow(92, (36 - n) / 39); }   // mm
-/* chassis-wiring rule of thumb: copper carries ~5.7 A per mm2 of cross section */
+/* resistivity of annealed copper at 20 C, ohm-m */
 const CU_RES = 1.68e-8;
-function awgAmpacity(el, A_mm2){ return Math.round(A_mm2 * 5.7 * (CU_RES / el.res)); }
+/* Ampacity from the heat balance, not a fixed current density. At steady state the
+   ohmic heating per unit length (I^2*rho/A) equals the convective cooling (h*pi*d*dT),
+   and with A = pi*d^2/4 that gives I = pi*sqrt(h*dT/(4*rho))*d^1.5 with d in metres.
+   Two consequences the old rule of thumb got wrong: allowable current tracks d^1.5
+   rather than area, and falls as 1/sqrt(rho) rather than 1/rho, so aluminium is
+   penalised far less than a resistivity rescaling implies.
+   h is pinned by one anchor rather than fitted: AWG 12 copper at a 60 C rating in a
+   30 C ambient carries the commonly tabulated 20 A, which implies h = 10.49 W/m2K -
+   a plausible still-air value, and the fit then lands within 6% of the tabulated
+   14, 10 and 8 AWG figures without being tuned to them. */
+const AMP_H = 10.498872241599701;               // W/m2K, implied by the AWG 12 anchor
+/* the anchor condition is a 60 C rating in a 30 C ambient, i.e. 30 K of allowable
+   rise; the wire panel has no insulation or ambient inputs, so it quotes against this */
+const AMP_REF_DT = 30;                          // K of allowable rise at the anchor
+function awgAmpacity(res, d_mm, dT){ return Math.PI*Math.sqrt(AMP_H*dT/(4*res))*Math.pow(d_mm/1000, 1.5); }
+/* Gauge from a required diameter: the inverse of awgDiameter above. */
+function awgFromDiameter(d_mm){ return 36 - 39*Math.log(d_mm/0.127)/Math.log(92); }
 function fmtOhm(r){ return r < 0.01 ? (r*1000).toFixed(2)+' m\u03a9' : r < 1 ? (r*1000).toFixed(1)+' m\u03a9' : r.toFixed(3)+' \u03a9'; }
 function wireReport(){
   const out = document.getElementById('wireOut');
@@ -3770,21 +3786,27 @@ function wireReport(){
   /* sizing verdict: what gauge does this current actually need, and does the
      chosen one carry it with margin? Continuous loads are commonly sized at
      125% of the load, so that is the pass bar here. */
+  /* sizing verdict: what gauge does this current actually need, and does the chosen
+     one carry it with margin? Continuous loads are commonly sized at 125% of the
+     load, so that is the pass bar. This panel has no insulation or ambient inputs, so
+     the rating is quoted at the reference condition the anchor uses: a 60 C rating in
+     a 30 C ambient, a 30 K allowable rise. */
   let sizing = '', vCls = 'mid', vTxt = 'no verdict';
   if(I > 0){
-    const amp = awgAmpacity(el, A);
+    const amp = awgAmpacity(el.res, d, AMP_REF_DT);
     const margin = amp/I;
-    const Areq = I/(5.7*(CU_RES/el.res));                 // mm2 at the ampacity rule
-    const dreq = Math.sqrt(4*Areq/Math.PI);
-    const nreq = 36 - 39*Math.log(dreq/0.127)/Math.log(92);
-    sizing = ' Required gauge for '+I+' A: about AWG '+nreq.toFixed(1)+' ('+dreq.toFixed(2)+' mm, '+Areq.toFixed(2)+' mm2); this wire carries about '+amp+' A, margin '+margin.toFixed(2)+'x.';
-    if(margin >= 1.25){ vCls = 'ok'; vTxt = 'ampacity OK: '+amp+' A clears 125% of the '+I+' A load'; }
-    else if(margin >= 1){ vCls = 'mid'; vTxt = 'ampacity marginal: '+amp+' A covers '+I+' A but not the 125% continuous-load bar'; }
-    else { vCls = 'warn'; vTxt = 'ampacity FAIL: '+amp+' A is below the '+I+' A load'; }
+    /* invert I = pi*sqrt(h*dT/(4*rho))*d^1.5 for the diameter that carries I */
+    const dreq = Math.pow(I/(Math.PI*Math.sqrt(AMP_H*AMP_REF_DT/(4*el.res))), 2/3)*1000;
+    const nreq = awgFromDiameter(dreq);
+    const Areq = Math.PI*dreq*dreq/4;
+    sizing = ' Required gauge for '+I+' A: about AWG '+nreq.toFixed(1)+' ('+dreq.toFixed(2)+' mm, '+Areq.toFixed(2)+' mm2); this wire carries about '+amp.toFixed(1)+' A at a '+AMP_REF_DT+' K rise, margin '+margin.toFixed(2)+'x.';
+    if(margin >= 1.25){ vCls = 'ok'; vTxt = 'ampacity OK: '+amp.toFixed(1)+' A clears 125% of the '+I+' A load'; }
+    else if(margin >= 1){ vCls = 'mid'; vTxt = 'ampacity marginal: '+amp.toFixed(1)+' A covers '+I+' A but not the 125% continuous-load bar'; }
+    else { vCls = 'warn'; vTxt = 'ampacity FAIL: '+amp.toFixed(1)+' A is below the '+I+' A load'; }
   }
   out.innerHTML = '<div class="out"><b>'+el.s+', AWG '+n+' ('+d.toFixed(2)+' mm), '+L+' m</b> - resistance '+fmtOhm(R)+' ('+fmtOhm(el.res*(1/(A*1e-6)))+' per metre)'+(I > 0 ? ', drop '+fmtNum(2, I*R)+' V at '+I+' A, heating '+fmtNum(1, I*I*R)+' W '+verdict(vCls, vTxt) : '')+'</div>'+
     (sizing ? '<div class="out">'+sizing+'</div>' : '')+
-    '<div class="hint">Rough ampacity for this '+el.s+' wire is about '+awgAmpacity(el, A)+' A (rule of thumb: copper carries ~5.7 A/mm2, rescaled by '+el.s+'\u0027s resistivity; insulation and ambient temperature change this a lot). Wire weighs '+fmtNum(1, mass)+' g.</div>';
+    '<div class="hint">Ampacity from the heat balance: I = pi*sqrt(h*dT/(4*rho))*d^1.5. Heating goes as I2*R and cooling as surface area, which is why the rating tracks diameter to the 1.5 power and falls as 1/sqrt(resistivity) rather than as area. Insulation rating and ambient temperature shift the allowable rise and change this a lot - the AWG panel models both. Consult the NEC/IEC tables for building wire; this is a reference estimate, not a code figure. Wire weighs '+fmtNum(1, mass)+' g.</div>';
   verdictCache.wire = {title:'Wire ampacity', cls:vCls, verdict:vTxt, inputs:el.s+' AWG '+n+', '+L+' m, '+I+' A', notes:sizing};
 }
 function insReport(){
@@ -5833,27 +5855,36 @@ function boReport(){
    How much current a wire can carry before its insulation runs too hot, with
    derating for ambient temperature and for bundled conductors. Complements the
    wire-resistance card, which reports drop and heating for a given gauge. */
-const AWG_INS = {'60C':{t:60, base:1.0}, '75C':{t:75, base:1.15}, '90C':{t:90, base:1.30}};
+/* Insulation rating is the conductor's maximum operating temperature, so what sets
+   the ampacity is the allowable rise above ambient, not a multiplier on a base
+   figure. The old code did both - a 1.15/1.30 rating factor AND a separate ambient
+   derate - which double-counts and invents factors that are not physical. */
+const AWG_INS = {'60C':60, '75C':75, '90C':90};
 function awgReport(){
   const out = document.getElementById('awgOut');
   const g = num(tools.awgG), len = num(tools.awgLen), amb = num(tools.awgAmb), bund = num(tools.awgBund);
-  const ins = AWG_INS[tools.awgIns] || AWG_INS['60C'];
+  const insT = AWG_INS[tools.awgIns] || AWG_INS['60C'];
   if(!(isNum(g) && g >= 0 && g <= 60)){ out.innerHTML = '<span class="warn-note">AWG gauge must be between 0 and 60 (lower is thicker).</span>'; return; }
   if(!(isNum(len) && len > 0 && len <= 1e6)){ out.innerHTML = '<span class="warn-note">Wire length must be positive and at most 1,000 km.</span>'; return; }
   if(!(isNum(amb) && amb >= -55 && amb <= 125)){ out.innerHTML = '<span class="warn-note">Ambient temperature must be between -55 and 125 C.</span>'; return; }
   if(!(isNum(bund) && bund >= 0 && bund <= 200)){ out.innerHTML = '<span class="warn-note">Bundled conductors must be between 0 and 200.</span>'; return; }
+  const dT = insT - amb;
+  if(dT <= 0){ out.innerHTML = '<span class="warn-note">An ambient of '+engFmt(amb,0)+' C is at or above the '+insT+' C insulation rating, so there is no allowable temperature rise left. The conductor cannot be rated at any current.</span>'; return; }
   const d = awgDiameter(g);
   const A = Math.PI*d*d/4;
-  let amp = A*5.7*ins.base;
-  if(amb > 30) amp *= Math.max(0.5, 1 - 0.02*(amb - 30));
+  let amp = awgAmpacity(CU_RES, d, dT);
+  const bundNote = bund > 1 ? ' &times; '+(1 - 0.05*(bund - 1)).toFixed(2) : '';
   if(bund > 1) amp *= Math.max(0.3, 1 - 0.05*(bund - 1));
-  amp = Math.max(0, amp);
   const rPerM = CU_RES/(A*1e-6);
   const dropPerA = 2*rPerM*len;
   if(![d, A, amp, rPerM, dropPerA].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
-  out.innerHTML = '<div class="out"><b>AWG '+g+'</b> ('+d.toFixed(2)+' mm, '+A.toFixed(2)+' mm&sup2;) copper, '+ins.t+' C insulation</div>'+
-    '<div class="out">Ampacity about '+engFmt(amp,1)+' A'+(amb > 30 || bund > 1 ? ' after derating' : '')+' &middot; '+engFmt(rPerM*1000,2)+' m&#937;/m, '+engFmt(dropPerA,3)+' V/A loop at '+engFmt(len,0)+' m</div>'+
-    '<div class="hint">Base ampacity uses the ~5.7 A/mm&sup2; chassis-wiring rule, scaled '+ins.base+'&times; for '+ins.t+' C insulation. Ambient above 30 C and bundled conductors both trap heat and reduce the rating. For building-wire ampacity consult the NEC/IEC tables - this is a reference estimate, not a code compliance figure.</div>';
+  /* the same fit at neighbouring gauges, so the scaling is visible rather than a
+     single number; these are the fit's output, not tabulated code values */
+  const tbl = [g-2, g-1, g, g+1, g+2].filter(x => x >= 0 && x <= 60)
+    .map(x => 'AWG '+x+': '+engFmt(awgAmpacity(CU_RES, awgDiameter(x), dT),1)+' A').join(' &middot; ');
+  out.innerHTML = '<div class="out"><b>AWG '+g+'</b> ('+d.toFixed(2)+' mm, '+A.toFixed(2)+' mm&sup2;) copper, '+insT+' C insulation</div>'+
+    '<div class="out">Ampacity about '+engFmt(amp,1)+' A'+(dT !== AMP_REF_DT || bund > 1 ? ' after derating' : '')+' &middot; '+engFmt(rPerM*1000,2)+' m&#937;/m, '+engFmt(dropPerA,3)+' V/A loop at '+engFmt(len,0)+' m</div>'+
+    '<div class="hint">Allowable rise '+engFmt(dT,0)+' K ('+insT+' C rating minus '+engFmt(amb,0)+' C ambient). Ampacity comes from the heat balance I = pi*sqrt(h*dT/(4*rho))*d^1.5, anchored on AWG 12 copper at 20 A, so it is a fit rather than a table value.'+(bund > 1 ? ' Bundling derate'+bundNote+' is an empirical allowance for shared heat, not a code factor.' : '')+' Neighbouring gauges at the same conditions: '+tbl+'. For building wire consult the NEC/IEC tables - this is a reference estimate, not a code compliance figure.</div>';
 }
 let toolsFilterQ = '';
 function toolsFilter(){

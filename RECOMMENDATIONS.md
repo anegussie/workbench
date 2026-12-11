@@ -9,7 +9,7 @@ not fixes for anything currently broken. They focus on the two bug classes we
 just hit - a `dL*1000` unit error and two calculators left empty on load because
 they were never wired into the tools init render.
 
-**Status after the follow-up pass (381 tests passing).** Items 1, 2, 3 (partly)
+**Status after the follow-up pass (395 tests passing).** Items 1, 2, 3 (partly)
 and 4 (partly) are done as noted below. A whole new bug class surfaced while
 auditing the element data itself; see "What the data audit found".
 
@@ -60,12 +60,16 @@ panel reports the minimum rating that keeps the pulse inside the rule.
 
 Tests: `sizing verdicts and the design sheet` pins every mechanical sizing number
 against a hand calculation (1744 mm3 required modulus, 18.7 mm minimum depth, 393 mm
-maximum span, 154 N deflection-capped load, 10.0 MPa carried at r/t = 13.5, AWG 14.7
+maximum span, 154 N deflection-capped load, 10.0 MPa carried at r/t = 13.5, AWG 16.0
 for 10 A), plus a negative-safety-factor refusal, CSV shape, reload persistence and
 clear. `electrical sizing verdicts` does the same for the five new panels (6.8 A
 required fuse rating at 1.39x margin, 32.0 A²s against a 150.2 A²s melting estimate,
 30.8 mil required trace width, 0.500 W against a 1 W shunt, 1.51 W against the 1.5 W
-TO-220 limit, 1.50 T and 101 minimum turns). 381 checks pass.
+TO-220 limit, 1.50 T and 101 minimum turns). `AWG ampacity is anchored` then pins the
+ampacity fit itself: AWG 12 copper at exactly 20.0 A, AWG 8/10/12/14 within 6% of the
+tabulated figures (mean absolute error 2.9%, against 11.5% for the old rule), the
+d^1.5 ratio of 1.42x rather than the 1.59x area ratio, and sqrt-of-rise insulation and
+ambient derating. 395 checks pass.
 
 Still open on this priority: calculator defaults are not persisted (only filters
 are), panels are not chained (a torque result cannot feed the shaft or key panel),
@@ -263,14 +267,15 @@ For the next round of work on making the app useful *inside* a design workflow, 
 `ENGINEER_PLAN.md`, which supersedes the engineer-usability part of this document.
 For the electrical half specifically, see `ELECTRICAL_PLAN.md`, which covers the 36
 electrical panels: verdicts, the ampacity scaling fix, and the missing protection,
-insulation, earthing, signal-integrity and drive categories.
+insulation, earthing, signal-integrity and drive categories. The verdicts and the
+ampacity fix are now done; see the DONE markers in that document.
 
 1. Persist calculator inputs and chain panels, so a torque result can feed the
    shaft, key and bearing panels and a reload does not reset the defaults.
 2. Extend the verdict layer beyond the nine panels that have one to bolts, bearings,
    welds, keys and the remaining mechanical panels.
 3. **#5/#6** finish the independent-reference and scaling coverage for rebar, welds,
-   vessel heads and psychrometrics. 381 checks run in about 31 seconds through one
+   vessel heads and psychrometrics. 395 checks run in about 27 seconds through one
    shared Chromium instance.
 4. The generator follow-ups above (live re-fetch once the network is reachable, and a
    vapour-pressure consistency warning at generation time rather than only in the UI).
