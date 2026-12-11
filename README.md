@@ -52,6 +52,27 @@ generated data so the UI says "estimate" instead of presenting them as measured
 (only astatine and francium still need it - their infoboxes give no melting or
 boiling point at all).
 
+## Engineering calculators and verdicts
+
+The tools tab carries 89 calculator panels: 275 numeric inputs and 109 selectors, backed by
+382 keys in the `tools` state object. Nine of them
+- beam bending, column buckling, pressure vessel wall, wire ampacity, fuse sizing, PCB
+trace, current sense shunt, MOSFET loss and transformer core - do more than print a
+number: each grades the result against a named limit (PASS / marginal / FAIL), says
+where that limit comes from, and runs the algebra backwards to give the size the design
+actually needs (required section modulus, minimum depth, max span, minimum fuse rating,
+required trace width in mils, minimum primary turns).
+
+Any verdict can be pushed into a design sheet (`ptDesignSheet` in localStorage, alongside
+the saved filters) holding title, timestamp, verdict, inputs and reasoning, then exported
+as CSV or cleared row by row. Captures are explicit rather than automatic, so typing in
+a field does not pile up rows, and an identical re-capture is skipped.
+
+Limits are always sourced: a code clause, a textbook rule, or a derived physical quantity.
+The fuse melting I²t, for instance, comes from the adiabatic integral for a copper
+element at 600 A/mm² rather than a datasheet figure, and the panel says so in as many
+words. Where the app cannot know a limit it refuses rather than guesses.
+
 ## Conventions
 
 - US customary display is dual-unit only when `state.units === 'US'`.

@@ -9,7 +9,7 @@ not fixes for anything currently broken. They focus on the two bug classes we
 just hit - a `dL*1000` unit error and two calculators left empty on load because
 they were never wired into the tools init render.
 
-**Status after the follow-up pass (290 tests passing).** Items 1, 2, 3 (partly)
+**Status after the follow-up pass (381 tests passing).** Items 1, 2, 3 (partly)
 and 4 (partly) are done as noted below. A whole new bug class surfaced while
 auditing the element data itself; see "What the data audit found".
 
@@ -48,15 +48,29 @@ pile up rows, and an identical re-capture is skipped.
 checked it against a limit written in L/min, so a legal 200 L/min was refused by
 a message claiming the ceiling was 120 L/min. The message now matches the field.
 
-Tests: `sizing verdicts and the design sheet` pins every sizing number against a
-hand calculation (1744 mm3 required modulus, 18.7 mm minimum depth, 393 mm maximum
-span, 154 N deflection-capped load, 10.0 MPa carried at r/t = 13.5, AWG 14.7 for
-10 A), plus a negative-safety-factor refusal, CSV shape, reload persistence and
-clear. 350 checks pass.
+**Action taken - electrical verdicts.** The verdict layer now covers nine panels,
+not four. `fsReport`, `pcbReport`, `shuntReport`, `mfReport` and `tfReport` each grade
+their number against a limit and reverse-size where the algebra allows it, and
+design sheet capture was extended to the same five. The fuse check needed real
+reference data, so the melting I²t is derived from the adiabatic integral for a copper
+element at 600 A/mm² (`K = 8960*(385*1065 + 205000)/1.72e-8 = 3.204e17`) rather than
+invented, and the panel says so: it is order-of-magnitude and the manufacturer curve
+governs. Repetitive pulses must stay inside 25% of it, single surges under it, and the
+panel reports the minimum rating that keeps the pulse inside the rule.
+
+Tests: `sizing verdicts and the design sheet` pins every mechanical sizing number
+against a hand calculation (1744 mm3 required modulus, 18.7 mm minimum depth, 393 mm
+maximum span, 154 N deflection-capped load, 10.0 MPa carried at r/t = 13.5, AWG 14.7
+for 10 A), plus a negative-safety-factor refusal, CSV shape, reload persistence and
+clear. `electrical sizing verdicts` does the same for the five new panels (6.8 A
+required fuse rating at 1.39x margin, 32.0 A²s against a 150.2 A²s melting estimate,
+30.8 mil required trace width, 0.500 W against a 1 W shunt, 1.51 W against the 1.5 W
+TO-220 limit, 1.50 T and 101 minimum turns). 381 checks pass.
 
 Still open on this priority: calculator defaults are not persisted (only filters
 are), panels are not chained (a torque result cannot feed the shaft or key panel),
-and the verdict layer covers four panels rather than all of them.
+and the verdict layer covers nine panels rather than all 83 report functions - bolts,
+bearings, welds and keys are the obvious next ones.
 
 ---
 
@@ -79,11 +93,33 @@ silent-failure mode we just hit.
 `...Report(` is defined but never called anywhere. A dangling `*Out` div with no
 matching report function is still not detected.
 
+### 3. Guard the "pre-filled input" class - DONE (found two live instances)
+The empty-output test passed on six panels that were never actually working: they had
+content, but it was the guard message, because their `tools` defaults had never been
+written and the inputs rendered the literal string `undefined`. LC resonance, buck
+converter, power factor correction, current sense shunt, ADC resolution and DC cable
+voltage drop each opened on a refusal such as "Inductance must be positive and at most
+1 kH." with no value to refuse. This bug predates the verdict work; it was present at
+`HEAD` and was only visible once a probe dumped each panel's text rather than checking
+it was non-empty.
+
+**Action taken:** defaults added for the 19 numeric fields and their 4 unit selectors,
+each chosen to sit inside the panel's own guard range and commented so the bug class is
+explained for future readers. The suite now requires every `input[type="number"]` in
+every tab to arrive pre-filled, exempting the `sel*` filters where blank legitimately
+means "no limit". A panel with a guard message is not a pass.
+
+### 4. `isFinite` is not an input guard - DONE
+`isFinite(null)` is `true` because `Number(null)` is `0`, so `engFmt` accepted a cleared
+field and then threw on `v.toFixed` downstream. Any helper that formats user input must
+use `isNum` (`typeof v === 'number' && isFinite(v)`); `isFinite` alone lets cleared
+fields, `undefined` and numeric strings straight through.
+
 ---
 
 ## Priority 2 - Deepen correctness assurance (the `dL*1000` bug exposes a limit)
 
-### 3. Cross-check high-stakes calculators against independent references - PARTLY DONE
+### 5. Cross-check high-stakes calculators against independent references - PARTLY DONE
 Expected values are currently hand-derived, which can encode the *same*
 misconception as the code. For the safety-critical calculators (pressure vessel,
 bolt torque, rebar, beam/buckling), verify against a textbook / NIST known-answer
@@ -98,7 +134,7 @@ calculations` does the same for insulation R-values, counter-flow LMTD, battery
 pack energy and orifice flow. Still untested against an outside reference: rebar,
 weld sizing, vessel heads, psychrometrics beyond the Magnus equation.
 
-### 4. Add property / dimensional tests, not only point values - PARTLY DONE
+### 6. Add property / dimensional tests, not only point values - PARTLY DONE
 - Monotonicity: "more load -> more deflection".
 - Limit behavior: "L -> 0 => stress -> ...".
 - Dimensional sanity: stress in MPa, length in mm, energy in J.
@@ -113,7 +149,7 @@ Euler load, doubling vessel diameter doubles the required wall, and AWG 10 has
 lower resistance than AWG 12. Scaling checks catch exponent and unit errors that a
 single point value cannot.
 
-### 5. Dedicated unit / temperature audit
+### 7. Dedicated unit / temperature audit
 `dL*1000` was a unit bug. Temperature handling (C/K/F/R offsets in
 `convertUnit`, `periodic-table.html:3023`) and mm-vs-m are classic trap doors.
 A focused test per unit path is worth it.
@@ -180,7 +216,7 @@ Follow-ups worth doing:
 
 ## Priority 3 - Robustness
 
-### 6. Fuzz edge inputs, not just happy paths - DONE
+### 8. Fuzz edge inputs, not just happy paths - DONE
 The value-accuracy suite uses nominal inputs. Run each calculator through
 0 / negative / extreme / empty values and assert the `BAD`
 (`NaN|Infinity|undefined`) regex still holds. Edge checks are currently partial
@@ -198,11 +234,11 @@ numeric-on-garbage; per-panel messages for each rejected input are still worth w
 
 ## Priority 4 - Maintainability (within the single-file constraint)
 
-### 7. Section-banner the 6329-line file
+### 9. Section-banner the 6329-line file
 Group the 77 report functions by domain (chem / mech / elec / thermal) with
 clear comment banners so the file is navigable.
 
-### 8. Extract shared report boilerplate
+### 10. Extract shared report boilerplate
 The report functions repeat read-validate-format logic. A shared helper shrinks
 the surface area for the next `dL*1000`.
 
@@ -210,12 +246,12 @@ the surface area for the next `dL*1000`.
 
 ## Priority 5 - Polish
 
-### 9. Accessibility depth
+### 11. Accessibility depth
 Add `aria-live` on calculator output regions so screen readers announce results,
 plus keyboard-operability tests. The a11y suite currently checks accessible
 names, not announcement of dynamic updates.
 
-### 10. Measure initial-render cost
+### 12. Measure initial-render cost
 ~70 report functions fire on load. Measure it; if it janks on low-end devices,
 lazy-render off-screen calculators.
 
@@ -230,11 +266,11 @@ electrical panels: verdicts, the ampacity scaling fix, and the missing protectio
 insulation, earthing, signal-integrity and drive categories.
 
 1. Persist calculator inputs and chain panels, so a torque result can feed the
-   shaft, key and bearing panels and a reload does not reset 130 defaults.
-2. Extend the verdict layer beyond beam / buckling / vessel / wire to bolts, fuses,
-   PCB traces, bearings and the remaining mechanical panels.
-3. **#3/#4** finish the independent-reference and scaling coverage for rebar, welds,
-   vessel heads and psychrometrics. 350 checks run in about 35 seconds through one
+   shaft, key and bearing panels and a reload does not reset the defaults.
+2. Extend the verdict layer beyond the nine panels that have one to bolts, bearings,
+   welds, keys and the remaining mechanical panels.
+3. **#5/#6** finish the independent-reference and scaling coverage for rebar, welds,
+   vessel heads and psychrometrics. 381 checks run in about 31 seconds through one
    shared Chromium instance.
 4. The generator follow-ups above (live re-fetch once the network is reachable, and a
    vapour-pressure consistency warning at generation time rather than only in the UI).

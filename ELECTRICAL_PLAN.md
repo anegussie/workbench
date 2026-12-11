@@ -13,31 +13,41 @@ Three findings from reading the code, in order of how much they matter.
 
 ---
 
-## Finding 1 - Only one electrical panel gives a verdict
+## Finding 1 - Only one electrical panel gives a verdict - ITEMS 1-5 SHIPPED
 
-`verdictCache` holds exactly four keys: `beam`, `buck`, `pv`, `wire`. Of the 36
-electrical panels, only `wireReport` emits a PASS / marginal / FAIL badge. The fuse,
-PCB trace, shunt, MOSFET and transformer panels compute the number and stop.
+At the time of writing `verdictCache` held exactly four keys (`beam`, `buck`, `pv`,
+`wire`); of the 36 electrical panels only `wireReport` emitted a PASS / marginal / FAIL
+badge. It now holds nine. `fsReport`, `pcbReport`, `shuntReport`, `mfReport` and
+`tfReport` grade their number against a limit and reverse-size where the algebra
+allows, and design sheet capture covers the same nine panels.
 
-The fuse panel is the clearest case. It computes the inrush energy as
-`i2t = inrush*inrush*dur` and then says only that the fuse "should absorb it; verify
-against the manufacturer curve". It has the number but no data to compare it with, so
-the engineer is sent away to a datasheet. Add a small I²t rating table per fuse type
-and speed and the panel becomes a verdict instead of a pointer.
+The fuse panel was the clearest case. It computed the inrush energy as
+`i2t = inrush*inrush*dur` and then said only that the fuse "should absorb it; verify
+against the manufacturer curve" - it had the number but no data to compare it with, so
+the engineer was sent away to a datasheet. The shipped fix derives the melting integral
+rather than tabulating fuse data, because a table of manufacturer I²t figures would be
+unsourced: `K = rho*(cp*dT + Lf)/rho_e` for a copper element at an assumed 600 A/mm²
+gives `3.204e17`, so a 7.5 A slow-blow element is 150.2 A²s (50.1 fast-acting, since a
+slow-blow has roughly three times the thermal mass). The panel states plainly that this
+is an order-of-magnitude estimate and that the manufacturer curve governs.
 
-Recommended verdict set for the electrical panels, in the order engineers hit them:
+Verdict set for the electrical panels. Items 1-5 are shipped; item 6 is still open.
 
-1. **Fuse sizing** - verdict on the selected rating against the 125% continuous bar and
-   the ambient derate, plus an I²t verdict for the inrush pulse.
-2. **PCB trace** - verdict on ampacity versus the requested current, and reverse sizing:
-   required width in mils for a given current, copper weight and rise.
-3. **Current sense shunt** - verdict on dissipation versus a standard resistor rating,
-   which the panel already picks an E12 value for but never checks.
-4. **MOSFET switching** - verdict on total loss versus what the package can dissipate,
-   splitting conduction, switching and gate drive, which the panel already computes.
-5. **Transformer** - verdict on reflected impedance versus the source, and on apparent
-   power versus the core the turns ratio implies.
-6. **ADC resolution, LED resistor, zener shunt, I2C pull-up, smoothing capacitor,
+1. DONE. **Fuse sizing** - the chosen standard rating against the 125% continuous bar
+   after the ambient derate, plus an inrush I²t verdict and the minimum rating that
+   keeps the pulse inside the 25% repetitive-pulse rule.
+2. DONE. **PCB trace** - ampacity versus the requested current, with reverse sizing to
+   a required width in mils for a given current, copper weight and rise.
+3. DONE. **Current sense shunt** - dissipation against the standard resistor-watt list
+   at the panel's own double-rating bar, recommending a part rating.
+4. DONE. **MOSFET switching** - total loss against a package still-air limit, splitting
+   conduction, switching and gate drive, naming the remedy when it is marginal.
+5. DONE. **Transformer** - flux density `B = V/(4.44 f N A)` against the 1.5 T
+   silicon-steel ceiling, with the minimum primary turns for that ceiling. This replaced
+   the originally proposed "apparent power versus the core" check, which the panel does
+   not compute; flux density is the limit that actually decides whether a winding is
+   usable, and it reverse-sizes to turns.
+6. OPEN. **ADC resolution, LED resistor, zener shunt, I2C pull-up, smoothing capacitor,
    battery runtime** - each has a natural pass bar already implicit in its maths.
 
 Every verdict must name the origin of its limit and reverse-size from terms the panel
@@ -147,18 +157,26 @@ the query engine does not currently parse.
 
 ## Finding 5 - No persistence and no chaining for electrical work
 
-`tools` has 367 input fields and nothing but the saved element filters persists, so a
-reload wipes every electrical calculation. Two consequences specific to electrical work:
+`tools` now holds 382 keys and nothing but the saved element filters persists, so a
+reload still wipes every electrical calculation. Two consequences specific to electrical
+work:
 
 - A voltage divider, shunt, ADC and amplifier chain has to be rebuilt by hand after
   every reload, because each stage's output is the next stage's input.
-- The design sheet captures only beam, buckling, vessel and wire, so an electrical
-  calculation cannot be handed on at all.
+- The design sheet used to capture only beam, buckling, vessel and wire. That half is
+  now fixed: capture covers nine panels including fuse, trace, shunt, MOSFET and
+  transformer, so an electrical calculation can be handed on.
 
-Recommended: persist `tools` under its own localStorage key with the same validation the
-inputs use; let each panel push its result into the dependent panel's field; and extend
-the sheet capture to the electrical panels so the CSV carries verdicts for fuse, trace,
-shunt and MOSFET work.
+Recommended, still open: persist `tools` under its own localStorage key with the same
+validation the inputs use, and let each panel push its result into the dependent panel's
+field.
+
+Worth recording here because it is the same class of bug: six electrical panels had no
+`tools` defaults at all and opened on their guard message with the inputs rendering the
+literal string `undefined`. LC resonance, buck converter, power factor correction,
+current sense shunt, ADC resolution and DC cable voltage drop were silently dead. They
+are fixed, and a test now requires every numeric input to arrive pre-filled - a panel
+whose output is a guard message is not a pass, and "not empty" is too weak a test.
 
 ---
 

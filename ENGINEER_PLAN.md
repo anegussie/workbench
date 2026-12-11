@@ -1,9 +1,11 @@
 # Making the tool genuinely useful inside a design workflow
 
-State of the app as of commit `2503927`: 89 rendered calculator panels, 83 report
-functions, 85 calculator cards, 367 tool input fields, 36 engineering materials,
-350 passing checks. The app answers "what is the number". What an engineer actually
-needs is "is this part acceptable, what do I change, and how do I hand it on".
+State of the app as of commit `11730d7`: 89 rendered calculator panels, 83 report
+functions, 85 calculator cards, 382 `tools` state keys (275 numeric inputs, 109 selectors), 36 engineering materials,
+381 passing checks. Nine panels carry a sizing verdict and nine feed the design sheet.
+The app still answers "what is the number" for 74 of the 83 report functions. What an
+engineer actually needs is "is this part acceptable, what do I change, and how do I
+hand it on".
 
 This plan is ordered by how much it changes daily use, not by cost.
 
@@ -12,38 +14,43 @@ This plan is ordered by how much it changes daily use, not by cost.
 ## What is already in place
 
 - Sizing verdicts (PASS / marginal / FAIL with the reason) on **beam bending,
-  column buckling, pressure vessel wall, wire ampacity**. 4 of 83 report functions.
-  The other 79 print a number and leave the judgement to the reader.
-- Reverse sizing on those same 4 panels: required section modulus, minimum depth or
+  column buckling, pressure vessel wall, wire ampacity, fuse sizing, PCB trace,
+  current sense shunt, MOSFET loss and transformer core**. 9 of 83 report functions.
+  The other 74 print a number and leave the judgement to the reader.
+- Reverse sizing on those same 9 panels: required section modulus, minimum depth or
   diameter naming which limit governs, max span, max load with stress and deflection
   caps separately, length before yielding governs instead of buckling, required AWG
-  gauge and cross section.
+  gauge and cross section, minimum fuse rating for an inrush pulse, required trace
+  width in mils, and minimum primary turns to hold flux density under 1.5 T.
 - A persisted, exportable design sheet (`ptDesignSheet` in localStorage): title,
   timestamp, verdict, inputs and reasoning, with capture / CSV export / clear /
-  per-row remove.
+  per-row remove, now covering all nine verdicted panels.
 - Saved element filters persist across reloads. Calculator inputs do not.
 
 ---
 
-## Priority 1 - Verdicts everywhere, not on four panels
+## Priority 1 - Verdicts everywhere, not on nine panels
 
-The four verdicted panels prove the pattern works. The value comes from covering the
+The nine verdicted panels prove the pattern works. The value comes from covering the
 panels where a wrong number is expensive rather than merely inconvenient.
 
 Add a verdict to, in this order:
 
 1. **Bolt tightening torque** - against the preload the joint actually needs and the
    yield limit of the bolt. Say explicitly that the 75% yield rule is a convention,
-   not a code clause.
-2. **Fuse size and derating** - the 80% continuous-load rule is the whole point of the
-   panel; state it as a verdict, not a hint.
-3. **PCB trace current capacity** - IPC-2221 style margin against the requested current.
+   not a code clause. Still open.
+2. DONE. **Fuse size and derating** - the rating against the 125% continuous-load bar
+   after the ambient derate, with an inrush I²t verdict and the minimum rating that
+   keeps a repetitive pulse inside 25% of the melting estimate.
+3. DONE. **PCB trace current capacity** - IPC-2221 margin against the requested current,
+   reverse-sized to a required width in mils.
 4. **Bearing life (L10)** - verdict on whether the requested service life is met, and
-   reverse-solve the speed or load that would meet it.
+   reverse-solve the speed or load that would meet it. Still open.
 5. **Fillet weld shear, shaft key shear** - against the allowable shear of the weld or
-   key material.
-6. **Minimum rebar, gear tooth bending (Lewis), compression spring, hydraulic cylinder,
-   pump and fan affinity laws, MOSFET switching, current sense shunt, LED resistor.**
+   key material. Still open.
+6. DONE for **MOSFET switching** and **current sense shunt**. Still open: minimum
+   rebar, gear tooth bending (Lewis), compression spring, hydraulic cylinder, pump and
+   fan affinity laws, LED resistor.
 
 Rules for every verdict, applied consistently:
 - Name the origin of the limit (code clause, textbook, or rule of thumb) in the same
@@ -63,7 +70,7 @@ design sheet` already does for the first four.
 
 Three separate annoyances that compound:
 
-- **Persist calculator inputs.** 367 fields reset to defaults on every reload, so a
+- **Persist calculator inputs.** The 382 `tools` keys reset to defaults on every reload, so a
   design session is lost. Store `tools` under its own localStorage key alongside the
   saved filters, and restore on boot. Validate each restored value against the same
   guards the inputs use, so a corrupted save cannot inject a bad number.
