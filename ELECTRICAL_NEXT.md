@@ -1,0 +1,141 @@
+# Recommendation - what makes the tool useful for an electrical engineer
+
+This is the "how" behind the open items 4 to 6 in `ELECTRICAL_PLAN.md`. That document
+records findings and status; this one records the recommendation, with worked examples
+checked by hand so the numbers can be trusted before they are written into code.
+
+Measured state at the time of writing: 85 calculator panels, 36 of them electrical, and
+11 panels carrying a PASS / marginal / FAIL verdict.
+
+---
+
+## The core observation
+
+An electrical engineer does not want more calculators. The 36 electrical panels already
+cover most of what gets run by hand. What they want is three answers, in this order:
+
+1. **What size do I pick?** A standard part, not a float.
+2. **Is that acceptable?** Graded against a limit whose origin is named.
+3. **What fails first?** Which constraint binds, so the next change is obvious.
+
+Every panel already computes some of these. The gap is that most stop at the raw number.
+So the highest-value work is not new panels, it is finishing the ones that exist and
+then adding only the panels where a wrong number is dangerous.
+
+---
+
+## Recommendation 1 - finish verdict coverage, in risk order
+
+Eight of the 36 electrical panels carry a verdict, so 28 do not. The two that matter
+most are the ones where being wrong hurts someone, and they come first even though they
+need data the tool does not have yet.
+
+Priority order:
+
+1. **Fault current and interrupting rating.** Highest value and the only place where a
+   wrong number is dangerous.
+2. **Voltage drop.** The DC cable panel already picks a standard size, so it needs only
+   a grading bar, not new maths.
+3. **Smoothing capacitor ripple.** The panel computes ripple; the bar is the ripple the
+   load tolerates, which the user should enter rather than be given.
+4. **Battery C-rate.** A computed limit, already implied by the runtime maths.
+5. **ADC resolution, zener shunt, LED, I2C, transformer** - done.
+
+Concrete worked example for item 1, checked by hand:
+
+A 100 kVA transformer at 480 V three-phase has a full-load current of
+`100000 / (sqrt(3) * 480) = 120.28 A`. With a typical 5.75% impedance the prospective
+fault current is `120.28 / 0.0575 = 2092 A`. That single number is what decides whether
+a protective device can interrupt the fault at all, so the panel should compare it
+against the device's interrupting rating and say plainly when the user must supply that
+rating, because the tool has no manufacturer data.
+
+**Honest limit:** the adiabatic model in the fuse panel must not be stretched across this
+range. At a 2092 A fault the 7.5 A slow-blow melting integral of 150.2 A²s implies a
+melt time of 34 microseconds, which is physically meaningless because at that current
+density heat diffuses out of the element instead of accumulating. Fault coordination
+needs a manufacturer time-current curve. The panel should say so rather than extrapolate.
+
+---
+
+## Recommendation 2 - build the source-to-load chain
+
+Persistence and chaining shipped, but only within one direction. The chain an electrical
+engineer actually works along is source, conductor, protection, load, and each stage's
+output is the next stage's input:
+
+- fault current feeds the interrupting-rating check;
+- cable size feeds the voltage-drop check;
+- load current feeds the fuse rating and the ampacity panel;
+- converter output feeds the fuse and the cable.
+
+Two additions worth making, both verified by hand:
+
+- **Star-delta starting** cuts the line current to one third of direct-on-line. Derived:
+  delta DOL line current is `sqrt(3) * V / Z`, star is `(V / sqrt(3)) / Z`, ratio
+  `1/3`. That feeds the inrush I²t the fuse panel already computes, which is exactly the
+  comparison an engineer wants.
+- **Voltage drop sizing** against a recommended ceiling. At 240 V, 20 A over a 30 m copper
+  run, a 3% limit needs `2.87 mm²`, and the picked 4 mm² standard size actually gives
+  5.17 V, which is 2.16% - inside the bar. That is the full pick-and-grade loop in one
+  panel, and it is the template for the rest.
+
+---
+
+## Recommendation 3 - one standard-size picker, used everywhere
+
+Five panels each hand-roll a standard-size loop: `cdropReport` picks mm², `fsReport`
+picks amperes, the trace panel picks mils, the AWG panel picks a gauge, and the LED panel
+picks an E12 resistor. They agree on nothing about rounding direction or on whether the
+result clears the limit.
+
+Recommendation: extract one helper that takes a value and a list and returns the smallest
+entry that fits, and have every panel use it. Then the pick-and-grade wording is
+consistent across all of them, which is what makes a design sheet readable rather than a
+list of unrelated sentences.
+
+---
+
+## Recommendation 4 - imperial companions, and imperial in search
+
+Only `skinReport`, `acReport` and `motReport` consult the units mode. A US-mode user gets
+no imperial figures on voltage drop, cable size, shunt dissipation or transformer rating,
+while `cdropReport` already prints kcmil and `insReport` already prints R-value and
+Btu/h.
+
+Add imperial equivalents in parentheses where US practice differs in kind rather than
+scale: conductor size as AWG and kcmil side by side, cable drop as percent and volts,
+transformer rating in kVA. Keep SI mode clean of imperial noise, which the existing
+suites enforce. Also worth parsing imperial literals in free-text search ("0.5 inch",
+"3/4 in"), which the query engine does not currently handle.
+
+---
+
+## Recommendation 5 - be explicit about what cannot be sourced
+
+Three limits the tool would like to use are tables the generator cannot fetch, and each
+should be handled by naming the gap instead of inventing figures:
+
+- **Fuse time-current curves.** No manufacturer data. Say the curve governs.
+- **Creepage and clearance** (IEC 60664 style tables). No table available. The only
+  defensible figure is the dielectric strength of air, commonly quoted near 3 kV/mm, and
+  even that varies with humidity, altitude and gap geometry, so it must be labelled an
+  approximation rather than a coordination result.
+- **NEC and IEC ampacity tables.** Already handled correctly: the ampacity panel states
+  its number comes from a heat-balance fit anchored on one published point, and still
+  tells the user to consult the tables.
+
+The pattern to keep: derive from physics where a derivation is sound, cite a limit where
+one exists, and name the gap where neither is available.
+
+---
+
+## Order of attack
+
+1. Fault current and interrupting rating, with the adiabatic extrapolation explicitly
+   refused.
+2. Voltage drop grading, using the pick-and-grade loop as the template.
+3. One shared standard-size picker across the five panels.
+4. Star-delta starting feeding the fuse inrush comparison.
+5. Imperial companions and imperial literals in search.
+6. Smoothing capacitor ripple and battery C-rate verdicts.

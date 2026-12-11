@@ -17,8 +17,9 @@ Three findings from reading the code, in order of how much they matter.
 
 At the time of writing `verdictCache` held exactly four keys (`beam`, `buck`, `pv`,
 `wire`); of the 36 electrical panels only `wireReport` emitted a PASS / marginal / FAIL
-badge. It now holds eleven keys: nine electrical panels plus beam bending and column
-buckling. `fsReport`, `pcbReport`, `shuntReport`, `mfReport`, `tfReport`, `ledReport`
+badge. It now holds eleven keys: eight electrical panels (wire, trace, LED, I2C, shunt,
+transformer, MOSFET, fuse) plus three mechanical ones (beam bending, column buckling,
+pressure vessel wall). `fsReport`, `pcbReport`, `shuntReport`, `mfReport`, `tfReport`, `ledReport`
 and `i2cReport` grade their number against a limit, and design sheet capture covers
 the same eleven panels.
 
@@ -201,6 +202,11 @@ whose output is a guard message is not a pass, and "not empty" is too weak a tes
 ---
 
 ## Suggested order of attack
+
+The concrete recommendation, with worked examples checked by hand, is in
+`ELECTRICAL_NEXT.md`. It covers the open items 4 to 6 and adds two items this plan did
+not name: a shared standard-size picker across the five panels that each hand-roll one,
+and an explicit refusal to extrapolate the adiabatic melt model across fault currents.
 
 1. DONE. Verdicts on fuse, PCB trace, shunt, MOSFET and transformer, with a derived
    adiabatic melting I²t for the fuse inrush check, and design sheet capture extended
