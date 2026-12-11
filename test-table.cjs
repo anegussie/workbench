@@ -2975,6 +2975,23 @@ suite('no calculator renders empty on load', async () => {
     });
     check('every calculator output has content as soon as its tab opens', blank.length === 0, blank.join(', '));
 
+    /* The mirror of that check: a panel can have content and still be unusable, because
+       a missing tools default renders the input as the literal string undefined and the
+       panel then opens on its guard message instead of an answer. Every numeric field
+       must arrive pre-filled, except the selector filters where blank means "no limit". */
+    const unfilled = await page.evaluate(() => {
+      const bad = [];
+      for(const tab of TABS){
+        switchTab(tab);
+        document.getElementById(tab + '-view').querySelectorAll('input[type="number"]').forEach(el => {
+          if(el.id.startsWith('sel')) return;            /* blank means unfiltered */
+          if(el.value === '' || el.value === 'undefined' || el.value === 'NaN') bad.push(el.id);
+        });
+      }
+      return bad;
+    });
+    check('every numeric calculator input arrives pre-filled, never undefined', unfilled.length === 0, unfilled.join(', '));
+
     /* Same bug class, caught statically: a report function nobody calls can never fill
        anything, which is how the tools-tab panels ended up empty in the first place. */
     const src = fs.readFileSync(SOURCE, 'utf8');
@@ -3132,7 +3149,147 @@ suite('sizing verdicts and the design sheet', async () => {
   } finally {
     await browser.close();
   }
-});(async () => {
+});
+
+suite('electrical sizing verdicts', async () => {
+  /* Every bar below is derived, not read off the code. Fuse: 5 A load at 40 C ambient
+     derates by 1 - 0.005*15 = 0.925, so the required rating is 5*1.25/0.925 = 6.76 A,
+     which lands on the 7.5 A standard size; that fuse really carries 7.5*0.925 = 6.94 A,
+     a 1.39x margin. The adiabatic melting integral for copper at 600 A/mm2 gives
+     K = 8960*(385*1065 + 205000)/1.72e-8 = 3.204e17, so a 7.5 A slow-blow element has
+     A = 1.25e-8 m2 and I2t = A^2*K*3 = 150.2 A2s (50.1 fast-acting). An 8 A pulse for
+     0.5 s is 32 A2s = 85% of the melting value, inside the 25% repetitive rule, and the
+     minimum rating that keeps it there is 600e6*sqrt(32/(0.25*3.204e17))/sqrt(3) = 6.92 A.
+     Trace: IPC-2221 gives I = 0.048*dT^0.44*A^0.725 with A = w*oz*1.378, so 10 mil of
+     1 oz copper at 10 C carries 0.886 A external and 0.443 A internal; reversing the
+     curve for 2 A needs 42.4 sq mils, i.e. 30.8 mil external and 80.0 mil internal.
+     Shunt: 10 A at 50 mV is 5 mOhm and 0.500 W, so the double-rating bar asks for 1 W.
+     MOSFET: 48 V, 10 A, 20 ns edges at 100 kHz give Psw = 0.5*48*10*40e-9*1e5 = 0.96 W,
+     conduction 100*5e-3 = 0.50 W and gate 50e-9*10*1e5 = 0.050 W, totalling 1.51 W
+     against the 1.5 W a TO-220 sheds in still air.
+     Transformer: V = 4.44 f N B A, so 120 V at 60 Hz on 100 turns of a 30 cm2 core is
+     1.50 T, and holding B at 1.5 T needs 120/(4.44*60*1.5*0.003) = 101 turns. */
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#beamOut', { timeout: 10000 });
+    const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
+    const text = id => page.evaluate(i => document.getElementById(i).innerText.replace(/\n/g, ' | '), id);
+    const set = (id, v) => page.evaluate(([i, x]) => {
+      const el = document.getElementById(i);
+      el.value = x;
+      el.dispatchEvent(new Event(el.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
+    }, [id, String(v)]);
+
+    const fuseTxt = await text('fsOut');
+    check('a 5 A load at 40 C needs 6.8 A and lands on the 7.5 A size, rated OK at 1.39x',
+      /Required rating 6\.8 A/.test(fuseTxt) && /rating OK: 7\.5 A derated to 6\.9 A/.test(fuseTxt) && /margin 1\.39x/.test(fuseTxt),
+      fuseTxt.slice(0, 220));
+    check('the verdict text names the 125% continuous-load bar and the derating origin',
+      /125% bar/.test(fuseTxt) && /Ambient 40 C derates the fuse to 93% of rating/.test(fuseTxt), fuseTxt.slice(0, 220));
+
+    await set('fsInrush', 8); await set('fsDur', 0.5);
+    const pulseOk = await text('fsOut');
+    check('an 8 A pulse for 0.5 s is 32 A2s, 21% of the 150 A2s melting estimate, so inrush passes',
+      /32\.0 A²s against an estimated melting I²t of 150\.2 A²s/.test(pulseOk) && /inrush OK: 32\.0 A²s is 21% of the melting I²t, using 85% of the 25% repetitive-pulse allowance/.test(pulseOk),
+      pulseOk.slice(0, 260));
+    check('the minimum rating that keeps that pulse inside the 25% rule is 6.9 A',
+      /Minimum rating for this pulse at the 25% rule: 6\.9 A/.test(pulseOk), pulseOk.slice(0, 320));
+
+    await set('fsType', 'fast');
+    const pulseFast = await text('fsOut');
+    check('the same pulse on a fast-acting fuse turns marginal, because its melting I2t is a third of the slow-blow one',
+      /estimated melting I²t of 50\.1 A²s/.test(pulseFast) && /inrush marginal/.test(pulseFast), pulseFast.slice(0, 260));
+
+    await set('fsType', 'slow'); await set('fsInrush', 50); await set('fsDur', 1);
+    const pulseFail = await text('fsOut');
+    check('a 50 A second pulse at 2500 A2s blows the fuse, so the verdict is FAIL',
+      /2500\.0 A²s exceeds the estimated melting I²t/.test(pulseFail) && /inrush FAIL/.test(pulseFail), pulseFail.slice(0, 260));
+    await set('fsInrush', 0);
+
+    const pcbTxt = await text('pcbOut');
+    check('10 mil of 1 oz copper at 10 C carries 0.89 A, so a 2 A request fails',
+      /about 0\.89 A/.test(pcbTxt) && /ampacity FAIL: 0\.89 A is below the 2 A request/.test(pcbTxt), pcbTxt.slice(0, 220));
+    check('reverse sizing asks for 30.8 mil and says to widen the trace',
+      /Required width for 2 A at 1 oz and 10 C rise: 30\.8 mil - this trace is 10 mil, so widen it/.test(pcbTxt), pcbTxt.slice(0, 260));
+    await set('pcbWhere', 'in');
+    const pcbIn = await text('pcbOut');
+    check('an internal trace of the same geometry carries half as much and needs 80 mil',
+      /about 0\.44 A/.test(pcbIn) && /80\.0 mil/.test(pcbIn), pcbIn.slice(0, 260));
+    await set('pcbWhere', 'out'); await set('pcbI', 0.5);
+    const pcbOk = await text('pcbOut');
+    check('a 0.5 A request on that trace passes', /ampacity OK/.test(pcbOk), pcbOk.slice(0, 220));
+    await set('pcbI', 2);
+
+    const shuntTxt = await text('shuntOut');
+    check('10 A at 50 mV is 5 mOhm and 0.500 W, cleared by a 1 W shunt at the double-rating bar',
+      /5\.00 mΩ at 10\.00 A gives 50 mV/.test(shuntTxt) && /dissipation 0\.500 W dissipation OK: 0\.500 W fits a 1 W shunt/.test(shuntTxt) && /rate it at 1 W or more/.test(shuntTxt),
+      shuntTxt.slice(0, 260));
+    await set('shImax', 20); await set('shVs', 100);
+    const shuntBig = await text('shuntOut');
+    check('20 A at 100 mV dissipates 2 W and needs a 5 W part, since 4 W is not a standard rating',
+      /dissipation 2\.000 W/.test(shuntBig) && /fits a 5 W shunt/.test(shuntBig) && /rate it at 5 W or more/.test(shuntBig),
+      shuntBig.slice(0, 260));
+    await set('shImax', 10); await set('shVs', 50);
+
+    const fetTxt = await text('mfOut');
+    check('the default MOSFET totals 1.51 W, split 0.96 switching, 0.50 conduction and 0.050 gate',
+      /1\.51 W total: 0\.96 W switching, 0\.50 W conduction, 0\.050 W gate/.test(fetTxt), fetTxt.slice(0, 220));
+    check('1.51 W against the 1.5 W TO-220 limit is marginal at 1.01x and names the remedy',
+      /loss marginal: 1\.51 W is 1\.01x the 1\.5 W TO-220 limit - add copper, airflow or a bigger package/.test(fetTxt), fetTxt.slice(0, 260));
+    await set('mfPkg', 'SOT-23');
+    const fetSmall = await text('mfOut');
+    check('the same loss in a SOT-23 is 5.03x its 0.3 W limit, so it fails outright',
+      /loss FAIL: 1\.51 W is 5\.03x the 0\.3 W SOT-23 limit/.test(fetSmall), fetSmall.slice(0, 260));
+    await set('mfPkg', 'TO-247');
+    const fetBig = await text('mfOut');
+    check('in a TO-247 the same loss is 0.50x its 3.0 W limit, so it passes',
+      /loss OK: 1\.51 W is inside the 3\.0 W a TO-247 sheds in still air/.test(fetBig), fetBig.slice(0, 260));
+    await set('mfF', 20);
+    const fetSlow = await text('mfOut');
+    check('dropping to 20 kHz cuts switching and gate loss to 0.192 W and 0.010 W, totalling 0.70 W',
+      /0\.70 W total: 0\.19 W switching, 0\.50 W conduction, 0\.010 W gate drive/.test(fetSlow), fetSlow.slice(0, 220));
+    await set('mfPkg', 'TO-220'); await set('mfF', 100);
+
+    const tfTxt = await text('tfOut');
+    check('120 V at 60 Hz on 100 turns of a 30 cm2 core runs at 1.50 T, just over the ceiling',
+      /core marginal: 1\.50 T exceeds the 1\.5 T ceiling but stays under saturation/.test(tfTxt), tfTxt.slice(0, 260));
+    check('holding B under 1.5 T needs 101 turns on that core',
+      /needs at least 101 turns on the primary/.test(tfTxt), tfTxt.slice(0, 300));
+    await set('tfF', 50);
+    const tf50 = await text('tfOut');
+    check('the same winding on mains frequency reaches 1.80 T and needs 121 turns',
+      /1\.80 T/.test(tf50) && /at least 121 turns/.test(tf50), tf50.slice(0, 300));
+    await set('tfNp', 60);
+    const tfFail = await text('tfOut');
+    check('60 turns at 50 Hz is past saturation, so the verdict is FAIL',
+      /core FAIL/.test(tfFail) && /past silicon-steel saturation/.test(tfFail), tfFail.slice(0, 260));
+    await set('tfNp', 150); await set('tfF', 60);
+    const tfOk = await text('tfOut');
+    check('150 turns at 60 Hz sits at 1.00 T, comfortably under the ceiling',
+      /core OK: 1\.00 T at 60 Hz stays under the 1\.5 T silicon-steel ceiling/.test(tfOk), tfOk.slice(0, 260));
+    await set('tfNp', 100);
+
+    /* The sheet must now carry all nine verdict keys, not just the four mechanical ones. */
+    await page.evaluate(() => document.getElementById('sheetCapture').click());
+    const keys = await page.evaluate(() => designSheet.map(r => r.title));
+    for (const t of ['Fuse sizing', 'PCB trace', 'Current sense shunt', 'MOSFET losses', 'Transformer core']) {
+      check('capture logs the ' + t + ' verdict', keys.includes(t), keys.join(', '));
+    }
+    check('the sheet holds nine distinct verdicts from nine panels', new Set(keys).size === 9, keys.join(', '));
+    /* The empty-state copy only renders while the sheet is empty, so read it after
+       clearing rather than while nine rows are on screen. */
+    await page.evaluate(() => document.getElementById('sheetClear').click());
+    const empty = await text('sheetList');
+    check('the empty-state copy names all nine captured panels',
+      /beam, buckling, vessel wall, wire ampacity, fuse, PCB trace, shunt, MOSFET, transformer/.test(empty), empty.slice(0, 200));
+    check('no errors', errs.length === 0, errs.slice(0, 3).join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
+(async () => {
   console.log('test-table.cjs');
   console.log('target: ' + (WANT_BUNDLE ? 'dist/periodic-table-standalone.html (--bundle)' : 'periodic-table.html (source)'));
   console.log('');

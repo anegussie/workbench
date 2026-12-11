@@ -164,8 +164,9 @@ shunt and MOSFET work.
 
 ## Suggested order of attack
 
-1. Verdicts on fuse, PCB trace, shunt, MOSFET and transformer, with the I²t rating table
-   that turns the fuse inrush note into a real check.
+1. DONE. Verdicts on fuse, PCB trace, shunt, MOSFET and transformer, with a derived
+   adiabatic melting I²t for the fuse inrush check, and design sheet capture extended
+   from four mechanical panels to nine.
 2. Fix the ampacity dependence and add derating factors, with the anchor pinned in a test.
 3. Persist and chain the electrical panels; extend design sheet capture to them.
 4. Fault current and coordination, then insulation coordination, then earthing.

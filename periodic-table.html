@@ -3141,7 +3141,8 @@ const tools = {
   beamM:'304 stainless', beamSup:'simple', beamL:1000, beamP:1000, beamShape:'rect', beamB:50, beamH:10, beamSF:1.5,
   buckM:'304 stainless', buckEnd:'pp', buckL:1000, buckShape:'rect', buckB:20, buckH:20,
   torsM:'304 stainless', torsD:20, torsL:500, torsT:50,
-  pcbW:10, pcbOz:1, pcbDT:10, pcbWhere:'out',
+  pcbW:10, pcbOz:1, pcbDT:10, pcbWhere:'out', pcbI:2,
+  mfPkg:'TO-220',
   rebarD:16, rebarCover:40, rebarFy:420, rebarW:200, rebarFck:30,
   /* pressure vessel, bolt torque, spring, skin effect, XRD, RTD, combustion */
   pvM:'A36 structural steel', pvD:500, pvP:10, pvE:0.85, pvSF:1.5,
@@ -3194,7 +3195,7 @@ const tools = {
   i2cVcc:3.3, i2cCbus:200, i2cTr:1,
   smMode:'size', smIl:0.5, smVr:0.1, smF:'60', smWave:'full', smC:2200,
   /* electrical engineering round 2: transformer, cap energy, MOSFET losses, Schmitt, thermistor, pack */
-  tfNp:100, tfNs:10, tfVp:120, tfZs:8,
+  tfNp:100, tfNs:10, tfVp:120, tfZs:8, tfF:60, tfCore:30,
   cpeC:100, cpeV:48, cpeR:10, cpeT:0.1,
   mfV:48, mfI:10, mfTr:20, mfTf:20, mfF:100, mfQg:50, mfVg:10, mfRds:5,
   stVcc:5, stR1:100000, stR2:100000, stVoh:5, stVol:0,
@@ -3207,6 +3208,15 @@ const tools = {
   lsVlo:3.3, lsVhi:5, lsCbus:200, lsF:400,
   boVin:12, boVout:24, boIout:1, boFsw:200, boL:47, boEff:0.9,
   awgG:12, awgLen:10, awgIns:'60C', awgAmb:30, awgBund:0,
+  /* These panels were reading defaults that were never written, so every one of
+     them opened on its guard message and its inputs rendered as the literal
+     string undefined. The defaults below are chosen to sit inside each guard. */
+  lcL:10, lcLUnit:'mH', lcC:100, lcCUnit:'nF', lcR:1,
+  bcVin:12, bcVout:3.3, bcIout:1, bcFsw:500, bcL:10,
+  pfcP:5, pfcPf1:0.7, pfcPf2:0.95,
+  shImax:10, shVs:50,
+  adcVref:3.3, adcBits:12,
+  cdI:10, cdVsys:12, cdL:5, cdLenUnit:'m', cdMetal:'Cu', cdPct:3,
   sel:{cat:'', minMp:'', maxRho:'', minYoung:'', minTc:'', sort:'young'}
 };
 const TIME_Y = {y:1, d:1/365.25, h:1/8766, min:1/525960, s:3.15576e-8};
@@ -4156,7 +4166,7 @@ let designSheet = [];
    button pushes them in, so typing in a field does not spam the log */
 const verdictCache = {};
 function captureVerdicts(){
-  const keys = ['beam', 'buck', 'pv', 'wire'];
+  const keys = ['beam', 'buck', 'pv', 'wire', 'fuse', 'trace', 'shunt', 'fet', 'xfmr'];
   let n = 0;
   for(const k of keys){
     const e = verdictCache[k];
@@ -4195,7 +4205,7 @@ function sheetCSV(){
 function renderSheet(){
   const box = document.getElementById('sheetList');
   if(!box) return;
-  if(!designSheet.length){ box.innerHTML = '<div class="warn-note">Empty - run a sizing calculator (beam, buckling, vessel wall, wire ampacity) and its verdict lands here.</div>'; return; }
+  if(!designSheet.length){ box.innerHTML = '<div class="warn-note">Empty - run a sizing calculator (beam, buckling, vessel wall, wire ampacity, fuse, PCB trace, shunt, MOSFET, transformer) and its verdict lands here.</div>'; return; }
   box.innerHTML = designSheet.map((e, i) => '<div class="sheet-row"><div class="sheet-head">'+
     '<b>'+esc(e.title)+'</b><span class="flag '+esc(e.cls)+'">'+esc(e.verdict)+'</span>'+((e.at) ? '<span class="fine">'+esc(e.at)+'</span>' : '')+'</div>'+
     '<div class="fine">'+esc(e.inputs)+'</div><div class="fine">'+esc(e.notes)+'</div>'+
@@ -4364,9 +4374,24 @@ function pcbReport(){
   const k = tools.pcbWhere === 'in' ? 0.024 : 0.048;
   const A = w * oz * 1.378;
   const I = k * Math.pow(dT, 0.44) * Math.pow(A, 0.725);
+  const Ireq = num(tools.pcbI);
+  /* sizing verdict: does this trace carry the current asked for, and what width
+     would that current need at the same copper weight and rise? */
+  let vCls = 'ok', vTxt = '', sizing = '';
+  if(isNum(Ireq) && Ireq > 0){
+    const margin = I/Ireq;
+    const Areq = Math.pow(Ireq/(k*Math.pow(dT, 0.44)), 1/0.725);   /* sq mils */
+    const wreq = Areq/(oz*1.378);                                   /* mils */
+    sizing = ' Required width for '+Ireq+' A at '+oz+' oz and '+dT+' C rise: '+wreq.toFixed(1)+' mil'+(wreq > w ? ' - this trace is '+w+' mil, so widen it' : ' - this '+w+' mil trace is enough');
+    if(margin >= 1.25){ vCls = 'ok'; vTxt = 'ampacity OK: '+I.toFixed(2)+' A clears 125% of the '+Ireq+' A request'; }
+    else if(margin >= 1){ vCls = 'mid'; vTxt = 'ampacity marginal: '+I.toFixed(2)+' A covers '+Ireq+' A but not the 125% continuous-load bar'; }
+    else { vCls = 'warn'; vTxt = 'ampacity FAIL: '+I.toFixed(2)+' A is below the '+Ireq+' A request'; }
+  } else { vTxt = 'no verdict: enter the current the trace must carry'; }
   out.innerHTML = '<div class="out"><b>IPC-2221 trace ampacity</b></div>'+
-    '<div class="out">'+w+' mil wide, '+oz+' oz copper ('+A.toFixed(1)+' sq mils), '+dT+' C rise: about <b>'+I.toFixed(2)+' A</b>'+(tools.pcbWhere === 'in' ? ' (internal trace)' : ' (external trace)')+'</div>'+
+    '<div class="out">'+w+' mil wide, '+oz+' oz copper ('+A.toFixed(1)+' sq mils), '+dT+' C rise: about <b>'+I.toFixed(2)+' A</b>'+(tools.pcbWhere === 'in' ? ' (internal trace)' : ' (external trace)')+(Ireq > 0 ? ' '+verdict(vCls, vTxt) : '')+'</div>'+
+    (sizing ? '<div class="out">'+sizing+'</div>' : '')+
     '<div class="hint">Steady-state, still-air estimate from the IPC-2221 curve fit. Vacuum, conformal coating, adjacent heat sources and altitude all change the answer.</div>';
+  verdictCache.trace = {title:'PCB trace', cls:vTxt ? vCls : 'mid', verdict:vTxt, inputs:w+' mil, '+oz+' oz, '+dT+' C rise, '+(tools.pcbWhere === 'in' ? 'internal' : 'external')+' trace', notes:sizing};
 }
 function rebarReport(){
   const out = document.getElementById('rebarOut');
@@ -5242,7 +5267,9 @@ function ceReport(){
     '<div class="hint">IIW: CE = C + Mn/6 + (Cr + Mo + V)/5 + (Ni + Cu)/15. PCM uses different weights and omits vanadium from the molybdenum term. Under about 0.40 the steel usually welds without preheat at normal heat input; above 0.55 hydrogen cracking and hard martensite in the HAZ become the risk - preheat, low-hydrogen consumables and controlled interpass temperature are the standard defences. These are guidance for carbon and low-alloy steels, not a substitute to the steel producer\'s welding procedure.</div>';
 }
 /* ---------- electrical engineering calculators ---------- */
-function engFmt(v, d){ return isFinite(v) ? (Math.abs(v) >= 1e6 || (Math.abs(v) > 0 && Math.abs(v) < 1e-4) ? v.toExponential(2) : v.toFixed(d)) : '-'; }
+/* isFinite(null) is true because Number(null) is 0, so a cleared field used to
+   reach v.toFixed and throw. isNum rejects null, undefined and strings. */
+function engFmt(v, d){ return isNum(v) ? (Math.abs(v) >= 1e6 || (Math.abs(v) > 0 && Math.abs(v) < 1e-4) ? v.toExponential(2) : v.toFixed(d)) : '-'; }
 function engOhm(v){ return v >= 1e6 ? engFmt(v/1e6, 2)+' M&#937;' : v >= 1e3 ? engFmt(v/1e3, 2)+' k&#937;' : v >= 1 ? engFmt(v, 2)+' &#937;' : engFmt(v*1e3, 2)+' m&#937;'; }
 function pickE12(need, atMost){
   const M = [10,12,15,18,22,27,33,39,47,56,68,82];
@@ -5394,10 +5421,21 @@ function shuntReport(){
   if(!isFinite(r) || !isFinite(pw)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
   const pick = pickE12(r, true);
   const vsReal = pick ? pick*imax*1e3 : null;
+  /* Standard resistor power ratings in watts. The panel already tells the user to
+     rate the shunt at least double the dissipation, so that is the pass bar. */
+  const SHUNT_W = [0.125, 0.25, 0.5, 1, 2, 3, 5, 10, 20];
+  const needW = pw*2;
+  let wStd = null;
+  for(const x of SHUNT_W) if(x >= needW){ wStd = x; break; }
+  const vCls = wStd ? 'ok' : 'warn';
+  const vTxt = wStd ? 'dissipation OK: '+engFmt(pw, 3)+' W fits a '+wStd+' W shunt at the double-rating bar'
+    : 'dissipation FAIL: '+engFmt(pw, 3)+' W needs a shunt above '+SHUNT_W[SHUNT_W.length-1]+' W - use a larger package or split the sense resistor';
   out.innerHTML = '<div class="out"><b>'+engOhm(r)+'</b> at '+engFmt(imax, 2)+' A gives '+engFmt(vs, 0)+' mV full scale</div>'+
-    '<div class="out">dissipation '+engFmt(pw, 3)+' W - rate the shunt at least double that, and watch the temperature coefficient (manganin and Zeranin drift far less than copper)</div>'+
+    '<div class="out">dissipation '+engFmt(pw, 3)+' W '+verdict(vCls, vTxt)+' - rate the shunt at least double that, and watch the temperature coefficient (manganin and Zeranin drift far less than copper)</div>'+
+    (wStd ? '<div class="out">rate it at '+wStd+' W or more.</div>' : '')+
     (pick && isFinite(vsReal) ? '<div class="out">nearest E12 at or below: <b>'+engOhm(pick)+'</b>, giving '+engFmt(vsReal, 1)+' mV at full scale</div>' : '')+
     '<div class="hint">R = Vsense / Imax. A 50 or 100 mV full scale is the common compromise: low enough to keep the loss down, high enough to stay above amplifier offset and noise. For high-side sensing use a current-sense amplifier; the shunt still sees I&#178;R either way.</div>';
+  verdictCache.shunt = {title:'Current sense shunt', cls:vCls, verdict:vTxt, inputs:engFmt(imax, 2)+' A full scale at '+engFmt(vs, 0)+' mV', notes:'dissipation '+engFmt(pw, 3)+' W, rate at '+(wStd ? wStd+' W' : 'above '+SHUNT_W[SHUNT_W.length-1]+' W')};
 }
 function adcReport(){
   const out = document.getElementById('adcOut');
@@ -5445,9 +5483,24 @@ function tfReport(){
   const ipri = isec/a;
   const va = vp*ipri;
   if(![a, vs, zp, isec, ipri, va].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  /* verdict: is the turns ratio enough to keep the core out of saturation at the
+     supply frequency? Transformer EMF equation V = 4.44 f N B_max A, so the
+     flux density the chosen turns imply is B = V / (4.44 f N A). */
+  const f = num(tools.tfF), areaCm2 = num(tools.tfCore);
+  let vCls = 'ok', vTxt = '', sizing = '';
+  if(isNum(f) && f > 0 && isNum(areaCm2) && areaCm2 > 0){
+    const B = vp/(4.44*f*np*(areaCm2*1e-4));                  /* T */
+    const Nmin = vp/(4.44*f*1.5*(areaCm2*1e-4));              /* turns for B_max = 1.5 T */
+    sizing = ' At '+engFmt(f,0)+' Hz on a '+engFmt(areaCm2,0)+' cm&#178; core these '+np+' turns run at '+B.toFixed(2)+' T; keeping B under 1.5 T needs at least '+Math.ceil(Nmin)+' turns on the primary.';
+    if(B <= 1.5){ vCls = 'ok'; vTxt = 'core OK: '+B.toFixed(2)+' T at '+engFmt(f,0)+' Hz stays under the 1.5 T silicon-steel ceiling'; }
+    else if(B <= 2){ vCls = 'mid'; vTxt = 'core marginal: '+B.toFixed(2)+' T exceeds the 1.5 T ceiling but stays under saturation - expect magnetising current and heating'; }
+    else { vCls = 'warn'; vTxt = 'core FAIL: '+B.toFixed(2)+' T is past silicon-steel saturation - the primary will draw magnetising current and the fuse or supply will trip'; }
+  } else { vTxt = 'no core verdict: enter a supply frequency and a core area'; }
   out.innerHTML = '<div class="out"><b>'+engFmt(a, 3)+':1</b> turns ratio - '+engFmt(vs, 2)+' V out of '+engFmt(vp, 2)+' V in</div>'+
-    '<div class="out">the '+engFmt(zs, 2)+' &#937; load reflects back as <b>'+engOhm(zp)+'</b>; primary current '+engFmt(ipri*1e3, 1)+' mA, secondary '+engFmt(isec*1e3, 1)+' mA, about '+engFmt(va, 1)+' VA</div>'+
-    '<div class="hint">V rises by Np/Ns, current falls by the same factor, and impedance scales with the square: Z<sub>p</sub> = (Np/Ns)&#178;&#183;Z<sub>s</sub>. That is how an output transformer matches a speaker or a tube plate to a load. Real transformers lose a few percent to copper and core losses, and leakage inductance rings with rectifier capacitance.</div>';
+    '<div class="out">the '+engFmt(zs, 2)+' &#937; load reflects back as <b>'+engOhm(zp)+'</b>; primary current '+engFmt(ipri*1e3, 1)+' mA, secondary '+engFmt(isec*1e3, 1)+' mA, about '+engFmt(va, 1)+' VA'+(isNum(f) && f > 0 && isNum(areaCm2) && areaCm2 > 0 ? ' '+verdict(vCls, vTxt) : '')+'</div>'+
+    (sizing ? '<div class="out">'+sizing+'</div>' : '')+
+    '<div class="hint">V rises by Np/Ns, current falls by the same factor, and impedance scales with the square: Z<sub>p</sub> = (Np/Ns)&#178;&#183;Z<sub>s</sub>. That is how an output transformer matches a speaker or a tube plate to a load. The flux check uses V = 4.44 f N B A with a 1.5 T ceiling for silicon steel. Real transformers lose a few percent to copper and core losses, and leakage inductance rings with rectifier capacitance.</div>';
+  verdictCache.xfmr = {title:'Transformer core', cls:vTxt ? vCls : 'mid', verdict:vTxt, inputs:np+':'+ns+' turns, '+engFmt(vp,0)+' V, '+engFmt(f,0)+' Hz, '+engFmt(areaCm2,0)+' cm² core', notes:sizing};
 }
 function cpeReport(){
   const out = document.getElementById('cpeOut');
@@ -5486,9 +5539,21 @@ function mfReport(){
   const pcond = i*i*rds*1e-3;
   const ptot = psw + pgate + pcond;
   if(![psw, pgate, pcond, ptot].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  /* verdict: total loss against what the chosen package can shed in still air
+     with no heatsink. These are representative figures for sizing triage, not
+     datasheet maxima - the data sheet governs. */
+  const pkg = FET_PKG.find(x => x[0] === tools.mfPkg) || FET_PKG[3];
+  const lim = pkg[1];
+  const ratio = ptot/lim;
+  let vCls = 'ok', vTxt = '';
+  if(ratio <= 1){ vCls = 'ok'; vTxt = 'loss OK: '+engFmt(ptot, 2)+' W is inside the '+engFmt(lim, 1)+' W a '+pkg[0]+' sheds in still air'; }
+  else if(ratio <= 1.5){ vCls = 'mid'; vTxt = 'loss marginal: '+engFmt(ptot, 2)+' W is '+ratio.toFixed(2)+'x the '+engFmt(lim, 1)+' W '+pkg[0]+' limit - add copper, airflow or a bigger package'; }
+  else { vCls = 'warn'; vTxt = 'loss FAIL: '+engFmt(ptot, 2)+' W is '+ratio.toFixed(2)+'x the '+engFmt(lim, 1)+' W '+pkg[0]+' limit - this will not hold junction temperature without a heatsink'; }
   out.innerHTML = '<div class="out"><b>'+engFmt(ptot, 2)+' W</b> total: '+engFmt(psw, 2)+' W switching, '+engFmt(pcond, 2)+' W conduction, '+engFmt(pgate, 3)+' W gate drive</div>'+
+    '<div class="out">'+verdict(vCls, vTxt)+'</div>'+
     '<div class="out">switching alone is '+(ptot > 0 ? engFmt(psw/ptot*100, 0) : '-')+'% of the loss - at '+engFmt(f, 0)+' kHz it usually dominates unless the FET is well chosen</div>'+
-    '<div class="hint">P<sub>sw</sub> &#8776; &#189;&#183;V&#183;I&#183;(t<sub>r</sub> + t<sub>f</sub>)&#183;f<sub>sw</sub> while the FET sits in its linear region; gate drive costs Q<sub>g</sub>&#183;V<sub>g</sub>&#183;f<sub>sw</sub> every cycle; conduction is I&#178;R<sub>DS(on)</sub>, which climbs with junction temperature. Faster edges and a lower-Q<sub>g</sub> FET trade switching loss against EMI and gate-drive complexity.</div>';
+    '<div class="hint">P<sub>sw</sub> &#8776; &#189;&#183;V&#183;I&#183;(t<sub>r</sub> + t<sub>f</sub>)&#183;f<sub>sw</sub> while the FET sits in its linear region; gate drive costs Q<sub>g</sub>&#183;V<sub>g</sub>&#183;f<sub>sw</sub> every cycle; conduction is I&#178;R<sub>DS(on)</sub>, which climbs with junction temperature. Faster edges and a lower-Q<sub>g</sub> FET trade switching loss against EMI and gate-drive complexity. Package limits are still-air, no heatsink, approximate.</div>';
+  verdictCache.fet = {title:'MOSFET losses', cls:vCls, verdict:vTxt, inputs:engFmt(v,0)+' V, '+engFmt(i,1)+' A, '+engFmt(f,0)+' kHz, '+pkg[0], notes:engFmt(ptot,2)+' W total against '+engFmt(lim,1)+' W ('+engFmt(psw,2)+' switching, '+engFmt(pcond,2)+' conduction, '+engFmt(pgate,3)+' gate)'};
 }
 function stReport(){
   const out = document.getElementById('stOut');
@@ -5636,6 +5701,27 @@ function rbReport(){
    temperature (fuses are rated at 25 C and deliver less current as they get
    hotter) and against inrush, which a fast-acting fuse may not survive. */
 const FUSE_SIZES = [0.5,1,1.5,2,2.5,3,3.5,4,5,6,7.5,8,10,12,15,20,25,30,35,40,50,60,70,80,100,120,150,200,250,300,350,400,500];
+/* Pre-arcing (melting) I2t estimates, in A2s, for a copper fuse element.
+   Adiabatic melting integral for a cylindrical element of area A:
+   I2t = A^2 * rho_m * (c*dT + latent heat) / rho_e, independent of length.
+   The element area is taken from the rated current at an assumed element
+   current density, so these are order-of-magnitude estimates rather than
+   data-sheet figures - confirm against the manufacturer's I2t before relying
+   on one. Slow-blow elements carry more thermal mass, so they absorb several
+   times the energy of a fast-acting element of the same rating. */
+/* Representative still-air power dissipation for common MOSFET packages, no
+   heatsink. Approximate sizing figures; the datasheet governs. */
+const FET_PKG = [['SOT-23',0.3],['SOIC-8',0.6],['DPAK / TO-252',1.0],['TO-220',1.5],['TO-247',3.0]];
+const FUSE_MELT = {rho:8960, cp:385, dT:1065, latent:205000, res:1.72e-8, jPerMm2:600};
+function fuseI2t(ratedA, slow){
+  const A = ratedA/(FUSE_MELT.jPerMm2*1e6);                 /* m2 */
+  const base = A*A*FUSE_MELT.rho*(FUSE_MELT.cp*FUSE_MELT.dT + FUSE_MELT.latent)/FUSE_MELT.res;
+  return base*(slow ? 3 : 1);                              /* slow-blow: ~3x the thermal mass */
+}
+/* Pulse withstand rule of thumb from fuse application notes: a repetitive
+   pulse must stay under about 20-25% of the melting I2t, and a single surge
+   under the melting I2t itself. */
+const PULSE_REPETITIVE = 0.25;
 function fsReport(){
   const out = document.getElementById('fsOut');
   const I = num(tools.fsI), V = num(tools.fsV), amb = num(tools.fsAmb), inrush = num(tools.fsInrush), dur = num(tools.fsDur);
@@ -5647,17 +5733,45 @@ function fsReport(){
   let size = null;
   for(const s of FUSE_SIZES){ if(s >= need){ size = s; break; } }
   if(size === null){ out.innerHTML = '<span class="warn-note">Load '+engFmt(I,2)+' A needs a fuse above '+FUSE_SIZES[FUSE_SIZES.length-1]+' A - outside the common range, check an industrial-grade device.</span>'; return; }
-  let inrushNote = '';
+  const slow = tools.fsType === 'slow';
+  const type = slow ? 'slow-blow' : 'fast-acting';
+  /* sizing verdict: the chosen standard rating against the 125% continuous bar
+     once the ambient derate is applied, and the inrush pulse against an
+     estimated melting I2t. */
+  const effRating = size*derate;                            /* A the fuse really carries here */
+  const margin = effRating/I;
+  let vCls = 'ok', vTxt = '';
+  const verdicts = [];
+  if(margin >= 1.25){ verdicts.push('rating OK: '+size+' A derated to '+engFmt(effRating,1)+' A clears the 125% bar ('+engFmt(I*1.25,1)+' A), margin '+margin.toFixed(2)+'x'); }
+  else if(margin >= 1){ verdicts.push('rating marginal: '+size+' A derated to '+engFmt(effRating,1)+' A covers '+engFmt(I,1)+' A but not the 125% continuous-load bar'); vCls = 'mid'; }
+  else { verdicts.push('rating FAIL: '+size+' A derated to '+engFmt(effRating,1)+' A is below the '+engFmt(I,1)+' A load'); vCls = 'warn'; }
+  const meltI2t = fuseI2t(size, slow);
+  let pulseNote = '', sizing = 'Required rating '+engFmt(need,1)+' A after the ambient derate; the '+size+' A '+type+' fuse derates to '+engFmt(effRating,1)+' A.';
   if(isNum(inrush) && inrush > I && isNum(dur) && dur > 0 && dur <= 60){
     const i2t = inrush*inrush*dur;
-    const type = tools.fsType === 'slow' ? 'slow-blow' : 'fast-acting';
-    inrushNote = ' Inrush of '+engFmt(inrush,1)+' A for '+engFmt(dur,0)+' s is '+engFmt(i2t,0)+' A&sup2;s - a '+type+' fuse at '+size+' A should absorb it; verify against the fuse data sheet I&sup2;t rating.';
-  } else if(tools.fsType === 'fast'){
-    inrushNote = ' You chose fast-acting; if this load has motor or capacitor inrush, use slow-blow instead.';
+    const rep = i2t/(PULSE_REPETITIVE*meltI2t);
+    pulseNote = ' Inrush of '+engFmt(inrush,1)+' A for '+engFmt(dur,0)+' s is '+engFmt(i2t,1)+' A&sup2;s against an estimated melting I&sup2;t of '+engFmt(meltI2t,1)+' A&sup2;s.';
+    if(rep <= 1){
+      verdicts.push('inrush OK: '+engFmt(i2t,1)+' A²s is '+Math.round(i2t/meltI2t*100)+'% of the melting I²t, using '+Math.round(rep*100)+'% of the 25% repetitive-pulse allowance');
+      const K = FUSE_MELT.rho*(FUSE_MELT.cp*FUSE_MELT.dT + FUSE_MELT.latent)/FUSE_MELT.res;
+      const rmin = FUSE_MELT.jPerMm2*1e6*Math.sqrt(i2t/(PULSE_REPETITIVE*K))*(slow ? 1/Math.sqrt(3) : 1);
+      sizing += ' Minimum rating for this pulse at the 25% rule: '+engFmt(rmin,1)+' A.';
+    } else if(i2t <= meltI2t){
+      verdicts.push('inrush marginal: '+engFmt(i2t,1)+' A²s exceeds the 25% repetitive-pulse limit but stays under the melting I²t - acceptable for a single surge, not for repeated cycling');
+      vCls = vCls === 'ok' ? 'mid' : vCls;
+    } else {
+      verdicts.push('inrush FAIL: '+engFmt(i2t,1)+' A²s exceeds the estimated melting I²t of '+engFmt(meltI2t,1)+' A²s - the fuse will open on this pulse');
+      vCls = 'warn';
+    }
+  } else if(!slow){
+    pulseNote = ' You chose fast-acting; if this load has motor or capacitor inrush, use slow-blow instead.';
   }
-  out.innerHTML = '<div class="out"><b>'+size+' A'+(tools.fsType === 'slow' ? ' slow-blow' : ' fast-acting')+'</b> for a '+engFmt(I,2)+' A load at '+engFmt(V,0)+' V</div>'+
+  out.innerHTML = '<div class="out"><b>'+size+' A'+(type)+'</b> for a '+engFmt(I,2)+' A load at '+engFmt(V,0)+' V</div>'+
     '<div class="out">Ambient '+engFmt(amb,0)+' C derates the fuse to '+Math.round(derate*100)+'% of rating, so size for '+engFmt(need,1)+' A continuous.</div>'+
-    '<div class="hint">Fuse rating = load &times; 1.25 headroom, divided by the ambient derating factor. '+inrushNote+' The fuse voltage rating must be at least the circuit voltage ('+engFmt(V,0)+' V).</div>';
+    '<div class="out">'+verdict(vCls, verdicts.join('; '))+'</div>'+
+    (sizing ? '<div class="out">'+sizing+'</div>' : '')+
+    '<div class="hint">Fuse rating = load &times; 1.25 headroom, divided by the ambient derating factor. '+pulseNote+' The melting I&sup2;t is an estimate from the adiabatic integral for a copper element at '+FUSE_MELT.jPerMm2+' A/mm&sup2;, not a data-sheet figure - check the manufacturer curve. The fuse voltage rating must be at least the circuit voltage ('+engFmt(V,0)+' V).</div>';
+  verdictCache.fuse = {title:'Fuse sizing', cls:vCls, verdict:verdicts.join('; '), inputs:engFmt(I,2)+' A load, '+engFmt(amb,0)+' C, '+size+' A '+type+', inrush '+engFmt(inrush,1)+' A for '+engFmt(dur,0)+' s', notes:sizing};
 }
 
 /* ---- logic level shifter (BSS138) ----------------------------------------
@@ -5762,7 +5876,7 @@ function renderTools(){
   v.innerHTML = '<h2>Calculators</h2>'+
     '<div class="calc-search"><input type="search" id="toolsSearch" aria-label="Filter calculators by name" placeholder="filter calculators - try weld, capacitor, bearing, transformer" value="'+toolsFilterQ.replace(/"/g, '&quot;')+'"><span id="toolsFilterInfo" class="calc-search-info" aria-live="polite"></span></div>'+
     '<div class="calc"><h4>Design sheet</h4>'+
-      '<div class="fields"><button id="sheetCapture">Capture verdicts</button><button id="sheetExport">Export CSV</button><button id="sheetClear">Clear</button><span class="hint">Beam, buckling, vessel and wire verdicts land here and survive a reload, so the sheet can be handed to someone else.</span></div>'+
+      '<div class="fields"><button id="sheetCapture">Capture verdicts</button><button id="sheetExport">Export CSV</button><button id="sheetClear">Clear</button><span class="hint">Beam, buckling, vessel, wire, fuse, PCB trace, shunt, MOSFET and transformer verdicts land here and survive a reload, so the sheet can be handed to someone else.</span></div>'+
       '<div id="sheetList"></div></div>'+
     '<div class="calc-grid">'+
     '<div class="calc"><h4>Molar mass & composition</h4>'+
@@ -5909,6 +6023,7 @@ function renderTools(){
       ' copper <select id="pcbOz" aria-label="Copper weight">'+[0.5,1,2,3].map(o => '<option value="'+o+'"'+(o===tools.pcbOz?' selected':'')+'>'+o+' oz</option>').join('')+'</select>'+
       ' rise <input type="number" id="pcbDT" aria-label="Allowed temperature rise, degrees Celsius" step="any" value="'+tools.pcbDT+'"> C'+
       ' <select id="pcbWhere" aria-label="Trace location">'+[['out','external'],['in','internal']].map(o => '<option value="'+o[0]+'"'+(o[0]===tools.pcbWhere?' selected':'')+'>'+o[1]+'</option>').join('')+'</select></div>'+
+      '<div class="fields">current the trace must carry <input type="number" id="pcbI" aria-label="Current the trace must carry, amperes" step="any" value="'+tools.pcbI+'"> A</div>'+
       '<div id="pcbOut"></div></div>'+
     '<div class="calc"><h4>Minimum rebar for shrinkage and temperature</h4>'+
       '<div class="fields">bar dia <input type="number" id="rebarD" aria-label="Bar diameter, millimetres" step="any" value="'+tools.rebarD+'"> mm'+
@@ -6140,6 +6255,7 @@ function renderTools(){
     '<div class="calc"><h4>Transformer ratio and reflected impedance</h4>'+
       '<div class="fields">primary turns <input type="number" id="tfNp" aria-label="Primary turns" step="1" value="'+tools.tfNp+'">, secondary turns <input type="number" id="tfNs" aria-label="Secondary turns" step="1" value="'+tools.tfNs+'">, primary voltage <input type="number" id="tfVp" aria-label="Primary voltage, volts" step="any" value="'+tools.tfVp+'"> V</div>'+
       '<div class="fields">secondary load <input type="number" id="tfZs" aria-label="Secondary load impedance, ohms" step="any" value="'+tools.tfZs+'"> &#937;</div>'+
+      '<div class="fields">supply <select id="tfF" aria-label="Supply frequency"><option value="50"'+(tools.tfF===50?' selected':'')+'>50 Hz</option><option value="60"'+(tools.tfF===60?' selected':'')+'>60 Hz</option></select>, core area <input type="number" id="tfCore" aria-label="Core cross-sectional area, square centimetres" step="any" value="'+tools.tfCore+'"> cm&#178;</div>'+
       '<div id="tfOut"></div></div>'+
     '<div class="calc"><h4>Capacitor energy and pulse</h4>'+
       '<div class="fields">capacitance <input type="number" id="cpeC" aria-label="Capacitance, microfarads" step="any" value="'+tools.cpeC+'"> &#181;F, voltage <input type="number" id="cpeV" aria-label="Voltage, volts" step="any" value="'+tools.cpeV+'"> V</div>'+
@@ -6149,6 +6265,7 @@ function renderTools(){
       '<div class="fields">bus <input type="number" id="mfV" aria-label="Bus voltage, volts" step="any" value="'+tools.mfV+'"> V, load current <input type="number" id="mfI" aria-label="Load current, amperes" step="any" value="'+tools.mfI+'"> A, frequency <input type="number" id="mfF" aria-label="Switching frequency, kilohertz" step="any" value="'+tools.mfF+'"> kHz</div>'+
       '<div class="fields">rise time <input type="number" id="mfTr" aria-label="Rise time, nanoseconds" step="any" value="'+tools.mfTr+'"> ns, fall time <input type="number" id="mfTf" aria-label="Fall time, nanoseconds" step="any" value="'+tools.mfTf+'"> ns, gate charge <input type="number" id="mfQg" aria-label="Gate charge, nanocoulombs" step="any" value="'+tools.mfQg+'"> nC</div>'+
       '<div class="fields">gate drive <input type="number" id="mfVg" aria-label="Gate drive voltage, volts" step="any" value="'+tools.mfVg+'"> V, R<sub>DS(on)</sub> <input type="number" id="mfRds" aria-label="Drain source on resistance, milliohms" step="any" value="'+tools.mfRds+'"> m&#937;</div>'+
+      '<div class="fields">package <select id="mfPkg" aria-label="Package">'+FET_PKG.map(o => '<option value="'+o[0]+'"'+(tools.mfPkg===o[0]?' selected':'')+'>'+o[0]+' ('+o[1]+' W)</option>').join('')+'</select></div>'+
       '<div id="mfOut"></div></div>'+
     '<div class="calc"><h4>Schmitt trigger hysteresis</h4>'+
       '<div class="fields">supply <input type="number" id="stVcc" aria-label="Supply voltage, volts" step="any" value="'+tools.stVcc+'"> V, R1 <input type="number" id="stR1" aria-label="Feedback resistor, ohms" step="any" value="'+tools.stR1+'"> &#937;, R2 <input type="number" id="stR2" aria-label="Ground resistor, ohms" step="any" value="'+tools.stR2+'"> &#937;</div>'+
@@ -6327,6 +6444,7 @@ function renderTools(){
   on('pcbW', e => { tools.pcbW = num(e.target.value); pcbReport(); });
   document.getElementById('pcbOz').addEventListener('change', e => { tools.pcbOz = +e.target.value; pcbReport(); });
   on('pcbDT', e => { tools.pcbDT = num(e.target.value); pcbReport(); });
+  on('pcbI', e => { tools.pcbI = num(e.target.value); pcbReport(); });
   document.getElementById('pcbWhere').addEventListener('change', e => { tools.pcbWhere = e.target.value; pcbReport(); });
   on('rebarD', e => { tools.rebarD = num(e.target.value); rebarReport(); });
   on('rebarCover', e => { tools.rebarCover = num(e.target.value); rebarReport(); });
@@ -6534,6 +6652,8 @@ function renderTools(){
   on('tfNs', e => { tools.tfNs = num(e.target.value); tfReport(); });
   on('tfVp', e => { tools.tfVp = num(e.target.value); tfReport(); });
   on('tfZs', e => { tools.tfZs = num(e.target.value); tfReport(); });
+  on('tfCore', e => { tools.tfCore = num(e.target.value); tfReport(); });
+  document.getElementById('tfF').addEventListener('change', e => { tools.tfF = +e.target.value; tfReport(); });
   on('cpeC', e => { tools.cpeC = num(e.target.value); cpeReport(); });
   on('cpeV', e => { tools.cpeV = num(e.target.value); cpeReport(); });
   on('cpeR', e => { tools.cpeR = num(e.target.value); cpeReport(); });
@@ -6546,6 +6666,7 @@ function renderTools(){
   on('mfQg', e => { tools.mfQg = num(e.target.value); mfReport(); });
   on('mfVg', e => { tools.mfVg = num(e.target.value); mfReport(); });
   on('mfRds', e => { tools.mfRds = num(e.target.value); mfReport(); });
+  document.getElementById('mfPkg').addEventListener('change', e => { tools.mfPkg = e.target.value; mfReport(); });
   on('stVcc', e => { tools.stVcc = num(e.target.value); stReport(); });
   on('stR1', e => { tools.stR1 = num(e.target.value); stReport(); });
   on('stR2', e => { tools.stR2 = num(e.target.value); stReport(); });
