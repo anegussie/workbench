@@ -3757,6 +3757,84 @@ suite('AWG ampacity is anchored, not a remembered rule of thumb', async () => {
   }
 });
 
+suite('bolt preload is graded against the proof load, not the torque', async () => {
+  /* The bar is the proof load, and it is a real limit rather than an invented one:
+     Sp = 0.9 x yield reproduces the ISO 898-1 proof stress for these property classes,
+     so the entered percentage is a fraction of a defined stress. For M10 x 1.5 the
+     tensile stress area is pi/4*(10 - 0.938194*1.5)^2 = 57.99 mm2 and with class 8.8
+     (yield 640 MPa) the proof load is 0.9*640*57.99/1000 = 33.40 kN.
+     At the customary 75% target: F = 25.1 kN, T = K F d = 0.2*25.1*10 = 50.1 N m, and
+     the torque that lands at 90% of proof is 0.2*0.9*33.40*10 = 60.1 N m.
+     The band edges are the +/-30% torque scatter applied to the target: 75% lands
+     between 52.5% and 97.5% of proof, which is why 75% passes and why the band stops
+     at 90% - above it the scatter alone can push the bolt past yield while turning. */
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#boltOut', { timeout: 10000 });
+    const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
+    const text = id => page.evaluate(i => document.getElementById(i).innerText.replace(/\n/g, ' | '), id);
+    const run = set => page.evaluate(s => {
+      Object.assign(tools, s);
+      window.boltReport();
+      return document.getElementById('boltOut').innerText.replace(/\n/g, ' | ');
+    }, set);
+
+    const base = { boltSize: 'M10', boltClass: '8.8', boltK: 0.2, boltPct: 75 };
+    const t75 = await run(base);
+    check('the 75% target is judged OK and names the scatter band as 52.5% to 97.5% of proof',
+      /preload OK: 75% of proof/.test(t75) && /52\.5% and 97\.5% of proof/.test(t75), t75.slice(0, 260));
+    check('the proof load is 33.4 kN from Sp = 0.9 x 640 MPa over 57.99 mm2',
+      Math.abs(num(/proof load = ([\d.]+) kN/, t75) - 33.4) < 0.05, t75.slice(0, 200));
+    check('the torque landing at 90% of proof is 60.1 N m, above the 50.1 N m target',
+      Math.abs(num(/torque landing at 90% of proof load: ([\d.]+) N·m/, t75) - 60.1) < 0.05, t75.slice(0, 240));
+
+    /* past the band the verdict must fail rather than merely report a bigger number */
+    const t95 = await run(Object.assign({}, base, { boltPct: 95 }));
+    check('95% of proof is flagged high because the scatter can drive the bolt past yield',
+      /preload high: 95% of proof/.test(t95) && /past yield during tightening/.test(t95), t95.slice(0, 260));
+    check('a 95% target still prints 63.5 N m of torque alongside the warning',
+      Math.abs(num(/= ([\d.]+) N·m/, t95) - 63.5) < 0.1, t95.slice(0, 200));
+
+    const t40 = await run(Object.assign({}, base, { boltPct: 40 }));
+    check('40% of proof is marginal because the joint can separate under a varying load',
+      /preload low: 40% of proof/.test(t40) && /separate under a varying load/.test(t40), t40.slice(0, 260));
+
+    /* the nut factor scales the torque but not the verdict, since the band is on preload */
+    const tDry = await run(Object.assign({}, base, { boltK: 0.4 }));
+    check('doubling the nut factor doubles the torque to 100.2 N m at the same 25.1 kN',
+      Math.abs(num(/= ([\d.]+) N·m/, tDry) - 100.2) < 0.1 && /preload OK: 75%/.test(tDry), tDry.slice(0, 220));
+
+    /* a stronger class raises the proof load, so the same percentage is a bigger force */
+    const t129 = await run(Object.assign({}, base, { boltClass: '12.9' }));
+    /* 0.9*1100*57.99/1000 = 57.41 kN of proof, so 75% is 43.06 kN which prints as 43.1 */
+    check('class 12.9 raises the proof load to 57.4 kN, so 75% is 43.1 kN',
+      Math.abs(num(/proof load = ([\d.]+) kN/, t129) - 57.4) < 0.05 && Math.abs(num(/preload ([\d.]+) kN/, t129) - 43.1) < 0.05,
+      t129.slice(0, 240));
+
+    /* US mode adds the imperial companions: 25.05 kN is 5632 lbf and the two torques
+       are 37.0 and 44.3 lb ft on the 0.73756 N m per lb ft factor */
+    await page.evaluate(() => document.getElementById('unitsSys').value = 'US');
+    await page.evaluate(() => document.getElementById('unitsSys').dispatchEvent(new Event('change', { bubbles: true })));
+    /* the class-12.9 run left tools.boltClass changed, so put the base inputs back
+       before reading the imperial figures */
+    const tUS = await run(base);
+    check('US mode prints the preload in lbf and both torques in lb ft',
+      /5632 lbf/.test(tUS) && /37\.0 lb&middot;ft|37\.0 lb/.test(tUS) && /44\.3 lb/.test(tUS), tUS.slice(0, 320));
+    await page.evaluate(() => document.getElementById('unitsSys').value = 'SI');
+    await page.evaluate(() => document.getElementById('unitsSys').dispatchEvent(new Event('change', { bubbles: true })));
+    check('back in SI mode the imperial companions disappear from the bolt panel',
+      !/lbf|lb ft|lb&middot;ft/.test(await text('boltOut')), (await text('boltOut')).slice(0, 200));
+
+    check('the verdict reaches the design sheet as Bolt preload',
+      (await page.evaluate(() => verdictCache.bolt && verdictCache.bolt.title)) === 'Bolt preload',
+      await page.evaluate(() => JSON.stringify(verdictCache.bolt)));
+    check('no errors', errs.length === 0, errs.slice(0, 3).join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
 (async () => {
   console.log('test-table.cjs');
   console.log('target: ' + (WANT_BUNDLE ? 'dist/periodic-table-standalone.html (--bundle)' : 'periodic-table.html (source)'));

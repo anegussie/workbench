@@ -1,8 +1,8 @@
 # Making the tool genuinely useful inside a design workflow
 
-State of the app as measured after `719bf3a`: 84 report functions, 86 calculator cards,
+State of the app as measured after `2c79069`: 84 report functions, 86 calculator cards,
 389 `tools` state keys (281 numeric inputs, 105 selectors), 36 engineering materials, and
-450 passing checks. Fifteen panels carry a sizing verdict and feed the design sheet, so
+468 passing checks. Fifteen panels carry a sizing verdict and feed the design sheet, so
 the app still answers "what is the number" for 69 of the 84 report functions. What an
 engineer actually needs is "is this part acceptable, what do I change, and how do I
 hand it on".
@@ -14,10 +14,13 @@ This plan is ordered by how much it changes daily use, not by cost.
 ## What is already in place
 
 - Sizing verdicts (PASS / marginal / FAIL with the reason) on **beam bending,
-  column buckling, pressure vessel wall, wire ampacity, fuse sizing, PCB trace,
-  current sense shunt, MOSFET loss and transformer core**. 9 of 83 report functions.
-  The other 74 print a number and leave the judgement to the reader.
-- Reverse sizing on those same eleven panels: required section modulus, minimum depth or
+  column buckling, pressure vessel wall, bolt preload, wire ampacity, fuse sizing, PCB
+  trace, current sense shunt, MOSFET loss, transformer core, fault current, LED
+  resistor, I2C pull-up, conductor voltage drop, smoothing capacitor ripple and battery
+  discharge rate**. 15 of the 84 report functions at load, and design sheet capture
+  covers the same set. The other 69 print a number and leave the judgement to the
+  reader.
+- Reverse sizing on the panels where the algebra allows it: required section modulus, minimum depth or
   diameter naming which limit governs, max span, max load with stress and deflection
   caps separately, length before yielding governs instead of buckling, required AWG
   gauge and cross section, minimum fuse rating for an inrush pulse, required trace
@@ -30,16 +33,20 @@ This plan is ordered by how much it changes daily use, not by cost.
 
 ---
 
-## Priority 1 - Verdicts everywhere, not on eleven panels
+## Priority 1 - Verdicts everywhere, not on fifteen panels
 
-The eleven verdicted panels prove the pattern works. The value comes from covering the
+The fifteen verdicted panels prove the pattern works. The value comes from covering the
 panels where a wrong number is expensive rather than merely inconvenient.
 
 Add a verdict to, in this order:
 
-1. **Bolt tightening torque** - against the preload the joint actually needs and the
-   yield limit of the bolt. Say explicitly that the 75% yield rule is a convention,
-   not a code clause. Still open.
+1. DONE. **Bolt tightening torque** - the preload fraction is graded against the proof
+   load, which is a defined stress (Sp = 0.9 x yield reproduces the ISO 898-1 proof
+   stress for these classes) rather than an invented bar. The verdict says plainly that
+   75% of proof is a convention and not a code clause, and that the +/-30% torque
+   scatter is why the band stops at 90%. It also prints the torque that lands at 90% of
+   proof so the reader can see the headroom. The joint-stiffness and gasket data needed
+   to check separation are not carried, and the wording names that instead of inventing it.
 2. DONE. **Fuse size and derating** - the rating against the 125% continuous-load bar
    after the ambient derate, with an inrush I²t verdict and the minimum rating that
    keeps a repetitive pulse inside 25% of the melting estimate.

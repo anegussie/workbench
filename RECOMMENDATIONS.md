@@ -48,7 +48,7 @@ pile up rows, and an identical re-capture is skipped.
 checked it against a limit written in L/min, so a legal 200 L/min was refused by
 a message claiming the ceiling was 120 L/min. The message now matches the field.
 
-**Action taken - electrical verdicts.** The verdict layer now covers eleven panels,
+**Action taken - electrical verdicts.** The verdict layer now covers fifteen panels,
 not four. `fsReport`, `pcbReport`, `shuntReport`, `mfReport` and `tfReport` each grade
 their number against a limit and reverse-size where the algebra allows it, and
 design sheet capture was extended to the same five. The fuse check needed real
@@ -78,8 +78,10 @@ stands. Panels chain by dispatching the target field's own event, so a chained v
 validated exactly like a typed one, and the gauge chain is rounded to 0.1 AWG so the
 ampacity panel is not fed raw float noise.
 
-Still open on this priority: the verdict layer covers eleven panels rather than all 83
-report functions - bolts, bearings, welds and keys are the obvious next ones.
+Done since: the bolt preload verdict grades the preload against the proof load, with the
+75% figure named as a convention and the +/-30% torque scatter as the reason the band
+stops at 90%. Still open on this priority: the verdict layer covers fifteen panels rather
+than all 84 report functions - bearings, welds and keys are the obvious next ones.
 
 ---
 
@@ -278,7 +280,7 @@ the DONE markers in that document.
 1. DONE. Calculator inputs persist under `ptTools` and panels chain, so a reload no
    longer resets the defaults. Mechanical chaining (torque into shaft, key and
    bearing) is the remaining half of that item.
-2. Extend the verdict layer beyond the eleven panels that have one to bolts, bearings,
+2. Extend the verdict layer beyond the fifteen panels that have one to bearings,
    welds, keys and the remaining mechanical panels.
 3. **#5/#6** finish the independent-reference and scaling coverage for rebar, welds,
    vessel heads and psychrometrics. 413 checks run in about 31 seconds through one

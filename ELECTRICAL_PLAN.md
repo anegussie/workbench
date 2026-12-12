@@ -17,10 +17,11 @@ Three findings from reading the code, in order of how much they matter.
 
 At the time of writing `verdictCache` held exactly four keys (`beam`, `buck`, `pv`,
 `wire`); of the electrical panels only `wireReport` emitted a PASS / marginal / FAIL
-badge. It now holds fifteen keys: twelve electrical panels (wire, trace, LED, I2C, shunt,
+badge. It now holds sixteen keys: twelve electrical panels (wire, trace, LED, I2C, shunt,
 transformer, MOSFET, fuse, conductor voltage drop, fault current, smoothing capacitor
-ripple and battery discharge rate) plus three mechanical ones (beam bending, column
-buckling and pressure vessel wall), and design sheet capture covers the same fifteen.
+ripple and battery discharge rate) plus four mechanical ones (beam bending, column
+buckling, pressure vessel wall and bolt preload), and design sheet capture covers the
+same set.
 The capacitor key only appears once the panel is in check mode, since sizing mode has no
 verdict to register.
 The list is derived from `verdictCache` rather than hand-kept, so adding a panel needs no
@@ -36,7 +37,7 @@ gives `3.204e17`, so a 7.5 A slow-blow element is 150.2 A²s (50.1 fast-acting, 
 slow-blow has roughly three times the thermal mass). The panel states plainly that this
 is an order-of-magnitude estimate and that the manufacturer curve governs.
 
-Verdict set for the electrical panels. Items 1-5 are shipped; item 6 is still open.
+Verdict set for the electrical panels. All six items are shipped; see `ELECTRICAL_NEXT.md` for the order of attack and what each one settled on.
 
 1. DONE. **Fuse sizing** - the chosen standard rating against the 125% continuous bar
    after the ambient derate, plus an inrush I²t verdict and the minimum rating that

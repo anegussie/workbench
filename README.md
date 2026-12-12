@@ -58,13 +58,14 @@ The tools tab carries 86 cards: 84 calculator panels that compute an answer, plu
 design sheet and a constants reference. They take 281 numeric inputs and 105 selectors,
 backed by 389 keys in the `tools` state object.
 
-Fifteen of the calculators do more than print a number: each grades the result against
+Sixteen of the calculators do more than print a number: each grades the result against
 a named limit (PASS / marginal / FAIL), says where that limit comes from, and runs the
-algebra backwards where the design has a size to solve for. They are beam bending,
-column buckling, pressure vessel wall, wire ampacity, conductor voltage drop, fault
-current and interrupting rating, fuse sizing, PCB trace, current sense shunt, MOSFET
-loss, transformer core, I2C pull-up, LED series resistor, smoothing capacitor ripple and
-battery discharge rate.
+algebra backwards where the design has a size to solve for. Fifteen are there at load -
+beam bending, column buckling, pressure vessel wall, bolt preload, wire ampacity,
+conductor voltage drop, fault current and interrupting rating, fuse sizing, PCB trace,
+current sense shunt, MOSFET loss, transformer core, I2C pull-up, LED series resistor and
+battery discharge rate - and smoothing capacitor ripple joins them once the panel is in
+check mode, since sizing mode has no verdict to register.
 
 Any verdict can be pushed into a design sheet (`ptDesignSheet` in localStorage, alongside
 the saved filters) holding title, timestamp, verdict, inputs and reasoning, then exported

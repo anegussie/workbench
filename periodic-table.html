@@ -4651,9 +4651,34 @@ function boltReport(){
   const T = K*F*1000*dM/1000;                          /* N m */
   if(!isFinite(T) || !isFinite(F)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
   const us = state.units === 'US';
-  out.innerHTML = '<div class="out"><b>M'+dM+' class '+tools.boltClass+', preload '+F.toFixed(1)+' kN</b></div>'+
+  /* Grade the preload against the proof load it is a fraction of. Sp = 0.9 x yield
+     reproduces the ISO 898-1 proof stress for these property classes, so the entered
+     percentage is measured against a real limit and not an arbitrary one. Tightening to
+     75% of proof is the customary target and it is a convention rather than a code
+     clause: torque control scatters about ±30%, so a 75% target lands anywhere
+     between 52.5% and 97.5% of proof. That spread is also why the band stops at 90% -
+     above it the scatter alone can drive the bolt past yield while it is turned, and
+     the tool carries no joint stiffness or gasket data to check separation. */
+  const proofLoad = Sp*As/1000;                          /* kN, the 100% reference */
+  const T90 = K*0.9*proofLoad*dM;                        /* N m, torque landing at 90% of proof */
+  let pCls, pTxt;
+  if(pct > 90){
+    pCls = 'warn';
+    pTxt = 'preload high: '+pct+'% of proof is past the 90% band, where the ±30% torque scatter can drive the bolt past yield during tightening';
+  } else if(pct < 50){
+    pCls = 'mid';
+    pTxt = 'preload low: '+pct+'% of proof is under the customary tightening target, so the joint can relax and separate under a varying load';
+  } else {
+    pCls = 'ok';
+    pTxt = 'preload OK: '+pct+'% of proof sits inside the customary tightening range, which with the ±30% torque scatter lands between '+(pct*0.7).toFixed(1)+'% and '+(pct*1.3).toFixed(1)+'% of proof';
+  }
+  verdictCache.bolt = {title:'Bolt preload', cls:pCls, verdict:pTxt,
+    inputs:'M'+dM+' class '+tools.boltClass+', K = '+K+', '+pct+'% of proof', notes:'T = '+T.toFixed(1)+' N m at '+F.toFixed(1)+' kN preload'};
+  out.innerHTML = '<div class="out"><b>M'+dM+' class '+tools.boltClass+', preload '+F.toFixed(1)+' kN</b>'+(us ? ' ('+(F*1000/4.4482213).toFixed(0)+' lbf)' : '')+'</div>'+
     '<div class="out">tightening torque T = K F d = <b>'+T.toFixed(1)+' N&middot;m</b>'+(us ? ' ('+(T*0.73756).toFixed(1)+' lb&middot;ft)' : '')+' at nut factor K = '+K+'</div>'+
-    '<div class="hint">As = '+As.toFixed(1)+' mm2, proof load = '+(Sp*As/1000).toFixed(1)+' kN (Sp = 0.9 &times; yield '+sy+' MPa). T = K F d spreads about &plusmn;30%: lubrication, thread finish and washer face all move K. This sets preload, not joint fatigue.</div>';
+    '<div class="out">'+verdict(pCls, pTxt)+'</div>'+
+    '<div class="out">torque landing at 90% of proof load: <b>'+T90.toFixed(1)+' N&middot;m</b>'+(us ? ' ('+(T90*0.73756).toFixed(1)+' lb&middot;ft)' : '')+'</div>'+
+    '<div class="hint">As = '+As.toFixed(1)+' mm2, proof load = '+proofLoad.toFixed(1)+' kN (Sp = 0.9 &times; yield '+sy+' MPa). T = K F d spreads about &plusmn;30%: lubrication, thread finish and washer face all move K. This sets preload, not joint fatigue.</div>';
 }
 function sprReport(){
   const out = document.getElementById('sprOut');
