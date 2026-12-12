@@ -78,6 +78,17 @@ stands. Panels chain by dispatching the target field's own event, so a chained v
 validated exactly like a typed one, and the gauge chain is rounded to 0.1 AWG so the
 ampacity panel is not fed raw float noise.
 
+That restore path had a defect worth naming, because it was invisible until a select panel was
+added. Every calculator handler binds `input`, but restore and chaining dispatched `change` for
+`<select>` elements, and a synthetic `change` event does not reach an `input` listener. A real
+select interaction fires both events, which is why picking by hand worked and reloading did not:
+the box showed the restored element while `tools.*` and the panel output kept the previous one.
+Restoring copper into the galvanic couple left the box reading Cu while the panel still computed
+aluminium against iron at 1.22 V instead of 0.78 V. Both paths now go through one `fireField`
+helper that fires `input` and, for selects, `change`, matching what a genuine interaction does.
+The regression test picks copper by hand, reloads, and asserts the recomputed 0.78 V rather than
+the stale 1.22 V, so the failure cannot come back through a future refactor of the restore path.
+
 Done since: the bolt preload verdict grades the preload against the proof load, with the
 75% figure named as a convention and the ±30% torque scatter as the reason the band
 stops at 90%. Cable short-circuit withstand, earthing loop verification and earth electrode
@@ -289,9 +300,10 @@ out a semiconductor contact panel. The first three are shipped; the fourth stand
 prohibition rather than a panel.
 
 For the electronics audience specifically (components and semiconductors rather than
-installations), see `ELECTRONICS.md`: deriving the Lorenz number from `KB` and `QE` instead of
-hardcoding it, a Wiedemann-Franz cross-check that predicts thermal conductivity from resistivity
-and is scored against the file's own `tc`, and the classes where that law breaks.
+installations), see `ELECTRONICS.md`: the Lorenz number is now derived from `KB` and `QE` rather
+than hardcoded, the Wiedemann-Franz cross-check predicts thermal conductivity from resistivity and
+is scored against the file's own `tc` (12% median, 1% best case), and the classes where that law
+breaks are named in the panel itself rather than left to the reader.
 
 1. DONE. Calculator inputs persist under `ptTools` and panels chain, so a reload no
    longer resets the defaults. Mechanical chaining (torque into shaft, key and
@@ -300,7 +312,7 @@ and is scored against the file's own `tc`, and the classes where that law breaks
    mechanical panels: gear tooth bending, compression spring, hydraulic cylinder and the
    pump affinity laws.
 3. **#5/#6** finish the independent-reference and scaling coverage for rebar, welds,
-   vessel heads and psychrometrics. 548 checks run in about 40 seconds through one
+   vessel heads and psychrometrics. 570 checks run in about 40 seconds through one
    shared Chromium instance.
 4. The generator follow-ups above (live re-fetch once the network is reachable, and a
    vapour-pressure consistency warning at generation time rather than only in the UI).

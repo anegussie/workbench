@@ -387,13 +387,18 @@ const state = {tab:'table', colorBy:'category', cellValue:'en', filter:'', searc
 const NA = 6.02214076e23;        // atoms per mole
 const FC = 96485.332;            // C / mol
 const RGAS = 8.314462618;        // J / mol K
-const LORENTZ = 2.44e-8;         // W ohm / K2, Lorenz number
 const HBAR = 1.054571817e-34;    // J s
 const ME = 9.1093837015e-31;     // kg
 const QE = 1.602176634e-19;      // C
 const MU0 = 1.25663706212e-6;    // T m / A
 const EPS0 = 8.8541878128e-12;   // F / m
 const KB = 1.380649e-23;         // J / K
+/* The Lorenz number is a derived constant, not a transcribed one: the free-electron
+   result is L0 = (pi^2/3)(kB/e)^2 = 2.4430e-8 W ohm / K2, which is 0.12% from the
+   2.44e-8 usually quoted. Declaring it here is deliberate: it needs QE and KB,
+   both of which are defined above, so a transcribed figure would have to sit
+   before them and silently disagree with the file's own constants. */
+const LORENTZ = (Math.PI**2/3) * (KB/QE)**2;
 const RY = 13.605693;            // eV (half a hartree)
 const HC = 1239.841984;          // eV nm (h c)
 const KW = 1e-14;                // ionic product of water at 25 C
@@ -529,7 +534,7 @@ const PHYS_CONSTANTS = [
   ['Speed of light','299792458','m / s, exact'],
   ['Rydberg energy','13.605693','eV'],
   ['Bohr radius','0.529177','A'],
-  ['Lorenz number','2.44e-8','W ohm / K2'],
+  ['Lorenz number', LORENTZ.toExponential(4), 'W ohm / K2'],
   ['Vacuum permeability','1.25663706212e-6','T m / A'],
   ['Vacuum permittivity','8.8541878128e-12','F / m'],
   ['Faraday constant','96485.332','C / mol'],
@@ -3142,6 +3147,7 @@ const tools = {
   alloy:'Fe 90, Cr 7, Ni 3',
   vpEl:'Al', vpT:1000, vpTUnit:'C',
   galA:'Al', galB:'Fe',
+  wfzEl:'Cu',
   subEl:'Re', subProp:'spec',
   partM:'304 stainless', partShape:'plate', partL:300, partW:300, partT:10,
   wireM:'Cu', wireAwg:12, wireL:10, wireI:10,
@@ -3689,6 +3695,42 @@ function galReport(){
   if(dv >= 0.3) out2 += '<div class="hint">Mitigation: insulate the joint (coatings, washers), avoid small anodic parts, or add a sacrificial anode. '+ 
     (anode.epot > -0.76 ? 'Zn (-0.76 V) or Mg (-1.63 V) would protect both.' : 'The anode is already more active than Zn; coating or insulation is the practical option.');
   out2 += '<div class="hint">Thermodynamic estimate from standard E&deg;; contact potentials in seawater follow the empirical galvanic series, which differs for passivating metals.</div>';
+  out.innerHTML = out2;
+}
+
+function wfzReport(){
+  const out = document.getElementById('wfzOut');
+  const el = elOf(tools.wfzEl);
+  if(!el){ out.innerHTML = '<span class="warn-note">Pick an element.</span>'; return; }
+  if(!isNum(el.res) || !(el.res > 0)){
+    out.innerHTML = '<span class="warn-note">No resistivity data for '+el.n+', so there is nothing to run Wiedemann-Franz from.</span>'; return;
+  }
+  /* The free-electron law assumes the same carriers carry charge and heat. It holds for metals
+     and breaks wherever that assumption breaks, so refuse the non-metals rather than print a
+     plausible number. 1e-6 ohm m is the same guard the derived wkf column uses. */
+  if(el.res >= 1e-6){
+    out.innerHTML = '<span class="warn-note">'+el.n+' is not a metal (resistivity '+el.res.toExponential(2)+' ohm m), so this law does not apply. '+
+      'Wiedemann-Franz assumes the same carriers carry charge and heat; in a semiconductor the heat is '+
+      'carried by phonons while the charge is carried by a different population, so there is no fixed ratio.</span>'; return;
+  }
+  if(!isNum(el.tc)){
+    out.innerHTML = '<span class="warn-note">Predicted '+fmtNum(1, LORENTZ*298.15/el.res)+' W/m K from resistivity, but '+el.n+
+      ' has no tabulated thermal conductivity to check it against.</span>'; return;
+  }
+  const k = LORENTZ*298.15/el.res;
+  const err = 100*(k/el.tc - 1);
+  const ae = Math.abs(err);
+  const vCls = ae <= 15 ? 'ok' : ae <= 40 ? 'warn' : 'bad';
+  const vTxt = ae <= 15 ? 'usable for triage' : ae <= 40 ? 'coarse only' : 'law fails here';
+  let out2 = '<div class="out"><b>'+el.s+' predicts '+fmtNum(1, k)+' W/m K</b> - tabulated is '+fmtNum(1, el.tc)+
+    ', error '+err.toFixed(0)+'% '+verdict(vCls, vTxt)+'. '+
+    'Resistivity '+el.res.toExponential(2)+' ohm m at 298 K, with Lorenz '+LORENTZ.toExponential(4)+' W ohm / K2 '+
+    'derived from kB and e.</div>';
+  out2 += '<div class="hint">Median absolute error across the 64 metals carrying both fields is 12%, so treat this as '+
+    'triage, not a thermal design. The best cases land within 1% (Pb, Mo, Be); copper runs +8% and aluminium and nickel +16%.</div>';
+  if(ae > 40) out2 += '<div class="hint">A miss this large means the assumption has broken rather than the data being wrong. '+
+    'Magnetic rare earths add magnon and local-moment scattering (-42% to -46% for Sm, Eu, Gd, Ho and Dy), '+
+    'and semimetals miss badly in both directions (As -56%, Sr +56%).</div>';
   out.innerHTML = out2;
 }
 
@@ -4258,8 +4300,18 @@ function restoreToolsState(){
     } else if(s.length > 400) continue;
     if(el.value === s) continue;
     el.value = s;
-    el.dispatchEvent(new Event(el.tagName === 'SELECT' ? 'change' : 'input', {bubbles: true}));
+    fireField(el);
   }
+}
+/* Fire the events a real interaction would fire. Every calculator handler in renderTools()
+   binds 'input' (see the `on` helper), while a handful of selects bind 'change' directly.
+   A genuine <select> interaction fires both, so restoring a stored value or chaining into a
+   field has to fire both too. Dispatching only 'change' left the select showing the restored
+   value while tools.* and the report kept the previous one, which is how a reload could show
+   copper in the box and still compute aluminium. */
+function fireField(el){
+  el.dispatchEvent(new Event('input', {bubbles: true}));
+  if(el.tagName === 'SELECT') el.dispatchEvent(new Event('change', {bubbles: true}));
 }
 /* ---------- chaining panels ----------
    A battery pack's bus voltage is a converter's input; the current a pack or a
@@ -4274,7 +4326,7 @@ function chainTo(id, value){
   const el = document.getElementById(id);
   if(!el || !isNum(value)) return false;
   el.value = value;
-  el.dispatchEvent(new Event(el.tagName === 'SELECT' ? 'change' : 'input', {bubbles: true}));
+  fireField(el);
   el.scrollIntoView({block:'center', behavior:'smooth'});
   return true;
 }
@@ -6590,6 +6642,9 @@ function renderTools(){
       '<div class="fields"><select id="galA" aria-label="First metal">'+ELEMENTS.map(e => '<option value="'+e.s+'"'+(e.s===tools.galA?' selected':'')+'>'+e.s+'</option>').join('')+'</select>'+
       'joined to <select id="galB" aria-label="Second metal">'+ELEMENTS.map(e => '<option value="'+e.s+'"'+(e.s===tools.galB?' selected':'')+'>'+e.s+'</option>').join('')+'</select></div>'+
       '<div id="galOut"></div></div>'+
+    '<div class="calc"><h4>Thermal conductivity from resistivity</h4>'+
+      '<div class="fields"><select id="wfzEl" aria-label="Element">'+ELEMENTS.map(e => '<option value="'+e.s+'"'+(e.s===tools.wfzEl?' selected':'')+'>'+e.s+' '+e.n+'</option>').join('')+'</select></div>'+
+      '<div id="wfzOut"></div></div>'+
     '<div class="calc"><h4>Element substitutes</h4>'+
       '<div class="fields">need a stand-in for <select id="subEl" aria-label="Element to replace">'+ELEMENTS.map(e => '<option value="'+e.s+'"'+(e.s===tools.subEl?' selected':'')+'>'+e.s+' '+e.n+'</option>').join('')+'</select>'+
       'match on <select id="subProp" aria-label="Property to match">'+[['spec','specific stiffness'],['vickers','hardness'],['mp','melting point'],['cond','conductivity'],['rho','density'],['tdiff','thermal diffusivity']].map(p => '<option value="'+p[0]+'"'+(p[0]===tools.subProp?' selected':'')+'>'+p[1]+'</option>').join('')+'</select></div>'+
@@ -7078,6 +7133,7 @@ function renderTools(){
   document.getElementById('vpTUnit').addEventListener('change', e => { tools.vpTUnit = e.target.value; vpReport(); });
   on('galA', e => { tools.galA = e.target.value; galReport(); });
   on('galB', e => { tools.galB = e.target.value; galReport(); });
+  on('wfzEl', e => { tools.wfzEl = e.target.value; wfzReport(); });
   on('subEl', e => { tools.subEl = e.target.value; subReport(); });
   document.getElementById('subProp').addEventListener('change', e => { tools.subProp = e.target.value; subReport(); });
   on('partM', e => { tools.partM = e.target.value; partReport(); });
@@ -7437,7 +7493,7 @@ function renderTools(){
   formulaReport(); solutionReport(); gasReport(); phaseReport(); selectorReport();
   heatReport(); activityReport(); htReport(); phReport(); percentReport(); alloyReport(); unitReport(); cellReport(
 );
-  vpReport(); galReport(); subReport(); partReport(); wireReport(); insReport();
+  vpReport(); galReport(); wfzReport(); subReport(); partReport(); wireReport(); insReport();
   beamReport(); buckReport(); torsReport(); pcbReport(); rebarReport(); thermalStressReport(); transientReport();
   pvReport(); boltReport(); sprReport(); skinReport(); xrdReport(); rtdReport(); combReport();
   pipeReport(); cylReport(); acReport(); fltReport(); wslReport(); earthReport(); rodReport(); brgReport(); ledReport(); battReport();

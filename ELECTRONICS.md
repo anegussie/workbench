@@ -9,26 +9,35 @@ Every figure below was checked against the element data or against fundamental c
 being written here. Two recommendations are grounded, one is a prohibition, and one is a list of
 things that cannot be sourced.
 
+**R1 and R2 have shipped.** The Lorenz number is now derived from `KB` and `QE`, and the
+"Thermal conductivity from resistivity" panel scores its prediction against the file's own `tc`.
+The measured accuracy across the 64 metals carrying both fields is a 12% median, best case 1%.
+R3 and R4 remain open recommendations.
+
 ## R1. Wiedemann-Franz: predict thermal conductivity from resistivity
 
 This is the strongest candidate, because it is a law that links two fields the file already holds
 (`res` for 81 elements, `tc` for 95), and both are independently tabulated, so the panel can be
 scored against the data instead of merely reporting a number.
 
-The Lorenz number is currently hardcoded at line 390:
+The Lorenz number was hardcoded:
 
 ```js
 const LORENTZ = 2.44e-8;         // W ohm / K2, Lorenz number
 ```
 
-It does not need to be. It is derivable from constants the file already defines (`KB` and `QE`):
+It did not need to be. It is derivable from constants the file already defines (`KB` and `QE`):
 
 ```
 L0 = (pi^2 / 3) (kB / e)^2 = 2.4430e-8 W ohm / K2
 ```
 
 That lands 0.12% from the hardcoded 2.44e-8, so the derivation costs nothing and confirms the
-figure. This is the same derive-don't-quote move already applied to `insulK` and the fuse melt
+figure. It also had to move below `KB` in the constants block, because it now depends on both
+`KB` and `QE`. The constants table row prints the derived value rather than the transcribed
+string, so the page cannot drift from its own constant.
+
+This is the same derive-don't-quote move already applied to `insulK` and the fuse melt
 constants.
 
 The panel then predicts `tc` from `res` and reports the error against the file's own `tc`. Across
@@ -67,9 +76,15 @@ The value of the panel is mostly in its failure cases, and they are real and che
 - **Semimetals.** Arsenic misses by -56%, strontium by +56%.
 
 So the recommendation is a panel that gates on `res < 1e-6` ohm m (the guard the existing derived
-`wfk` column at line 601 already uses) and states the excluded classes by name. A calculator that
+`wfk` column already uses) and states the excluded classes by name. A calculator that
 names its own domain of validity is worth more than one that silently returns garbage for
 silicon, and silicon is exactly what an electronics engineer reaches for.
+
+**As shipped**, the panel refuses silicon and germanium with an explicit reason (phonons carry the
+heat), grades the result in three bands (usable for triage under 15%, coarse only up to 40%, law
+fails beyond that), prints the 12% median and the best cases, and adds a second hint when the
+error exceeds 40% naming magnon scattering and the semimetals as the cause. It registers no
+verdict key, because it reports accuracy rather than passing or failing a design.
 
 ## R3. Do NOT derive a Schottky barrier from `ea`
 
@@ -114,12 +129,12 @@ pattern and should be extended to anything new.
 ## Suggested order
 
 1. **Derive `LORENTZ` from `KB` and `QE`**, replacing the hardcoded 2.44e-8. Smallest change, and
-   it makes the constants self-consistent rather than transcribed.
+   it makes the constants self-consistent rather than transcribed. **Done.**
 2. **Ship the Wiedemann-Franz panel as a cross-check** with the accuracy stated (median 12%, best
-   1%) and the excluded classes named.
+   1%) and the excluded classes named. **Done.**
 3. **Keep the `ea` prohibition written down.** It is the highest-consequence trap in this data
-   file for this audience.
-4. **Extend the "triage, not datasheet" framing** to whatever else is added.
+   file for this audience. **Standing prohibition, still open.**
+4. **Extend the "triage, not datasheet" framing** to whatever else is added. **Open.**
 
 The reason R1 is worth doing first is that it is the only place where two independently tabulated
 fields in the file can validate each other. That makes it testable in a way nothing else on this

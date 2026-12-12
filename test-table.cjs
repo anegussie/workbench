@@ -4348,3 +4348,137 @@ suite('shaft key checks shear and bearing against their own allowables', async (
     await page.close();
   }
 });
+
+suite('Wiedemann-Franz cross-check predicts thermal conductivity from resistivity', async () => {
+  /* Independent reference, computed by hand from the element data and the two constants the
+     file already defines (kB = 1.380649e-23 J/K, e = 1.602176634e-19 C):
+       L0 = (pi^2/3)(kB/e)^2 = 2.4430045e-8 W ohm / K2
+     Predicting tc = L0 * 298.15 / res and comparing against the tabulated tc:
+       Cu: res 1.678e-8 -> 434.08 vs 401  = +8.2%
+       Pb: res 2.08e-7  -> 35.02  vs 35.3 = -0.8%
+       Al: res 2.65e-8  -> 274.86 vs 237  = +16.0%
+       Sn: res 1.15e-7  -> 63.34  vs 66.8 = -5.2%
+       Sm: res 9.4e-7   -> 7.75   vs 13.3 = -41.7%  (law fails, magnetic rare earth)
+     The discriminating case is silicon: res = 2300 ohm m, so the panel must refuse it
+     rather than emit a plausible number, because phonons carry heat in a semiconductor. */
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#wfzOut', { timeout: 10000 });
+    const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
+    const run = sym => page.evaluate(s => {
+      tools.wfzEl = s; window.wfzReport();
+      return document.getElementById('wfzOut').innerText.replace(/\n/g, ' | ');
+    }, sym);
+
+    const l0 = await page.evaluate(() => LORENTZ);
+    check('the Lorenz number is derived from kB and e, not transcribed',
+      Math.abs(l0 - 2.4430045e-8) < 1e-13, String(l0));
+    check('the derived value lands 0.12% from the textbook 2.44e-8',
+      Math.abs(100 * (l0 / 2.44e-8 - 1)) < 0.2, String(l0));
+
+    const tCu = await run('Cu');
+    check('copper predicts 434.08 W/m K against 401 tabulated, an 8% error',
+      Math.abs(num(/predicts ([\d.]+) W\/m K/, tCu) - 434.08) < 0.05 &&
+      Math.abs(num(/error (-?[\d.]+)%/, tCu) - 8.2) < 0.5, tCu.slice(0, 220));
+    check('that 8% grades as usable for triage', /usable for triage/.test(tCu), tCu.slice(0, 240));
+
+    const tPb = await run('Pb');
+    check('lead predicts 35.02 against 35.3 tabulated, under 1%',
+      Math.abs(num(/predicts ([\d.]+) W\/m K/, tPb) - 35.02) < 0.05 &&
+      Math.abs(num(/error (-?[\d.]+)%/, tPb)) <= 1, tPb.slice(0, 220));
+
+    const tAl = await run('Al');
+    check('aluminium predicts 274.86 against 237 tabulated and grades coarse, not usable',
+      Math.abs(num(/predicts ([\d.]+) W\/m K/, tAl) - 274.86) < 0.05 && /coarse only/.test(tAl),
+      tAl.slice(0, 240));
+
+    /* the failure direction: a magnetic rare earth, where the law genuinely breaks */
+    const tSm = await run('Sm');
+    check('samarium misses by -42% and the panel says the law fails rather than blaming data',
+      Math.abs(num(/error (-?[\d.]+)%/, tSm) + 41.7) < 0.5 && /law fails here/.test(tSm),
+      tSm.slice(0, 240));
+    check('and names magnon scattering as the cause', /magnon/.test(tSm), tSm.slice(0, 260));
+
+    /* the refusal: silicon is exactly what an electronics engineer reaches for */
+    const tSi = await run('Si');
+    check('silicon is refused instead of emitted, because phonons carry its heat',
+      /not a metal/.test(tSi) && /phonon/.test(tSi), tSi.slice(0, 260));
+    check('germanium is refused for the same reason', /not a metal/.test(await run('Ge')), 'Ge not refused');
+
+    const tSn = await run('Sn');
+    check('tin predicts 63.34 against 66.8 tabulated, a 5% error',
+      Math.abs(num(/predicts ([\d.]+) W\/m K/, tSn) - 63.34) < 0.05 &&
+      Math.abs(num(/error (-?[\d.]+)%/, tSn) + 5.2) < 0.5, tSn.slice(0, 220));
+
+    check('the hint states the measured 12% median accuracy so nobody over-trusts it',
+      /Median absolute error across the 64 metals/.test(await run('Cu')), 'no accuracy hint');
+
+    const wired = await page.evaluate(() => !!document.getElementById('wfzEl') &&
+      !!document.querySelector('#tools-view [id="wfzEl"]'));
+    check('the panel is rendered with its own select', wired, 'no wfzEl select');
+    check('no verdict key was invented for this panel; it reports accuracy, not a verdict',
+      await page.evaluate(() => verdictCache.wfz === undefined),
+      'wfz verdict unexpectedly present');
+  } finally {
+    check('no page errors while cross-checking thermal conductivity', errs.length === 0,
+      errs.slice(0, 2).join('; '));
+    await page.close();
+  }
+});
+
+suite('a restored select drives the real panel, not just the markup', async () => {
+  /* Regression for a bug found while wiring the Wiedemann-Franz panel. Every calculator
+     handler binds 'input', but restoreToolsState() and chainTo() dispatched 'change' for
+     <select> elements, and a synthetic change event does not reach an input listener.
+     A genuine <select> interaction fires both, which is why picking by hand worked and a
+     reload did not: the box showed the restored element while tools.* and the report kept
+     the previous one. Hand check on the galvanic panel with the file's own epot values:
+       Cu against Fe  -> |0.34 - (-0.44)| = 0.78 V, Fe corrodes
+       Al against Fe  -> |-1.66 - (-0.44)| = 1.22 V, Al corrodes
+     so the restored Cu must produce 0.78 V, not the 1.22 V of the stale Al default. */
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#galOut', { timeout: 10000 });
+
+    await page.selectOption('#galA', 'Cu');
+    const before = await page.evaluate(() => ({
+      sel: document.getElementById('galA').value, galA: tools.galA,
+      dv: /([\d.]+) V/.exec(document.getElementById('galOut').innerText.replace(/\n/g, ' '))[1],
+    }));
+    check('picking copper by hand gives tools.galA = Cu at 0.78 V',
+      before.sel === 'Cu' && before.galA === 'Cu' && Math.abs(+before.dv - 0.78) < 0.01,
+      JSON.stringify(before));
+
+    await page.evaluate(() => window.saveToolsState());
+    await page.reload();
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#galOut', { timeout: 10000 });
+
+    const after = await page.evaluate(() => ({
+      sel: document.getElementById('galA').value, galA: tools.galA,
+      txt: document.getElementById('galOut').innerText.replace(/\n/g, ' '),
+    }));
+    check('after reload the select still shows Cu', after.sel === 'Cu', JSON.stringify(after.sel));
+    check('and tools.galA is Cu too, not the stale Al default', after.galA === 'Cu',
+      'tools.galA = ' + after.galA);
+    check('the report recomputed for Cu: 0.78 V with Fe corroding',
+      /0\.78 V/.test(after.txt) && /Fe .* corrodes/.test(after.txt), after.txt.slice(0, 200));
+    check('the stale Al figure of 1.22 V is gone', !/1\.22 V/.test(after.txt), after.txt.slice(0, 200));
+
+    /* the same path matters for chaining, which dispatched the same wrong event */
+    const chained = await page.evaluate(() => {
+      const el = document.getElementById('galB');
+      el.value = 'Cu';
+      fireField(el);
+      return { galB: tools.galB, sel: el.value };
+    });
+    check('fireField drives a select handler, reaching tools and the report',
+      chained.galB === 'Cu' && chained.sel === 'Cu', JSON.stringify(chained));
+  } finally {
+    check('no page errors while restoring a select', errs.length === 0,
+      errs.slice(0, 2).join('; '));
+    await page.close();
+  }
+});
