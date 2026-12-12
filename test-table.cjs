@@ -380,7 +380,7 @@ suite('unit conversion', async () => {
     /* A written fraction is a number: "1/2 g/cm3" is 0.5 g/cm3, and "3/4 in" reads as
        0.75 rather than dropping both digits. CAS registry numbers keep their hyphens
        and a symbol pair like "Fe/Co" is untouched by the fold. */
-    /* A bare number without an operator means "close to", so the bounds are +/-10%. */
+    /* A bare number without an operator means "close to", so the bounds are ±10%. */
     check('1/2 g/cm3 is read as 0.5 g/cm3 and widened by ten percent either side',
       JSON.stringify(pair(ranges.fracIn)) === '[0.45,0.55]' && ranges.fracIn.words.length === 0,
       JSON.stringify(ranges.fracIn));
@@ -1863,12 +1863,12 @@ suite('engineering calculators', async () => {
       /* --- engineering calculators round 3 --- */
 
       /* resistor colour code, 4 band: yellow-violet-orange-gold
-         -> 47 x 10^3 = 47.00 k, +/-5%, range 44.65 k to 49.35 k */
+         -> 47 x 10^3 = 47.00 k, ±5%, range 44.65 k to 49.35 k */
       sel('rbBands', '4'); sel('rbB1', 'yellow'); sel('rbB2', 'violet'); sel('rbB3', 'orange'); sel('rbB4', 'gold');
       t = txt('rbOut');
       if (!/47\.00 k/.test(t) || !/5%/.test(t) || !/44\.65 k/.test(t)) out.hits.push('resistor 4-band: ' + t.slice(0, 90));
       bad('resistor', t);
-      /* 5 band: yellow-violet-orange-red-gold -> 473 x 0.1 = 47.30 ohm, +/-2% */
+      /* 5 band: yellow-violet-orange-red-gold -> 473 x 0.1 = 47.30 ohm, ±2% */
       sel('rbBands', '5'); sel('rbB1', 'yellow'); sel('rbB2', 'violet'); sel('rbB3', 'orange'); sel('rbB4', 'gold'); sel('rbB5', 'red');
       t = txt('rbOut');
       if (!/47\.30/.test(t) || !/2%/.test(t)) out.hits.push('resistor 5-band: ' + t.slice(0, 90));
@@ -3765,7 +3765,7 @@ suite('bolt preload is graded against the proof load, not the torque', async () 
      (yield 640 MPa) the proof load is 0.9*640*57.99/1000 = 33.40 kN.
      At the customary 75% target: F = 25.1 kN, T = K F d = 0.2*25.1*10 = 50.1 N m, and
      the torque that lands at 90% of proof is 0.2*0.9*33.40*10 = 60.1 N m.
-     The band edges are the +/-30% torque scatter applied to the target: 75% lands
+     The band edges are the ±30% torque scatter applied to the target: 75% lands
      between 52.5% and 97.5% of proof, which is why 75% passes and why the band stops
      at 90% - above it the scatter alone can push the bolt past yield while turning. */
   const { browser, page, errs } = await launch(TARGET);
@@ -3863,4 +3863,164 @@ suite('bolt preload is graded against the proof load, not the torque', async () 
 })().catch(e => {
   console.error('fatal: ' + (e && e.stack || e));
   process.exit(2);
+});
+
+suite('cable short-circuit withstand is derived from element data, not a quoted k', async () => {
+  /* The adiabatic integral gives k from the heat capacity, density and resistivity the
+     element data already carries, so this suite checks the derivation against the
+     tabulated constants rather than against the panel's own arithmetic. Hand check for
+     Cu/PVC: cv = (24.44/0.0635463) x 8935 = 3.4364e6 J/m3K, alpha = 0.00393, and
+     k^2 = (cv/res)(1/alpha)ln[(1+a(160-20))/(1+a(70-20))] = (3.4364e6/1.678e-8)(254.45)
+     x ln(1.5756/1.1965) = 2.0458e14 x 0.27467 = 5.618e13, so k = 116.2 A s^0.5 per mm2.
+     The tabulated IEC value is 115, which the derivation reproduces within 1%.
+     sqrt(I^2 t) at 2092 A over 0.1 s is 661.5 A s^0.5, so the minimum is
+     661.5/116.17 = 5.69 mm2 and the standard pick is 6 mm2. */
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#wslOut', { timeout: 10000 });
+    const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
+
+    const k = await page.evaluate(() => ({
+      cuPvc: window.insulK('Cu', 'PVC'), cuXlpe: window.insulK('Cu', 'XLPE'), alPvc: window.insulK('Al', 'PVC')
+    }));
+    check('the derived Cu/PVC constant 116.2 lands within 1% of the tabulated 115',
+      Math.abs(k.cuPvc - 115) / 115 < 0.02, String(k.cuPvc));
+    check('the derived Cu/XLPE constant 144.5 lands within 1% of the tabulated 143',
+      Math.abs(k.cuXlpe - 143) / 143 < 0.02, String(k.cuXlpe));
+    check('the derived Al/PVC constant 76.7 lands within 1% of the tabulated 76',
+      Math.abs(k.alPvc - 76) / 76 < 0.02, String(k.alPvc));
+    check('an unknown metal yields no constant rather than a number',
+      !Number.isFinite(await page.evaluate(() => window.insulK('W', 'PVC'))), 'returned a value');
+
+    const text = id => page.evaluate(i => document.getElementById(i).innerText.replace(/\n/g, ' | '), id);
+    const run = set => page.evaluate(s => {
+      Object.assign(tools, s);
+      window.wslReport();
+      return document.getElementById('wslOut').innerText.replace(/\n/g, ' | ');
+    }, set);
+
+    const base = { wslI: 2092, wslT: 0.1, wslMetal: 'Cu', wslInsl: 'PVC' };
+    const t01 = await run(base);
+    check('2092 A over 0.1 s needs 5.69 mm2 from sqrt(I2t) = 661.5',
+      Math.abs(num(/([\d.]+) mm² minimum/, t01) - 5.69) < 0.02, t01.slice(0, 200));
+    check('the smallest standard size that holds is 6 mm2',
+      /smallest standard size that holds: 6 mm²/.test(t01), t01.slice(0, 240));
+
+    /* the sqrt(t) scaling is the reason clearing time dominates: 1 s triples the section */
+    const t1 = await run(Object.assign({}, base, { wslT: 1 }));
+    check('the same fault over 1 s needs 18.0 mm2, three times the 0.1 s requirement',
+      Math.abs(num(/([\d.]+) mm² minimum/, t1) - 18.01) < 0.05, t1.slice(0, 200));
+    check('the pick rises to 25 mm2 at a 1 s clearing time',
+      /smallest standard size that holds: 25 mm²/.test(t1), t1.slice(0, 240));
+
+    const tal = await run(Object.assign({}, base, { wslMetal: 'Al' }));
+    check('aluminium at the same fault needs 8.63 mm2 because its k is 76.7',
+      Math.abs(num(/([\d.]+) mm² minimum/, tal) - 8.63) < 0.05, tal.slice(0, 200));
+    check('XLPE raises the limit to 250 C so the requirement falls',
+      Math.abs(num(/([\d.]+) mm² minimum/,
+        await run(Object.assign({}, base, { wslInsl: 'XLPE' }))) - 4.55) < 0.05, 'wrong XLPE section');
+
+    /* the guard must refuse rather than size a cable from a nonsense clearing time */
+    const tBad = await run(Object.assign({}, base, { wslT: 0 }));
+    check('a zero clearing time is refused rather than sized',
+      /Clearing time must be/.test(tBad), tBad.slice(0, 160));
+
+    check('the panel registers a verdict under its own key',
+      await page.evaluate(() => !!verdictCache.wsl && !!verdictCache.wsl.title), 'no wsl verdict');
+  } finally {
+    check('no page errors while sizing against a fault', errs.length === 0, errs.slice(0, 2).join('; '));
+    await page.close();
+  }
+});
+
+suite('earth-fault loop verification checks Zs against the device operating current', async () => {
+  /* At 230 V a type B 32 A device operates at 5 x 32 = 160 A, so the largest loop that
+     still trips is 230/160 = 1.44 ohms. Hand check of the failing case: 230/1.5 = 153.3 A,
+     which is 4% below 160 A, so the verdict must fail rather than pass. This is the case
+     the panel is for, because 1.5 ohm looks plausible and looks fine until the current is
+     compared. Hand check of the passing case: 230/1.0 = 230.0 A, which is 1.44 times the
+     threshold and lands in the OK band. A type C 32 A device operates at 320 A, so the
+     loop ceiling is 0.72 ohms. */
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#earOut', { timeout: 10000 });
+    const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
+    const run = set => page.evaluate(s => {
+      Object.assign(tools, s);
+      window.earthReport();
+      return document.getElementById('earOut').innerText.replace(/\n/g, ' | ');
+    }, set);
+
+    const base = { earU0: 230, earRating: 32, earType: 'B', earZs: 1.5 };
+    const t15 = await run(base);
+    check('1.5 ohms gives 153.3 A and is judged FAIL against the 160 A threshold',
+      /153\.3 A/.test(t15) && /earthing FAIL/.test(t15), t15.slice(0, 260));
+    check('the loop ceiling named is 1.44 ohms from 230/160',
+      Math.abs(num(/stay below ([\d.]+) ohms/, t15) - 1.44) < 0.005, t15.slice(0, 260));
+
+    const t10 = await run(Object.assign({}, base, { earZs: 1.0 }));
+    check('1.0 ohm gives 230.0 A and is judged OK',
+      /230\.0 A/.test(t10) && /earthing OK/.test(t10), t10.slice(0, 260));
+
+    const t14 = await run(Object.assign({}, base, { earZs: 1.4 }));
+    check('1.4 ohm gives 164.3 A and passes only 3% above the threshold, so it is labelled tight',
+      /164\.3 A/.test(t14) && /earthing OK but tight/.test(t14) && /only 3% above it/.test(t14), t14.slice(0, 300));
+
+    const tc = await run(Object.assign({}, base, { earType: 'C' }));
+    check('a type C device operates at 320 A so the ceiling drops to 0.72 ohms',
+      Math.abs(num(/stay below ([\d.]+) ohms/, tc) - 0.72) < 0.005, tc.slice(0, 260));
+    check('the same 1.5 ohm loop fails harder on a type C device',
+      /earthing FAIL/.test(tc), tc.slice(0, 260));
+
+    check('the panel registers a verdict under its own key',
+      await page.evaluate(() => !!verdictCache.earth && !!verdictCache.earth.title), 'no earth verdict');
+  } finally {
+    check('no page errors while verifying an earthing loop', errs.length === 0, errs.slice(0, 2).join('; '));
+    await page.close();
+  }
+});
+
+suite('earth electrode resistance shows why length buys less than resistance does', async () => {
+  /* Hand check at rho = 100 ohm m, L = 3 m, d = 15 mm: R = 100/(2pi x 3) x ln(12/0.015)
+     = 5.30516 x 6.68461 = 35.46 ohms. Doubling the length gives
+     100/(2pi x 6) x ln(24/0.015) = 2.65258 x 7.37776 = 19.57 ohms, a 45% drop rather
+     than half, because the logarithm grows while the length only doubles. The same rod in
+     dry sand at 500 ohm m gives 177.3 ohms, five times worse, which is why the panel takes
+     soil resistivity as an input and offers no default that could pass for typical. */
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#rodOut', { timeout: 10000 });
+    const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
+    const run = set => page.evaluate(s => {
+      Object.assign(tools, s);
+      window.rodReport();
+      return document.getElementById('rodOut').innerText.replace(/\n/g, ' | ');
+    }, set);
+
+    const base = { rodRho: 100, rodL: 3, rodD: 15 };
+    const t100 = await run(base);
+    check('a 3 m rod in 100 ohm m soil gives 35.5 ohms',
+      Math.abs(num(/([\d.]+) Ω/, t100) - 35.5) < 0.1, t100.slice(0, 200));
+    check('doubling the length gives 19.6 ohms, a 45% drop rather than half',
+      Math.abs(num(/doubling the length gives ([\d.]+) Ω/, t100) - 19.6) < 0.1 && /45% drop/.test(t100),
+      t100.slice(0, 260));
+
+    const t500 = await run(Object.assign({}, base, { rodRho: 500 }));
+    check('the same rod in 500 ohm m dry sand gives 177.3 ohms',
+      Math.abs(num(/([\d.]+) Ω/, t500) - 177.3) < 0.5, t500.slice(0, 200));
+
+    const tBad = await run(Object.assign({}, base, { rodL: 0.01 }));
+    check('a rod shorter than its diameter is refused rather than computed',
+      /Rod diameter must be smaller than its length/.test(tBad), tBad.slice(0, 160));
+
+    const tZero = await run(Object.assign({}, base, { rodRho: 0 }));
+    check('a zero soil resistivity is refused rather than computed',
+      /Soil resistivity must be/.test(tZero), tZero.slice(0, 160));
+  } finally {
+    check('no page errors while sizing an earth electrode', errs.length === 0, errs.slice(0, 2).join('; '));
+    await page.close();
+  }
 });

@@ -3231,6 +3231,9 @@ const tools = {
   shImax:10, shVs:50,
   adcVref:3.3, adcBits:12,
   cdI:10, cdVsys:12, cdL:5, cdLenUnit:'m', cdMetal:'Cu', cdPct:3,
+  wslI:2092, wslT:0.1, wslMetal:'Cu', wslInsl:'PVC',
+  earU0:230, earRating:32, earType:'B', earZs:1.5,
+  rodRho:100, rodL:3, rodD:15,
   sel:{cat:'', minMp:'', maxRho:'', minYoung:'', minTc:'', sort:'young'}
 };
 const TIME_Y = {y:1, d:1/365.25, h:1/8766, min:1/525960, s:3.15576e-8};
@@ -4291,7 +4294,14 @@ const CHAIN_OUT = {
   motStart: () => { const v = num(tools.motV), z = num(tools.motZ);
     if(!(isNum(v) && v > 0 && isNum(z) && z > 0)) return NaN;
     const a = tools.motStart === 'star' ? v/(Math.sqrt(3)*z) : Math.sqrt(3)*v/z;
-    return isNum(a) ? Math.round(a*10)/10 : NaN; }
+    return isNum(a) ? Math.round(a*10)/10 : NaN; },
+  /* the bolted fault at the transformer busbars, computed the same way the fault
+     panel computes it, so the withstand panel sizes the cable against the current
+     the device would actually see rather than against a retyped figure */
+  fltFault: () => { const kva = num(tools.fltKVA), v = num(tools.fltV), z = num(tools.fltZ);
+    if(!(isNum(kva) && kva > 0 && isNum(v) && v > 0 && isNum(z) && z > 0)) return NaN;
+    const f = (kva*1e3/(Math.sqrt(3)*v))/(z/100);
+    return isNum(f) ? Math.round(f) : NaN; }
 };
 function chainRow(items){
   return items.map(it => '<button class="chip" data-chain="'+it.from+'" data-to="'+it.to+'">'+it.label+'</button>').join('');
@@ -5512,6 +5522,26 @@ function engOhm(v){ return v >= 1e6 ? engFmt(v/1e6, 2)+' M&#937;' : v >= 1e3 ? e
    that snap a computed value onto a standard part cannot drift apart. */
 const E12_M = [10,12,15,18,22,27,33,39,47,56,68,82];
 const STD_WATTS = [0.125, 0.25, 0.5, 1, 2, 3, 5, 10, 20];
+/* Metric conductor cross sections, shared so the voltage-drop panel and the
+   short-circuit withstand panel pick from one list and cannot drift apart. */
+const STD_MM2 = [1, 1.5, 2.5, 4, 6, 10, 16, 25, 35, 50, 70, 95, 120, 150, 185, 240, 300];
+/* Temperature coefficient of resistivity, 1/K, and the conductor temperatures the
+   insulation tolerates: operating start, and the limit it survives briefly. */
+const METAL_ALPHA = {Cu:0.00393, Al:0.00429};
+const INSL_TEMP = {PVC:[70, 160], XLPE:[90, 250]};
+/* The withstand constant k, derived rather than quoted. Adiabatic heating means the
+   integral of J^2 over time equals the enthalpy needed to raise the conductor from
+   its operating temperature to the insulation limit, so k follows from the heat
+   capacity, density and resistivity the element data already carries. The only figure
+   taken from outside the data is the temperature coefficient alpha. Returns A s^0.5
+   per mm2, against the tabulated 115 for Cu/PVC, 143 for Cu/XLPE and 76 for Al/PVC. */
+function insulK(metal, insl){
+  const el = BY_S.get(metal), t = INSL_TEMP[insl], a = METAL_ALPHA[metal];
+  if(!el || !t || !isNum(a) || !isNum(el.hc) || !isNum(el.res) || !isNum(el.rho)) return NaN;
+  const cv = (el.hc/(el.m/1000))*(el.rho*1000);          /* J/m3K */
+  const j2t = (cv/el.res)*(1/a)*Math.log((1 + a*(t[1]-20))/(1 + a*(t[0]-20)));
+  return j2t > 0 ? Math.sqrt(j2t)/1e6 : NaN;
+}
 /* Smallest standard entry that reaches the required value, or null when even the
    largest entry falls short. Every panel that picks a part rating goes through this,
    so the rounding direction and the wording agree across all of them. */
@@ -5762,7 +5792,7 @@ function cdropReport(){
   const vmax = vsys*pct/100;
   const aMm2 = rho*L*i/vmax*1e6;
   if(!isFinite(aMm2) || aMm2 <= 0){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
-  const std = [1, 1.5, 2.5, 4, 6, 10, 16, 25, 35, 50, 70, 95, 120, 150, 185, 240, 300];
+  const std = STD_MM2;
   const pick = pickStd(std, aMm2);
   /* Grade the allowable drop against recommended practice, which is a ceiling on the
      percentage itself rather than on the answer: 3% for a branch circuit and 5% for
@@ -5795,6 +5825,99 @@ function cdropReport(){
   verdictCache.cdrop = {title:'Conductor voltage drop', cls:vCls, verdict:vTxt,
     inputs:engFmt(i, 1)+' A over '+(ft ? engFmt(l, 0)+' ft' : engFmt(l, 0)+' m')+' of '+tools.cdMetal+' at '+pct+'%',
     notes:pick ? 'smallest standard size '+pick+' mm2, real drop '+pctReal.toFixed(2)+'%' : 'above the largest standard size'};
+}
+/* Does the conductor survive the fault current? Sized by the adiabatic integral, the
+   same heat balance the fuse panel uses, but applied to the cable rather than the
+   element. The clearing time has to come from the device's time-current curve, and the
+   panel says so rather than assuming one silently: at a fixed fault the required
+   section scales as sqrt(t), so a 0.1 s device and a 1 s device differ threefold. */
+function wslReport(){
+  const out = document.getElementById('wslOut');
+  const i = num(tools.wslI), t = num(tools.wslT);
+  if(!(isNum(i) && i > 0 && i <= 1e6)){ out.innerHTML = '<span class="warn-note">Fault current must be between 0 and 1 MA.</span>'; return; }
+  if(!(isNum(t) && t > 0 && t <= 10)){ out.innerHTML = '<span class="warn-note">Clearing time must be between 0 and 10 seconds.</span>'; return; }
+  const k = insulK(tools.wslMetal, tools.wslInsl);
+  if(!isNum(k) || k <= 0){ out.innerHTML = '<span class="warn-note">That metal and insulation combination has no usable withstand data.</span>'; return; }
+  const i2t = i*i*t;                                  /* A2 s */
+  const needMm2 = Math.sqrt(i2t)/k;
+  const pick = pickStd(STD_MM2, needMm2);
+  let cls, txt;
+  if(!pick){
+    cls = 'warn';
+    txt = 'withstand FAIL: '+engFmt(needMm2, 1)+' mm2 is above the largest standard conductor - split the fault by raising impedance or clear it faster';
+  } else if(pick >= needMm2*1.2){
+    cls = 'ok';
+    txt = 'withstand OK: the '+pick+' mm2 pick carries sqrt(I2t) = '+engFmt(Math.sqrt(i2t), 0)+' A s^0.5 against a '+engFmt(needMm2, 1)+' mm2 minimum, with margin';
+  } else {
+    cls = 'mid';
+    txt = 'withstand marginal: the '+pick+' mm2 pick meets '+engFmt(needMm2, 1)+' mm2 with less than 20% margin, so a slower clearing time or a hotter start would fail it';
+  }
+  /* US practice quotes kcmil, so it goes beside mm2 in US mode only. */
+  const usW = state.units === 'US';
+  const cmilTxt = a => usW ? ' ('+engFmt(a*1.9735, 0)+' kcmil)' : '';
+  const tTxt = tools.wslMetal + ' with ' + tools.wslInsl + ' insulation, k = '+k.toFixed(1);
+  out.innerHTML = '<div class="out"><b>'+engFmt(needMm2, 2)+' mm&#178;</b>'+cmilTxt(needMm2)+' minimum for '+engFmt(i, 0)+' A cleared in '+engFmt(t, 3)+' s</div>'+
+    (pick ? '<div class="out">smallest standard size that holds: <b>'+pick+' mm&#178;</b>'+cmilTxt(pick)+'</div>' : '')+
+    '<div class="out">'+verdict(cls, txt)+'</div>'+
+    '<div class="hint">S = sqrt(I&#178;t)/k, and k comes from the adiabatic integral rather than a quoted table: k&#178; = (cv/&#961;)&#183;(1/&#945;)&#183;ln[(1+&#945;(T<sub>f</sub>-20))/(1+&#945;(T<sub>i</sub>-20)], with cv from the element heat capacity and density and '+tTxt+'. The one figure taken from outside the data is the temperature coefficient &#945;. The adiabatic model assumes no heat escapes, which holds for short faults and grows optimistic as t rises, and it says nothing about terminations or the insulation surviving the peak temperature. Take t from the device time-current curve, which this app has no data for.</div>';
+  verdictCache.wsl = {title:'Cable short-circuit withstand', cls:cls, verdict:txt,
+    inputs:engFmt(i, 0)+' A cleared in '+engFmt(t, 3)+' s, '+tools.wslMetal+' '+tools.wslInsl,
+    notes:'minimum '+engFmt(needMm2, 1)+' mm2, standard pick '+(pick ? pick+' mm2' : 'above the largest')};
+}
+/* Whether an earth fault draws enough current to operate the device. In its simplest
+   form the rule is Zs x Ia <= U0, so the fault current has to reach the current that
+   makes the device trip. Ia is the upper edge of the magnetic trip band rather than a
+   curve, which is why the marginal band is as wide as it is. */
+const EAR_TRIP = {B:5, C:10, D:20};       /* multiples of rating, IEC 60898 trip bands */
+function earthReport(){
+  const out = document.getElementById('earOut');
+  const u0 = num(tools.earU0), rating = num(tools.earRating), zs = num(tools.earZs);
+  if(!(isNum(u0) && u0 > 0 && u0 <= 1e6)){ out.innerHTML = '<span class="warn-note">Voltage to earth must be between 0 and 1 MV.</span>'; return; }
+  if(!(isNum(rating) && rating > 0 && rating <= 1000)){ out.innerHTML = '<span class="warn-note">Device rating must be between 0 and 1000 A.</span>'; return; }
+  if(!(isNum(zs) && zs > 0 && zs <= 1e3)){ out.innerHTML = '<span class="warn-note">Loop impedance must be between 0 and 1000 ohms.</span>'; return; }
+  const mult = EAR_TRIP[tools.earType];
+  if(!mult){ out.innerHTML = '<span class="warn-note">Pick a trip curve.</span>'; return; }
+  const ia = rating*mult;                               /* current that must operate it, A */
+  const zmax = u0/ia;                                   /* largest loop that still trips, ohms */
+  const ifault = u0/zs;                                 /* earth-fault current, A */
+  const ratio = ifault/ia;
+  let cls, txt;
+  if(ratio >= 1.25){
+    cls = 'ok';
+    txt = 'earthing OK: '+zs+' ohms gives '+ifault.toFixed(1)+' A against the '+ia.toFixed(0)+' A that operates a type '+tools.earType+' '+rating+' A device, and the loop ceiling is '+zmax.toFixed(2)+' ohms';
+  } else if(ratio >= 1){
+    cls = 'mid';
+    txt = 'earthing OK but tight: '+zs+' ohms gives '+ifault.toFixed(1)+' A against the '+ia.toFixed(0)+' A threshold, only '+((ratio-1)*100).toFixed(0)+'% above it, and the loop ceiling is '+zmax.toFixed(2)+' ohms';
+  } else {
+    cls = 'warn';
+    txt = 'earthing FAIL: '+zs+' ohms gives only '+ifault.toFixed(1)+' A, below the '+ia.toFixed(0)+' A needed to operate a type '+tools.earType+' '+rating+' A device - the loop must come down to '+zmax.toFixed(2)+' ohms';
+  }
+  out.innerHTML = '<div class="out"><b>'+ifault.toFixed(1)+' A</b> earth-fault current through a '+zs+' ohm loop at '+u0+' V</div>'+
+    '<div class="out">a type '+tools.earType+' '+rating+' A device needs '+ia.toFixed(0)+' A, so the loop must stay below '+zmax.toFixed(2)+' ohms</div>'+
+    '<div class="out">'+verdict(cls, txt)+'</div>'+
+    '<div class="hint">Zs is the whole earth-fault loop: source, line conductor and the return path back to the star point, so it is measured, not assumed. Ia here is the upper edge of the magnetic trip band for the curve rather than a time-current point, which means this form settles whether the device can operate at all and not how long it takes; the disconnection time limit is the clause that actually governs. A 10 ohm loop looks plausible and looks fine until '+ifault.toFixed(1)+' A is seen against a '+ia.toFixed(0)+' A threshold.</div>';
+  verdictCache.earth = {title:'Earthing loop verification', cls:cls, verdict:txt,
+    inputs:u0+' V through '+zs+' ohms to a type '+tools.earType+' '+rating+' A device',
+    notes:'earth-fault '+ifault.toFixed(1)+' A against '+ia.toFixed(0)+' A, loop ceiling '+zmax.toFixed(2)+' ohms'};
+}
+/* Resistance of a single driven rod. Doubling the length cuts resistance by about
+   45% rather than half, because the logarithm grows while the length only doubles.
+   Soil resistivity is a site measurement, so the panel takes it as an input and
+   offers no default that could pass for typical. */
+function rodReport(){
+  const out = document.getElementById('rodOut');
+  const rho = num(tools.rodRho), l = num(tools.rodL), dmm = num(tools.rodD);
+  if(!(isNum(rho) && rho > 0 && rho <= 1e6)){ out.innerHTML = '<span class="warn-note">Soil resistivity must be between 0 and 1 MOhm m.</span>'; return; }
+  if(!(isNum(l) && l > 0 && l <= 100)){ out.innerHTML = '<span class="warn-note">Rod length must be between 0 and 100 metres.</span>'; return; }
+  if(!(isNum(dmm) && dmm > 0 && dmm <= 100)){ out.innerHTML = '<span class="warn-note">Rod diameter must be between 0 and 100 millimetres.</span>'; return; }
+  const d = dmm/1000;                                  /* the formula wants metres */
+  if(d >= l){ out.innerHTML = '<span class="warn-note">Rod diameter must be smaller than its length.</span>'; return; }
+  const R = rho/(2*Math.PI*l)*Math.log(4*l/d);
+  const half = rho/(2*Math.PI*2*l)*Math.log(8*l/d);
+  if(!isNum(R) || R <= 0){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  out.innerHTML = '<div class="out"><b>'+engFmt(R, 1)+' &#937;</b> for a '+engFmt(l, 1)+' m rod of '+dmm.toFixed(0)+' mm in '+engFmt(rho, 0)+' &#937;m soil</div>'+
+    '<div class="out">doubling the length gives '+engFmt(half, 1)+' &#937;, a '+((1 - half/R)*100).toFixed(0)+'% drop rather than half</div>'+
+    '<div class="hint">R = &#961;/(2&#183;&#960;&#183;L)&#183;ln(4L/d) for a single rod, which is why resistance depends on soil far more strongly than on length: at 500 &#937;m the same rod is several times worse than at 100. Soil resistivity is a site measurement and varies with moisture, temperature and season, so this figure is only as good as the number entered. Electrode resistance sets the earth-fault loop impedance, so it feeds the loop verification panel.</div>';
 }
 function tfReport(){
   const out = document.getElementById('tfOut');
@@ -6461,6 +6584,19 @@ function renderTools(){
       '<div class="fields">transformer <input type="number" id="fltKVA" aria-label="Transformer rating, kilovolt-amperes" step="any" value="'+tools.fltKVA+'"> kVA at <input type="number" id="fltV" aria-label="Line voltage, volts" step="any" value="'+tools.fltV+'"> V</div>'+
       '<div class="fields">impedance <input type="number" id="fltZ" aria-label="Transformer impedance, percent" step="any" value="'+tools.fltZ+'"> %, device interrupting rating <input type="number" id="fltAIR" aria-label="Interrupting rating, amperes" step="any" value="'+tools.fltAIR+'"> A</div>'+
       '<div id="fltOut"></div></div>'+
+    '<div class="calc"><h4>Cable short-circuit withstand</h4>'+
+      '<div class="fields">fault current <input type="number" id="wslI" aria-label="Fault current, amperes" step="any" value="'+tools.wslI+'"> A, cleared in <input type="number" id="wslT" aria-label="Clearing time, seconds" step="any" value="'+tools.wslT+'"> s</div>'+
+      '<div class="fields">conductor <select id="wslMetal" aria-label="Conductor metal">'+['Cu','Al'].map(m => '<option'+(m===tools.wslMetal?' selected':'')+'>'+m+'</option>').join('')+'</select>, insulation <select id="wslInsl" aria-label="Insulation type">'+Object.keys(INSL_TEMP).map(m => '<option'+(m===tools.wslInsl?' selected':'')+'>'+m+'</option>').join('')+'</select></div>'+
+      '<div class="fields">'+chainRow([{from:'fltFault', to:'wslI', label:'transformer fault current here'}])+'</div>'+
+      '<div id="wslOut"></div></div>'+
+    '<div class="calc"><h4>Earthing loop verification</h4>'+
+      '<div class="fields">voltage to earth <input type="number" id="earU0" aria-label="Voltage to earth, volts" step="any" value="'+tools.earU0+'"> V, device rating <input type="number" id="earRating" aria-label="Device rating, amperes" step="any" value="'+tools.earRating+'"> A</div>'+
+      '<div class="fields">trip curve <select id="earType" aria-label="Trip curve type">'+Object.keys(EAR_TRIP).map(m => '<option'+(m===tools.earType?' selected':'')+'>'+m+'</option>').join('')+'</select>, loop impedance Zs <input type="number" id="earZs" aria-label="Loop impedance, ohms" step="any" value="'+tools.earZs+'"> &#937;</div>'+
+      '<div id="earOut"></div></div>'+
+    '<div class="calc"><h4>Earth electrode resistance</h4>'+
+      '<div class="fields">soil resistivity <input type="number" id="rodRho" aria-label="Soil resistivity, ohm metres" step="any" value="'+tools.rodRho+'"> &#937;m, rod length <input type="number" id="rodL" aria-label="Rod length, metres" step="any" value="'+tools.rodL+'"> m</div>'+
+      '<div class="fields">rod diameter <input type="number" id="rodD" aria-label="Rod diameter, metres" step="any" value="'+tools.rodD+'"> mm</div>'+
+      '<div id="rodOut"></div></div>'+
     '<div class="calc"><h4>Bearing life (L10)</h4>'+
       '<div class="fields">bearing <select id="brgType" aria-label="Bearing type">'+BRG_TYPES.map(f => '<option value="'+f[0]+'"'+(f[0]===tools.brgType?' selected':'')+'>'+f[0]+'</option>').join('')+'</select></div>'+
       '<div class="fields">dynamic capacity C <input type="number" id="brgC" aria-label="Dynamic capacity, kilonewtons" step="any" value="'+tools.brgC+'"> kN, radial load <input type="number" id="brgFr" aria-label="Radial load, kilonewtons" step="any" value="'+tools.brgFr+'"> kN</div>'+
@@ -7011,6 +7147,17 @@ function renderTools(){
   ['cdI','cdL','cdVsys','cdPct'].forEach(id => on(id, e => { tools[id] = num(e.target.value); cdropReport(); }));
   document.getElementById('cdLenUnit').addEventListener('change', e => { tools.cdLenUnit = e.target.value; cdropReport(); });
   document.getElementById('cdMetal').addEventListener('change', e => { tools.cdMetal = e.target.value; cdropReport(); });
+  on('wslI', e => { tools.wslI = num(e.target.value); wslReport(); });
+  on('wslT', e => { tools.wslT = num(e.target.value); wslReport(); });
+  document.getElementById('wslMetal').addEventListener('change', e => { tools.wslMetal = e.target.value; wslReport(); });
+  document.getElementById('wslInsl').addEventListener('change', e => { tools.wslInsl = e.target.value; wslReport(); });
+  on('earU0', e => { tools.earU0 = num(e.target.value); earthReport(); });
+  on('earRating', e => { tools.earRating = num(e.target.value); earthReport(); });
+  document.getElementById('earType').addEventListener('change', e => { tools.earType = e.target.value; earthReport(); });
+  on('earZs', e => { tools.earZs = num(e.target.value); earthReport(); });
+  on('rodRho', e => { tools.rodRho = num(e.target.value); rodReport(); });
+  on('rodL', e => { tools.rodL = num(e.target.value); rodReport(); });
+  on('rodD', e => { tools.rodD = num(e.target.value); rodReport(); });
   on('tfNp', e => { tools.tfNp = num(e.target.value); tfReport(); });
   on('tfNs', e => { tools.tfNs = num(e.target.value); tfReport(); });
   on('tfVp', e => { tools.tfVp = num(e.target.value); tfReport(); });
@@ -7092,7 +7239,7 @@ function renderTools(){
   vpReport(); galReport(); subReport(); partReport(); wireReport(); insReport();
   beamReport(); buckReport(); torsReport(); pcbReport(); rebarReport(); thermalStressReport(); transientReport();
   pvReport(); boltReport(); sprReport(); skinReport(); xrdReport(); rtdReport(); combReport();
-  pipeReport(); cylReport(); acReport(); fltReport(); brgReport(); ledReport(); battReport();
+  pipeReport(); cylReport(); acReport(); fltReport(); wslReport(); earthReport(); rodReport(); brgReport(); ledReport(); battReport();
   bdReport(); fitReport(); toothReport(); psychReport(); valveReport(); critReport();
   gearReport(); motReport(); pumpReport(); hxReport(); orifReport(); loopReport(); opaReport(); rcReport();
   weldReport(); keyReport(); manningReport(); weirReport(); whReport(); hsReport(); t55Report(); sgReport(); ceReport();

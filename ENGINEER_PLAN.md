@@ -1,9 +1,9 @@
 # Making the tool genuinely useful inside a design workflow
 
-State of the app as measured after `2c79069`: 84 report functions, 86 calculator cards,
-389 `tools` state keys (281 numeric inputs, 105 selectors), 36 engineering materials, and
-468 passing checks. Fifteen panels carry a sizing verdict and feed the design sheet, so
-the app still answers "what is the number" for 69 of the 84 report functions. What an
+State of the app as measured after `348b6d8`: 87 report functions, 89 calculator cards,
+400 `tools` state keys (294 numeric inputs, 106 selectors), 36 engineering materials, and
+495 passing checks. Seventeen panels carry a sizing verdict and feed the design sheet, so
+the app still answers "what is the number" for 70 of the 87 report functions. What an
 engineer actually needs is "is this part acceptable, what do I change, and how do I
 hand it on".
 
@@ -17,7 +17,7 @@ This plan is ordered by how much it changes daily use, not by cost.
   column buckling, pressure vessel wall, bolt preload, wire ampacity, fuse sizing, PCB
   trace, current sense shunt, MOSFET loss, transformer core, fault current, LED
   resistor, I2C pull-up, conductor voltage drop, smoothing capacitor ripple and battery
-  discharge rate**. 15 of the 84 report functions at load, and design sheet capture
+  discharge rate**. 17 of the 87 report functions at load, and design sheet capture
   covers the same set. The other 69 print a number and leave the judgement to the
   reader.
 - Reverse sizing on the panels where the algebra allows it: required section modulus, minimum depth or
@@ -27,15 +27,15 @@ This plan is ordered by how much it changes daily use, not by cost.
   width in mils, and minimum primary turns to hold flux density under 1.5 T.
 - A persisted, exportable design sheet (`ptDesignSheet` in localStorage): title,
   timestamp, verdict, inputs and reasoning, with capture / CSV export / clear /
-  per-row remove, now covering all eleven verdicted panels.
+  per-row remove, now covering all seventeen verdicted panels.
 - Saved element filters and calculator inputs both persist across reloads; the
   calculator state lives under its own key (`ptTools`) and is validated on restore.
 
 ---
 
-## Priority 1 - Verdicts everywhere, not on fifteen panels
+## Priority 1 - Verdicts everywhere, not on seventeen panels
 
-The fifteen verdicted panels prove the pattern works. The value comes from covering the
+The seventeen verdicted panels prove the pattern works. The value comes from covering the
 panels where a wrong number is expensive rather than merely inconvenient.
 
 Add a verdict to, in this order:
@@ -43,7 +43,7 @@ Add a verdict to, in this order:
 1. DONE. **Bolt tightening torque** - the preload fraction is graded against the proof
    load, which is a defined stress (Sp = 0.9 x yield reproduces the ISO 898-1 proof
    stress for these classes) rather than an invented bar. The verdict says plainly that
-   75% of proof is a convention and not a code clause, and that the +/-30% torque
+   75% of proof is a convention and not a code clause, and that the ±30% torque
    scatter is why the band stops at 90%. It also prints the torque that lands at 90% of
    proof so the reader can see the headroom. The joint-stiffness and gasket data needed
    to check separation are not carried, and the wording names that instead of inventing it.
