@@ -48,7 +48,7 @@ pile up rows, and an identical re-capture is skipped.
 checked it against a limit written in L/min, so a legal 200 L/min was refused by
 a message claiming the ceiling was 120 L/min. The message now matches the field.
 
-**Action taken - electrical verdicts.** The verdict layer now covers eighteen panels,
+**Action taken - electrical verdicts.** The verdict layer now covers twenty panels,
 not four. `fsReport`, `pcbReport`, `shuntReport`, `mfReport` and `tfReport` each grade
 their number against a limit and reverse-size where the algebra allows it, and
 design sheet capture was extended to the same five. The fuse check needed real
@@ -82,10 +82,12 @@ Done since: the bolt preload verdict grades the preload against the proof load, 
 75% figure named as a convention and the ±30% torque scatter as the reason the band
 stops at 90%. Cable short-circuit withstand, earthing loop verification and earth electrode
 resistance have since shipped, and the withstand constant `k` is derived from the element
-heat capacity and resistivity rather than quoted from a table. Bearing life has since been
-added too, graded against the service life entered and reverse-sizing the capacity that
-would meet it. Still open on this priority: the verdict layer covers eighteen panels rather
-than all 87 report functions - welds and keys are the obvious next ones.
+heat capacity and resistivity rather than quoted from a table. Bearing life, fillet weld
+shear and shaft key stresses have since been added too: bearing life grades against the
+service life entered and reverse-sizes the capacity that would meet it, the weld grades
+utilisation against 0.3 x electrode tensile and reverse-sizes the leg, and the key takes
+the governing ratio of its two allowables and reverse-sizes the length. Still open on this
+priority: the verdict layer covers twenty panels rather than all 87 report functions.
 
 ---
 
@@ -284,10 +286,11 @@ the DONE markers in that document.
 1. DONE. Calculator inputs persist under `ptTools` and panels chain, so a reload no
    longer resets the defaults. Mechanical chaining (torque into shaft, key and
    bearing) is the remaining half of that item.
-2. Extend the verdict layer beyond the eighteen panels that have one to welds, keys and
-   the remaining mechanical panels.
+2. Extend the verdict layer beyond the twenty panels that have one to the remaining
+   mechanical panels: gear tooth bending, compression spring, hydraulic cylinder and the
+   pump affinity laws.
 3. **#5/#6** finish the independent-reference and scaling coverage for rebar, welds,
-   vessel heads and psychrometrics. 508 checks run in about 40 seconds through one
+   vessel heads and psychrometrics. 524 checks run in about 40 seconds through one
    shared Chromium instance.
 4. The generator follow-ups above (live re-fetch once the network is reachable, and a
    vapour-pressure consistency warning at generation time rather than only in the UI).

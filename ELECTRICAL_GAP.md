@@ -7,8 +7,8 @@ round left open, with every worked example checked by hand before it was written
 Status: recommendations 1 through 4 are **shipped**. Recommendation 5 is a list of gaps to
 name rather than build, so it stays open.
 
-Measured state at the time of writing: 87 calculator panels, 18 carrying a verdict at load
-(19 with smoothing capacitor ripple in check mode), and 39 electrical panels.
+Measured state at the time of writing: 87 calculator panels, 20 carrying a verdict at load
+(21 with smoothing capacitor ripple in check mode), and 39 electrical panels.
 
 ---
 

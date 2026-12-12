@@ -5379,9 +5379,28 @@ function weldReport(){
   if(!isFinite(A) || A <= 0){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
   const tau = Fp/A, allow = 0.3*elec[1], util = tau/allow*100;
   const us = state.units === 'US';
+  /* The allowable is a fraction of the electrode tensile, so the bar is the utilisation
+     of that allowable. Reverse-size the leg: area needed is F/allow, throat is area/length
+     and leg is throat/0.707. */
+  const needA = Fp/allow, needThroat = needA/L, needLeg = needThroat/0.707;
+  let vCls, vTxt;
+  if(util <= 70){
+    vCls = 'ok';
+    vTxt = 'weld OK: '+elec[0]+' fillet carries '+tau.toFixed(1)+' MPa against '+allow.toFixed(0)+' MPa allowable, '+util.toFixed(0)+'% utilisation';
+  } else if(util <= 100){
+    vCls = 'mid';
+    vTxt = 'weld OK but tight: '+util.toFixed(0)+'% of the '+allow.toFixed(0)+' MPa allowable, so a '+needLeg.toFixed(1)+' mm leg would restore margin';
+  } else {
+    vCls = 'warn';
+    vTxt = 'weld FAILS: '+tau.toFixed(1)+' MPa is '+util.toFixed(0)+'% of the '+allow.toFixed(0)+' MPa allowable - needs a '+needLeg.toFixed(1)+' mm leg or a longer weld';
+  }
+  verdictCache.weld = {title:'Fillet weld shear', cls:vCls, verdict:vTxt,
+    inputs:elec[0]+', leg '+a+' mm x '+L+' mm',
+    notes:tau.toFixed(1)+' MPa against '+allow.toFixed(0)+' MPa allowable, leg needed '+needLeg.toFixed(1)+' mm'};
   out.innerHTML = '<div class="out"><b>'+elec[0]+', leg '+a+' mm x '+L+' mm: throat '+throat.toFixed(2)+' mm, area '+A.toFixed(0)+' mm2</b></div>'+
-    '<div class="out">shear stress '+(isFinite(tau) ? tau.toFixed(1) : tau)+' MPa vs '+allow.toFixed(0)+' MPa allowable (0.3 x '+elec[1]+') - utilisation <b>'+(isFinite(util) ? util.toFixed(0) : util)+'%</b>'+(util > 100 ? ' <span class="warn-note">OVER</span>' : util > 85 ? ' <span class="warn-note">near limit</span>' : ' OK')+'</div>'+
-    '<div class="hint">Effective throat of a standard fillet is 0.707 x leg. Allowable shear is 0.3 x the electrode nominal tensile (AISC / AWS practice for static loading). Load is assumed concentric on the weld group; eccentric loads add bending and need a group analysis. For fatigue, weld toe geometry and residual stress matter more than static strength.</div>';
+    '<div class="out">shear stress '+tau.toFixed(1)+' MPa vs '+allow.toFixed(0)+' MPa allowable (0.3 x '+elec[1]+') - utilisation <b>'+util.toFixed(0)+'%</b></div>'+
+    '<div class="out">'+verdict(vCls, vTxt)+'</div>'+
+    '<div class="hint">Effective throat of a standard fillet is 0.707 x leg. Allowable shear is 0.3 x the electrode nominal tensile (AISC / AWS practice for static loading); to hold the same allowable with this length the leg would have to be '+needLeg.toFixed(1)+' mm, which is why length is often the cheaper fix than leg. Load is assumed concentric on the weld group; eccentric loads add bending and need a group analysis. For fatigue, weld toe geometry and residual stress matter more than static strength.</div>';
 }
 function keyReport(){
   const out = document.getElementById('keyOut');
@@ -5396,9 +5415,28 @@ function keyReport(){
   const Tmm = T*1000;
   const tau = 2*Tmm/(d*w*L), sig = 4*Tmm/(d*h*L);
   if(!isFinite(tau) || !isFinite(sig)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
-  const ok = tau <= tauA && sig <= sigA;
-  out.innerHTML = '<div class="out"><b>shear '+tau.toFixed(1)+' MPa</b> (allow '+tauA.toFixed(0)+'), <b>bearing '+sig.toFixed(1)+' MPa</b> (allow '+sigA.toFixed(0)+') - '+(ok ? 'OK' : '<span class="warn-note">KEY OVERSTRESSED</span>')+'</div>'+
-    '<div class="hint">Shear acts on the full key cross-section w x L: tau = 2T / (d w L). Bearing acts on half the key height (the other half is in the shaft): sigma = 4T / (d h L). Both stresses scale with 1/L, so a longer key is the cheapest fix. Defaults suit a static C45 / AISI 1045 key; shock loading, keyway stress concentration and fretting all call for more margin. Standard proportions come from shaft diameter tables (e.g. ISO 773 / DIN 6885).</div>';
+  /* Shear and bearing are checked against their own allowables, so the governing one is
+     the larger ratio rather than either stress alone. Both scale with 1/L, so the length
+     that satisfies both is the larger of the two reverse-sized lengths. */
+  const ratTau = tau/tauA, ratSig = sig/sigA, gov = Math.max(ratTau, ratSig);
+  const needL = Math.max(2*Tmm/(d*w*tauA), 4*Tmm/(d*h*sigA));
+  let vCls, vTxt;
+  if(gov <= 0.8){
+    vCls = 'ok';
+    vTxt = 'key OK: shear '+tau.toFixed(1)+' MPa and bearing '+sig.toFixed(1)+' MPa are '+gov.toFixed(2)+'x the tighter allowable';
+  } else if(gov <= 1.0){
+    vCls = 'mid';
+    vTxt = 'key OK but tight: the governing stress is '+gov.toFixed(2)+'x its allowable - a '+needL.toFixed(0)+' mm key length would restore margin';
+  } else {
+    vCls = 'warn';
+    vTxt = 'key FAILS: shear '+tau.toFixed(1)+' MPa and bearing '+sig.toFixed(1)+' MPa reach '+gov.toFixed(2)+'x the tighter allowable - needs '+needL.toFixed(0)+' mm of length';
+  }
+  verdictCache.key = {title:'Shaft key shear and bearing', cls:vCls, verdict:vTxt,
+    inputs:'shaft '+d+' mm, key '+w+' x '+h+' x '+L+' mm, torque '+T+' N m',
+    notes:'shear '+tau.toFixed(1)+' MPa, bearing '+sig.toFixed(1)+' MPa, length needed '+needL.toFixed(0)+' mm'};
+  out.innerHTML = '<div class="out"><b>shear '+tau.toFixed(1)+' MPa</b> (allow '+tauA.toFixed(0)+'), <b>bearing '+sig.toFixed(1)+' MPa</b> (allow '+sigA.toFixed(0)+')</div>'+
+    '<div class="out">'+verdict(vCls, vTxt)+'</div>'+
+    '<div class="hint">Shear acts on the full key cross-section w x L: tau = 2T / (d w L). Bearing acts on half the key height (the other half is in the shaft): sigma = 4T / (d h L). Both scale with 1/L, so a longer key is the cheapest fix: '+needL.toFixed(0)+' mm satisfies both allowables here. Shock loading, keyway stress concentration and fretting all call for more margin, and standard proportions come from shaft diameter tables (e.g. ISO 773 / DIN 6885).</div>';
 }
 function manningReport(){
   const out = document.getElementById('manOut');

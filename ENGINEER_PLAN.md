@@ -2,8 +2,8 @@
 
 State of the app as measured after `348b6d8`: 87 report functions, 89 calculator cards,
 401 `tools` state keys (295 numeric inputs, 106 selectors), 36 engineering materials, and
-495 passing checks. Eighteen panels carry a sizing verdict and feed the design sheet, so
-the app still answers "what is the number" for 69 of the 87 report functions. What an
+495 passing checks. Twenty panels carry a sizing verdict and feed the design sheet, so
+the app still answers "what is the number" for 67 of the 87 report functions. What an
 engineer actually needs is "is this part acceptable, what do I change, and how do I
 hand it on".
 
@@ -17,7 +17,7 @@ This plan is ordered by how much it changes daily use, not by cost.
   column buckling, pressure vessel wall, bolt preload, wire ampacity, fuse sizing, PCB
   trace, current sense shunt, MOSFET loss, transformer core, fault current, LED
   resistor, I2C pull-up, conductor voltage drop, smoothing capacitor ripple and battery
-  discharge rate**. 18 of the 87 report functions at load, and design sheet capture
+  discharge rate**. 20 of the 87 report functions at load, and design sheet capture
   covers the same set. The other 69 print a number and leave the judgement to the
   reader.
 - Reverse sizing on the panels where the algebra allows it: required section modulus, minimum depth or
@@ -27,15 +27,15 @@ This plan is ordered by how much it changes daily use, not by cost.
   width in mils, and minimum primary turns to hold flux density under 1.5 T.
 - A persisted, exportable design sheet (`ptDesignSheet` in localStorage): title,
   timestamp, verdict, inputs and reasoning, with capture / CSV export / clear /
-  per-row remove, now covering all eighteen verdicted panels.
+  per-row remove, now covering all twenty verdicted panels.
 - Saved element filters and calculator inputs both persist across reloads; the
   calculator state lives under its own key (`ptTools`) and is validated on restore.
 
 ---
 
-## Priority 1 - Verdicts everywhere, not on eighteen panels
+## Priority 1 - Verdicts everywhere, not on twenty panels
 
-The eighteen verdicted panels prove the pattern works. The value comes from covering the
+The twenty verdicted panels prove the pattern works. The value comes from covering the
 panels where a wrong number is expensive rather than merely inconvenient.
 
 Add a verdict to, in this order:

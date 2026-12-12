@@ -4075,7 +4075,10 @@ suite('bearing life (L10) against a service life requirement', async () => {
 });
 
 /* ---------------------------------------------------------------- runner --- */
-(async () => {
+/* Suites are registered by top-level calls, so the runner has to start only once the
+   whole file has been evaluated. setImmediate puts it after that, which means new suites
+   can be appended anywhere in the file without silently being skipped. */
+async function runAll() {
   console.log('test-table.cjs');
   console.log('target: ' + (WANT_BUNDLE ? 'dist/periodic-table-standalone.html (--bundle)' : 'periodic-table.html (source)'));
   console.log('');
@@ -4100,7 +4103,106 @@ suite('bearing life (L10) against a service life requirement', async () => {
     process.exit(1);
   }
   console.log('all green');
-})().catch(e => {
+}
+setImmediate(() => runAll().catch(e => {
   console.error('fatal: ' + (e && e.stack || e));
   process.exit(2);
+}));
+
+/* ==========================================================================
+   Fillet weld shear and shaft key stresses
+   Weld: throat = 0.707 x leg, allowable = 0.3 x electrode tensile (E7018 = 485 MPa,
+   so 145.5 MPa). At 25 kN over 100 mm the 6 mm leg gives 58.9 MPa = 41% utilisation.
+   Reverse-size the leg: area needed = F/allow, throat = area/L, leg = throat/0.707.
+   Key: tau = 2T/(d w L), bearing sigma = 4T/(d h L), both scale with 1/L, so the length
+   satisfying both is the larger of the two reverse-sized lengths.
+   ========================================================================== */
+suite('fillet weld shear grades utilisation and reverse-sizes the leg', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#weldOut', { timeout: 10000 });
+    const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
+    const run = set => page.evaluate(s => {
+      Object.assign(tools, s);
+      window.weldReport();
+      return document.getElementById('weldOut').innerText.replace(/\n/g, ' | ');
+    }, set);
+
+    const base = { weldElec: 'E7018', weldLeg: 6, weldLen: 100, weldF: 25 };
+
+    /* throat 4.242 mm, area 424.2 mm2, tau = 25000/424.2 = 58.9 MPa against 145.5 MPa. */
+    const t1 = await run(base);
+    check('the 6 mm leg gives 58.9 MPa against the 145.5 MPa allowable',
+      Math.abs(num(/shear stress ([\d.]+) MPa/, t1) - 58.9) < 0.2, t1.slice(0, 200));
+    check('41% utilisation passes',
+      /weld OK/.test(t1) && /41% utilisation/.test(t1), t1.slice(0, 200));
+
+    /* 60 kN: tau = 141.4 MPa = 97% of the allowable, so the mid band must say tight. */
+    const t2 = await run(Object.assign({}, base, { weldF: 60 }));
+    check('60 kN lands at 97% and is called tight, not plain OK',
+      /weld OK but tight/.test(t2), t2.slice(0, 200));
+    check('and names the 5.8 mm leg that would restore margin',
+      /5\.8 mm leg/.test(t2), t2.slice(0, 200));
+
+    /* 100 kN: tau = 235.7 MPa = 162%, and the leg needed is 9.7 mm. */
+    const t3 = await run(Object.assign({}, base, { weldF: 100 }));
+    check('100 kN over 100 mm fails at 162% of the allowable',
+      /weld FAILS/.test(t3) && /162%/.test(t3), t3.slice(0, 200));
+    check('and reverse-sizes to a 9.7 mm leg',
+      /9\.7 mm leg/.test(t3), t3.slice(0, 200));
+
+    /* A stronger electrode raises the allowable rather than changing the stress. */
+    const t4 = await run(Object.assign({}, base, { weldElec: 'E9018' }));
+    check('E9018 raises the allowable to 186 MPa',
+      /186 MPa allowable/.test(t4), t4.slice(0, 200));
+
+    const cap = await page.evaluate(() => verdictCache.weld && verdictCache.weld.title);
+    check('the verdict reaches the design sheet', cap === 'Fillet weld shear', String(cap));
+  } finally {
+    check('no page errors while grading a fillet weld', errs.length === 0, errs.slice(0, 2).join('; '));
+    await page.close();
+  }
+});
+
+suite('shaft key checks shear and bearing against their own allowables', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#keyOut', { timeout: 10000 });
+    const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
+    const run = set => page.evaluate(s => {
+      Object.assign(tools, s);
+      window.keyReport();
+      return document.getElementById('keyOut').innerText.replace(/\n/g, ' | ');
+    }, set);
+
+    const base = { keyD: 30, keyW: 8, keyH: 7, keyL: 50, keyT: 150, keyTau: 55, keySig: 110 };
+
+    /* tau = 2*150000/(30*8*50) = 25.0 MPa, sigma = 4*150000/(30*7*50) = 57.1 MPa. */
+    const t1 = await run(base);
+    check('shear is 25.0 MPa and bearing 57.1 MPa',
+      Math.abs(num(/shear ([\d.]+) MPa/, t1) - 25.0) < 0.1 &&
+      Math.abs(num(/bearing ([\d.]+) MPa/, t1) - 57.1) < 0.2, t1.slice(0, 200));
+    check('the governing ratio is 0.52x, so it passes',
+      /key OK/.test(t1) && /0\.52x/.test(t1), t1.slice(0, 200));
+
+    /* 400 N m: tau = 66.7, sigma = 152.4, governing 1.39x, and 69 mm satisfies both. */
+    const t2 = await run(Object.assign({}, base, { keyT: 400 }));
+    check('400 N m fails at 1.39x the tighter allowable',
+      /key FAILS/.test(t2) && /1\.39x/.test(t2), t2.slice(0, 200));
+    check('and 69 mm of length would satisfy both allowables',
+      /69 mm of length/.test(t2), t2.slice(0, 200));
+
+    /* A zero allowable must be refused rather than divided by. */
+    const tZero = await run(Object.assign({}, base, { keyTau: 0 }));
+    check('a zero allowable is refused rather than divided by',
+      /Allowables must be positive/.test(tZero), tZero.slice(0, 160));
+
+    const cap = await page.evaluate(() => verdictCache.key && verdictCache.key.title);
+    check('the verdict reaches the design sheet', cap === 'Shaft key shear and bearing', String(cap));
+  } finally {
+    check('no page errors while checking a shaft key', errs.length === 0, errs.slice(0, 2).join('; '));
+    await page.close();
+  }
 });
