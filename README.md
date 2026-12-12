@@ -55,10 +55,10 @@ boiling point at all).
 ## Engineering calculators and verdicts
 
 The tools tab carries 89 cards: 87 calculator panels that compute an answer, plus the
-design sheet and a constants reference. They take 294 numeric inputs and 106 selectors,
-backed by 400 keys in the `tools` state object.
+design sheet and a constants reference. They take 295 numeric inputs and 106 selectors,
+backed by 401 keys in the `tools` state object.
 
-Seventeen of the calculators do more than print a number: each grades the result against
+Eighteen of the calculators do more than print a number: each grades the result against
 a named limit (PASS / marginal / FAIL), says where that limit comes from, and runs the
 algebra backwards where the design has a size to solve for. Fifteen are there at load -
 beam bending, column buckling, pressure vessel wall, bolt preload, wire ampacity,

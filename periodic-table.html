@@ -3181,7 +3181,7 @@ const tools = {
   cylBore:50, cylRod:28, cylP:100, cylQ:20,
   acV:400, acI:10, acPF:0.85, acEff:90,
   fltKVA:100, fltV:480, fltZ:5.75, fltAIR:10000,
-  brgType:'Deep groove ball', brgC:12.7, brgFr:1.5, brgRpm:1500, brgRel:'90',
+  brgType:'Deep groove ball', brgC:12.7, brgFr:1.5, brgRpm:1500, brgRel:'90', brgLife:20000,
   ledVs:5, ledVf:'White (3.2 V)', ledIf:20,
   battV:3.7, battAh:2.5, battLoad:500, battUnit:'mW',
   /* spur gears, motor torque, pump affinity, heat exchanger, orifice flow, 4-20 mA loop, op-amp gain, RC filter */
@@ -4900,9 +4900,33 @@ function brgReport(){
   const L10 = Math.pow(C/Fr, p)*a1;                         /* millions of rev */
   const hours = L10*1e6/(60*n);
   if(!isFinite(L10) || !isFinite(hours)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  /* The bar is the service life the machine needs, which is a design requirement rather
+     than a published limit, so the panel grades against the hours entered and reverse-sizes
+     the capacity that would meet it. L10 is a statistical rating: at 90% reliability one
+     bearing in ten fails before it, and a1 scales that down further. */
+  const need = num(tools.brgLife);
+  if(!(isNum(need) && need > 0 && need <= 1e6)){ out.innerHTML = '<span class="warn-note">Required life must be between 0 and 1,000,000 hours.</span>'; return; }
+  const ratio = hours/need;
+  const needL = need*60*n/1e6;                              /* million rev wanted */
+  const needC = Fr*Math.pow(needL/a1, 1/p);                  /* capacity that meets it, kN */
+  let vCls, vTxt;
+  if(ratio >= 1){
+    vCls = ratio >= 1.5 ? 'ok' : 'mid';
+    vTxt = (ratio >= 1.5 ? 'bearing life OK: ' : 'bearing life OK but tight: ')+Math.round(hours).toLocaleString()+' hours against '+need.toLocaleString()+' required, '+ratio.toFixed(2)+'x, so a bearing rated '+C+' kN covers it';
+  } else if(ratio >= 0.5){
+    vCls = 'mid';
+    vTxt = 'bearing life short: '+Math.round(hours).toLocaleString()+' hours is '+ratio.toFixed(2)+'x the '+need.toLocaleString()+' required - rated capacity has to reach '+needC.toFixed(1)+' kN';
+  } else {
+    vCls = 'warn';
+    vTxt = 'bearing life fails: '+Math.round(hours).toLocaleString()+' hours is only '+ratio.toFixed(2)+'x the '+need.toLocaleString()+' required, and rated capacity would have to reach '+needC.toFixed(1)+' kN against '+C+' kN';
+  }
+  verdictCache.brg = {title:'Bearing life (L10)', cls:vCls, verdict:vTxt,
+    inputs:tools.brgType+', C = '+C+' kN, load '+Fr+' kN, '+n+' rpm at '+tools.brgRel+'% reliability',
+    notes:Math.round(hours).toLocaleString()+' hours against '+need.toLocaleString()+' required, capacity needed '+needC.toFixed(1)+' kN'};
   out.innerHTML = '<div class="out"><b>'+tools.brgType+', C = '+C+' kN, radial load '+Fr+' kN, '+n+' rpm</b></div>'+
     '<div class="out">L'+tools.brgRel+' life <b>'+(L10 >= 100 ? Math.round(L10).toLocaleString() : L10.toFixed(1))+' million rev</b> = <b>'+hours.toLocaleString(undefined, {maximumFractionDigits: 0})+' hours</b> ('+(hours/8760).toFixed(1)+' years continuous)</div>'+
-    '<div class="hint">ISO 281 style: L = a1 x (C/P)^p with p = 3 for ball bearings, 10/3 for roller; a1 covers reliability above 90%. Life is inversely proportional to load cubed, so doubling load cuts ball-bearing life to an eighth. Add the service factor and check for contamination and lubrication before trusting catalog C.</div>';
+    '<div class="out">'+verdict(vCls, vTxt)+'</div>'+
+    '<div class="hint">ISO 281 style: L = a1 x (C/P)^p with p = 3 for ball bearings, 10/3 for roller; a1 covers reliability above 90%. Life is inversely proportional to load cubed, so doubling load cuts ball-bearing life to an eighth, which is why the capacity needed moves so slowly against a life requirement: '+needC.toFixed(1)+' kN is what a '+tools.brgType+' bearing must be rated to reach '+need.toLocaleString()+' hours at this load. Add the service factor and check for contamination and lubrication before trusting catalog C, and note that L10 is statistical - one bearing in ten fails before it at 90% reliability.</div>';
 }
 function ledReport(){
   const out = document.getElementById('ledOut');
@@ -6601,6 +6625,7 @@ function renderTools(){
       '<div class="fields">bearing <select id="brgType" aria-label="Bearing type">'+BRG_TYPES.map(f => '<option value="'+f[0]+'"'+(f[0]===tools.brgType?' selected':'')+'>'+f[0]+'</option>').join('')+'</select></div>'+
       '<div class="fields">dynamic capacity C <input type="number" id="brgC" aria-label="Dynamic capacity, kilonewtons" step="any" value="'+tools.brgC+'"> kN, radial load <input type="number" id="brgFr" aria-label="Radial load, kilonewtons" step="any" value="'+tools.brgFr+'"> kN</div>'+
       '<div class="fields">speed <input type="number" id="brgRpm" aria-label="Shaft speed, rpm" step="any" value="'+tools.brgRpm+'"> rpm, reliability <select id="brgRel" aria-label="Reliability percent">'+BRG_REL.map(f => '<option value="'+f[0]+'"'+(f[0]===tools.brgRel?' selected':'')+'>'+f[0]+'%</option>').join('')+'</select></div>'+
+      '<div class="fields">required service life <input type="number" id="brgLife" aria-label="Required service life, hours" step="any" value="'+tools.brgLife+'"> hours</div>'+
       '<div id="brgOut"></div></div>'+
     '<div class="calc"><h4>LED series resistor</h4>'+
       '<div class="fields">supply <input type="number" id="ledVs" aria-label="Supply voltage, volts" step="any" value="'+tools.ledVs+'"> V, LED <select id="ledVf" aria-label="LED colour and forward voltage">'+LED_VF.map(f => '<option value="'+f[0]+'"'+(f[0]===tools.ledVf?' selected':'')+'>'+f[0]+'</option>').join('')+'</select></div>'+
@@ -7039,6 +7064,7 @@ function renderTools(){
   on('brgFr', e => { tools.brgFr = num(e.target.value); brgReport(); });
   on('brgRpm', e => { tools.brgRpm = num(e.target.value); brgReport(); });
   document.getElementById('brgRel').addEventListener('change', e => { tools.brgRel = e.target.value; brgReport(); });
+  on('brgLife', e => { tools.brgLife = num(e.target.value); brgReport(); });
   document.getElementById('ledVf').addEventListener('change', e => { tools.ledVf = e.target.value; ledReport(); });
   on('ledVs', e => { tools.ledVs = num(e.target.value); ledReport(); });
   on('ledIf', e => { tools.ledIf = num(e.target.value); ledReport(); });

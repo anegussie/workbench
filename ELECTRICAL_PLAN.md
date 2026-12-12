@@ -20,7 +20,7 @@ The next round of recommendations, for the work this plan left open, is in
 
 At the time of writing `verdictCache` held exactly four keys (`beam`, `buck`, `pv`,
 `wire`); of the electrical panels only `wireReport` emitted a PASS / marginal / FAIL
-badge. It now holds seventeen keys at load: thirteen electrical panels (wire, trace, LED,
+badge. It now holds eighteen keys at load: thirteen electrical panels (wire, trace, LED,
 I2C, shunt, transformer, MOSFET, fuse, conductor voltage drop, fault current, battery
 discharge rate, cable short-circuit withstand and earthing loop) plus four mechanical ones
 (beam bending, column buckling, pressure vessel wall and bolt preload), and design sheet
@@ -189,14 +189,14 @@ reach the converter, and each bound of a range carries its own unit.
 
 ## Finding 5 - No persistence and no chaining for electrical work
 
-`tools` now holds 400 keys. This finding is fixed: the state persists across reloads and
+`tools` now holds 401 keys. This finding is fixed: the state persists across reloads and
 panels chain into each other. The two consequences it had were specific to electrical
 work:
 
 - A voltage divider, shunt, ADC and amplifier chain has to be rebuilt by hand after
   every reload, because each stage's output is the next stage's input.
 - The design sheet used to capture only beam, buckling, vessel and wire. That half is
-  now fixed: capture covers seventeen panels including fuse, trace, shunt, MOSFET,
+  now fixed: capture covers eighteen panels including fuse, trace, shunt, MOSFET,
   transformer, I2C pull-up, LED resistor, capacitor ripple and battery rate, so an
   electrical calculation can be
   handed on.
@@ -229,7 +229,7 @@ and an explicit refusal to extrapolate the adiabatic melt model across fault cur
    anchored on AWG 12 copper at 20 A with h pinned in a test; insulation rating and
    ambient act through the allowable rise alone, and bundling is an explicit allowance.
 3. DONE. Calculator state now persists under its own storage key and dependent panels
-   chain into one another; design sheet capture covers seventeen panels.
+   chain into one another; design sheet capture covers eighteen panels.
 4. Fault current and coordination, then insulation coordination, then earthing.
 5. Signal integrity, harmonics, transformer losses, drive starting methods.
 6. Imperial companions across the electrical panels and imperial literals in search.

@@ -3835,35 +3835,6 @@ suite('bolt preload is graded against the proof load, not the torque', async () 
   }
 });
 
-(async () => {
-  console.log('test-table.cjs');
-  console.log('target: ' + (WANT_BUNDLE ? 'dist/periodic-table-standalone.html (--bundle)' : 'periodic-table.html (source)'));
-  console.log('');
-
-  for (const s of suites) {
-    console.log('\n' + s.name);
-    try {
-      await s.fn();
-    } catch (e) {
-      results.fail++;
-      results.failures.push(s.name + ' threw: ' + e.message);
-      console.log('  FAIL suite threw: ' + e.message);
-    }
-  }
-
-  await closeSharedBrowser();
-  console.log('\n' + '-'.repeat(60));
-  console.log(results.pass + ' passed, ' + results.fail + ' failed');
-  if (results.fail) {
-    console.log('\nfailures:');
-    results.failures.forEach(f => console.log('  - ' + f));
-    process.exit(1);
-  }
-  console.log('all green');
-})().catch(e => {
-  console.error('fatal: ' + (e && e.stack || e));
-  process.exit(2);
-});
 
 suite('cable short-circuit withstand is derived from element data, not a quoted k', async () => {
   /* The adiabatic integral gives k from the heat capacity, density and resistivity the
@@ -4023,4 +3994,113 @@ suite('earth electrode resistance shows why length buys less than resistance doe
     check('no page errors while sizing an earth electrode', errs.length === 0, errs.slice(0, 2).join('; '));
     await page.close();
   }
+});
+
+/* ==========================================================================
+   Bearing life (ISO 281 style)
+   L10 = a1 x (C/P)^p, p = 3 for ball bearings and 10/3 for roller. The bar is the
+   service life entered, and the panel reverse-sizes the capacity that meets it.
+   Hand check, deep groove ball, C = 12.7 kN, P = 1.5 kN, 1500 rpm, 90% (a1 = 1):
+     (12.7/1.5)^3 = 606.9 million rev, 606.9e6/(60*1500) = 6,744 hours
+     need 20,000 h -> ratio 0.34, FAIL, capacity needed 1.5*(1800)^(1/3) = 18.2 kN
+     need 5,000 h  -> ratio 1.35, short (mid band)
+     need 3,000 h  -> ratio 2.25, OK
+     99% reliability (a1 = 0.21) -> 1,416 hours, capacity needed 30.7 kN
+   ========================================================================== */
+suite('bearing life (L10) against a service life requirement', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#brgOut', { timeout: 10000 });
+    /* Numbers here carry thousands separators, so strip them before parsing. */
+    const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1].replace(/,/g, '')) : null; };
+    const run = set => page.evaluate(s => {
+      Object.assign(tools, s);
+      window.brgReport();
+      return document.getElementById('brgOut').innerText.replace(/\n/g, ' | ');
+    }, set);
+
+    const base = { brgType: 'Deep groove ball', brgC: 12.7, brgFr: 1.5, brgRpm: 1500, brgRel: '90', brgLife: 20000 };
+
+    const t1 = await run(base);
+    check('the rated life is 6,744 hours, from (12.7/1.5)^3 x 1e6 / 90,000',
+      Math.abs(num(/= ([\d,]+) hours/, t1) - 6744) < 1, t1.slice(0, 200));
+
+    check('a 12.7 kN bearing against a 20,000 hour requirement fails',
+      /bearing life fails/.test(t1), t1.slice(0, 160));
+
+    /* The reverse sizing is the useful half: 1.5 x 1800^(1/3) = 18.2 kN. */
+    check('the capacity needed is 18.2 kN against the 12.7 kN installed',
+      /18\.2 kN against 12\.7 kN/.test(t1), t1.slice(0, 200));
+
+    const t2 = await run(Object.assign({}, base, { brgLife: 3000 }));
+    check('a 3,000 hour requirement passes at 2.25x',
+      /bearing life OK/.test(t2) && /2\.25x/.test(t2), t2.slice(0, 180));
+
+    /* 6,744/5,000 = 1.35, which clears the requirement but leaves little margin, so the
+       wording must say OK but tight rather than plain OK to match the mid colour. */
+    const t3 = await run(Object.assign({}, base, { brgLife: 5000 }));
+    check('5,000 hours clears the bar but is called tight, not plain OK',
+      /bearing life OK but tight/.test(t3), t3.slice(0, 180));
+
+    /* a1 = 0.21 at 99%: 606.9 x 0.21 = 127.5 million rev = 1,416 hours. */
+    const t4 = await run(Object.assign({}, base, { brgRel: '99' }));
+    check('99% reliability cuts the life to 1,416 hours',
+      Math.abs(num(/= ([\d,]+) hours/, t4) - 1416) < 1, t4.slice(0, 200));
+    check('and raises the capacity needed to 30.7 kN',
+      /30\.7 kN/.test(t4), t4.slice(0, 200));
+
+    /* p = 10/3 for roller: (12.7/1.5)^(10/3) = 1,237 million rev = 13,745 hours. */
+    const t5 = await run(Object.assign({}, base, { brgType: 'Cylindrical roller' }));
+    check('a roller bearing reaches 13,745 hours from the same capacity',
+      Math.abs(num(/= ([\d,]+) hours/, t5) - 13745) < 5, t5.slice(0, 200));
+    check('and is still short against 20,000 hours at 0.69x',
+      /bearing life short/.test(t5) && /0\.69x/.test(t5), t5.slice(0, 180));
+
+    /* Life goes as load cubed, so doubling load should cut it to an eighth. */
+    const t6 = await run(Object.assign({}, base, { brgFr: 3.0, brgLife: 3000 }));
+    check('doubling the load cuts ball life to about an eighth',
+      Math.abs(num(/= ([\d,]+) hours/, t6) - 843) < 5, t6.slice(0, 200));
+
+    const tZero = await run(Object.assign({}, base, { brgLife: 0 }));
+    check('a zero service life is refused rather than divided by',
+      /Required life must be/.test(tZero), tZero.slice(0, 160));
+
+    const cap = await page.evaluate(() => verdictCache.brg && verdictCache.brg.title);
+    check('the verdict reaches the design sheet', cap === 'Bearing life (L10)', String(cap));
+  } finally {
+    check('no page errors while sizing bearing life', errs.length === 0, errs.slice(0, 2).join('; '));
+    await page.close();
+  }
+});
+
+/* ---------------------------------------------------------------- runner --- */
+(async () => {
+  console.log('test-table.cjs');
+  console.log('target: ' + (WANT_BUNDLE ? 'dist/periodic-table-standalone.html (--bundle)' : 'periodic-table.html (source)'));
+  console.log('');
+
+  for (const s of suites) {
+    console.log('\n' + s.name);
+    try {
+      await s.fn();
+    } catch (e) {
+      results.fail++;
+      results.failures.push(s.name + ' threw: ' + e.message);
+      console.log('  FAIL suite threw: ' + e.message);
+    }
+  }
+
+  await closeSharedBrowser();
+  console.log('\n' + '-'.repeat(60));
+  console.log(results.pass + ' passed, ' + results.fail + ' failed');
+  if (results.fail) {
+    console.log('\nfailures:');
+    results.failures.forEach(f => console.log('  - ' + f));
+    process.exit(1);
+  }
+  console.log('all green');
+})().catch(e => {
+  console.error('fatal: ' + (e && e.stack || e));
+  process.exit(2);
 });
