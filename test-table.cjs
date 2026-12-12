@@ -346,6 +346,8 @@ suite('unit conversion', async () => {
         years: g('half life 1 y to 10 y'),
         degF: g('mp 100 deg f'),
         lbin3: g('density 0.03 lb/in3'),
+        fracIn: g('density 1/2 g/cm3'),
+        fracBare: g('3/4 in'),
       };
     });
     const pair = c => [c.conds[0] && c.conds[0][2], c.conds[1] && c.conds[1][2]];
@@ -375,6 +377,16 @@ suite('unit conversion', async () => {
       Math.abs(ranges.lbin3.conds[0][2] - lbIn3 * 0.9) < 1e-6
         && Math.abs(ranges.lbin3.conds[1][2] - lbIn3 * 1.1) < 1e-6 && ranges.lbin3.words.length === 0,
       JSON.stringify(ranges.lbin3));
+    /* A written fraction is a number: "1/2 g/cm3" is 0.5 g/cm3, and "3/4 in" reads as
+       0.75 rather than dropping both digits. CAS registry numbers keep their hyphens
+       and a symbol pair like "Fe/Co" is untouched by the fold. */
+    /* A bare number without an operator means "close to", so the bounds are +/-10%. */
+    check('1/2 g/cm3 is read as 0.5 g/cm3 and widened by ten percent either side',
+      JSON.stringify(pair(ranges.fracIn)) === '[0.45,0.55]' && ranges.fracIn.words.length === 0,
+      JSON.stringify(ranges.fracIn));
+    check('3/4 in folds to 0.75 instead of losing both digits',
+      ranges.fracBare.words.length === 1 && ranges.fracBare.words[0] === '0.75',
+      JSON.stringify(ranges.fracBare));
 
     /* A temperature typed without a unit means what the table is showing. Found while
        auditing search against the display units: in Fahrenheit mode "mp > 1500" silently
@@ -2671,6 +2683,23 @@ suite('unit prefixes and temperature spellings agree', async () => {
     check('10 A over 10 m at a 3% drop needs 0.96 mm2 of copper', Math.abs(num(/([\d.]+) mm/, cdM) - 0.958) < 0.01, cdM.slice(0, 140));
     await set([['cdL', 32.808], ['cdLenUnit', 'ft']]);
     check('32.808 ft is the same run as 10 m', Math.abs(num(/([\d.]+) mm/, await text('cdropOut')) - 0.958) < 0.01, (await text('cdropOut')).slice(0, 140));
+    check('SI mode carries no kcmil or AWG alongside the mm2 figure',
+      !/kcmil|AWG/.test(await text('cdropOut')), (await text('cdropOut')).slice(0, 160));
+
+    /* US mode on the same 10 A / 120 V / 3% / 10 m run: A = 0.9578 mm2 is
+       0.9578*1.9735 = 1.9 kcmil, and its diameter sqrt(4A/pi) = 1.1043 mm gives a
+       gauge of 36 - 39*ln(1.1043/0.127)/ln(92) = 17.3. The 1 mm2 pick is 2.0 kcmil
+       at AWG 17.2. Switching the unit system must refresh the calculators at once,
+       not wait for the next keystroke in a field. */
+    await set([['unitsSys', 'US']]);
+    const usCd = await text('cdropOut');
+    check('US mode prints kcmil and AWG beside the mm2 figure',
+      /1\.9 kcmil, AWG 17\.3/.test(usCd) && /2\.0 kcmil, AWG 17\.2/.test(usCd), usCd.slice(0, 240));
+    check('switching the unit system refreshes the calculators without a keystroke',
+      /kcmil/.test(usCd), 'the panel was still showing SI output after the switch');
+    await set([['unitsSys', 'SI']]);
+    check('back in SI mode the imperial companions disappear',
+      !/kcmil|AWG/.test(await text('cdropOut')), (await text('cdropOut')).slice(0, 160));
 
     /* motor power in kW and hp */
     await set([['motPoles', 4], ['motHz', 60], ['motRpm', 1750], ['motP', 5], ['motUnit', 'kW']]);

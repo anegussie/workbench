@@ -97,16 +97,16 @@ list of unrelated sentences.
 
 ## Recommendation 4 - imperial companions, and imperial in search
 
-Only `skinReport`, `acReport` and `motReport` consult the units mode. A US-mode user gets
-no imperial figures on voltage drop, cable size, shunt dissipation or transformer rating,
-while `cdropReport` already prints kcmil and `insReport` already prints R-value and
-Btu/h.
+Measured: 21 of the 84 report functions consult the units mode, so the gap is narrower
+than it looked. Cable drop already prints percent and volts and the shunt panel already
+prints watts, so those two need nothing. What was missing is the conductor size: US
+practice quotes kcmil and AWG rather than mm2.
 
 Add imperial equivalents in parentheses where US practice differs in kind rather than
-scale: conductor size as AWG and kcmil side by side, cable drop as percent and volts,
-transformer rating in kVA. Keep SI mode clean of imperial noise, which the existing
-suites enforce. Also worth parsing imperial literals in free-text search ("0.5 inch",
-"3/4 in"), which the query engine does not currently handle.
+scale, gated on US mode so SI output stays clean, which the suites enforce. The conductor
+panel now prints kcmil and the AWG gauge beside every mm2 figure, derived from the
+existing `awgFromDiameter` helper rather than a second gauge table. Parsing imperial
+literals in free-text search ("0.5 inch", "3/4 in") is the other half of this item.
 
 ---
 
@@ -145,9 +145,10 @@ one exists, and name the gap where neither is available.
    currents from supply voltage and per-phase locked-rotor impedance, with a chain chip
    feeding the fuse inrush field. The impedance is an input, because no NEMA code table
    is available to derive it.
-5. Imperial companions and imperial literals in search - partially open. The search
-   parser half shipped (per-bound range units, `k`, `deg F`, `lb/in3`); the imperial
-   companions on the conductor, cable-drop, shunt and transformer panels are still open.
+5. Imperial companions and imperial literals in search - **shipped**, in two halves.
+   The search parser takes per-bound range units, `k`, `deg F` and `lb/in3`. The conductor
+   panel prints kcmil and AWG beside mm2 in US mode only, and switching the unit system
+   now re-runs every calculator instead of leaving them stale until the next keystroke.
 6. Smoothing capacitor ripple and battery C-rate verdicts - **shipped**.
    - The capacitor panel grades in check mode against the tolerance the user enters: inside
      it passes, within one decade of it is marginal, and past twice it fails and names the

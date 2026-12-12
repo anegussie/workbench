@@ -1497,6 +1497,9 @@ function parseQuery(q){
   let s = String(q).normalize('NFKD').toLowerCase().replace(/[° ]/g, ' ').replace(/\s+/g, ' ').trim(), m;
   s = s.replace(/\b(?:angstrom|ångström)s?\b/g, 'a');
   if(!s) return {conds, words};
+  /* A written fraction is a number, so "3/4 in" must read the same as "0.75 in".
+     Digits either side only, so a hyphenated symbol pair is left untouched. */
+  s = s.replace(/\b([0-9]+)\s*\/\s*([0-9]+)\b/g, (mm, n, d) => String(parseFloat(n) / parseFloat(d)));
   for(const [re, op] of WORD_OPS) s = s.replace(re, op);
   /* "third ionisation energy" names one property; left as free text it reads as a
      loose phrase plus a number and lands on the first ionisation energy instead */
@@ -5756,8 +5759,12 @@ function cdropReport(){
     vCls = 'warn';
     vTxt = 'drop FAIL: '+pct+'% is past the recommended 5% total guidance - split the load or raise the distribution voltage';
   }
-  out.innerHTML = '<div class="out"><b>'+engFmt(aMm2, 2)+' mm&#178;</b> ('+engFmt(aMm2*1.9735, 2)+' kcmil) for '+engFmt(i, 1)+' A over '+(ft ? engFmt(l, 0)+' ft' : engFmt(l, 0)+' m')+' one way, at '+pct+'% drop ('+engFmt(vmax, 2)+' V)</div>'+
-    (pick ? '<div class="out">smallest standard size that fits: <b>'+pick+' mm&#178;</b> ('+engFmt(pick*1.9735, 1)+' kcmil), a real drop of '+engFmt(realV, 2)+' V</div>' : '')+
+  /* US practice quotes conductors in kcmil and AWG rather than mm2, so both go
+     side by side in US mode and nowhere else, which keeps SI output clean. */
+  const usCd = state.units === 'US';
+  const cmilTxt = a => usCd ? ' ('+engFmt(a*1.9735, 1)+' kcmil, AWG '+awgFromDiameter(Math.sqrt(4*a/Math.PI)).toFixed(1)+')' : '';
+  out.innerHTML = '<div class="out"><b>'+engFmt(aMm2, 2)+' mm&#178;</b>'+cmilTxt(aMm2)+' for '+engFmt(i, 1)+' A over '+(ft ? engFmt(l, 0)+' ft' : engFmt(l, 0)+' m')+' one way, at '+pct+'% drop ('+engFmt(vmax, 2)+' V)</div>'+
+    (pick ? '<div class="out">smallest standard size that fits: <b>'+pick+' mm&#178;</b>'+cmilTxt(pick)+', a real drop of '+engFmt(realV, 2)+' V</div>' : '')+
     '<div class="out">'+verdict(vCls, vTxt)+'</div>'+
     '<div class="hint">A = 2&#183;L&#183;I&#183;&#961; / V<sub>drop</sub> at 20 &#176;C, with &#961;<sub>Cu</sub> = 1.724&#215;10&#8722;&#8312; and &#961;<sub>Al</sub> = 2.82&#215;10&#8722;&#8312; &#937;m. At operating temperature copper is roughly 20% more resistive. Ampacity codes and mechanical minimums can still demand a larger conductor than voltage drop alone. The 3% and 5% ceilings are informational notes in the NEC, so they are recommended practice rather than a requirement.</div>';
   verdictCache.cdrop = {title:'Conductor voltage drop', cls:vCls, verdict:vTxt,
@@ -6178,7 +6185,7 @@ function renderTools(){
   v.innerHTML = '<h2>Calculators</h2>'+
     '<div class="calc-search"><input type="search" id="toolsSearch" aria-label="Filter calculators by name" placeholder="filter calculators - try weld, capacitor, bearing, transformer" value="'+toolsFilterQ.replace(/"/g, '&quot;')+'"><span id="toolsFilterInfo" class="calc-search-info" aria-live="polite"></span></div>'+
     '<div class="calc"><h4>Design sheet</h4>'+
-      '<div class="fields"><button id="sheetCapture">Capture verdicts</button><button id="sheetExport">Export CSV</button><button id="sheetClear">Clear</button><span class="hint">Beam, buckling, vessel, wire, fuse, PCB trace, shunt, MOSFET and transformer verdicts land here and survive a reload, so the sheet can be handed to someone else.</span></div>'+
+      '<div class="fields"><button id="sheetCapture">Capture verdicts</button><button id="sheetExport">Export CSV</button><button id="sheetClear">Clear</button><span class="hint">Verdicts from the sizing calculators land here and survive a reload, so the sheet can be handed to someone else.</span></div>'+
       '<div id="sheetList"></div></div>'+
     '<div class="calc-grid">'+
     '<div class="calc"><h4>Molar mass & composition</h4>'+
@@ -7346,6 +7353,10 @@ function init(){
     document.getElementById('tempUnit').value = state.tempUnit;
     renderTable();
     renderCompare();
+    /* renderTools() rebuilds the markup and re-runs every report, so the
+       imperial companions a US-mode user expects appear immediately instead of
+       waiting for the next keystroke in a calculator field */
+    if(state.tab === 'tools') renderTools();
     if(state.tab === 'eng') renderEngineering();
     if(state.tab === 'mats') renderMaterials();
     if(state.tab === 'phys') renderPhysics();
