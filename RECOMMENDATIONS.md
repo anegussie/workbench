@@ -288,6 +288,11 @@ a conductor material trade study, and one data trap (`ea` is atomic, not solid-s
 out a semiconductor contact panel. The first three are shipped; the fourth stands as a standing
 prohibition rather than a panel.
 
+For the electronics audience specifically (components and semiconductors rather than
+installations), see `ELECTRONICS.md`: deriving the Lorenz number from `KB` and `QE` instead of
+hardcoding it, a Wiedemann-Franz cross-check that predicts thermal conductivity from resistivity
+and is scored against the file's own `tc`, and the classes where that law breaks.
+
 1. DONE. Calculator inputs persist under `ptTools` and panels chain, so a reload no
    longer resets the defaults. Mechanical chaining (torque into shaft, key and
    bearing) is the remaining half of that item.
