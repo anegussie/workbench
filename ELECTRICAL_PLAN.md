@@ -15,6 +15,9 @@ Three findings from reading the code, in order of how much they matter.
 
 ## Finding 1 - Only one electrical panel gives a verdict - ITEMS 1-5 SHIPPED
 
+The next round of recommendations, for the work this plan left open, is in
+`ELECTRICAL_GAP.md`.
+
 At the time of writing `verdictCache` held exactly four keys (`beam`, `buck`, `pv`,
 `wire`); of the electrical panels only `wireReport` emitted a PASS / marginal / FAIL
 badge. It now holds sixteen keys: twelve electrical panels (wire, trace, LED, I2C, shunt,

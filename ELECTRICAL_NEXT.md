@@ -1,5 +1,9 @@
 # Recommendation - what makes the tool useful for an electrical engineer
 
+Every item below is shipped, so this doc is closed. The successor, `ELECTRICAL_GAP.md`,
+takes up the next round: cable short-circuit withstand, earthing verification and earth
+electrode resistance, each with its examples checked by hand.
+
 This is the "how" behind the open items 4 to 6 in `ELECTRICAL_PLAN.md`. That document
 records findings and status; this one records the recommendation, with worked examples
 checked by hand so the numbers can be trusted before they are written into code.
