@@ -281,7 +281,11 @@ For the next round of work on making the app useful *inside* a design workflow, 
 For the electrical half specifically, see `ELECTRICAL_PLAN.md`, which covers the 36
 electrical panels: verdicts, the ampacity scaling fix, and the missing protection,
 insulation, earthing, signal-integrity and drive categories. The verdicts, the ampacity fix, persistence and panel chaining are now done; see
-the DONE markers in that document.
+the DONE markers in that document. For what makes the tool uniquely useful to an electrical
+engineer rather than a general calculator site, see `ELECTRICAL_MATERIAL.md`: deriving the fuse
+melting I²t from element data instead of hardcoding it, closing the fuse-against-cable loop,
+a conductor material trade study, and one data trap (`ea` is atomic, not solid-state) that rules
+out a semiconductor contact panel.
 
 1. DONE. Calculator inputs persist under `ptTools` and panels chain, so a reload no
    longer resets the defaults. Mechanical chaining (torque into shaft, key and

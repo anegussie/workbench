@@ -164,3 +164,8 @@ available.
 4. Shared `STD_MM2` - shipped, and it makes the conductor panels agree on wording.
 5. Conduit fill, arc flash, harmonics - still open. Name the gaps rather than inventing
    figures.
+
+The next round, built on what the element data uniquely buys an electrical engineer, is in
+`ELECTRICAL_MATERIAL.md`. Its highest-value item needs no new data at all: the fuse melting I²t
+and the cable withstand I²t both already exist in the tool and nothing compares them, so the
+protection loop is open at exactly the point where a 1.1x margin is a fail.
