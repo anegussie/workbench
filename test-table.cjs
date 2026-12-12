@@ -3423,13 +3423,102 @@ suite('electrical sizing verdicts', async () => {
     for (const t of ['Conductor voltage drop', 'Fault current and interrupting rating', 'Fuse sizing', 'PCB trace', 'Current sense shunt', 'MOSFET losses', 'Transformer core']) {
       check('capture logs the ' + t + ' verdict', keys.includes(t), keys.join(', '));
     }
-    check('the sheet holds thirteen distinct verdicts from thirteen panels', new Set(keys).size === 13, keys.join(', '));
+    /* Derive the expected set from the registry itself, so adding a verdict panel does
+       not need this count to be hand-edited in step with the code. */
+    const regTitles = await page.evaluate(() => Object.values(verdictCache).map(e => e.title).sort());
+    check('the sheet holds every registered verdict panel, ' + regTitles.length + ' of them',
+      new Set(keys).size === regTitles.length && regTitles.every(t => keys.includes(t)),
+      'sheet ' + keys.join(', ') + ' | registry ' + regTitles.join(', '));
     /* The empty-state copy only renders while the sheet is empty, so read it after
        clearing rather than while nine rows are on screen. */
     await page.evaluate(() => document.getElementById('sheetClear').click());
     const empty = await text('sheetList');
+    const wantNames = regTitles.join(', ');
     check('the empty-state copy names every verdict panel, sorted by title',
-      /Beam bending, Column buckling, Conductor voltage drop, Current sense shunt, Fault current and interrupting rating, Fuse sizing, I2C pull-up, LED series resistor, MOSFET losses, PCB trace, Pressure vessel wall, Transformer core, Wire ampacity/.test(empty), empty.slice(0, 340));
+      empty.includes(wantNames) && empty.indexOf('Battery discharge rate') < empty.indexOf('Wire ampacity'),
+      empty.slice(0, 400) + ' | want ' + wantNames);
+    check('no errors', errs.length === 0, errs.slice(0, 3).join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
+suite('smoothing capacitor and battery rate verdicts', async () => {
+  /* Both bars are derived here, not read off the code. Smoothing cap, full-wave at 60 Hz
+     so k = 2: 0.5 A into 2200 uF discharges 0.5/(2*60*2200e-6) = 1.8939 V, which is
+     18.9x over a 100 mV tolerance and calls for 0.5/(2*60*0.1) = 41666.7 uF. 47000 uF
+     gives 0.5/(2*60*0.047) = 88.65 mV, inside the tolerance. 10000 uF gives
+     0.5/(2*60*0.01) = 416.67 mV against a 400 mV tolerance, so it lands in the marginal
+     band rather than failing. Sizing 0.5 A at 100 mV asks for 41666.7 uF and the next
+     E12 value up is 47000 uF.
+     Battery: 3.7 V x 2.5 Ah is 9.25 Wh, so 500 mW is 0.5/9.25 = 0.054 C and 18.50 h,
+     5 W is 0.54 C, and 20 W is 2.16 C at 20/3.7 = 5.41 A. */
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#smcapOut', { timeout: 10000 });
+    await page.waitForSelector('#battOut', { timeout: 10000 });
+    const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
+    const text = id => page.evaluate(i => document.getElementById(i).innerText.replace(/\n/g, ' | '), id);
+    const set = async (id, v) => page.evaluate(([i, x]) => {
+      const el = document.getElementById(i); el.value = x;
+      el.dispatchEvent(new Event(el.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
+    }, [id, String(v)]);
+
+    await set('smIl', 0.5); await set('smVr', 0.1);
+    const smSize = await text('smcapOut');
+    check('0.5 A at 100 mV on full-wave 60 Hz needs 41666.7 uF',
+      Math.abs(num(/^([\d.]+) [\u00B5\u03BC]F/, smSize) - 41666.7) <= 1, smSize.slice(0, 200));
+    check('sizing names the next standard value and the ripple it really lands at',
+      /next standard value 47000 [\u00B5\u03BC]F, which lands at 88\.7 mV/.test(smSize), smSize.slice(0, 240));
+    check('sizing registers no verdict, since it hits the tolerance by construction',
+      !(await page.evaluate(() => 'smcap' in verdictCache)), 'smcap still cached');
+
+    await set('smMode', 'check'); await set('smC', 2200);
+    const smWarn = await text('smcapOut');
+    check('2200 uF gives 1893.9 mV, 18.9x over a 100 mV tolerance, so it FAILs',
+      /1893\.9 mV ripple/.test(smWarn) && /ripple too high/.test(smWarn) && /about 18\.9x over/.test(smWarn)
+        && /size for 41667 [\u00B5\u03BC]F/.test(smWarn), smWarn.slice(0, 300));
+    check('the FAIL names the capacitance that would fix it',
+      Math.abs(num(/size for ([\d]+) [\u00B5\u03BC]F/, smWarn) - 41667) <= 1, smWarn.slice(0, 300));
+
+    await set('smC', 47000);
+    const smOk = await text('smcapOut');
+    check('47000 uF lands at 88.7 mV, inside the tolerance, so it passes',
+      /88\.7 mV ripple/.test(smOk) && /ripple OK/.test(smOk) && /inside the 100 mV you entered/.test(smOk),
+      smOk.slice(0, 260));
+
+    await set('smVr', 0.4); await set('smC', 10000);
+    const smMid = await text('smcapOut');
+    check('10000 uF gives 416.7 mV against 400 mV, so it is marginal not a failure',
+      /416\.7 mV ripple/.test(smMid) && /ripple marginal/.test(smMid) && /one decade more capacitance/.test(smMid),
+      smMid.slice(0, 260));
+
+    check('the cap verdict is registered for the design sheet',
+      (await page.evaluate(() => verdictCache.smcap && verdictCache.smcap.title)) === 'Smoothing capacitor ripple',
+      await page.evaluate(() => JSON.stringify(verdictCache.smcap)));
+
+    await set('battV', 3.7); await set('battAh', 2.5); await set('battUnit', 'mW'); await set('battLoad', 500);
+    const bOk = await text('battOut');
+    check('500 mW on a 9.25 Wh pack is 0.05C over 18.50 h and passes the rated range',
+      Math.abs(num(/discharge rate ([\d.]+)C/, bOk) - 0.05) <= 0.005
+        && Math.abs(num(/runtime about ([\d.]+) h/, bOk) - 18.5) <= 0.05 && /rate OK/.test(bOk), bOk.slice(0, 260));
+
+    await set('battLoad', 5000);
+    const bMid = await text('battOut');
+    check('5 W is 0.54C, past the range capacity is quoted at, so it is marginal',
+      Math.abs(num(/discharge rate ([\d.]+)C/, bMid) - 0.54) <= 0.005 && /rate marginal/.test(bMid), bMid.slice(0, 260));
+
+    await set('battLoad', 20000);
+    const bWarn = await text('battOut');
+    check('20 W is 2.16C at 5.41 A, so the verdict points at the cell datasheet',
+      Math.abs(num(/discharge rate ([\d.]+)C/, bWarn) - 2.16) <= 0.005 && /rate high/.test(bWarn)
+        && /5\.4 A/.test(bWarn) && /check the cell datasheet/.test(bWarn), bWarn.slice(0, 300));
+
+    check('the battery verdict is registered for the design sheet',
+      (await page.evaluate(() => verdictCache.batt && verdictCache.batt.title)) === 'Battery discharge rate',
+      await page.evaluate(() => JSON.stringify(verdictCache.batt)));
+
     check('no errors', errs.length === 0, errs.slice(0, 3).join('; '));
   } finally {
     await browser.close();

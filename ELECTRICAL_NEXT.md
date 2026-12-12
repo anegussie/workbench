@@ -4,8 +4,8 @@ This is the "how" behind the open items 4 to 6 in `ELECTRICAL_PLAN.md`. That doc
 records findings and status; this one records the recommendation, with worked examples
 checked by hand so the numbers can be trusted before they are written into code.
 
-Measured state at the time of writing: 85 calculator panels, 36 of them electrical, and
-11 panels carrying a PASS / marginal / FAIL verdict.
+Measured state at the time of writing: 86 calculator panels, and 15 panels registered as
+carrying a PASS / marginal / FAIL verdict.
 
 ---
 
@@ -26,9 +26,8 @@ then adding only the panels where a wrong number is dangerous.
 
 ## Recommendation 1 - finish verdict coverage, in risk order
 
-Eight of the 36 electrical panels carry a verdict, so 28 do not. The two that matter
-most are the ones where being wrong hurts someone, and they come first even though they
-need data the tool does not have yet.
+Fifteen panels now carry a verdict. The two that matter most where being wrong hurts
+someone come first, even though they need data the tool does not have yet.
 
 Priority order:
 
@@ -37,7 +36,7 @@ Priority order:
 2. **Voltage drop.** The DC cable panel already picks a standard size, so it needs only
    a grading bar, not new maths.
 3. **Smoothing capacitor ripple.** The panel computes ripple; the bar is the ripple the
-   load tolerates, which the user should enter rather than be given.
+   load tolerates, which the user enters rather than being given.
 4. **Battery C-rate.** A computed limit, already implied by the runtime maths.
 5. **ADC resolution, zener shunt, LED, I2C, transformer** - done.
 
@@ -146,5 +145,18 @@ one exists, and name the gap where neither is available.
    currents from supply voltage and per-phase locked-rotor impedance, with a chain chip
    feeding the fuse inrush field. The impedance is an input, because no NEMA code table
    is available to derive it.
-5. Imperial companions and imperial literals in search - open.
-6. Smoothing capacitor ripple and battery C-rate verdicts - open.
+5. Imperial companions and imperial literals in search - partially open. The search
+   parser half shipped (per-bound range units, `k`, `deg F`, `lb/in3`); the imperial
+   companions on the conductor, cable-drop, shunt and transformer panels are still open.
+6. Smoothing capacitor ripple and battery C-rate verdicts - **shipped**.
+   - The capacitor panel grades in check mode against the tolerance the user enters: inside
+     it passes, within one decade of it is marginal, and past twice it fails and names the
+     capacitance that would fix it. Sizing mode deliberately registers no verdict, because
+     it solves for the capacitance that hits the tolerance exactly and grading that would
+     be circular; it names the next standard value instead.
+   - The battery panel grades the discharge rate against the range rated capacity is quoted
+     at (0.2C to 0.5C), labelled as a datasheet convention rather than a requirement, and
+     above 1C points at the cell's own continuous-current rating, which the tool does not
+     carry.
+   - Standard capacitance values come from a new `E12_CAPS` list, the E12 series scaled
+     across nine decades, picked with the shared `pickStd`.

@@ -4910,9 +4910,29 @@ function battReport(){
   const hours = Wh/loadW;
   const C = loadW/(V*Ah);                                    /* rate relative to capacity */
   if(!isFinite(hours) || !isFinite(C)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  /* Grade the discharge rate, not the runtime. Rated capacity is quoted at a gentle rate
+     - commonly 0.2C to 0.5C - so the bar is where the label stops holding. Above 1C the
+     usable capacity falls well short of the Ah on the can and the cell's own maximum
+     continuous current becomes the binding limit, which is a datasheet figure the tool
+     does not have, so the wording names that instead of inventing it. */
+  const amps = loadW/V;
+  let cCls, cTxt;
+  if(C <= 0.5){
+    cCls = 'ok';
+    cTxt = 'rate OK: '+C.toFixed(2)+'C is inside the gentle range rated capacity is quoted at, so the '+hours.toFixed(2)+' h estimate holds';
+  } else if(C <= 1){
+    cCls = 'mid';
+    cTxt = 'rate marginal: '+C.toFixed(2)+'C is past the 0.2C-0.5C range capacity is quoted at, so expect less than '+Ah+' Ah';
+  } else {
+    cCls = 'warn';
+    cTxt = 'rate high: '+C.toFixed(2)+'C ('+amps.toFixed(1)+' A) is well past the rated range and needs '+amps.toFixed(1)+' A of continuous current - check the cell datasheet, which this tool does not carry';
+  }
+  verdictCache.batt = {title:'Battery discharge rate', cls:cCls, verdict:cTxt,
+    inputs:V+' V, '+Ah+' Ah, '+loadW.toFixed(2)+' W load', notes:hours.toFixed(2)+' h ideal runtime'};
   out.innerHTML = '<div class="out"><b>'+V+' V, '+Ah+' Ah = '+Wh.toFixed(1)+' Wh pack</b></div>'+
     '<div class="out">load '+(loadW < 1 ? (loadW*1000).toFixed(0)+' mW' : loadW.toFixed(2)+' W')+': runtime about <b>'+hours.toFixed(2)+' h</b>'+(hours < 1 ? ' ('+(hours*60).toFixed(0)+' min)' : '')+', discharge rate '+C.toFixed(2)+'C</div>'+
-    '<div class="hint">Runtime = energy / load, before losses. A boost or buck converter wastes 5-15%, lithium cells lose a few percent more below 0 C, and rated capacity assumes a gentle 0.2C discharge - pull '+C.toFixed(1)+'C and you get less than the label says. Peukert effect: usable capacity shrinks as the discharge rate climbs.</div>';
+    '<div class="out">'+verdict(cCls, cTxt)+'</div>'+
+    '<div class="hint">Runtime = energy / load before losses: a boost or buck converter wastes 5-15%, and lithium cells lose a few percent more below 0 C, so treat the hours above as the ideal figure.</div>';
 }
 function gearReport(){
   const out = document.getElementById('gearOut');
@@ -5471,6 +5491,15 @@ function pickStd(list, need){
   for(const s of list) if(s >= need) return s;
   return null;
 }
+/* Electrolytic and film caps follow the same E12 decades, so the smoothing panel picks
+   from the E12 series scaled across nine decades - 1 nF up to 82 megafarad, which is
+   well past any capacitance guard the panel accepts. Ascending by construction, since
+   the top of a decade (82 x 10^k) is below the bottom of the next (100 x 10^k). */
+const E12_CAPS = (() => {
+  const list = [];
+  for(let d = -9; d <= 6; d++) for(const m of E12_M) list.push(m*Math.pow(10, d));
+  return list;
+})();
 function pickE12(need, atMost){
   const M = E12_M;
   let best = null;
@@ -5553,30 +5582,56 @@ function i2cReport(){
 }
 function smcapReport(){
   const out = document.getElementById('smcapOut');
-  const rowVr = document.getElementById('smRowVr'), rowC = document.getElementById('smRowC');
-  if(rowVr) rowVr.style.display = tools.smMode === 'size' ? '' : 'none';
+  const rowC = document.getElementById('smRowC');
   if(rowC) rowC.style.display = tools.smMode === 'check' ? '' : 'none';
   const il = num(tools.smIl), vr = num(tools.smVr);
   if(!(isNum(il) && il > 0 && il <= 1e4)){ out.innerHTML = '<span class="warn-note">Load current must be between 0 and 10,000 A.</span>'; return; }
+  if(!(isNum(vr) && vr >= 0.001 && vr <= 1e4)){ out.innerHTML = '<span class="warn-note">Ripple tolerance must be between 1 mV and 10,000 V.</span>'; return; }
   const full = tools.smWave === 'full';
   const f = tools.smF === '50' ? 50 : 60;
   const k = full ? 2 : 1;
+  const wave = full ? 'full-wave' : 'half-wave';
   if(tools.smMode === 'size'){
-    if(!(isNum(vr) && vr >= 0.001 && vr <= 1e4)){ out.innerHTML = '<span class="warn-note">Ripple target must be between 1 mV and 10,000 V.</span>'; return; }
     const c = il/(k*f*vr);
     if(!isFinite(c) || c <= 0){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+    /* Sizing solves for the capacitance that hits the tolerance exactly, so grading that
+       answer against the tolerance would be circular and no verdict is registered here.
+       What the engineer needs is the standard part to order, and the ripple it lands at. */
+    const pick = pickStd(E12_CAPS, c);
+    const realV = pick ? il/(k*f*pick) : null;
+    delete verdictCache.smcap;
     out.innerHTML = '<div class="out"><b>'+engFmt(c*1e6, 1)+' &#956;F</b> ('+engFmt(c, 6)+' F) for '+engFmt(il, 2)+' A at '+engFmt(vr*1e3, 0)+' mV ripple</div>'+
-      '<div class="hint">C = Iload / ('+k+' &#183; '+f+' Hz &#183; Vr). '+engFmt(vr*1e3, 0)+' mV p-p after a '+(full ? 'full-wave' : 'half-wave')+' rectifier. Rate the capacitor for at least 1.25 &#215; the peak output voltage, and check its ripple-current rating - the capacitor heats from the charging pulses themselves, not just the ripple voltage.</div>';
-  } else {
-    const uf = num(tools.smC);
-    if(!(isNum(uf) && uf >= 1e-3 && uf <= 1e6)){ out.innerHTML = '<span class="warn-note">Capacitance must be between 1 nF and 1 F.</span>'; return; }
-    const cc = uf*1e-6;
-    const v = il/(k*f*cc);
-    if(!isFinite(v)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
-    out.innerHTML = '<div class="out"><b>'+engFmt(v*1e3, 1)+' mV</b> ripple ('+engFmt(v, 5)+' V) for '+engFmt(il, 2)+' A on '+engFmt(uf, 1)+' &#956;F</div>'+
-      '<div class="hint">Vr = Iload / ('+k+' &#183; '+f+' Hz &#183; C). This is the discharge between charging peaks; real ripple also carries an ESR spike of Ipeak &#183; ESR, which often dominates at low ripple voltages.</div>';
+      (pick ? '<div class="out">next standard value '+engFmt(pick*1e6, 0)+' &#956;F, which lands at '+engFmt(realV*1e3, 1)+' mV</div>' : '')+
+      '<div class="hint">C = Iload / ('+k+' &#183; '+f+' Hz &#183; Vr), the charge the cap must supply between charging peaks over a '+wave+' rectifier. Switch to check mode to grade a capacitance you already have against a tolerance. Rate the capacitor for at least 1.25 &#215; the peak output voltage, and check its ripple-current rating - the capacitor heats from the charging pulses themselves, not just the ripple voltage.</div>';
+    return;
   }
+  /* Check mode has a tolerance to grade against, and the tolerance is the ripple the user
+     enters rather than a published limit, which the wording says. */
+  const uf = num(tools.smC);
+  if(!(isNum(uf) && uf >= 1e-3 && uf <= 1e6)){ out.innerHTML = '<span class="warn-note">Capacitance must be between 1 nF and 1 F.</span>'; return; }
+  const cc = uf*1e-6;
+  const v = il/(k*f*cc);
+  if(!isFinite(v) || v <= 0){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  /* Three bands: inside the tolerance, within one decade of it, or well past it. */
+  let vCls, vTxt;
+  if(v <= vr){
+    vCls = 'ok';
+    vTxt = 'ripple OK: '+engFmt(uf, 0)+' µF gives '+engFmt(v*1e3, 1)+' mV, inside the '+engFmt(vr*1e3, 0)+' mV you entered';
+  } else if(v <= 2*vr){
+    vCls = 'mid';
+    vTxt = 'ripple marginal: '+engFmt(uf, 0)+' µF gives '+engFmt(v*1e3, 1)+' mV against the '+engFmt(vr*1e3, 0)+' mV you entered - one decade more capacitance brings it inside';
+  } else {
+    vCls = 'warn';
+    vTxt = 'ripple too high: '+engFmt(uf, 0)+' µF gives '+engFmt(v*1e3, 1)+' mV against the '+engFmt(vr*1e3, 0)+' mV you entered, about '+engFmt(v/vr, 1)+'x over - size for '+engFmt(il/(k*f*vr)*1e6, 0)+' µF';
+  }
+  verdictCache.smcap = {title:'Smoothing capacitor ripple', cls:vCls, verdict:vTxt,
+    inputs:engFmt(il, 2)+' A load, '+engFmt(uf, 0)+' µF, '+engFmt(vr*1e3, 0)+' mV tolerance, '+f+' Hz '+wave,
+    notes:''};
+  out.innerHTML = '<div class="out"><b>'+engFmt(v*1e3, 1)+' mV ripple</b> ('+engFmt(v, 4)+' V) for '+engFmt(il, 2)+' A on '+engFmt(uf, 1)+' &#956;F</div>'+
+    '<div class="out">'+verdict(vCls, vTxt)+'</div>'+
+    '<div class="hint">Vr = Iload / ('+k+' &#183; '+f+' Hz &#183; C), the discharge between charging peaks over a '+wave+' rectifier. Real ripple also carries an ESR spike of Ipeak &#183; ESR, which often dominates at low ripple voltages and is not in this figure.</div>';
 }
+
 function lcrestReport(){
   const out = document.getElementById('lcOut');
   const lRaw = num(tools.lcL), cRaw = num(tools.lcC), r = num(tools.lcR);
@@ -6482,7 +6537,7 @@ function renderTools(){
     '<div class="calc"><h4>Smoothing capacitor</h4>'+
       '<div class="fields">mode <select id="smMode" aria-label="Smoothing capacitor mode">'+['size the cap','check the ripple'].map(s => '<option value="'+(s.indexOf('size') === 0 ? 'size' : 'check')+'"'+(s.indexOf('size') === 0 ? (tools.smMode==='size'?' selected':'') : (tools.smMode==='check'?' selected':''))+'>'+s+'</option>').join('')+'</select>, load <input type="number" id="smIl" aria-label="DC load current, amps" step="any" value="'+tools.smIl+'"> A</div>'+
       '<div class="fields">line <select id="smF" aria-label="Line frequency">'+['50','60'].map(f => '<option value="'+f+'"'+(f===tools.smF?' selected':'')+'>'+f+' Hz</option>').join('')+'</select>, rectifier <select id="smWave" aria-label="Rectifier type">'+['full wave','half wave'].map(w => '<option value="'+(w.indexOf('full') === 0 ? 'full' : 'half')+'"'+(w.indexOf('full') === 0 ? (tools.smWave==='full'?' selected':'') : (tools.smWave==='half'?' selected':''))+'>'+w+'</option>').join('')+'</select></div>'+
-      '<div class="fields" id="smRowVr">ripple target <input type="number" id="smVr" aria-label="Target ripple voltage, volts" step="any" value="'+tools.smVr+'"> V</div>'+
+      '<div class="fields" id="smRowVr">ripple tolerance <input type="number" id="smVr" aria-label="Tolerated ripple voltage, volts" step="any" value="'+tools.smVr+'"> V</div>'+
       '<div class="fields" id="smRowC" style="display:none">capacitance <input type="number" id="smC" aria-label="Smoothing capacitance, microfarads" step="any" value="'+tools.smC+'"> &micro;F</div>'+
       '<div id="smcapOut"></div></div>'+
     '<div class="calc"><h4>LC resonance</h4>'+

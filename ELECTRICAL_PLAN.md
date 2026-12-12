@@ -16,12 +16,15 @@ Three findings from reading the code, in order of how much they matter.
 ## Finding 1 - Only one electrical panel gives a verdict - ITEMS 1-5 SHIPPED
 
 At the time of writing `verdictCache` held exactly four keys (`beam`, `buck`, `pv`,
-`wire`); of the 36 electrical panels only `wireReport` emitted a PASS / marginal / FAIL
-badge. It now holds eleven keys: eight electrical panels (wire, trace, LED, I2C, shunt,
-transformer, MOSFET, fuse) plus three mechanical ones (beam bending, column buckling,
-pressure vessel wall). `fsReport`, `pcbReport`, `shuntReport`, `mfReport`, `tfReport`, `ledReport`
-and `i2cReport` grade their number against a limit, and design sheet capture covers
-the same eleven panels.
+`wire`); of the electrical panels only `wireReport` emitted a PASS / marginal / FAIL
+badge. It now holds fifteen keys: twelve electrical panels (wire, trace, LED, I2C, shunt,
+transformer, MOSFET, fuse, conductor voltage drop, fault current, smoothing capacitor
+ripple and battery discharge rate) plus three mechanical ones (beam bending, column
+buckling and pressure vessel wall), and design sheet capture covers the same fifteen.
+The capacitor key only appears once the panel is in check mode, since sizing mode has no
+verdict to register.
+The list is derived from `verdictCache` rather than hand-kept, so adding a panel needs no
+second edit.
 
 The fuse panel was the clearest case. It computed the inrush energy as
 `i2t = inrush*inrush*dur` and then said only that the fuse "should absorb it; verify
@@ -181,15 +184,16 @@ reach the converter, and each bound of a range carries its own unit.
 
 ## Finding 5 - No persistence and no chaining for electrical work
 
-`tools` now holds 382 keys and nothing but the saved element filters persists, so a
-reload still wipes every electrical calculation. Two consequences specific to electrical
+`tools` now holds 389 keys. This finding is fixed: the state persists across reloads and
+panels chain into each other. The two consequences it had were specific to electrical
 work:
 
 - A voltage divider, shunt, ADC and amplifier chain has to be rebuilt by hand after
   every reload, because each stage's output is the next stage's input.
 - The design sheet used to capture only beam, buckling, vessel and wire. That half is
-  now fixed: capture covers eleven panels including fuse, trace, shunt, MOSFET,
-  transformer, I2C pull-up and LED resistor, so an electrical calculation can be
+  now fixed: capture covers fifteen panels including fuse, trace, shunt, MOSFET,
+  transformer, I2C pull-up, LED resistor, capacitor ripple and battery rate, so an
+  electrical calculation can be
   handed on.
 
 Also DONE: `tools` persists under its own localStorage key (`ptTools`) with the same
