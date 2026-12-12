@@ -5378,7 +5378,6 @@ function weldReport(){
   const throat = 0.707*a, A = throat*L, Fp = F*1000;
   if(!isFinite(A) || A <= 0){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
   const tau = Fp/A, allow = 0.3*elec[1], util = tau/allow*100;
-  const us = state.units === 'US';
   /* The allowable is a fraction of the electrode tensile, so the bar is the utilisation
      of that allowable. Reverse-size the leg: area needed is F/allow, throat is area/length
      and leg is throat/0.707. */
