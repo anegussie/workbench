@@ -3287,16 +3287,19 @@ suite('electrical sizing verdicts', async () => {
 
     await set('fsInrush', 8); await set('fsDur', 0.5);
     const pulseOk = await text('fsOut');
-    check('an 8 A pulse for 0.5 s is 32 A2s, 21% of the 150 A2s melting estimate, so inrush passes',
-      /32\.0 A²s against an estimated melting I²t of 150\.2 A²s/.test(pulseOk) && /inrush OK: 32\.0 A²s is 21% of the melting I²t, using 85% of the 25% repetitive-pulse allowance/.test(pulseOk),
+    check('an 8 A pulse for 0.5 s is 32 A2s, 21% of the 153 A2s melting estimate, so inrush passes',
+      /32\.0 A²s against an estimated melting I²t of 153\.4 A²s/.test(pulseOk) && /inrush OK: 32\.0 A²s is 21% of the melting I²t, using 83% of the 25% repetitive-pulse allowance/.test(pulseOk),
       pulseOk.slice(0, 260));
     check('the minimum rating that keeps that pulse inside the 25% rule is 6.9 A',
       /Minimum rating for this pulse at the 25% rule: 6\.9 A/.test(pulseOk), pulseOk.slice(0, 320));
+    check('the melt constants are derived from the copper element entry, not quoted',
+      /derived from the copper entry rather than quoted/.test(pulseOk) && /melt rise from mp converted out of Kelvin/.test(pulseOk),
+      pulseOk.slice(0, 400));
 
     await set('fsType', 'fast');
     const pulseFast = await text('fsOut');
     check('the same pulse on a fast-acting fuse turns marginal, because its melting I2t is a third of the slow-blow one',
-      /estimated melting I²t of 50\.1 A²s/.test(pulseFast) && /inrush marginal/.test(pulseFast), pulseFast.slice(0, 260));
+      /estimated melting I²t of 51\.1 A²s/.test(pulseFast) && /inrush marginal/.test(pulseFast), pulseFast.slice(0, 260));
 
     await set('fsType', 'slow'); await set('fsInrush', 50); await set('fsDur', 1);
     const pulseFail = await text('fsOut');
@@ -3901,6 +3904,145 @@ suite('cable short-circuit withstand is derived from element data, not a quoted 
       await page.evaluate(() => !!verdictCache.wsl && !!verdictCache.wsl.title), 'no wsl verdict');
   } finally {
     check('no page errors while sizing against a fault', errs.length === 0, errs.slice(0, 2).join('; '));
+    await page.close();
+  }
+});
+
+suite('fuse and cable coordination compares the two integrals that already exist', async () => {
+  /* The panel answers whether the device opens before the cable is damaged, by comparing
+     the cable's withstand integral (k*S)^2 against the fuse element's melting integral.
+     Hand check, using the derived k and the derived copper melt constants:
+       cable 6 mm2 Cu/PVC  = (116.17 x 6)^2 = 485,837 A2s
+       device 32 A slow    = 2,792.0 A2s   -> margin 174x, comfortably OK
+       cable 1.5 mm2       = 30,365 A2s vs 100 A slow 27,265.3 A2s -> margin 1.11x, TIGHT
+       cable 1.5 mm2       vs 100 A fast 9,088.4 A2s   -> margin 3.34x, OK
+       cable 1 mm2         = 13,495 A2s vs 100 A slow  -> margin 0.49x, FAIL
+     The 1.5 mm2 against a 100 A slow-blow case is the point of the panel: it is the worst
+     pairing inside the panels' own input ranges and it grades as tight rather than passing.
+     Reverse-sizing for 100 A slow at a 2x margin needs sqrt(27265 x 2)/116.17 = 2.01 mm2,
+     so the standard pick is 2.5 mm2. */
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#coordOut', { timeout: 10000 });
+    const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
+    const text = id => page.evaluate(i => document.getElementById(i).innerText.replace(/\n/g, ' | '), id);
+    const run = set => page.evaluate(s => {
+      Object.assign(tools, s);
+      window.coordReport();
+      return document.getElementById('coordOut').innerText.replace(/\n/g, ' | ');
+    }, set);
+
+    const base = { coordS: 6, coordFuse: 32, coordType: 'slow', coordMetal: 'Cu', coordInsl: 'PVC' };
+    const t6 = await run(base);
+    check('6 mm2 against a 32 A slow-blow gives 485,837 vs 2,792 A2s, a 174x margin',
+      Math.abs(num(/([\d.]+)x margin/, t6) - 174.0) < 0.5, t6.slice(0, 200));
+    check('that pairing grades as coordination OK',
+      /coordination OK/.test(t6), t6.slice(0, 240));
+
+    /* the discriminating case: worst pairing inside the panels' own ranges */
+    const tTight = await run(Object.assign({}, base, { coordS: 1.5, coordFuse: 100 }));
+    check('1.5 mm2 against 100 A slow-blow is only 1.11x and grades as tight, not OK',
+      Math.abs(num(/([\d.]+)x margin/, tTight) - 1.11) < 0.02 && /coordination tight/.test(tTight),
+      tTight.slice(0, 240));
+    check('the tight verdict reverse-sizes to 2.5 mm2 for the 2x margin',
+      /smallest standard size holding 2x: 2\.5 mm²/.test(tTight), tTight.slice(0, 260));
+
+    const tFast = await run(Object.assign({}, base, { coordS: 1.5, coordFuse: 100, coordType: 'fast' }));
+    check('the same cable on a fast-acting device is 3.34x, because its integral is a third',
+      Math.abs(num(/([\d.]+)x margin/, tFast) - 3.34) < 0.05, tFast.slice(0, 200));
+
+    /* the failure direction: the cable is the weak link */
+    const tFail = await run(Object.assign({}, base, { coordS: 1, coordFuse: 100 }));
+    check('1 mm2 against 100 A slow-blow is 0.49x and grades as a fail',
+      Math.abs(num(/([\d.]+)x margin/, tFail) - 0.49) < 0.02 && /coordination FAIL/.test(tFail),
+      tFail.slice(0, 240));
+
+    const tal = await run(Object.assign({}, base, { coordMetal: 'Al' }));
+    check('aluminium lowers the margin because its k is 76.7, not 116.2',
+      Math.abs(num(/([\d.]+)x margin/, tal) - 76.3) < 1.0, tal.slice(0, 200));
+
+    const tBad = await run(Object.assign({}, base, { coordS: 0 }));
+    check('a zero cross-section is refused rather than graded',
+      /Conductor cross-section must be/.test(tBad), tBad.slice(0, 160));
+
+    const tValid = await run(base);
+    check('the panel names its limit: an integral comparison, not a coordination study',
+      /not a coordination study/.test(tValid) && /time-current curve/.test(tValid),
+      tValid.slice(0, 400));
+    check('the panel registers a verdict under its own key',
+      await page.evaluate(() => !!verdictCache.coord && !!verdictCache.coord.title), 'no coord verdict');
+  } finally {
+    check('no page errors while coordinating fuse against cable', errs.length === 0, errs.slice(0, 2).join('; '));
+    await page.close();
+  }
+});
+
+suite('conductor material trade is derived from resistivity and density', async () => {
+  /* A = res*L/R and mass = rho*A*L, so mass at equal resistance scales as rho*res and
+     falls straight out of the element data. Hand check at 1 ohm over 100 m:
+       Cu  A = 1.678e-8 x 100 = 1.678 mm2, mass = 8935 x 1.678e-6 x 100 = 1.50 kg
+       Al  A = 2.650e-8 x 100 = 2.650 mm2, mass = 2699 x 2.650e-6 x 100 = 0.72 kg
+     so aluminium carries the same resistance at 0.48x the mass, the standard result, and
+     needs 1.58x the section. Ag is 1.67 kg at 1.59 mm2, barely heavier than copper.
+     The density figure in the data is g/cm3, so the mass needs the x1000 conversion; a
+     panel that forgot it printed 0.00 kg for every conductor, which is the bug this
+     suite exists to keep fixed. */
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#tradeOut', { timeout: 10000 });
+    const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
+    const run = set => page.evaluate(s => {
+      Object.assign(tools, s);
+      window.tradeReport();
+      return document.getElementById('tradeOut').innerText.replace(/\n/g, ' | ');
+    }, set);
+
+    const base = { tradeR: 1, tradeL: 100, tradeLUnit: 'm', tradeRef: 'Cu' };
+    const t0 = await run(base);
+    check('aluminium needs 2.65 mm2 for 1 ohm over 100 m, against copper 1.68 mm2',
+      /Al: 2\.65 mm²/.test(t0) && /Cu: 1\.68 mm²/.test(t0), t0.slice(0, 260));
+    check('aluminium carries it at 0.72 kg against copper 1.50 kg, not 0.00 kg',
+      /Al: 2\.65 mm², 0\.72 kg/.test(t0) && /Cu: 1\.68 mm², 1\.50 kg/.test(t0), t0.slice(0, 260));
+    check('silver is only marginally heavier than copper at 1.67 kg',
+      /Ag: 1\.59 mm², 1\.67 kg/.test(t0), t0.slice(0, 260));
+    check('the verdict calls aluminium a compromise because it also needs 1.58x the section',
+      /trade is a compromise/.test(t0) && /0\.48x the mass of Cu/.test(t0) && /1\.58x the section/.test(t0),
+      t0.slice(0, 300));
+
+    /* mass scales as the SQUARE of length at a fixed resistance target, because the
+       section that meets the target grows with length too: mass = rho*res*L^2/R. */
+    const t1000 = await run(Object.assign({}, base, { tradeL: 1000 }));
+    check('ten times the length gives a hundred times the mass, section included',
+      /Al: 26\.50 mm², 71\.52 kg/.test(t1000) && /Cu: 16\.78 mm², 149\.93 kg/.test(t1000), t1000.slice(0, 260));
+
+    /* feet must convert, not be read as metres: 100 ft is 30.48 m */
+    const tft = await run(Object.assign({}, base, { tradeL: 100, tradeLUnit: 'ft' }));
+    check('100 ft is 30.48 m, so aluminium is 0.07 kg and copper 0.14 kg',
+      /Al: 0\.81 mm², 0\.07 kg/.test(tft) && /Cu: 0\.51 mm², 0\.14 kg/.test(tft), tft.slice(0, 260));
+
+    /* against aluminium the panel must say so rather than call aluminium the winner */
+    const tAl = await run(Object.assign({}, base, { tradeRef: 'Al' }));
+    check('aluminium as the reference grades neutral instead of beating itself',
+      /trade neutral/.test(tAl), tAl.slice(0, 200));
+    const tAg = await run(Object.assign({}, base, { tradeRef: 'Ag' }));
+    check('against silver the trade is aluminium at 0.43x the mass and 1.67x the section',
+      /trade is a compromise/.test(tAg) && /0\.43x the mass of Ag/.test(tAg) && /1\.67x the section/.test(tAg),
+      tAg.slice(0, 300));
+
+    const tBad = await run(Object.assign({}, base, { tradeR: 0 }));
+    check('a zero resistance is refused rather than sized',
+      /Target resistance must be/.test(tBad), tBad.slice(0, 160));
+
+    /* read from a valid run: the rejected-input run above leaves only the warning */
+    const tValid = await run(base);
+    check('the hint names the ampacity tension rather than implying resistance settles it',
+      /ampacity/.test(tValid) && /stranded alloy/.test(tValid), tValid.slice(0, 500));
+    check('the panel registers a verdict under its own key',
+      await page.evaluate(() => !!verdictCache.trade && !!verdictCache.trade.title), 'no trade verdict');
+  } finally {
+    check('no page errors while trading conductor materials', errs.length === 0, errs.slice(0, 2).join('; '));
     await page.close();
   }
 });

@@ -7,10 +7,11 @@ still worth building and, more importantly, what should NOT be built from this d
 
 ## What the tool already is, electrically
 
-Eighty-nine calculator panels, thirty-nine of them electrical: fault current, cable withstand,
+Eighty-nine calculator panels, forty-one of them electrical: fault current, cable withstand,
 earthing loop, electrode resistance, AWG ampacity, skin depth, three-phase power, PFC, buck and
-boost, MOSFET switching, fuse derating, transformer ratio, shunt sensing, ADC resolution, and the
-analogue basics. The protection arithmetic an engineer does by hand is already there.
+boost, MOSFET switching, fuse derating, fuse-cable coordination, conductor material trade,
+transformer ratio, shunt sensing, ADC resolution, and the analogue basics. The protection
+arithmetic an engineer does by hand is already there, and the material arithmetic is now there too.
 
 So the useful question is not "what formula is missing". It is **what does this tool have that a
 generic calculator site cannot?** The answer is the element data: 118 elements carrying 87
@@ -18,61 +19,63 @@ properties, of which 81 have resistivity, 95 have thermal conductivity, 109 have
 affinity and 63 have work function. Electrical design is full of material choice. That is the
 lever, and it is the one this tool can pull and a resistance-table website cannot.
 
-## R1. Derive the fuse melting I²t from element data instead of hardcoding it
+## R1. Derive the fuse melting I²t from element data - SHIPPED
 
-This is the clearest defect, because the tool already does it properly everywhere else.
+This was the clearest defect, because the tool already did it properly everywhere else.
 `insulK` derives the withstand constant from `hc`, `m`, `rho` and `res` and lands on 116.2 for
 Cu/PVC against the tabulated 115, and 144.5 for Cu/XLPE against 143. Two percent, from data the
 file already holds.
 
-The fuse panel does the opposite. `FUSE_MELT` is hardcoded:
+The fuse panel did the opposite. `FUSE_MELT` was hardcoded:
 
 ```js
 const FUSE_MELT = {rho:8960, cp:385, dT:1065, latent:205000, res:1.72e-8, jPerMm2:600};
 ```
 
-Those are copper's numbers, transcribed by hand, and they are not the numbers in the data file:
+Those were copper's numbers, transcribed by hand, and they were not the numbers in the data file:
 
-| quantity | hardcoded | element data |
+| quantity | was hardcoded | element data |
 |---|---|---|
 | density | 8960 kg/m3 | 8.935 g/cm3 = 8935 kg/m3 |
 | resistivity | 1.72e-8 ohm m | 1.678e-8 ohm m |
 | specific heat | 385 J/kg K | 24.44/(63.546/1000) = 384.6 J/kg K |
 | melt rise | 1065 K | 1357.77 - 273.15 - 20 = 1064.6 K |
 
-The `dT` row is the tell. 1065 is exactly the copper melting point in the data, converted from
-Kelvin and dropped to a 20 C ambient. So the constant is already sitting in the file, already
-correct, and the panel re-derives it by hand into a magic number that nothing checks.
+The `dT` row was the tell. 1065 was exactly the copper melting point in the data, converted from
+Kelvin and dropped to a 20 C ambient. So the constant was already sitting in the file, already
+correct, and the panel re-derived it by hand into a magic number nothing checked.
 
-Recomputing a 32 A fuse melting I²t both ways:
+`FUSE_MELT` is now derived from the copper entry by the same treatment `insulK` got, and returns
+`null` when a source field is missing, with `fuseI2t` returning `NaN` and the report guarding on
+`haveMelt` rather than dividing by it. The melting I²t now reads:
 
-| source | melting I²t |
-|---|---|
-| panel constants | 911 A²s |
-| derived from element data, K converted | 931 A²s |
-| derived, forgetting that `mp` is Kelvin | 1090 A²s |
+| rating | fast-acting | slow-blow |
+|---|---|---|
+| 10 A | 91 A²s | 273 A²s |
+| 32 A | 931 A²s | 2,792 A²s |
+| 64 A | 3,723 A²s | 11,168 A²s |
+| 100 A | 9,088 A²s | 27,265 A²s |
 
-The correct derivation lands 2% from the hardcoded figure, which is the same agreement
-`insulK` gets. The third row is the trap: `mp` is in Kelvin, and using it naively is 18% wrong.
-That is exactly the class of error the derive-don't-quote pattern exists to prevent, and it is
-currently latent in the file.
+Only `latent` (205 kJ/kg) and the assumed element current density of 600 A/mm² sit outside the
+data, and both are named as such in the panel hint. The Kelvin conversion is load-bearing: using
+`mp` raw would be 18% high, which is the exact class of error this pattern exists to prevent.
 
-**Recommendation:** give `fuseI2t` the same treatment `insulK` got. Derive from `hc`, `m`, `rho`,
-`res` and `mp`, convert Kelvin explicitly, keep `latent` and `jPerMm2` as the two genuinely
-external figures and name them as such.
+## R2. Close the protection loop: fuse against cable - SHIPPED
 
-## R2. Close the protection loop: fuse against cable
-
-The two numbers that decide whether a installation is safe already exist in the tool and nothing
-compares them. Cable withstand I²t is `(k·S)²` from the derived `k`. Fuse melting I²t is
+The two numbers that decide whether an installation is safe already existed in the tool and
+nothing compared them. Cable withstand I²t is `(k·S)²` from the derived `k`. Fuse melting I²t is
 `fuseI2t`. The question an engineer actually asks is whether the protective device clears before
 the cable is damaged, and that is a ratio of the two.
 
+`coordReport` now answers it, on the Cu/PVC derivation:
+
 ```
-cable I²t        1.5 mm2      2.5 mm2       4 mm2        6 mm2
-10 A fuse             341x         948x        2428x        5462x
-32 A fuse              33x          93x         237x         533x
-64 A fuse               8x          23x          59x         133x
+margin, cable I²t / device I²t
+  section     10 A slow   32 A slow   64 A slow   100 A slow   100 A fast
+  1.5 mm2       111x        10.9x        2.7x        1.1x        3.3x
+  2.5 mm2       309x        30.2x        7.6x        3.1x        9.3x
+  6 mm2        1782x       174.0x       43.5x       17.8x       53.5x
+  10 mm2       4950x       483.4x      120.8x       49.5x      148.5x
 ```
 
 The ratio is wide across most pairings, which is the reassuring result and worth stating rather
@@ -80,33 +83,48 @@ than hiding. But it discriminates at the edge, and the worst case inside the pan
 ranges is real:
 
 ```
-1.5 mm2 cable, 100 A slow-blow:  30,380 vs 26,699 A²s  ->  1.1x margin
-1.5 mm2 cable, 100 A fast-blow:  30,380 vs  8,900 A²s  ->  3.4x margin
+1.5 mm2 cable, 100 A slow-blow:  30,365 vs 27,265 A²s  ->  1.1x margin   (tight)
+1.5 mm2 cable, 100 A fast-blow:  30,365 vs  9,088 A²s  ->  3.3x margin   (OK)
+1 mm2  cable, 100 A slow-blow:  13,495 vs 27,265 A²s  ->  0.5x margin   (FAIL)
+10 mm2 cable, 100 A slow-blow: 1,349,547 vs 27,265 A²s ->  49.5x margin (OK)
 ```
 
-A 1.1x margin is a fail-grade verdict, not a pass. That is the single most valuable electrical
-check available from the current code, and it needs no new data at all. It is the same shape as
-the verdicts already shipped for bearing life, fillet weld and shaft key: grade a ratio, name the
-fix, reverse-size it ("10 mm2 gives 8.0x margin at 100 A slow-blow").
+A 1.1x margin is not a pass, and the panel grades it `tight` rather than `OK`, then reverse-sizes:
+holding a 2x margin at 100 A slow-blow needs `sqrt(I²t x 2)/k` = 2.01 mm², so the standard pick
+is 2.5 mm². The 1 mm² case grades `FAIL` and names the cable as the weak link, which is the
+direction an engineer most needs told.
 
-## R3. Conductor material trade, derived from resistivity and density
+The panel states its own limit: both integrals are adiabatic, so neither accounts for heat
+escaping or for arcing time after the element opens, and this compares two integrals rather than
+performing a coordination study. It cross-references the withstand panel, which sizes the cable
+against a fault current instead.
+
+## R3. Conductor material trade, derived from resistivity and density - SHIPPED
 
 Directly derivable, directly useful, and impossible for a resistance-table site to answer. For
-equal resistance, cross-section scales with resistivity and mass scales with density:
+equal resistance, cross-section scales with resistivity and mass scales with density, so mass at
+equal resistance scales as `rho x res`:
 
 | element | resistivity vs Cu | mass for equal resistance |
 |---|---|---|
 | Al | 1.58x | **0.48x Cu** |
+| Mg | 2.62x | **0.51x Cu** |
 | Ag | 0.95x | 1.11x Cu |
 | Au | 1.32x | 2.85x Cu |
 | W | 3.15x | 6.78x Cu |
 
 Aluminium carrying the same resistance at less than half the mass is the standard result every
-cable engineer quotes, and it falls straight out of `res` and `rho`. Note it interacts with the
-ampacity panel: `awgAmpacity` scales as `d^1.5` and `1/sqrt(res)`, so aluminium is penalised far
-less than a resistivity rescaling implies. A panel that ranks candidate conductors on resistance,
-mass per metre and fault withstand together is the honest way to show that, and the tool has
-every input it needs.
+cable engineer quotes, and it falls straight out of `res` and `rho`. `tradeReport` now ranks the
+metals actually used as conductors on section and mass for a target resistance over a length, and
+grades the trade rather than just listing it: aluminium wins on mass but needs 1.58x the section,
+so the verdict is a compromise naming the conduit and terminal consequence, not a clean pass.
+
+Note it interacts with the ampacity panel: `awgAmpacity` scales as `d^1.5` and `1/sqrt(res)`, so
+aluminium is penalised far less than a resistivity rescaling implies, and the panel says so rather
+than implying resistance settles the question. One unit trap worth recording: the data carries
+density in g/cm3, so mass needs the x1000 conversion. A first version that forgot it printed
+0.00 kg for every conductor, which is why the suite asserts the absolute masses and not only the
+ratios.
 
 ## R4. Do NOT build a semiconductor contact panel from `ea`
 
@@ -145,13 +163,14 @@ Say so in the panels. A calculator that names its own limit is worth more than o
 
 ## Suggested order
 
-1. **R1**, fuse I²t from element data. Smallest change, removes a latent unit error, matches the
-   pattern already shipped.
-2. **R2**, fuse-cable I²t ratio with a verdict. Highest value, zero new data, and the edge case
-   at 1.1x proves it discriminates.
-3. **R3**, conductor material trade. Best showcase of what the element data uniquely buys.
-4. **R4**, write the `ea` warning into the docs rather than building the panel.
-5. **R5**, unchanged, keep naming the gaps.
+R1, R2 and R3 are shipped, and R4 is recorded here rather than built. What remains:
 
-R1 and R2 are the ones worth doing first. Together they turn the fuse panel and the withstand
-panel from two numbers into one answer: does the protection clear before the cable is damaged.
+1. **R5**, unchanged: keep naming the gaps that need data this tool cannot source.
+2. **R4** stands as a standing prohibition: never reach for `ea` as a solid-state quantity.
+3. Extend the coordination panel once a manufacturer time-current curve is available, which is the
+   only way to turn the adiabatic comparison into a real coordination study.
+4. `ENGINEER_PLAN.md` Priority 1 still owes gear tooth bending (Lewis), compression spring,
+   hydraulic cylinder, pump/fan affinity laws and minimum rebar.
+
+The point of R1 and R2 together is that the fuse panel and the withstand panel stopped being two
+numbers and became one answer: does the protection clear before the cable is damaged.

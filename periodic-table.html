@@ -3232,6 +3232,8 @@ const tools = {
   adcVref:3.3, adcBits:12,
   cdI:10, cdVsys:12, cdL:5, cdLenUnit:'m', cdMetal:'Cu', cdPct:3,
   wslI:2092, wslT:0.1, wslMetal:'Cu', wslInsl:'PVC',
+  coordS:6, coordFuse:32, coordType:'slow', coordMetal:'Cu', coordInsl:'PVC',
+  tradeR:1, tradeL:100, tradeLUnit:'m', tradeRef:'Cu',
   earU0:230, earRating:32, earType:'B', earZs:1.5,
   rodRho:100, rodL:3, rodD:15,
   sel:{cat:'', minMp:'', maxRho:'', minYoung:'', minTc:'', sort:'young'}
@@ -6222,8 +6224,27 @@ const FUSE_SIZES = [0.5,1,1.5,2,2.5,3,3.5,4,5,6,7.5,8,10,12,15,20,25,30,35,40,50
 /* Representative still-air power dissipation for common MOSFET packages, no
    heatsink. Approximate sizing figures; the datasheet governs. */
 const FET_PKG = [['SOT-23',0.3],['SOIC-8',0.6],['DPAK / TO-252',1.0],['TO-220',1.5],['TO-247',3.0]];
-const FUSE_MELT = {rho:8960, cp:385, dT:1065, latent:205000, res:1.72e-8, jPerMm2:600};
+/* The element constants are derived from the copper entry rather than transcribed,
+   the same derive-don't-quote treatment insulK gives the withstand constant. The
+   melt rise comes from mp, which the element data stores in KELVIN, so it has to be
+   converted before the 20 C ambient is subtracted; using mp raw is 18% high. Only
+   the latent heat of fusion and the assumed element current density sit outside
+   the data, and both are named below. */
+const FUSE_EL = BY_S.get('Cu');
+const FUSE_MELT = (() => {
+  if(!FUSE_EL || !isNum(FUSE_EL.hc) || !isNum(FUSE_EL.m) || !isNum(FUSE_EL.rho)
+     || !isNum(FUSE_EL.res) || !isNum(FUSE_EL.mp)) return null;
+  return {
+    rho: FUSE_EL.rho*1000,                        /* kg/m3 from g/cm3 */
+    cp: FUSE_EL.hc/(FUSE_EL.m/1000),              /* J/kg K */
+    dT: (FUSE_EL.mp - 273.15) - 20,               /* K rise from 20 C to melting */
+    latent: 205000,                              /* J/kg, copper latent heat, outside the data */
+    res: FUSE_EL.res,                            /* ohm m */
+    jPerMm2: 600                                 /* A/mm2 element density, outside the data */
+  };
+})();
 function fuseI2t(ratedA, slow){
+  if(!FUSE_MELT) return NaN;
   const A = ratedA/(FUSE_MELT.jPerMm2*1e6);                 /* m2 */
   const base = A*A*FUSE_MELT.rho*(FUSE_MELT.cp*FUSE_MELT.dT + FUSE_MELT.latent)/FUSE_MELT.res;
   return base*(slow ? 3 : 1);                              /* slow-blow: ~3x the thermal mass */
@@ -6232,6 +6253,101 @@ function fuseI2t(ratedA, slow){
    pulse must stay under about 20-25% of the melting I2t, and a single surge
    under the melting I2t itself. */
 const PULSE_REPETITIVE = 0.25;
+/* Does the protective device open before the cable is damaged? Both integrals already
+   exist elsewhere in the app: the cable's withstand integral is (k*S)^2 from the derived
+   k, and the fuse element's melting integral is fuseI2t. The coordination condition is
+   that the cable absorbs more energy than the device lets through, so the margin is the
+   ratio of the two. This is an adiabatic comparison of the two integrals and NOT a
+   coordination study: a real one reads the device time-current curve against the fault
+   current, and this app has no manufacturer curve data. The margin is wide across most
+   pairings and only discriminates near the edge, which is worth saying rather than hiding. */
+const COORD_OK = 2, COORD_TIGHT = 1;
+function coordReport(){
+  const out = document.getElementById('coordOut');
+  const S = num(tools.coordS), rated = num(tools.coordFuse);
+  if(!(isNum(S) && S > 0 && S <= 1000)){ out.innerHTML = '<span class="warn-note">Conductor cross-section must be positive and at most 1000 mm2.</span>'; return; }
+  if(!(isNum(rated) && rated > 0 && rated <= 5000)){ out.innerHTML = '<span class="warn-note">Fuse rating must be positive and at most 5000 A.</span>'; return; }
+  const k = insulK(tools.coordMetal, tools.coordInsl);
+  if(!isNum(k) || k <= 0){ out.innerHTML = '<span class="warn-note">That metal and insulation combination has no usable withstand data.</span>'; return; }
+  const slow = tools.coordType === 'slow';
+  const cableI2t = (k*S)*(k*S);
+  const devI2t = fuseI2t(rated, slow);
+  if(!isNum(devI2t) || devI2t <= 0){ out.innerHTML = '<span class="warn-note">Copper melt constants are unavailable, so the device side cannot be graded.</span>'; return; }
+  const margin = cableI2t/devI2t;
+  /* reverse-size the cable: the smallest standard section that keeps the margin at
+     COORD_OK. Area scales as sqrt(I2t), so it follows the same square root the
+     withstand panel uses. */
+  const needS = Math.sqrt(devI2t*COORD_OK)/k;
+  const pick = pickStd(STD_MM2, needS);
+  let cls, txt;
+  if(margin >= COORD_OK){
+    cls = 'ok';
+    txt = 'coordination OK: the '+S+' mm2 cable absorbs '+engFmt(cableI2t,0)+' A²s against '+engFmt(devI2t,0)+' A²s for the '+rated+' A '+fuseType(slow)+' device, margin '+margin.toFixed(1)+'x';
+  } else if(margin >= COORD_TIGHT){
+    cls = 'mid';
+    txt = 'coordination tight: margin is only '+margin.toFixed(1)+'x, so the device lets through close to what the cable can absorb - '+engFmt(needS,1)+' mm2 or larger holds the '+COORD_OK+'x margin';
+  } else {
+    cls = 'warn';
+    txt = 'coordination FAIL: the '+rated+' A '+fuseType(slow)+' device lets through '+engFmt(devI2t,0)+' A²s while the '+S+' mm2 cable absorbs only '+engFmt(cableI2t,0)+' A²s - the cable is the weak link';
+  }
+  const usW = state.units === 'US';
+  const cmilTxt = a => usW ? ' ('+engFmt(a*1.9735, 0)+' kcmil)' : '';
+  out.innerHTML = '<div class="out"><b>'+margin.toFixed(1)+'x</b> margin: cable '+engFmt(cableI2t,0)+' A&sup2;s vs device '+engFmt(devI2t,0)+' A&sup2;s</div>'+
+    (cls !== 'warn' && pick && pick > S ? '<div class="out">smallest standard size holding '+COORD_OK+'x: <b>'+pick+' mm&#178;</b>'+cmilTxt(pick)+'</div>' : '')+
+    '<div class="out">'+verdict(cls, txt)+'</div>'+
+    '<div class="hint">Cable absorbs (k&middot;S)&sup2; A&sup2;s with k derived from the adiabatic integral ('+tools.coordMetal+' '+tools.coordInsl+', k = '+k.toFixed(1)+'), and the device melts at the element integral for '+rated+' A. Both are adiabatic, so neither accounts for heat escaping or for arcing time after the element opens. This compares the two integrals; it is not a coordination study, which needs the manufacturer time-current curve at the actual fault current. Cross-check the withstand panel, which sizes the cable against a fault current instead.</div>';
+  verdictCache.coord = {title:'Fuse and cable coordination', cls:cls, verdict:txt,
+    inputs:S+' mm2 '+tools.coordMetal+' '+tools.coordInsl+', '+rated+' A '+fuseType(slow),
+    notes:'margin '+margin.toFixed(1)+'x'+(pick && pick > S ? ', needs '+pick+' mm2 for '+COORD_OK+'x' : '')};
+}
+/* Shared wording for the two device types, so the fuse panel and the coordination
+   panel cannot drift apart on what they call the same part. */
+function fuseType(slow){ return slow ? 'slow-blow' : 'fast-acting'; }
+/* Conductor material trade, derived from resistivity and density rather than from a
+   remembered comparison. For a target resistance R over length L the section is
+   A = res*L/R and the mass is rho*A*L, so mass scales as rho*res: aluminium carries the
+   same resistance at under half the mass of copper, and silver at barely more. The list is
+   the metals actually used as conductors, filtered to those the data carries both figures for. */
+const TRADE_METALS = ['Cu','Al','Ag','Au','W','Fe','Ni','Zn','Sn','Pb','Mg']
+  .filter(m => { const e = BY_S.get(m); return e && isNum(e.res) && isNum(e.rho) && e.res > 0; });
+function tradeReport(){
+  const out = document.getElementById('tradeOut');
+  const R = num(tools.tradeR), Lm = num(tools.tradeL);
+  const L = tools.tradeLUnit === 'ft' ? Lm*0.3048 : Lm;                 /* metres */
+  if(!(isNum(R) && R > 0 && R <= 1e6)){ out.innerHTML = '<span class="warn-note">Target resistance must be positive and at most 1 MO.</span>'; return; }
+  if(!(isNum(L) && L > 0 && L <= 1e5)){ out.innerHTML = '<span class="warn-note">Length must be positive and at most 100 km.</span>'; return; }
+  const rows = TRADE_METALS.map(m => {
+    const e = BY_S.get(m);
+    const A = e.res*L/R;                                               /* m2 */
+    return {m:m, res:e.res, rho:e.rho, A:A*1e6, mass:e.rho*1000*A*L};   /* mm2, kg */
+  }).sort((a,b) => a.mass - b.mass);
+  const ref = rows.find(r => r.m === tools.tradeRef);
+  if(!ref){ out.innerHTML = '<span class="warn-note">Pick a reference metal from the list.</span>'; return; }
+  const light = rows[0];
+  /* verdict on the trade: the lightest conductor, and whether buying that mass costs
+     section. Mass and section move independently, so the honest answer names both. */
+  const sectRatio = light.A/ref.A, massRatio = light.mass/ref.mass;
+  let cls = 'ok', txt = '';
+  if(light.m === ref.m){
+    txt = 'trade neutral: '+ref.m+' is already the lightest conductor for '+engFmt(R,3)+' Ω over '+engFmt(L,0)+' m';
+  } else if(sectRatio <= 1.5){
+    cls = 'ok';
+    txt = 'trade OK: '+light.m+' carries '+engFmt(R,3)+' Ω over '+engFmt(L,0)+' m at '+engFmt(light.mass,2)+' kg against '+engFmt(ref.mass,2)+' kg for '+ref.m+', only '+engFmt(sectRatio,2)+'x the section';
+  } else {
+    cls = 'mid';
+    txt = 'trade is a compromise: '+light.m+' is '+engFmt(massRatio,2)+'x the mass of '+ref.m+' at equal resistance, but needs '+engFmt(sectRatio,2)+'x the section, so it may not fit the conduit or the terminal';
+  }
+  const usW = state.units === 'US';
+  const mmTxt = a => usW ? ' ('+engFmt(a*1.9735, 0)+' kcmil)' : '';
+  const tbl = rows.slice(0, 6).map(r => '<div class="out">'+r.m+': '+engFmt(r.A,2)+' mm&#178;'+mmTxt(r.A)+', '+engFmt(r.mass,2)+' kg, '+engFmt(r.res/REF_RES,2)+'x the resistivity</div>').join('');
+  out.innerHTML = '<div class="out"><b>'+engFmt(R,3)+' &#937;</b> over '+engFmt(L,0)+' m, reference '+ref.m+'</div>'+tbl+
+    '<div class="out">'+verdict(cls, txt)+'</div>'+
+    '<div class="hint">A = &#961;L/R and mass = &#961;&middot;A&middot;L, so mass at equal resistance scales as &#961;&middot;R and falls straight out of the resistivity and density in the element data. Both figures are 20 C bulk values; a real conductor is a stranded alloy with a higher resistivity than the pure element, and skin effect and termination size are not covered here. Note the tension with the ampacity panel: at a fixed section aluminium is penalised far less than a resistivity rescaling implies, so the section that satisfies resistance is not always the section that satisfies ampacity.</div>';
+  verdictCache.trade = {title:'Conductor material trade', cls:cls, verdict:txt,
+    inputs:engFmt(R,3)+' &#937; over '+engFmt(L,0)+' m, reference '+ref.m,
+    notes:'lightest '+light.m+' at '+engFmt(light.mass,2)+' kg, '+engFmt(sectRatio,2)+'x section'};
+}
+const REF_RES = BY_S.get('Cu') && isNum(BY_S.get('Cu').res) ? BY_S.get('Cu').res : 1;
 function fsReport(){
   const out = document.getElementById('fsOut');
   const I = num(tools.fsI), V = num(tools.fsV), amb = num(tools.fsAmb), inrush = num(tools.fsInrush), dur = num(tools.fsDur);
@@ -6243,7 +6359,7 @@ function fsReport(){
   const size = pickStd(FUSE_SIZES, need);
   if(size === null){ out.innerHTML = '<span class="warn-note">Load '+engFmt(I,2)+' A needs a fuse above '+FUSE_SIZES[FUSE_SIZES.length-1]+' A - outside the common range, check an industrial-grade device.</span>'; return; }
   const slow = tools.fsType === 'slow';
-  const type = slow ? 'slow-blow' : 'fast-acting';
+  const type = fuseType(slow);
   /* sizing verdict: the chosen standard rating against the 125% continuous bar
      once the ambient derate is applied, and the inrush pulse against an
      estimated melting I2t. */
@@ -6255,8 +6371,11 @@ function fsReport(){
   else if(margin >= 1){ verdicts.push('rating marginal: '+size+' A derated to '+engFmt(effRating,1)+' A covers '+engFmt(I,1)+' A but not the 125% continuous-load bar'); vCls = 'mid'; }
   else { verdicts.push('rating FAIL: '+size+' A derated to '+engFmt(effRating,1)+' A is below the '+engFmt(I,1)+' A load'); vCls = 'warn'; }
   const meltI2t = fuseI2t(size, slow);
+  const haveMelt = isNum(meltI2t) && meltI2t > 0;
   let pulseNote = '', sizing = 'Required rating '+engFmt(need,1)+' A after the ambient derate; the '+size+' A '+type+' fuse derates to '+engFmt(effRating,1)+' A.';
-  if(isNum(inrush) && inrush > I && isNum(dur) && dur > 0 && dur <= 60){
+  if(isNum(inrush) && inrush > I && isNum(dur) && dur > 0 && dur <= 60 && !haveMelt){
+    pulseNote = ' The copper melt constants are unavailable, so the inrush of '+engFmt(inrush,1)+' A for '+engFmt(dur,0)+' s cannot be graded against a melting I²t.';
+  } else if(isNum(inrush) && inrush > I && isNum(dur) && dur > 0 && dur <= 60){
     const i2t = inrush*inrush*dur;
     const rep = i2t/(PULSE_REPETITIVE*meltI2t);
     pulseNote = ' Inrush of '+engFmt(inrush,1)+' A for '+engFmt(dur,0)+' s is '+engFmt(i2t,1)+' A&sup2;s against an estimated melting I&sup2;t of '+engFmt(meltI2t,1)+' A&sup2;s.';
@@ -6275,11 +6394,11 @@ function fsReport(){
   } else if(!slow){
     pulseNote = ' You chose fast-acting; if this load has motor or capacitor inrush, use slow-blow instead.';
   }
-  out.innerHTML = '<div class="out"><b>'+size+' A'+(type)+'</b> for a '+engFmt(I,2)+' A load at '+engFmt(V,0)+' V</div>'+
+  out.innerHTML = '<div class="out"><b>'+size+' A '+type+'</b> for a '+engFmt(I,2)+' A load at '+engFmt(V,0)+' V</div>'+
     '<div class="out">Ambient '+engFmt(amb,0)+' C derates the fuse to '+Math.round(derate*100)+'% of rating, so size for '+engFmt(need,1)+' A continuous.</div>'+
     '<div class="out">'+verdict(vCls, verdicts.join('; '))+'</div>'+
     (sizing ? '<div class="out">'+sizing+'</div>' : '')+
-    '<div class="hint">Fuse rating = load &times; 1.25 headroom, divided by the ambient derating factor. '+pulseNote+' The melting I&sup2;t is an estimate from the adiabatic integral for a copper element at '+FUSE_MELT.jPerMm2+' A/mm&sup2;, not a data-sheet figure - check the manufacturer curve. The fuse voltage rating must be at least the circuit voltage ('+engFmt(V,0)+' V).</div>';
+    '<div class="hint">Fuse rating = load &times; 1.25 headroom, divided by the ambient derating factor. '+pulseNote+' The melting I&sup2;t comes from the adiabatic integral with the element constants derived from the copper entry rather than quoted: density and resistivity from the data, specific heat from the molar heat capacity, and the melt rise from mp converted out of Kelvin. Only the latent heat and the assumed element current density of '+FUSE_MELT.jPerMm2+' A/mm&sup2; sit outside the data. It is still an estimate, not a data-sheet figure - check the manufacturer curve. The fuse voltage rating must be at least the circuit voltage ('+engFmt(V,0)+' V).</div>';
   verdictCache.fuse = {title:'Fuse sizing', cls:vCls, verdict:verdicts.join('; '), inputs:engFmt(I,2)+' A load, '+engFmt(amb,0)+' C, '+size+' A '+type+', inrush '+engFmt(inrush,1)+' A for '+engFmt(dur,0)+' s', notes:sizing};
 }
 
@@ -6842,6 +6961,16 @@ function renderTools(){
       '<div class="fields">ambient <input type="number" id="fsAmb" aria-label="Ambient temperature, Celsius" step="any" value="'+tools.fsAmb+'"> &deg;C, fuse <select id="fsType" aria-label="Fuse type"><option value="slow"'+(tools.fsType==='slow'?' selected':'')+'>slow-blow</option><option value="fast"'+(tools.fsType==='fast'?' selected':'')+'>fast-acting</option></select></div>'+
       '<div class="fields">inrush <input type="number" id="fsInrush" aria-label="Inrush current, amperes" step="any" value="'+tools.fsInrush+'"> A for <input type="number" id="fsDur" aria-label="Inrush duration, seconds" step="any" value="'+tools.fsDur+'"> s</div>'+
       '<div id="fsOut"></div></div>'+
+    '<div class="calc"><h4>Fuse and cable coordination</h4>'+
+      '<div class="fields">conductor <select id="coordS" aria-label="Conductor cross-section, square millimetres">'+STD_MM2.map(m => '<option value="'+m+'"'+(m===tools.coordS?' selected':'')+'>'+m+' mm&sup2;</option>').join('')+'</select>'+
+      ' metal <select id="coordMetal" aria-label="Conductor metal">'+['Cu','Al'].map(m => '<option'+(m===tools.coordMetal?' selected':'')+'>'+m+'</option>').join('')+'</select>'+
+      ' insulation <select id="coordInsl" aria-label="Insulation type">'+['PVC','XLPE'].map(m => '<option'+(m===tools.coordInsl?' selected':'')+'>'+m+'</option>').join('')+'</div>'+
+      '<div class="fields">fuse rating <input type="number" id="coordFuse" aria-label="Fuse rating, amperes" step="any" value="'+tools.coordFuse+'"> A, type <select id="coordType" aria-label="Fuse type"><option value="slow"'+(tools.coordType==='slow'?' selected':'')+'>slow-blow</option><option value="fast"'+(tools.coordType==='fast'?' selected':'')+'>fast-acting</option></select></div>'+
+      '<div id="coordOut"></div></div>'+
+    '<div class="calc"><h4>Conductor material trade</h4>'+
+      '<div class="fields">target resistance <input type="number" id="tradeR" aria-label="Target resistance, ohms" step="any" value="'+tools.tradeR+'"> &#937; over <input type="number" id="tradeL" aria-label="Conductor length" step="any" value="'+tools.tradeL+'"> <select id="tradeLUnit" aria-label="Length unit">'+['m','ft'].map(u => '<option'+(u===tools.tradeLUnit?' selected':'')+'>'+u+'</option>').join('')+'</select></div>'+
+      '<div class="fields">reference <select id="tradeRef" aria-label="Reference conductor metal">'+TRADE_METALS.map(m => '<option'+(m===tools.tradeRef?' selected':'')+'>'+m+'</option>').join('')+'</select></div>'+
+      '<div id="tradeOut"></div></div>'+
     '<div class="calc"><h4>Logic level shifter (BSS138)</h4>'+
       '<div class="fields">low side <input type="number" id="lsVlo" aria-label="Low-side voltage, volts" step="any" value="'+tools.lsVlo+'"> V, high side <input type="number" id="lsVhi" aria-label="High-side voltage, volts" step="any" value="'+tools.lsVhi+'"> V</div>'+
       '<div class="fields">bus capacitance <input type="number" id="lsCbus" aria-label="Bus capacitance, picofarads" step="any" value="'+tools.lsCbus+'"> pF, speed <input type="number" id="lsF" aria-label="Bus frequency, kilohertz" step="any" value="'+tools.lsF+'"> kHz</div>'+
@@ -7265,6 +7394,15 @@ function renderTools(){
   document.getElementById('fsType').addEventListener('change', e => { tools.fsType = e.target.value; fsReport(); });
   on('fsInrush', e => { tools.fsInrush = num(e.target.value); fsReport(); });
   on('fsDur', e => { tools.fsDur = num(e.target.value); fsReport(); });
+  on('coordS', e => { tools.coordS = num(e.target.value); coordReport(); });
+  on('coordFuse', e => { tools.coordFuse = num(e.target.value); coordReport(); });
+  document.getElementById('coordMetal').addEventListener('change', e => { tools.coordMetal = e.target.value; coordReport(); });
+  document.getElementById('coordInsl').addEventListener('change', e => { tools.coordInsl = e.target.value; coordReport(); });
+  document.getElementById('coordType').addEventListener('change', e => { tools.coordType = e.target.value; coordReport(); });
+  on('tradeR', e => { tools.tradeR = num(e.target.value); tradeReport(); });
+  on('tradeL', e => { tools.tradeL = num(e.target.value); tradeReport(); });
+  document.getElementById('tradeLUnit').addEventListener('change', e => { tools.tradeLUnit = e.target.value; tradeReport(); });
+  document.getElementById('tradeRef').addEventListener('change', e => { tools.tradeRef = e.target.value; tradeReport(); });
   on('lsVlo', e => { tools.lsVlo = num(e.target.value); lsReport(); });
   on('lsVhi', e => { tools.lsVhi = num(e.target.value); lsReport(); });
   on('lsCbus', e => { tools.lsCbus = num(e.target.value); lsReport(); });
@@ -7306,7 +7444,7 @@ function renderTools(){
   bdReport(); fitReport(); toothReport(); psychReport(); valveReport(); critReport();
   gearReport(); motReport(); pumpReport(); hxReport(); orifReport(); loopReport(); opaReport(); rcReport();
   weldReport(); keyReport(); manningReport(); weirReport(); whReport(); hsReport(); t55Report(); sgReport(); ceReport();
-  vdivReport(); znrReport(); i2cReport(); smcapReport(); lcrestReport(); buckcReport(); pfcReport(); shuntReport(); adcReport(); cdropReport(); tfReport(); cpeReport(); mfReport(); stReport(); ntcReport(); packReport(); rbReport(); fsReport(); lsReport(); boReport(); awgReport();
+  vdivReport(); znrReport(); i2cReport(); smcapReport(); lcrestReport(); buckcReport(); pfcReport(); shuntReport(); adcReport(); cdropReport(); tfReport(); cpeReport(); mfReport(); stReport(); ntcReport(); packReport(); rbReport(); fsReport(); coordReport(); tradeReport(); lsReport(); boReport(); awgReport();
   /* restoring comes last, once every field has its handler, so a stored value drives
      the real panel rather than only landing in the markup */
   restoreToolsState();

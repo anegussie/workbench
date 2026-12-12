@@ -7,8 +7,8 @@ round left open, with every worked example checked by hand before it was written
 Status: recommendations 1 through 4 are **shipped**. Recommendation 5 is a list of gaps to
 name rather than build, so it stays open.
 
-Measured state at the time of writing: 87 calculator panels, 20 carrying a verdict at load
-(21 with smoothing capacitor ripple in check mode), and 39 electrical panels.
+Measured state at the time of writing: 89 calculator panels, 22 carrying a verdict at load
+(23 with smoothing capacitor ripple in check mode), and 41 electrical panels.
 
 ---
 
@@ -166,6 +166,8 @@ available.
    figures.
 
 The next round, built on what the element data uniquely buys an electrical engineer, is in
-`ELECTRICAL_MATERIAL.md`. Its highest-value item needs no new data at all: the fuse melting I²t
-and the cable withstand I²t both already exist in the tool and nothing compares them, so the
-protection loop is open at exactly the point where a 1.1x margin is a fail.
+`ELECTRICAL_MATERIAL.md`. Its highest-value item needed no new data at all: the fuse melting I²t
+and the cable withstand I²t both already existed in the tool and nothing compared them, so the
+protection loop was open at exactly the point where a 1.1x margin is a fail. That loop is now
+closed, the fuse constants are derived from the copper entry rather than hardcoded, and the
+conductor material trade is a panel.

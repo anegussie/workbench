@@ -285,7 +285,8 @@ the DONE markers in that document. For what makes the tool uniquely useful to an
 engineer rather than a general calculator site, see `ELECTRICAL_MATERIAL.md`: deriving the fuse
 melting I²t from element data instead of hardcoding it, closing the fuse-against-cable loop,
 a conductor material trade study, and one data trap (`ea` is atomic, not solid-state) that rules
-out a semiconductor contact panel.
+out a semiconductor contact panel. The first three are shipped; the fourth stands as a standing
+prohibition rather than a panel.
 
 1. DONE. Calculator inputs persist under `ptTools` and panels chain, so a reload no
    longer resets the defaults. Mechanical chaining (torque into shaft, key and
@@ -294,7 +295,7 @@ out a semiconductor contact panel.
    mechanical panels: gear tooth bending, compression spring, hydraulic cylinder and the
    pump affinity laws.
 3. **#5/#6** finish the independent-reference and scaling coverage for rebar, welds,
-   vessel heads and psychrometrics. 524 checks run in about 40 seconds through one
+   vessel heads and psychrometrics. 548 checks run in about 40 seconds through one
    shared Chromium instance.
 4. The generator follow-ups above (live re-fetch once the network is reachable, and a
    vapour-pressure consistency warning at generation time rather than only in the UI).
