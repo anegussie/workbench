@@ -3148,6 +3148,8 @@ const tools = {
   vpEl:'Al', vpT:1000, vpTUnit:'C',
   galA:'Al', galB:'Fe',
   wfzEl:'Cu',
+  jnR:10000, jnB:20000, jnT:25, jnTUnit:'C',
+  tvT:25, tvTUnit:'C', tvI:0.001,
   subEl:'Re', subProp:'spec',
   partM:'304 stainless', partShape:'plate', partL:300, partW:300, partT:10,
   wireM:'Cu', wireAwg:12, wireL:10, wireI:10,
@@ -3731,6 +3733,53 @@ function wfzReport(){
   if(ae > 40) out2 += '<div class="hint">A miss this large means the assumption has broken rather than the data being wrong. '+
     'Magnetic rare earths add magnon and local-moment scattering (-42% to -46% for Sm, Eu, Gd, Ho and Dy), '+
     'and semimetals miss badly in both directions (As -56%, Sr +56%).</div>';
+  out.innerHTML = out2;
+}
+
+/* Johnson-Nyquist noise, derived from KB rather than quoted. e_n = sqrt(4 kB T R) volts per
+   sqrt(Hz). The anchor an engineer can check independently is the figure worth remembering:
+   1 k ohm at 290 K gives 4.0 nV per sqrt(Hz), and this reproduces it. */
+function jnReport(){
+  const out = document.getElementById('jnOut');
+  const R = num(tools.jnR), B = num(tools.jnB);
+  const T = toKelvinRaw(num(tools.jnT) || 0, tools.jnTUnit);
+  if(!(isNum(R) && R > 0)){ out.innerHTML = '<span class="warn-note">Resistance must be a positive number of ohms.</span>'; return; }
+  if(!(isNum(B) && B > 0)){ out.innerHTML = '<span class="warn-note">Bandwidth must be a positive number of hertz.</span>'; return; }
+  if(!(T > 0)){ out.innerHTML = '<span class="warn-note">Temperature must be above absolute zero.</span>'; return; }
+  const dn = Math.sqrt(4*KB*T*R);
+  const rms = dn*Math.sqrt(B);
+  if(![dn, rms].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  const rmsTxt = rms < 1e-6 ? engFmt(rms*1e9,1)+' nV rms' : engFmt(rms*1e6,2)+' \u00b5V rms';
+  out.innerHTML = '<div class="out"><b>'+engFmt(dn*1e9,2)+' nV per sqrt(Hz)</b> from '+(R < 1 ? R.toFixed(3) : R.toLocaleString())+' \u03a9 at '+engFmt(T,1)+' K</div>'+
+    '<div class="out">Integrated over '+B.toLocaleString()+' Hz: '+rmsTxt+'</div>'+
+    '<div class="hint">e_n = sqrt(4 kB T R), so density rises as sqrt(R) and integrated noise as sqrt(R x B). '+
+    'Check it against the figure worth remembering: 1 k ohm at 290 K gives '+engFmt(Math.sqrt(4*KB*290*1000)*1e9,2)+' nV per sqrt(Hz), '+
+    'the textbook 4.0. Going from 1k to 100k costs 10x the density, which is what the op-amp gain panel means when it '+
+    'keeps feedback resistors in the 1k-100k range.</div>';
+}
+
+/* Thermal voltage VT = kB T / QE, plus what follows from it. The drift coefficient kB/e is the
+   same number the constants table prints as the Boltzmann constant in eV/K. */
+function tvReport(){
+  const out = document.getElementById('tvOut');
+  const T = toKelvinRaw(num(tools.tvT) || 0, tools.tvTUnit);
+  const IC = num(tools.tvI);
+  if(!(T > 0)){ out.innerHTML = '<span class="warn-note">Temperature must be above absolute zero.</span>'; return; }
+  const VT = KB*T/QE;
+  const slope = Math.log(10)*VT;
+  if(![VT, slope].every(isFinite)){ out.innerHTML = '<span class="warn-note">That temperature produces an out-of-range result.</span>'; return; }
+  let out2 = '<div class="out"><b>'+engFmt(VT*1e3,2)+' mV</b> thermal voltage at '+engFmt(T,1)+' K</div>'+
+    '<div class="out">Subthreshold slope '+engFmt(slope*1e3,1)+' mV per decade - this is where the usual '+
+    '"60 mV/decade" comes from, and it is a consequence of temperature rather than a device parameter.</div>'+
+    '<div class="out">Drift coefficient kB/e = '+engFmt(KB/QE*1e6,2)+' uV per K</div>';
+  if(isNum(IC) && IC > 0){
+    const gm = IC/VT;
+    if(!isFinite(gm)){ out2 += '<div class="warn-note">That current produces an out-of-range transconductance.</div>'; }
+    else out2 += '<div class="out">gm = IC/VT = '+engFmt(gm*1e3,1)+' mS at '+engFmt(IC*1e3,3)+' mA</div>';
+  }
+  out2 += '<div class="hint">VT sets the transconductance per unit current and the floor on how low a MOSFET can '+
+    'turn on. The drift coefficient is verifiable from the constants table, which prints the Boltzmann constant as '+
+    '8.617333e-5 eV/K - the same value in a different unit.</div>';
   out.innerHTML = out2;
 }
 
@@ -6645,6 +6694,15 @@ function renderTools(){
     '<div class="calc"><h4>Thermal conductivity from resistivity</h4>'+
       '<div class="fields"><select id="wfzEl" aria-label="Element">'+ELEMENTS.map(e => '<option value="'+e.s+'"'+(e.s===tools.wfzEl?' selected':'')+'>'+e.s+' '+e.n+'</option>').join('')+'</select></div>'+
       '<div id="wfzOut"></div></div>'+
+    '<div class="calc"><h4>Johnson noise floor</h4>'+
+      '<div class="fields">R <input type="number" id="jnR" aria-label="Resistance in ohms" step="any" value="'+tools.jnR+'" style="min-width:110px"> \u03a9'+
+      'over <input type="number" id="jnB" aria-label="Bandwidth in hertz" step="any" value="'+tools.jnB+'" style="min-width:110px"> Hz'+
+      'at <input type="number" id="jnT" aria-label="Temperature" value="'+tools.jnT+'"><select id="jnTUnit" aria-label="Temperature unit"><option>K</option><option selected>C</option><option>F</option></select></div>'+
+      '<div id="jnOut"></div></div>'+
+    '<div class="calc"><h4>Thermal voltage and transconductance</h4>'+
+      '<div class="fields">at <input type="number" id="tvT" aria-label="Temperature" value="'+tools.tvT+'"><select id="tvTUnit" aria-label="Temperature unit"><option>K</option><option selected>C</option><option>F</option></select>'+
+      'current <input type="number" id="tvI" aria-label="Current in amperes" step="any" value="'+tools.tvI+'" style="min-width:110px"> A</div>'+
+      '<div id="tvOut"></div></div>'+
     '<div class="calc"><h4>Element substitutes</h4>'+
       '<div class="fields">need a stand-in for <select id="subEl" aria-label="Element to replace">'+ELEMENTS.map(e => '<option value="'+e.s+'"'+(e.s===tools.subEl?' selected':'')+'>'+e.s+' '+e.n+'</option>').join('')+'</select>'+
       'match on <select id="subProp" aria-label="Property to match">'+[['spec','specific stiffness'],['vickers','hardness'],['mp','melting point'],['cond','conductivity'],['rho','density'],['tdiff','thermal diffusivity']].map(p => '<option value="'+p[0]+'"'+(p[0]===tools.subProp?' selected':'')+'>'+p[1]+'</option>').join('')+'</select></div>'+
@@ -7134,6 +7192,13 @@ function renderTools(){
   on('galA', e => { tools.galA = e.target.value; galReport(); });
   on('galB', e => { tools.galB = e.target.value; galReport(); });
   on('wfzEl', e => { tools.wfzEl = e.target.value; wfzReport(); });
+  on('jnR', e => { tools.jnR = num(e.target.value); jnReport(); });
+  on('jnB', e => { tools.jnB = num(e.target.value); jnReport(); });
+  on('jnT', e => { tools.jnT = num(e.target.value); jnReport(); });
+  on('tvT', e => { tools.tvT = num(e.target.value); tvReport(); });
+  on('tvI', e => { tools.tvI = num(e.target.value); tvReport(); });
+  document.getElementById('jnTUnit').addEventListener('change', e => { tools.jnTUnit = e.target.value; jnReport(); });
+  document.getElementById('tvTUnit').addEventListener('change', e => { tools.tvTUnit = e.target.value; tvReport(); });
   on('subEl', e => { tools.subEl = e.target.value; subReport(); });
   document.getElementById('subProp').addEventListener('change', e => { tools.subProp = e.target.value; subReport(); });
   on('partM', e => { tools.partM = e.target.value; partReport(); });
@@ -7493,7 +7558,7 @@ function renderTools(){
   formulaReport(); solutionReport(); gasReport(); phaseReport(); selectorReport();
   heatReport(); activityReport(); htReport(); phReport(); percentReport(); alloyReport(); unitReport(); cellReport(
 );
-  vpReport(); galReport(); wfzReport(); subReport(); partReport(); wireReport(); insReport();
+  vpReport(); galReport(); wfzReport(); jnReport(); tvReport(); subReport(); partReport(); wireReport(); insReport();
   beamReport(); buckReport(); torsReport(); pcbReport(); rebarReport(); thermalStressReport(); transientReport();
   pvReport(); boltReport(); sprReport(); skinReport(); xrdReport(); rtdReport(); combReport();
   pipeReport(); cylReport(); acReport(); fltReport(); wslReport(); earthReport(); rodReport(); brgReport(); ledReport(); battReport();

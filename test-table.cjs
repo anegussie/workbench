@@ -4482,3 +4482,103 @@ suite('a restored select drives the real panel, not just the markup', async () =
     await page.close();
   }
 });
+
+suite('Johnson noise is derived from kB and reproduces the 4.0 nV/sqrt(Hz) anchor', async () => {
+  /* Independent reference, hand-computed from the constant the file already defines:
+       kB = 1.380649e-23 J/K,  e_n = sqrt(4 kB T R)
+     Anchor the whole panel on the figure worth remembering:
+       1 k ohm at 290 K -> sqrt(4 * 1.380649e-23 * 290 * 1000) = 4.002e-9 V/sqrt(Hz) = 4.00 nV/sqrt(Hz)
+     Then the panel defaults (10 k, 20 kHz, 25 C = 298.15 K):
+       density 12.83 nV/sqrt(Hz); integrated 12.83e-9 * sqrt(2e4) = 1.81 uV rms
+     And 10 k over 1 MHz -> 12.83 uV rms, which is the figure ANALOG.md quotes.
+     The 1k-to-100k claim in the hint must be a factor of sqrt(100) = 10 on density. */
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#jnOut', { timeout: 10000 });
+    const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
+    const run = (R, B, T, unit) => page.evaluate(([r, b, t, u]) => {
+      tools.jnR = r; tools.jnB = b; tools.jnT = t; tools.jnTUnit = u; jnReport();
+      return document.getElementById('jnOut').innerText.replace(/\n/g, ' | ');
+    }, [R, B, T, unit]);
+
+    const tDefault = await run(10000, 20000, 25, 'C');
+    check('10 k ohm at 298.15 K gives 12.83 nV per sqrt(Hz)',
+      Math.abs(num(/([\d.]+) nV per sqrt\(Hz\)/, tDefault) - 12.83) < 0.02, tDefault.slice(0, 200));
+    check('integrated over 20 kHz is 1.81 uV rms',
+      Math.abs(num(/([\d.]+) \u00b5V rms/, tDefault) - 1.81) < 0.02, tDefault.slice(0, 240));
+
+    const tAnchor = await run(1000, 20000, 16.85, 'C');
+    check('1 k ohm at 290 K gives 4.00 nV per sqrt(Hz), matching the textbook 4.0',
+      Math.abs(num(/([\d.]+) nV per sqrt\(Hz\)/, tAnchor) - 4.00) < 0.01, tAnchor.slice(0, 200));
+    check('the hint quotes that anchor as the textbook 4.0', /the textbook 4\.0/.test(tAnchor), tAnchor.slice(0, 300));
+
+    const t100k = await run(100000, 20000, 25, 'C');
+    check('100 k gives 40.58 nV per sqrt(Hz), ten times the 10 k density',
+      Math.abs(num(/([\d.]+) nV per sqrt\(Hz\)/, t100k) - 40.58) < 0.05, t100k.slice(0, 200));
+
+    const t1m = await run(10000, 1000000, 25, 'C');
+    check('10 k over 1 MHz integrates to 12.83 uV rms',
+      Math.abs(num(/([\d.]+) \u00b5V rms/, t1m) - 12.83) < 0.02, t1m.slice(0, 240));
+
+    check('the resistance is rendered without a spurious decimal tail',
+      /10,000 \u03a9/.test(await run(10000, 20000, 25, 'C')), 'expected 10,000 ohm');
+    check('a negative resistance is refused rather than sqrt of a negative',
+      /positive number of ohms/.test(await run(-5, 20000, 25, 'C')), 'expected a refusal');
+    check('a zero bandwidth is refused', /positive number of hertz/.test(await run(10000, 0, 25, 'C')), 'expected a refusal');
+    check('a temperature below absolute zero is refused',
+      /above absolute zero/.test(await run(10000, 20000, -300, 'C')), 'expected a refusal');
+
+    check('no page errors while probing the Johnson panel', errs.length === 0,
+      errs.slice(0, 2).join('; '));
+  } finally { await page.close(); }
+});
+
+suite('Thermal voltage yields transconductance and the 60 mV per decade figure', async () => {
+  /* Independent reference from the two constants the file already defines:
+       kB = 1.380649e-23 J/K, e = 1.602176634e-19 C
+       VT = kB T / QE      -> 25.69 mV at 298.15 K, 25.85 mV at 300 K
+       subthreshold slope = ln(10) VT -> 59.16 mV/decade at 298.15 K, 59.52 at 300 K
+       drift coefficient kB/e -> 86.17 uV/K, which must agree with the Boltzmann row the
+       constants table already prints as 8.617333e-5 eV/K
+       gm = IC/VT -> 38.9 mS at 1 mA
+     The drift cross-check is the point of this suite: the same number reaching the panel and
+     the constants table through different units is a real consistency check. */
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#tvOut', { timeout: 10000 });
+    const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
+    const run = (T, unit, I) => page.evaluate(([t, u, i]) => {
+      tools.tvT = t; tools.tvTUnit = u; tools.tvI = i; tvReport();
+      return document.getElementById('tvOut').innerText.replace(/\n/g, ' | ');
+    }, [T, unit, I]);
+
+    const t25 = await run(25, 'C', 0.001);
+    check('298.15 K gives 25.69 mV thermal voltage',
+      Math.abs(num(/([\d.]+) mV thermal voltage/, t25) - 25.69) < 0.02, t25.slice(0, 200));
+    check('subthreshold slope is 59.2 mV per decade at 298.15 K',
+      Math.abs(num(/([\d.]+) mV per decade/, t25) - 59.2) < 0.1, t25.slice(0, 240));
+    check('the slope is named as the origin of the usual 60 mV per decade',
+      /60 mV\/decade/.test(t25), t25.slice(0, 260));
+    check('transconductance is 38.9 mS at 1 mA',
+      Math.abs(num(/([\d.]+) mS at/, t25) - 38.9) < 0.1, t25.slice(0, 260));
+
+    const t300 = await run(300, 'K', 0.001);
+    check('300 K gives 25.85 mV, the figure usually quoted',
+      Math.abs(num(/([\d.]+) mV thermal voltage/, t300) - 25.85) < 0.02, t300.slice(0, 200));
+
+    check('the drift coefficient is 86.17 uV per K',
+      Math.abs(num(/([\d.]+) uV per K/, t25) - 86.17) < 0.02, t25.slice(0, 240));
+    check('that drift coefficient equals kB/e, verifiable from the constants table',
+      Math.abs(await page.evaluate(() => KB / QE * 1e6) - 86.1733) < 0.01,
+      String(await page.evaluate(() => KB / QE * 1e6)));
+
+    check('a negative temperature is refused', /above absolute zero/.test(await run(-300, 'C', 0.001)), 'expected a refusal');
+    check('a non-positive current omits transconductance rather than printing a negative gm',
+      !/mS at/.test(await run(25, 'C', 0)), 'expected no gm line');
+
+    check('no page errors while probing the thermal voltage panel', errs.length === 0,
+      errs.slice(0, 2).join('; '));
+  } finally { await page.close(); }
+});

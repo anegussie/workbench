@@ -316,6 +316,13 @@ conductivity rather than temperature coefficient, which is a plausible-looking w
 exactly this audience, and lists what cannot be sourced: TCR, flicker noise, op-amp offset and
 drift, jitter, distortion and compound-semiconductor bandgaps.
 
+Items 1 and 2 of that document are now shipped. The "Johnson noise floor" panel derives
+`sqrt(4 kB T R)` from `KB` and prints the 4.00 nV/sqrt(Hz) anchor at 1 k and 290 K itself, so the
+op-amp panel's unquantified advice now has a number behind it. The "Thermal voltage and
+transconductance" panel derives `VT = kB T / QE` and reports `gm`, the subthreshold slope and the
+86.17 uV/K drift coefficient. Two new regression suites cover both, bringing the suite to 591
+checks.
+
 1. DONE. Calculator inputs persist under `ptTools` and panels chain, so a reload no
    longer resets the defaults. Mechanical chaining (torque into shaft, key and
    bearing) is the remaining half of that item.

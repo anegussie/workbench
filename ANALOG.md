@@ -9,7 +9,7 @@ Every figure below was checked against the element data or against the constants
 already defines before being written here. The strongest recommendations need no new data at
 all, because `KB` and `QE` are already constants in the file.
 
-## R1. Johnson-Nyquist noise, derived from `KB`
+## R1. Johnson-Nyquist noise, derived from `KB` - SHIPPED
 
 This is the strongest candidate and the clearest gap, because the file already asserts the
 effect without ever computing it. The op-amp panel says:
@@ -46,7 +46,13 @@ rms, with the 4.00 nV/sqrt(Hz) anchor stated so the result is checkable. Derive 
 rather than quoting a constant, the same derive-don't-quote move already applied to `LORENTZ`,
 `insulK` and the fuse melt constants.
 
-## R2. Thermal voltage, and why 60 mV per decade is not a magic number
+As shipped, the panel is "Johnson noise floor": resistance, bandwidth and temperature with a K/C/F
+selector, defaulting to 10k, 20 kHz and 25 C. It reports density in nV per sqrt(Hz) and integrated
+rms in uV (switching to nV below 1 uV), prints the anchor line itself, and ties the result back to
+the op-amp gain panel's 1k-100k advice. Resistance renders with a thousands separator rather than
+`fmtOhm`, which would have shown 10,000 as "10000.000 ohm".
+
+## R2. Thermal voltage, and why 60 mV per decade is not a magic number - SHIPPED
 
 `VT = kB T / QE` is derivable from constants the file already holds, and it is the single most
 load-bearing number in analog design:
@@ -72,6 +78,12 @@ just printing a constant:
 Recommendation: report `VT` at the entered temperature with `gm`, the subthreshold slope and
 86.17 uV/K alongside it, and name what each is used for.
 
+As shipped, the panel is "Thermal voltage and transconductance": temperature with a K/C/F
+selector and a bias current in amperes. It prints `VT`, the subthreshold slope with an explicit
+note that the familiar "60 mV/decade" is a consequence of temperature rather than a device
+parameter, the drift coefficient, and `gm` whenever a positive current is given. A non-positive
+current omits the `gm` line instead of printing a negative transconductance.
+
 ## R3. Shot noise and kTC noise, from `QE`
 
 Shot noise is the other fundamental floor an analog engineer meets, and it needs only `QE`:
@@ -81,8 +93,11 @@ i_n = sqrt(2 q I B)   A rms
 ```
 
 At 1 mA over 1 MHz that is 17.9 nA rms, and 1 µA over the same bandwidth is 0.57 nA rms. Shot
-noise scales as sqrt(I) while Johnson noise does not depend on current at all, so the two
-floors cross at a predictable current, which is the useful thing to say.
+noise scales as sqrt(I) while Johnson noise does not depend on current at all, and the two
+floors are equal where `R^2 x 2qIB = 4kTR`, that is at `I = 2 kB T / (q R)`. At 298.15 K over
+1 MHz that is 51.4 uA for 1k, 5.1 uA for 10k and 0.51 uA for 100k, so above those currents
+shot noise dominates and below them resistance dominates. That crossover is the useful thing to
+say, because it tells an engineer which floor to attack.
 
 Sampled systems have a floor that catches people out, because it depends on neither R nor I:
 
@@ -165,9 +180,9 @@ figures for triage, not datasheet values.
 
 ## Suggested order
 
-1. **Johnson-Nyquist noise from `KB`**, with the 4.00 nV/sqrt(Hz) anchor at 1 k and 290 K stated.
+1. DONE. **Johnson-Nyquist noise from `KB`**, with the 4.00 nV/sqrt(Hz) anchor at 1 k and 290 K stated.
    It quantifies advice the op-amp panel already gives, and needs no new data.
-2. **Thermal voltage from `KB` and `QE`**, with `gm`, the 59.2 mV/decade subthreshold slope and
+2. DONE. **Thermal voltage from `KB` and `QE`**, with `gm`, the 59.2 mV/decade subthreshold slope and
    the 86.17 uV/K drift coefficient, the last of which cross-checks against the constants table.
 3. **Shot and kTC noise**, since both are fundamental floors and both are derivable from `QE`
    and `KB`.
