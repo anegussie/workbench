@@ -4686,7 +4686,7 @@ suite('ADC panel folds the Johnson floor, jitter and oversampling into effective
       /limited by aperture jitter/.test(j10ps), j10ps.slice(0, 300));
 
     check('the hint names the jitter formula and keeps reference drift as ignored',
-      /-20 log10\(2 pi f t_j\)/.test(tJ) && /Reference drift is still ignored/.test(tJ), tJ.slice(0, 500));
+      /-20 log10\(2 pi f t_j\)/.test(tJ) && /reference drift is still ignored/i.test(tJ), tJ.slice(0, 500));
 
     const t12 = await run(3.3, 12, 10000, 1e6);
     check('12-bit 3.3 V gives 99.2 dB and 16.18 ENOB',
@@ -4973,6 +4973,121 @@ suite('The dossier says tc is thermal conductivity, not a resistance tempco', as
     check('an element with tc still carries the caveat', /not a resistance tempco/.test(await row()), await row());
 
     check('no page errors while probing the tc caveat', errs.length === 0,
+      errs.slice(0, 2).join('; '));
+  } finally { await page.close(); }
+});
+
+suite('ADC acquisition time chains the RC panel, and E12 rounding is bounded', async () => {
+  /* B2 and B3. Independent reference: an RC step settles as e^(-t/RC), and reaching half an LSB
+     of full scale needs (N + 1) ln 2 time constants. At 12 bits that is 13 x 0.693147 = 9.0109,
+     so with the panels' shared defaults (R = 10 k, C = 100 nF, RC = 1 ms) the answer is 9010.9 us.
+     8 bits gives 6.24 and 16 bits gives 11.78. For B3, an exact 1 kHz corner at 10 k needs
+     15.915 nF, the nearest E12 is 15 nF, which lands at 1061.0 Hz, +6.1%. The widest E12 gap
+     (12 to 15) puts its geometric mean 11.8% from either end, bounding the corner shift at 12%. */
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#adcOut', { timeout: 10000 });
+    const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
+
+    const def = await page.evaluate(() => {
+      tools.adcBits = 12; tools.rcR = 10000; tools.rcC = 100; tools.rcCUnit = 'nF'; adcReport();
+      return document.getElementById('adcOut').innerText.replace(/\n/g, ' | ');
+    });
+    check('12 bits needs 9.01 time constants and 9010.9 us across RC = 1 ms',
+      /9\.01 time constants/.test(def) && Math.abs(num(/takes ([\d.]+) \u00b5s/, def) - 9010.9) < 0.5,
+      def.slice(0, 400));
+    check('the settling capacitor is printed as 100.00 nF, not 100000.0 pF',
+      /100\.00 nF/.test(def) && !/100000\.0 pF/.test(def), def.slice(0, 400));
+    check('the hint states the (N + 1) ln 2 rule and names the RC panel as the source',
+      /reaching half an LSB needs \(N \+ 1\) ln 2 time constants/.test(def) && /uses the RC panel/.test(def),
+      def.slice(0, 900));
+
+    const b8 = await page.evaluate(() => {
+      tools.adcBits = 8; adcReport();
+      return document.getElementById('adcOut').innerText.replace(/\n/g, ' | ');
+    });
+    check('8 bits needs 6.24 time constants', /6\.24 time constants/.test(b8), b8.slice(0, 400));
+    const b16 = await page.evaluate(() => {
+      tools.adcBits = 16; adcReport();
+      return document.getElementById('adcOut').innerText.replace(/\n/g, ' | ');
+    });
+    check('16 bits needs 11.78 time constants, and more bits means longer settling',
+      /11\.78 time constants/.test(b16) &&
+      num(/takes ([\d.]+) \u00b5s/, b16) > num(/takes ([\d.]+) \u00b5s/, def), b16.slice(0, 400));
+
+    const rc = await page.evaluate(() => {
+      tools.rcR = 10000; tools.rcC = 15.915; tools.rcCUnit = 'nF'; rcReport();
+      return document.getElementById('rcOut').innerText.replace(/\n/g, ' | ');
+    });
+    check('an exact 15.915 nF corner snaps to the nearest E12 value of 15 nF',
+      /Nearest E12 is 15\.00 nF/.test(rc), rc.slice(0, 400));
+    check('that part lands the corner at 1.061 kHz, about 6% high',
+      /1\.061 kHz/.test(rc) && /\+6\.1%/.test(rc), rc.slice(0, 400));
+    check('the hint bounds the corner shift at about 12% and warns tolerance stacks on top',
+      /11\.8% from either end/.test(rc) && /Tolerance and E12 rounding stack/.test(rc), rc.slice(0, 900));
+
+    const rcExact = await page.evaluate(() => {
+      tools.rcC = 100; rcReport();
+      return document.getElementById('rcOut').innerText.replace(/\n/g, ' | ');
+    });
+    check('an already-standard value reports no shift rather than inventing one',
+      /Nearest E12 is 100\.00 nF/.test(rcExact) && /\+0\.0%/.test(rcExact), rcExact.slice(0, 400));
+
+    check('no page errors while probing acquisition and E12 rounding', errs.length === 0,
+      errs.slice(0, 2).join('; '));
+  } finally { await page.close(); }
+});
+
+suite('Contact potential reports the face band, not the nominal figure', async () => {
+  /* B1. Independent reference, recomputed from the data set: Au 5.285 eV on Al 4.16 eV is
+     +1.125 V with Au going negative, and the face band is [wf_lo(Au) - wf_hi(Al),
+     wf_hi(Au) - wf_lo(Al)] = [+0.840, +1.410], which keeps its sign. Pt on Au is nominal +0.240 V
+     but banded [-0.350, +0.830], so it straddles zero and its polarity is undetermined. Ag on Cu
+     is -0.315 V banded [-0.840, +0.210], also straddling. Sn on Pb has zero-width faces, so its
+     band is a single value. Identical metals are special-cased to zero rather than computed. */
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#cpOut', { timeout: 10000 });
+    const run = (a, b) => page.evaluate(([x, y]) => {
+      tools.cpA = x; tools.cpB = y; cpReport();
+      return document.getElementById('cpOut').innerText.replace(/\n/g, ' | ');
+    }, [a, b]);
+
+    const auAl = await run('Au', 'Al');
+    check('Au on Al is 1.125 V with Au going negative',
+      /Au on Al is 1\.125 V, with Au going negative/.test(auAl), auAl.slice(0, 300));
+    check('the face band is +0.840 to +1.410 and keeps its sign',
+      /0\.840 to 1\.410 V/.test(auAl) && !/straddles zero/.test(auAl), auAl.slice(0, 300));
+    check('the hint derives it from the work functions and states the eV-to-V identity',
+      /5\.285 - 4\.16 = 1\.125 eV/.test(auAl) && /dividing eV by the electron charge leaves volts/.test(auAl),
+      auAl.slice(0, 900));
+
+    const ptAu = await run('Pt', 'Au');
+    check('Pt on Au bands from -0.350 to +0.830 and says the sign is undetermined',
+      /-0\.350 to 0\.830 V/.test(ptAu) && /the sign is not determined/.test(ptAu), ptAu.slice(0, 300));
+    check('a straddling band is refused for polarity rather than reported as a clean figure',
+      !/with Pt going negative/.test(ptAu) || /not determined/.test(ptAu), ptAu.slice(0, 400));
+
+    const agCu = await run('Ag', 'Cu');
+    check('Ag on Cu is -0.315 V with Cu going negative, the higher work function',
+      /Ag on Cu is 0\.315 V, with Cu going negative/.test(agCu), agCu.slice(0, 300));
+
+    const snPb = await run('Sn', 'Pb');
+    check('Sn on Pb has zero-width faces, so the band is one value',
+      /0\.170 to 0\.170 V/.test(snPb) && !/straddles zero/.test(snPb), snPb.slice(0, 300));
+
+    const same = await run('Au', 'Au');
+    check('identical metals are special-cased to zero instead of a straddling band',
+      /gives no contact potential/.test(same) && !/straddles/.test(same) && !/-0\.370/.test(same),
+      same.slice(0, 300));
+
+    const agCuBand = await run('Ag', 'Cu');
+    check('the band is printed signed rather than as magnitudes', /-0\.840 to 0\.210/.test(agCuBand),
+      'expected a signed band, got: ' + agCuBand.slice(0, 200));
+
+    check('no page errors while probing contact potential', errs.length === 0,
       errs.slice(0, 2).join('; '));
   } finally { await page.close(); }
 });

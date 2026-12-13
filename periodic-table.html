@@ -3203,7 +3203,7 @@ const tools = {
   opaR1:1000, opaR2:10000, opaMode:'non', opaBw:20000,
   rcR:10000, rcC:100, rcCUnit:'nF', rcType:'lp', rcAt:1000, rcCascade:'single',
   rtTr:1, rtTrUnit:'ns', rtR:1000,
-  bgEl:'Si', bgN:8,
+  bgEl:'Si', bgN:8, cpA:'Au', cpB:'Al',
   /* shop tab calculators: fillet weld, key, Manning, weir, water hammer, heat sink, 555, bridge, carbon equivalent */
   weldElec:'E7018', weldLeg:6, weldLen:100, weldF:25,
   keyD:30, keyW:8, keyH:7, keyL:50, keyT:150, keyTau:55, keySig:110,
@@ -5531,11 +5531,25 @@ function rcReport(){
     atLine = '<div class="out">at '+at.toLocaleString()+' Hz: gain '+(g >= 0.001 ? g.toFixed(3) : g.toExponential(2))+' ('+(20*Math.log10(g)).toFixed(1)+' dB), phase '+phase.toFixed(1)+'&deg;</div>';
   }
   const t = R*Cfarad;
+  /* Capacitors come in E12, so the exact corner is not a buildable answer. Report the nearest
+     standard value and the corner it actually lands on. The widest gap in the series is 12 to 15,
+     whose geometric mean sits 11.8% from either end, so rounding can move the corner by at most
+     about 12% - and that bound is worth more to a designer than any single example. */
+  const near = nearestCap(Cfarad);
+  const e12Line = (near && isFinite(near) && near > 0)
+    ? (() => {
+        const fcNear = 1/(2*Math.PI*R*near);
+        const err = (fcNear/fc - 1)*100;
+        return '<div class="out">Nearest E12 is '+engFarad(near)+', which lands the corner at '+fmtFreq(fcNear)+
+          ' ('+(err >= 0 ? '+' : '')+err.toFixed(1)+'%), so E12 rounding moves the corner by at most about 12%</div>';
+      })()
+    : '';
   const cascNote = casc === 'buf2' ? ' (two buffered stages, '+fBuf.toFixed(4)+' x the single-stage '+fmtFreq(fc)+')'
     : (casc === 'load2' ? ' (two cascaded stages, '+fLoad.toFixed(4)+' x the single-stage '+fmtFreq(fc)+', the second loading the first)' : '');
   out.innerHTML = '<div class="out"><b>'+(lp ? 'low-pass' : 'high-pass')+' corner frequency '+fmtFreq(fcAsc)+cascNote+'</b>, time constant '+(t >= 1 ? t.toFixed(3)+' s' : (t*1e6).toFixed(1)+' us')+'</div>'+
+    e12Line+
     atLine+
-    '<div class="hint">fc = 1 / (2 x pi x R x C). Below the corner a low-pass passes nearly untouched and a high-pass attenuates; above it the roles reverse, with gain falling 20 dB per decade and phase heading to 90 degrees. Two identical RC sections in cascade give 40 dB per decade but interact: buffered they reach -3 dB at 0.6436 x fc, and cascaded directly at 0.3742 x fc, because the second stage loads the first. Buffer them if the load is not high impedance.</div>';
+    '<div class="hint">fc = 1 / (2 x pi x R x C). Below the corner a low-pass passes nearly untouched and a high-pass attenuates; above it the roles reverse, with gain falling 20 dB per decade and phase heading to 90 degrees. Two identical RC sections in cascade give 40 dB per decade but interact: buffered they reach -3 dB at 0.6436 x fc, and cascaded directly at 0.3742 x fc, because the second stage loads the first. Buffer them if the load is not high impedance. The exact capacitance is rarely buyable, so the nearest E12 value is given too: the widest gap in the series puts its geometric mean 11.8% from either end, which bounds the corner shift at about 12%. Tolerance and E12 rounding stack, so a 10% part can move the corner further.</div>';
 }
 /* Rise time to bandwidth. The 0.35 coefficient is not an empirical fudge factor: it is 2.2/(2 pi),
    the 10-90% rise of a single pole expressed as 2.2 time constants, so bw = 0.35/tr is the same
@@ -5596,6 +5610,40 @@ function bgReport(){
     'A reference adds that to a Vbe and nulls its drift, but Vbe of about 0.7 V and its -2 mV/K tempco are '+
     'representative device behaviour and are NOT in this file\u2019s data set - '+el.s+'\u2019s '+eg+' eV is, and that is the number to trust. '+
     'The temperature comes from the Johnson panel.</div>';
+}
+/* Metal-metal contact potential. The file carries work function for 63 metals and uses it only in
+   two derived properties and a trend table, so no calculator reads it; this is the panel
+   ELECTRONICS.md R3 blesses after ruling out the Schottky form. The honest output is a band, not a
+   nominal figure, because the file carries wf_lo and wf_hi face ranges and the band is the worst
+   case over both faces of each metal. Three of six tested pairs straddle zero, so printing only
+   the nominal number would be wrong about polarity for half of them. */
+function cpReport(){
+  const out = document.getElementById('cpOut');
+  const A = ELEMENTS.find(e => e.s === tools.cpA), B = ELEMENTS.find(e => e.s === tools.cpB);
+  if(!A || !isNum(A.wf) || !B || !isNum(B.wf)){ out.innerHTML = '<span class="warn-note">Both metals must carry a work function in this file.</span>'; return; }
+  if(![A.wf, B.wf].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those work functions are out of range.</span>'; return; }
+  /* Identical metals are not a zero-with-a-band case. Nominal 0.000 V with a face band of
+     -0.370 to +0.370 would be nonsense, so it is special-cased rather than computed. */
+  if(A.s === B.s){
+    out.innerHTML = '<div class="out"><b>'+A.s+' on '+A.s+' gives no contact potential</b> - identical metals sit at the same work function whatever the face</div>'+
+      '<div class="hint">Two pieces of the same metal form no junction, so the difference is zero regardless of crystal face or contamination. '+
+      'The face range still matters for any other pair, which is why this panel reports a band rather than a nominal figure.</div>';
+    return;
+  }
+  const nom = A.wf - B.wf;
+  const lo = A.wf_lo - B.wf_hi, hi = A.wf_hi - B.wf_lo;
+  if(![nom, lo, hi].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those work functions are out of range.</span>'; return; }
+  const straddles = lo < 0 && hi > 0;
+  const neg = nom > 0 ? A.s : B.s;   /* the higher work function ends up negative */
+  out.innerHTML = '<div class="out"><b>'+A.s+' on '+B.s+' is '+engFmt(Math.abs(nom), 3)+' V</b>, with '+neg+' going negative</div>'+
+    '<div class="out">Across the face range that is '+engFmt(lo, 3)+' to '+engFmt(hi, 3)+' V'+(straddles ? ', and the band straddles zero so the sign is not determined' : '')+'</div>'+
+    '<div class="hint">Contact potential is the work function difference, wf('+A.s+') - wf('+B.s+') = '+A.wf+' - '+B.wf+' = '+engFmt(nom, 3)+' eV, and dividing eV by the electron charge leaves volts. '+
+    'The metal with the higher work function ends up at the lower potential, so '+neg+' goes negative. '+
+    'This file carries a face range for every work function, the CRC spread between crystal faces and contamination, so the honest figure is a band: '+
+    'worst case wf_lo('+A.s+') - wf_hi('+B.s+') = '+engFmt(lo, 3)+' and wf_hi('+A.s+') - wf_lo('+B.s+') = '+engFmt(hi, 3)+'. '+
+    (straddles
+      ? 'That band straddles zero, so crystal face and surface contamination decide the polarity and the nominal '+engFmt(nom, 3)+' V cannot be trusted for sign. Contact potentials of this size are why dissimilar connector and relay contacts develop thermal offsets.'
+      : 'That band keeps its sign, so the polarity is determined even at the worst face. Contact potentials of this size are why dissimilar connector and relay contacts develop thermal offsets.');
 }
 function fmtFreq(f){
   if(f >= 1e6) return (f/1e6).toFixed(3)+' MHz';
@@ -5813,6 +5861,15 @@ function ceReport(){
    reach v.toFixed and throw. isNum rejects null, undefined and strings. */
 function engFmt(v, d){ return isNum(v) ? (Math.abs(v) >= 1e6 || (Math.abs(v) > 0 && Math.abs(v) < 1e-4) ? v.toExponential(2) : v.toFixed(d)) : '-'; }
 function engOhm(v){ return v >= 1e6 ? engFmt(v/1e6, 2)+' M&#937;' : v >= 1e3 ? engFmt(v/1e3, 2)+' k&#937;' : v >= 1 ? engFmt(v, 2)+' &#937;' : engFmt(v*1e3, 2)+' m&#937;'; }
+/* Capacitance in farads, scaled to the unit a reader would actually write. Without this the ADC
+   panel printed its settling capacitor as 100000.0 pF, which is correct and unreadable. */
+function engFarad(v){
+  if(!isNum(v)) return '-';
+  if(v >= 1e-3) return engFmt(v*1e3, 2)+' mF';
+  if(v >= 1e-6) return engFmt(v*1e6, 2)+' \u00b5F';
+  if(v >= 1e-9) return engFmt(v*1e9, 2)+' nF';
+  return engFmt(v*1e12, 2)+' pF';
+}
 /* E12 decade mantissas and the common resistor watt ratings, shared so the panels
    that snap a computed value onto a standard part cannot drift apart. */
 const E12_M = [10,12,15,18,22,27,33,39,47,56,68,82];
@@ -5860,6 +5917,17 @@ function pickE12(need, atMost){
     const v = m*Math.pow(10, k);
     if(!isFinite(v) || v <= 0 || (atMost && v > need)) continue;
     if(best === null || Math.abs(v - need) < Math.abs(best - need)) best = v;
+  }
+  return best;
+}
+/* Nearest E12 capacitance in farads, scanned over picofarad to megafarad so it covers every
+   capacitance the RC panel accepts. pickE12 above spans resistors, whose decades run higher. */
+function nearestCap(v){
+  let best = null;
+  for(const m of E12_M) for(let k = -12; k <= 9; k++){
+    const x = m*Math.pow(10, k);
+    if(!isFinite(x) || x <= 0) continue;
+    if(best === null || Math.abs(x - v) < Math.abs(best - v)) best = x;
   }
   return best;
 }
@@ -6102,6 +6170,20 @@ function adcReport(){
   const enob = Math.min(bits, noiseEnob) + extraBits;
   const binding = quantLimited ? 'quantization' : (enobT <= enobJ ? 'thermal noise' : 'aperture jitter');
   if(![enob, extraBits].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  /* Acquisition time, which is the first link between this panel's resolution and the RC panel's
+     R and C. An RC step settles as e^(-t/RC), and landing within half an LSB of full scale needs
+     (N + 1) ln 2 time constants: 6.24 for 8 bits, 9.01 for 12, 11.78 for 16. At the panels'
+     shared defaults that is 9.01 ms across RC = 1 ms, far too slow for a converter sampling at
+     microsecond rates, and the panel can now say so instead of leaving the reader to multiply it. */
+  const rcR = num(tools.rcR), rcC = num(tools.rcC);
+  const rcFarad = rcC*({pF:1e-12, nF:1e-9, uF:1e-6})[tools.rcCUnit];
+  const rcTau = rcR*rcFarad;
+  const tcSettle = (bits + 1)*Math.LN2;
+  const tSettle = tcSettle*rcTau;
+  const acqOk = isNum(rcR) && rcR > 0 && isNum(rcC) && rcC > 0 && isFinite(rcTau) && rcTau > 0 && isFinite(tSettle) && tSettle > 0;
+  const acqLine = acqOk
+    ? '<div class="out">Settling to half an LSB through the RC panel\u2019s '+engOhm(rcR)+' and '+engFarad(rcFarad)+' takes '+engFmt(tSettle*1e6, 1)+' \u00b5s ('+tcSettle.toFixed(2)+' time constants)</div>'
+    : '';
   out.innerHTML = '<div class="out"><b>'+engFmt(lsb*1e6, 1)+' &#956;V</b> per LSB ('+engFmt(lsb, 6)+' V) on a '+bits+'-bit converter with a '+engFmt(vref, 2)+' V reference</div>'+
     '<div class="out">'+codes.toLocaleString()+' codes, ideal SNR '+engFmt(snr, 1)+' dB</div>'+
     '<div class="out">Thermal floor '+engFmt(vnoise*1e6, 2)+' \u00b5V rms over '+bw.toLocaleString()+' Hz from '+engOhm(rs)+': SNR '+engFmt(snrT, 1)+' dB, ENOB '+engFmt(enobT, 2)+' bits</div>'+
@@ -6111,11 +6193,14 @@ function adcReport(){
         : ', costing '+engFmt(bits - noiseEnob, 2)+' of the '+bits+' bits.')+
       (osr > 1 && quantLimited ? ' oversampling by '+osr+'x adds '+engFmt(extraBits, 2)+' bits.'
         : (osr > 1 ? ' oversampling by '+osr+'x adds nothing, since noise already dominates.' : ''))+'</div>'+
+    acqLine+
     '<div class="hint">LSB = Vref / 2^N, and every extra bit halves the step while adding 6.02 dB of ideal SNR. '+
     'The thermal floor takes the Johnson density from sqrt(4 kB T R) against a full-scale sine at rms Vref/(2 sqrt 2); '+
     'the jitter floor is -20 log10(2 pi f t_j), which depends only on the product of input frequency and aperture jitter. '+
     'The lower of the two binds, and oversampling only helps where quantization is the limit, since it spreads quantization noise over a wider band. '+
-    'Reference drift is still ignored, so real converters fall further short than this says.</div>';
+    'Acquisition uses the RC panel\u2019s R and C: an RC step settles as e^(-t/RC), so reaching half an LSB needs '+
+    '(N + 1) ln 2 time constants, which is '+tcSettle.toFixed(2)+' at '+bits+' bits. '+
+    'The RC panel\u2019s single-pole caveat carries over here, and reference drift is still ignored, so real converters fall further short than this says.</div>';
 }
 function cdropReport(){
   const out = document.getElementById('cdropOut');
@@ -7126,6 +7211,10 @@ function renderTools(){
     '<div class="calc"><h4>Bandgap reference</h4>'+
       '<div class="fields">semiconductor <select id="bgEl" aria-label="Semiconductor"><option value="Si"'+(tools.bgEl==='Si'?' selected':'')+'>Si</option><option value="Ge"'+(tools.bgEl==='Ge'?' selected':'')+'>Ge</option><option value="C"'+(tools.bgEl==='C'?' selected':'')+'>C</option><option value="Se"'+(tools.bgEl==='Se'?' selected':'')+'>Se</option><option value="Sn"'+(tools.bgEl==='Sn'?' selected':'')+'>Sn</option><option value="Sb"'+(tools.bgEl==='Sb'?' selected':'')+'>Sb</option><option value="Te"'+(tools.bgEl==='Te'?' selected':'')+'>Te</option><option value="I"'+(tools.bgEl==='I'?' selected':'')+'>I</option><option value="Pb"'+(tools.bgEl==='Pb'?' selected':'')+'>Pb</option><option value="Po"'+(tools.bgEl==='Po'?' selected':'')+'>Po</option><option value="At"'+(tools.bgEl==='At'?' selected':'')+'>At</option></select>, device ratio N <input type="number" id="bgN" aria-label="Matched diode device ratio N" step="1" value="'+tools.bgN+'"></div>'+
       '<div id="bgOut"></div></div>'+
+    '<div class="calc"><h4>Metal contact potential</h4>'+
+      '<div class="fields">metal A <select id="cpA" aria-label="First metal">'+ELEMENTS.filter(e => isNum(e.wf)).sort((a,b) => a.s < b.s ? -1 : 1).map(e => '<option value="'+e.s+'"'+(e.s===tools.cpA?' selected':'')+'>'+e.s+'</option>').join('')+'</select>'+
+      ', metal B <select id="cpB" aria-label="Second metal">'+ELEMENTS.filter(e => isNum(e.wf)).sort((a,b) => a.s < b.s ? -1 : 1).map(e => '<option value="'+e.s+'"'+(e.s===tools.cpB?' selected':'')+'>'+e.s+'</option>').join('')+'</select></div>'+
+      '<div id="cpOut"></div></div>'+
     '<div class="calc"><h4>Fillet weld shear</h4>'+
       '<div class="fields">electrode <select id="weldElec" aria-label="Welding electrode">'+WELD_ELEC.map(w => '<option value="'+esc(w[0])+'"'+(w[0]===tools.weldElec?' selected':'')+'>'+esc(w[0])+'</option>').join('')+'</select></div>'+
       '<div class="fields">leg a <input type="number" id="weldLeg" aria-label="Fillet weld leg size, millimetres" step="any" value="'+tools.weldLeg+'"> mm, length L <input type="number" id="weldLen" aria-label="Weld length, millimetres" step="any" value="'+tools.weldLen+'"> mm</div>'+
@@ -7602,6 +7691,8 @@ function renderTools(){
   on('rtR', e => { tools.rtR = num(e.target.value); rtReport(); });
   document.getElementById('bgEl').addEventListener('change', e => { tools.bgEl = e.target.value; bgReport(); });
   on('bgN', e => { tools.bgN = num(e.target.value); bgReport(); });
+  document.getElementById('cpA').addEventListener('change', e => { tools.cpA = e.target.value; cpReport(); });
+  document.getElementById('cpB').addEventListener('change', e => { tools.cpB = e.target.value; cpReport(); });
   on('weldLeg', e => { tools.weldLeg = num(e.target.value); weldReport(); });
   on('weldLen', e => { tools.weldLen = num(e.target.value); weldReport(); });
   on('weldF', e => { tools.weldF = num(e.target.value); weldReport(); });
@@ -7771,7 +7862,7 @@ function renderTools(){
   pvReport(); boltReport(); sprReport(); skinReport(); xrdReport(); rtdReport(); combReport();
   pipeReport(); cylReport(); acReport(); fltReport(); wslReport(); earthReport(); rodReport(); brgReport(); ledReport(); battReport();
   bdReport(); fitReport(); toothReport(); psychReport(); valveReport(); critReport();
-  gearReport(); motReport(); pumpReport(); hxReport(); orifReport(); loopReport(); opaReport(); rcReport(); rtReport(); bgReport();
+  gearReport(); motReport(); pumpReport(); hxReport(); orifReport(); loopReport(); opaReport(); rcReport(); rtReport(); bgReport(); cpReport();
   weldReport(); keyReport(); manningReport(); weirReport(); whReport(); hsReport(); t55Report(); sgReport(); ceReport();
   vdivReport(); znrReport(); i2cReport(); smcapReport(); lcrestReport(); buckcReport(); pfcReport(); shuntReport(); adcReport(); cdropReport(); tfReport(); cpeReport(); mfReport(); stReport(); ntcReport(); packReport(); rbReport(); fsReport(); coordReport(); tradeReport(); lsReport(); boReport(); awgReport();
   /* restoring comes last, once every field has its handler, so a stored value drives

@@ -452,9 +452,18 @@ the solid-state one, and using it for a barrier height is off by a factor of thr
 
 ## Suggested order for round 3
 
+All three are now implemented, built in this order.
+
 1. **B2 ADC acquisition time** - cheapest of the three, needs no new data at all, and the default
    inputs already produce the 9.01 ms result that makes the point.
 2. **B3 nearest E12 capacitor** - reuses existing helpers, and the 12% ceiling is the real payload.
 3. **B1 contact potential** - the most work and the most data risk, since three of six pairs have
-   undetermined sign. Build it last, and report bands rather than nominals.
+   undetermined sign. Built last, reporting bands rather than nominals.
+
+Two notes from building them. B2 reads `tools.rcR` and `tools.rcC`, so the acquisition figure and the
+RC corner can no longer drift apart, which is the whole point of chaining the panels; it also needed
+a capacitance formatter, since printing 100 nF as `100000.0 pF` is correct and unreadable. And B1
+first printed the face band as magnitudes, which made Pt/Au read "0.350 to 0.830 V" while claiming
+the band straddles zero - self-contradictory, and now caught by a regression test that asserts the
+band is signed.
 
