@@ -88,13 +88,29 @@ reproduces it, which is the main reason a calculation tool gets used in a team r
 fix follows existing machinery rather than inventing new: add the calculator values to the hash object
 and give each panel an id anchor so `#calc=rc` can open the tab, scroll to that card and focus it.
 
-# 5. Reset does not touch the calculators
+# 5. Reset does not touch the calculators - DONE
 
 The global `Reset` button (line 320, wired at 8240) clears search, filter, colour-by, cell value,
 temperature unit and comparison, all of which are table state. It leaves every one of the 100 calculator
 inputs untouched, so after working through several panels there is no way back to defaults short of
-reloading. Either extend `Reset` to `tools`, or add a per-panel reset, which is probably what someone
-actually wants when one field is wrong.
+reloading.
+
+Shipped as the per-panel reset, which is what someone actually wants when one field is wrong: all **98
+panels with inputs** now carry a `reset` button beside the title, each labelled `Reset <panel> to its
+defaults`. The defaults are captured from the rendered markup once, before `restoreToolsState()` can
+overwrite them with stored ones, so a panel left non-default by an earlier visit still resets to the
+value it was rendered with rather than to a hand-written copy that could drift. The reset writes through
+`fireField`, the same path a typed value takes, so the report, the saved state and the storage all
+follow it; the test asserts `ptTools` holds the restored formula after the click. The button sits beside
+the title in a new `.calc-head` row rather than inside `<h4>`, because the title text is what the filter
+indexes and what the domain headings are keyed by, so a button inside the heading would corrupt both.
+
+Fixing this exposed a second defect that had nothing to do with reset: a report rewrites its panel with
+`innerHTML`, which discards the `.scroll-x` wrapper and the per-table CSV button that `wrapWideTables()`
+added at render, so **typing into any panel silently removed its export button** until the tab was
+rebuilt. Molar mass measured `{scroll-x: true, csvbtn: true}` before an edit and `{false, false}` after,
+with no duplicate nodes. A delegated `wrapWideTables(card)` on the tools view now restores both after any
+field or chain-button write, and is idempotent.
 
 # 6. The filter indexes titles and hints but not labels or synonyms
 
@@ -123,7 +139,8 @@ Worth saying, because a UI pass tends to churn working code:
 
 1. **Hint typography** - done. One CSS edit, and it makes the caveats legible.
 2. **Section headings plus a visible count** - done. 100 panels are now scannable, not searchable-only.
-3. **Per-panel or full reset** - cheap, and removes the reload-to-escape trap. Next up.
+3. **Per-panel reset** - done. 98 panels escape a wrong figure without reloading, and the fix repaired the
+   export button that edits were dropping.
 4. **Mobile scroll affordance** - the 65px of hidden table is real but needs a design decision.
 5. **Calculator values in the hash** - the largest change, and the one that makes results shareable.
 6. **Broader filter indexing** - smallest, do it last.

@@ -2963,6 +2963,78 @@ suite('calculator caveat typography and sentence delimiters', async () => {
   }
 });
 
+/* A panel whose figures are wrong is currently escapable only by reloading the page, which throws
+   away the whole session. Every panel therefore carries its own reset beside the title, and the
+   reset must restore the value the panel was rendered with rather than a hand-written copy that
+   could drift. The export button is checked here too, because a report rewrite used to discard it. */
+suite('per-panel reset and export button survival', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#tools-view .calc-grid', { timeout: 10000 });
+    const r = await page.evaluate(() => {
+      const out = { hits: [], cards: 0, reset: 0 };
+      const cards = [...document.querySelectorAll('#tools-view .calc-grid .calc')];
+      out.cards = cards.length;
+      const title = c => ((c.querySelector('h4') || {}).textContent || '');
+
+      /* the control sits beside the title, never inside it: the title text is what the filter
+         matches on and what the domain headings are keyed by */
+      cards.forEach(c => {
+        const fields = c.querySelectorAll('input, select');
+        const btn = c.querySelector('.calc-reset');
+        if (!fields.length) {
+          if (btn) out.hits.push(title(c) + ': reset button on a panel with no inputs');
+          return;
+        }
+        out.reset++;
+        if (!btn) { out.hits.push(title(c) + ': no reset button'); return; }
+        if (btn.tagName !== 'BUTTON' || btn.type !== 'button') out.hits.push(title(c) + ': reset is not a type=button element');
+        if (btn.closest('h4')) out.hits.push(title(c) + ': reset button sits inside the heading');
+        if (btn.getAttribute('aria-label') === null) out.hits.push(title(c) + ': reset button has no accessible name');
+        else if (!title(c) || !btn.getAttribute('aria-label').includes(title(c)))
+          out.hits.push(title(c) + ': aria-label does not name the panel');
+      });
+      if (out.reset < 90) out.hits.push('only ' + out.reset + ' panels carry a reset control');
+
+      /* the defaults are taken from the rendered markup before stored state is restored, so a panel
+         left non-default by an earlier visit still resets to the value it was rendered with */
+      const mass = cards.find(c => /Molar mass/.test(title(c)));
+      const inp = mass.querySelector('#formulaIn');
+      const defVal = inp.value;
+      const defFig = mass.querySelector('#formulaOut').textContent;
+      inp.value = 'H2SO4';
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      if (mass.querySelector('#formulaOut').textContent === defFig) out.hits.push('editing the formula changed nothing');
+      mass.querySelector('.calc-reset').click();
+      if (inp.value !== defVal) out.hits.push('reset left ' + inp.value + ' where the default was ' + defVal);
+      if (mass.querySelector('#formulaOut').textContent !== defFig) out.hits.push('reset did not restore the figure');
+      /* the reset writes through the same path a typed value takes, so state and storage follow it */
+      const saved = JSON.parse(localStorage.getItem('ptTools') || '{}');
+      if (saved.tools && saved.tools.formula !== defVal) out.hits.push('reset did not reach the saved state');
+
+      /* a report rewrite discards the scroll wrapper and the CSV button the tab added at render */
+      const grams = mass.querySelector('#formulaGrams');
+      const wrapped = () => !!mass.querySelector('.scroll-x') && !!mass.querySelector('.csvbtn');
+      if (!wrapped()) out.hits.push('molar mass panel renders without its wrapper or CSV button');
+      grams.value = '25';
+      grams.dispatchEvent(new Event('input', { bubbles: true }));
+      if (!wrapped()) out.hits.push('editing a panel dropped its CSV button and scroll wrapper');
+      if (mass.querySelectorAll('.scroll-x').length > 1) out.hits.push('editing produced a duplicate scroll wrapper');
+      if (mass.querySelectorAll('.csvbtn').length > 1) out.hits.push('editing produced a duplicate CSV button');
+      mass.querySelector('.calc-reset').click();
+      if (!wrapped()) out.hits.push('resetting a panel dropped its CSV button');
+      if (grams.value !== '10') out.hits.push('reset left grams at ' + grams.value);
+      return out;
+    });
+    check('every calculator panel carries an accessible per-panel reset', r.hits.length === 0, r.hits.slice(0, 6).join(' | '));
+    check('reset coverage', r.cards >= 90 && r.reset >= 90, 'cards ' + r.cards + ', resets ' + r.reset);
+    check('no errors', errs.length === 0, errs.join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
 suite('property map and material ranking', async () => {
   const { browser, page, errs } = await launch(TARGET);
   try {

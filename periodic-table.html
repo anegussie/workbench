@@ -157,6 +157,14 @@ body.comparing .table-wrap{padding-right:392px}
 .calc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:10px}
 .calc{background:var(--bg3);border:1px solid var(--border);border-radius:8px;padding:10px}
 .calc h4{font-size:12px;color:var(--blue);margin-bottom:6px}
+/* A panel header row: title on the left, a reset control on the right. The reset lives beside the
+   title rather than inside it, because the title text is what the filter matches on and what the
+   domain headings are keyed by - putting a button inside <h4> would corrupt both. */
+.calc-head{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.calc-head h4{margin-bottom:0;flex:1 1 auto;min-width:0}
+.calc-reset{background:var(--bg);border:1px solid var(--border);border-radius:5px;color:var(--muted);
+  font-size:10px;padding:3px 8px;cursor:pointer;flex:0 0 auto}
+.calc-reset:hover{border-color:var(--blue);color:var(--blue)}
 .calc-search{display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}
 .calc-search input{background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:7px 11px;border-radius:6px;font-size:12px;width:100%;max-width:440px}
 .calc-search input:focus{outline:none;border-color:var(--blue)}
@@ -7009,6 +7017,59 @@ function groupCalcCards(){
   grid.appendChild(frag);
 }
 
+/* ---------- per-panel reset ----------
+   The defaults are the values the panels were rendered with, taken once on the first render and
+   before restoreToolsState() can overwrite them with stored ones. Reading them off the rendered
+   markup instead of hand-listing them means a new panel or a renamed field cannot be forgotten, and
+   the reset writes through fireField, so a restored value takes exactly the parse-and-guard path a
+   typed value takes rather than a second code path that could drift from the first. */
+const CALC_DEFAULTS = {};
+let calcDefaultsTaken = false;
+function takeCalcDefaults(){
+  if(calcDefaultsTaken) return;
+  calcDefaultsTaken = true;
+  document.querySelectorAll('#tools-view .calc input, #tools-view .calc select').forEach(el => {
+    if(el.id) CALC_DEFAULTS[el.id] = el.value;
+  });
+}
+function resetCalcCard(card){
+  let n = 0;
+  card.querySelectorAll('input, select').forEach(el => {
+    if(!el.id || !(el.id in CALC_DEFAULTS)) return;
+    const d = CALC_DEFAULTS[el.id];
+    if(el.value === d) return;
+    el.value = d;
+    fireField(el);
+    n++;
+  });
+  return n;
+}
+/* The reset control sits beside the title, never inside it: the title text is what the filter
+   matches on and what the domain headings are keyed by, so a button inside <h4> would corrupt both. */
+function addCalcResets(){
+  document.querySelectorAll('#tools-view .calc').forEach(card => {
+    if(card.querySelector('.calc-reset')) return;
+    if(!card.querySelector('input, select')) return;
+    const h4 = card.querySelector('h4');
+    const head = document.createElement('div');
+    head.className = 'calc-head';
+    if(h4){ h4.parentNode.insertBefore(head, h4); head.appendChild(h4); }
+    else card.insertBefore(head, card.firstChild);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'calc-reset';
+    btn.textContent = 'reset';
+    btn.title = 'Restore this panel to its defaults';
+    btn.setAttribute('aria-label', 'Reset ' + (h4 ? h4.textContent : 'this calculator') + ' to its defaults');
+    btn.addEventListener('click', () => {
+      resetCalcCard(card);
+      btn.textContent = 'defaults';
+      setTimeout(() => { btn.textContent = 'reset'; }, 1200);
+    });
+    head.appendChild(btn);
+  });
+}
+
 function toolsFilter(){
   const q = toolsFilterQ.trim().toLowerCase();
   const cards = document.querySelectorAll('#tools-view .calc');
@@ -7575,6 +7636,8 @@ function renderTools(){
       '<option value="fermi">Fermi energy</option></select></div>'+
       '<div id="selOut"></div></div>'+
     '</div>';
+  takeCalcDefaults();
+  addCalcResets();
   groupCalcCards();
   toolsFilter();
   v.querySelectorAll('[id$="Out"]').forEach(el => el.setAttribute('aria-live', 'polite'));
@@ -8277,6 +8340,15 @@ function init(){
   tv.addEventListener('input', queueToolsSave);
   tv.addEventListener('change', queueToolsSave);
   tv.addEventListener('click', queueToolsSave);
+  /* A report rewrites its panel's output with innerHTML, which discards the .scroll-x wrapper and
+     the per-table CSV button wrapWideTables() added when the tab was rendered, so typing into a
+     panel quietly removed its export button and its scroll containment until the tab was rebuilt.
+     Delegated here, so it runs after the field's own handler has written the new output, and it is
+     idempotent: a table already wrapped is left alone. */
+  const rewrap = e => { const card = e.target.closest('.calc'); if(card) wrapWideTables(card); };
+  tv.addEventListener('input', rewrap);
+  tv.addEventListener('change', rewrap);
+  tv.addEventListener('click', rewrap);
   /* chain buttons live inside the panels, so delegation covers them however the
      markup is rebuilt; the source value comes from CHAIN_OUT, computed the same
      way the source panel computes it */
