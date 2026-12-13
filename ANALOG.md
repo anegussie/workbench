@@ -218,3 +218,139 @@ figures for triage, not datasheet values.
 The remaining open items are R6 (temperature coefficient of resistance) and R7 (op-amp offset,
 drift, bias, GBW, CMRR), both of which need external data. They should stay open rather than be
 estimated, because a plausible-looking wrong number is worse than an absent one.
+---
+
+# Round 2: what is still missing for an analog engineer
+
+R1-R4 shipped and R5 is partial. The panels below close claims the file already makes but never
+quantifies, and each one chains two panels together. Every figure was recomputed before being
+written here; the numbers quoted are the ones the formulas actually produce.
+
+## A1. Aperture jitter, closing the ADC panel's own caveat - STRONGEST
+
+The ADC panel now computes a thermal-floor ENOB and then says, honestly:
+
+```
+...and still ignores jitter and reference drift, so real converters fall further short than this
+number says.
+```
+
+That caveat is now the last unquantified claim in the panel, and jitter is the one that binds
+first in any fast converter. The limit is fully derivable with no new data:
+
+```
+SNR_jitter = -20 log10(2 pi f_in t_j)
+```
+
+| f_in | t_j | SNR | ENOB | verdict against the 88.8 dB thermal floor |
+|---|---|---|---|---|
+| 1 MHz | 1 ps | 104.0 dB | 16.99 | not binding |
+| 1 MHz | 10 ps | 84.0 dB | 13.67 | binding |
+| 10 MHz | 1 ps | 84.0 dB | 13.67 | binding |
+
+The useful output is the comparison, not either number alone: at 1 MHz and 1 ps the converter is
+thermal-limited, and at 10 MHz the same part is jitter-limited. That is the single fact an analog
+engineer needs, and the file currently asserts it without computing it. Note the 1 MHz/10 ps and
+10 MHz/1 ps rows coincide at 84.0 dB, which is a free cross-check that the formula is right, since
+the product f x t_j is what matters.
+
+Recommendation: add a jitter field to the ADC panel, report the jitter-limited ENOB, and say which
+of the two floors binds. Keep the existing wording that quantization and reference drift are still
+ignored, since neither is derivable here.
+
+## A2. Op-amp feedback noise, closing the "keep them in the 1k-100k range" advice
+
+The op-amp panel tells the reader to keep R1 and R2 in the 1k-100k range because "higher values add
+Johnson noise and bias-current offset" - and now that Johnson noise is computed in its own panel,
+that advice can carry a number. The feedback network's noise density is
+
+```
+density = sqrt(4 kB T (R1 || R2)),  output density = density x noise gain,  noise gain = 1 + R2/R1
+```
+
+| R1 | R2 | R1 \|\| R2 | source density | noise gain | output density | over 20 kHz |
+|---|---|---|---|---|---|---|
+| 1k | 1k | 500 | 2.87 nV/sqrt(Hz) | 2 | 5.74 nV/sqrt(Hz) | 0.81 uV |
+| 10k | 100k | 9.09k | 12.23 nV/sqrt(Hz) | 11 | 134.6 nV/sqrt(Hz) | 19.0 uV |
+| 100k | 1M | 90.9k | 38.69 nV/sqrt(Hz) | 11 | 425.6 nV/sqrt(Hz) | 60.2 uV |
+
+The 1k/1k row is an independent check: a unity-gain inverter with R1 = R2 = R must give
+sqrt(4 kB T x 2R), and 5.7386 nV/sqrt(Hz) matches both routes exactly.
+
+This is worth doing for a second reason beyond the number. Noise gain is 1 + R2/R1 in both
+topologies, so an inverting stage with gain -10 has a noise gain of 11, not 10. That asymmetry
+between signal gain and noise gain is exactly the kind of thing the file's own prose gets right
+and a reader gets wrong. The bias-current half of the advice stays unquantified, since the data set
+carries no input bias current.
+
+## A3. Cascaded RC stages, which the single-pole panel hides
+
+The RC filter panel computes one corner and one gain/phase point. Real filters cascade, and two
+identical stages do not put the -3 dB point where the first stage says. For two buffered stages the
+corner moves by sqrt(sqrt(2) - 1) = 0.6436; for two stages that load each other, solving
+(1 - x^2)^2 + 9x^2 = 2 gives x = 0.3742. So the corner is 64% or 37% of the single-stage figure.
+
+Both factors are pure algebra from the panel's own inputs, with no new data. This is a good
+recommendation because the failure mode is silent: an engineer who cascades two "1 kHz" stages and
+measures 370 Hz has not made an arithmetic error, and the panel as written would not have told them.
+
+## A4. Bandgap reference, using `bandgap` data the file already carries
+
+The data set has `bandgap` for 11 elements and the file already renders it, but no calculator uses
+it. Silicon's 1.12 eV gives Eg/q = 1.12 V, which is the scale every bandgap reference is built
+around, and the PTAT term follows from `KB` and `QE` alone:
+
+```
+drift coefficient kB/q = 86.17 uV/K   (already cross-checked against the constants table in R2)
+PTAT slope = (kB/q) ln(N)
+```
+
+| N | ln N | PTAT slope | ratio K to cancel a -2 mV/K CTAT |
+|---|---|---|---|
+| 4 | 1.3863 | 119.5 uV/K | 16.74 |
+| 8 | 2.0794 | 179.2 uV/K | 11.16 |
+| 16 | 2.7726 | 238.9 uV/K | 8.37 |
+
+The -2 mV/K base-emitter drift and the ~0.7 V operating point are representative device figures, not
+data set values, so they must be labelled that way. Everything else is derivable. The honest output
+is Eg/q for the selected semiconductor plus the PTAT slope, and a note that the reference nulls the
+drift at the temperature where Vbe plus K x delta-Vbe lands near Eg/q.
+
+## A5. Oversampling, which the ADC panel can now afford
+
+With the thermal floor computed, the ADC panel can also answer the cheapest accuracy question there
+is. For white noise, every doubling of the sample rate buys half a bit: OSR 2 gives +0.50 bits, 4
+gives +1.00, 8 gives +1.50, 16 gives +2.00. This costs nothing to compute and pairs naturally with
+the thermal-floor ENOB, since oversampling only helps while the quantization floor dominates - which
+is precisely the branch the panel already detects.
+
+## A6. Rise time to bandwidth, a link the file never draws
+
+`0.35 / tr` appears nowhere in the file, although rise time is computed in three panels (I2C pull-ups,
+level shifters, MOSFET gate drive). The relation is one line:
+
+| tr | bandwidth |
+|---|---|
+| 1 ns | 350 MHz |
+| 10 ns | 35.0 MHz |
+| 100 ns | 3.5 MHz |
+
+Worth adding because it converts a timing figure the file already produces into a bandwidth figure,
+and connects to the RC corner panel and the skin-depth panel.
+
+## Still open, and worth leaving open
+
+R6 (temperature coefficient of resistance) and R7 (op-amp offset, drift, bias, GBW, CMRR) need
+external data and should stay unsourced. A plausible-looking wrong number is worse than an absent
+one. The `ea` prohibition from `ELECTRONICS.md` R3 is also still open.
+
+## Suggested order for round 2
+
+1. **A1 aperture jitter** - closes the last unquantified claim in the ADC panel, no new data, and
+   the f x t_j coincidence at 84.0 dB is a free correctness check.
+2. **A2 op-amp feedback noise** - closes the op-amp panel's own advice, with the unity-gain check
+   confirming the formula.
+3. **A3 cascaded RC** - pure algebra, and the silent failure mode makes it worth the code.
+4. **A4 bandgap reference** - the only recommendation that spends `bandgap` data, with the device
+   figures labelled as representative.
+5. **A5 oversampling** and **A6 rise time to bandwidth** - both cheap, both chain to existing panels.
