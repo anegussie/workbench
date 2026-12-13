@@ -5091,3 +5091,112 @@ suite('Contact potential reports the face band, not the nominal figure', async (
       errs.slice(0, 2).join('; '));
   } finally { await page.close(); }
 });
+
+suite('IC panels: subthreshold swing, intrinsic density, and a Si mobility cross-check', async () => {
+  /* C1, C2, C3 plus the validation. Independent reference, recomputed from the data set:
+     SS = (kT/q) ln 10 gives 59.53 mV per decade at exactly 300 K (V_T = 25.85 mV), 79.37 at 400 K.
+     g_m/I_D in weak inversion is 1/(n V_T), which is 38.68 V^-1 at n = 1 and 29.76 at n = 1.3.
+     n_i scales as T^1.5 exp(-Eg/2kT), so Si (Eg 1.12) doubles every 9.25 K and Ge (Eg 0.66) every
+     15.28 K, reaching 346.2x and 37.4x respectively at 400 K. The cross-check: Si res is 2300 ohm m,
+     so sigma = 4.348e-4 S/m, and with n_i = 1.5e10 cm^-3 that gives mu_n + mu_p = 1809 cm^2/Vs
+     against the textbook 1880, which is 3.8% low. */
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#ssOut', { timeout: 10000 });
+    const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
+
+    const at300 = await page.evaluate(() => {
+      tools.jnT = 300; tools.jnTUnit = 'K'; tools.subN = 1.3; ssReport();
+      return document.getElementById('ssOut').innerText.replace(/\n/g, ' | ');
+    });
+    check('the swing floor is 59.53 mV per decade at 300 K',
+      Math.abs(num(/floor ([\d.]+) mV per decade/, at300) - 59.53) < 0.05, at300.slice(0, 300));
+    check('V_T is 25.85 mV and g_m/I_D at n = 1.3 is 29.76 V^-1',
+      Math.abs(num(/V_T = ([\d.]+) mV/, at300) - 25.85) < 0.05 &&
+      Math.abs(num(/is ([\d.]+) V-1/, at300) - 29.76) < 0.05, at300.slice(0, 400));
+
+    const n1 = await page.evaluate(() => {
+      tools.subN = 1.0; ssReport();
+      return document.getElementById('ssOut').innerText.replace(/\n/g, ' | ');
+    });
+    check('n = 1 gives 38.68 V^-1, and a larger body factor costs efficiency',
+      Math.abs(num(/is ([\d.]+) V-1/, n1) - 38.68) < 0.05 && num(/is ([\d.]+) V-1/, n1) > num(/is ([\d.]+) V-1/, at300),
+      n1.slice(0, 300));
+
+    const hot = await page.evaluate(() => {
+      tools.subN = 1.3; ssReport();
+      return document.getElementById('ssOut').innerText.replace(/\n/g, ' | ');
+    });
+    check('the hint quotes the 400 K floor of 79.37 mV per decade and names the missing body effect',
+      /79\.37 mV per decade at 400 K/.test(hot) && /1 \+ C_dep\/C_ox is left out/.test(hot), hot.slice(0, 900));
+
+    const si = await page.evaluate(() => {
+      tools.jnT = 400; tools.jnTUnit = 'K'; tools.niEl = 'Si'; niReport();
+      return document.getElementById('niOut').innerText.replace(/\n/g, ' | ');
+    });
+    check('Si doubles every 9.25 K and reaches 346x at 400 K',
+      /doubles every 9\.25 K/.test(si) && num(/reaches ([\d.]+) x/, si) > 340, si.slice(0, 300));
+    check('the hint states the Varshni caveat and refuses an absolute carrier figure',
+      /Varshni/.test(si) && /needs Nc and Nv/.test(si) && /no carriers-per-cubic-centimetre figure is printed/.test(si),
+      si.slice(0, 900));
+
+    const ge = await page.evaluate(() => {
+      tools.niEl = 'Ge'; niReport();
+      return document.getElementById('niOut').innerText.replace(/\n/g, ' | ');
+    });
+    check('Ge doubles every 15.28 K and reaches 37x at 400 K',
+      /doubles every 15\.28 K/.test(ge) && num(/reaches ([\d.]+) x/, ge) > 35, ge.slice(0, 300));
+
+    /* The cross-check runs inside the page against the stored Si resistivity, so it validates data
+       the file carries rather than recomputing a constant this suite would have to hardcode. */
+    const mob = await page.evaluate(() => {
+      const e = ELEMENTS.find(x => x.s === 'Si');
+      if(!e || !isNum(e.res)) return null;
+      const sigma = 1/e.res;                       /* S/m, from 2300 ohm m */
+      const ni = 1.5e10*1e6;                       /* cm^-3 -> m^-3, textbook intrinsic Si */
+      return { res: e.res, mu: sigma/(QE*ni)*1e4 }; /* cm^2/Vs */
+    });
+    check('Si resistivity 2300 ohm m gives sigma 4.35e-4 S/m',
+      mob && Math.abs(mob.res - 2300) < 1 && Math.abs(1/mob.res - 4.348e-4) < 1e-6,
+      mob ? JSON.stringify(mob) : 'Si res missing');
+    check('with n_i = 1.5e10 cm^-3 that yields mu_n + mu_p = 1809 cm^2/Vs, 3.8% under the textbook 1880',
+      mob && Math.abs(mob.mu - 1809) < 5 && Math.abs((1880 - mob.mu)/1880*100 - 3.8) < 0.5,
+      mob ? JSON.stringify(mob) : 'cross-check unavailable');
+
+    check('no page errors while probing the IC panels', errs.length === 0,
+      errs.slice(0, 2).join('; '));
+  } finally { await page.close(); }
+});
+
+/* A new panel was added by reusing the id `subOut`, which the element-substitute panel already owned,
+   and by declaring a second top-level `subReport`, which shadowed the existing one and silently broke
+   that panel. Both slipped past every value test because the output still looked plausible; only the
+   substitute suite noticed. This guards the class rather than the instance, statically over the source
+   so it catches the collision before any browser opens the page. */
+suite('no duplicate element ids or top-level function names in the source', async () => {
+  const src = fs.readFileSync(SOURCE, 'utf8');
+
+  const ids = [...src.matchAll(/id="([A-Za-z0-9_-]+)"/g)].map(m => m[1]);
+  const dupIds = [...new Set(ids)].filter(id => (src.match(new RegExp('id="' + id.replace(/[-]/g, '\\-') + '"', 'g')) || []).length > 1);
+  check('no element id is declared twice across ' + ids.length + ' ids',
+    dupIds.length === 0, dupIds.join(', ') || 'clean');
+
+  const js = src.match(/<script>([\s\S]*?)<\/script>/);
+  if(!js){ check('the inline script was found', false, 'no script block matched'); return; }
+  const fns = [...js[1].matchAll(/^(?:async )?function ([A-Za-z0-9_]+)\s*\(/gm)].map(m => m[1]);
+  const seen = new Map(), dupFns = [];
+  for(const f of fns){ seen.set(f, (seen.get(f) || 0) + 1); if(seen.get(f) === 2) dupFns.push(f); }
+  check('no top-level function is declared twice across ' + fns.length + ' functions',
+    dupFns.length === 0, dupFns.join(', ') || 'clean');
+
+  /* The two collisions this suite exists for, named explicitly, counted rather than matched by a
+     loose regex: an earlier version used [\s\S]*? which spanned the whole document and matched
+     unconditionally. */
+  check('the element-substitute panel keeps its own subOut and subReport',
+    ids.filter(i => i === 'subOut').length === 1 && fns.filter(f => f === 'subReport').length === 1,
+    'subOut x' + ids.filter(i => i === 'subOut').length + ', subReport x' + fns.filter(f => f === 'subReport').length);
+  check('the subthreshold panel uses ssOut and ssReport instead',
+    ids.filter(i => i === 'ssOut').length === 1 && fns.filter(f => f === 'ssReport').length === 1,
+    'ssOut x' + ids.filter(i => i === 'ssOut').length + ', ssReport x' + fns.filter(f => f === 'ssReport').length);
+});

@@ -3203,7 +3203,7 @@ const tools = {
   opaR1:1000, opaR2:10000, opaMode:'non', opaBw:20000,
   rcR:10000, rcC:100, rcCUnit:'nF', rcType:'lp', rcAt:1000, rcCascade:'single',
   rtTr:1, rtTrUnit:'ns', rtR:1000,
-  bgEl:'Si', bgN:8, cpA:'Au', cpB:'Al',
+  bgEl:'Si', bgN:8, cpA:'Au', cpB:'Al', subN:1.3, niEl:'Si',
   /* shop tab calculators: fillet weld, key, Manning, weir, water hammer, heat sink, 555, bridge, carbon equivalent */
   weldElec:'E7018', weldLeg:6, weldLen:100, weldF:25,
   keyD:30, keyW:8, keyH:7, keyL:50, keyT:150, keyTau:55, keySig:110,
@@ -5611,6 +5611,63 @@ function bgReport(){
     'representative device behaviour and are NOT in this file\u2019s data set - '+el.s+'\u2019s '+eg+' eV is, and that is the number to trust. '+
     'The temperature comes from the Johnson panel.</div>';
 }
+/* Subthreshold swing floor and weak-inversion transconductance efficiency, both read off V_T = kT/q
+   so they chain to the thermal voltage panel rather than standing alone. SS = (kT/q) ln 10 is the
+   most recognisable IC number the file can derive: 59.53 mV per decade at 300 K, the room-
+   temperature limit no MOSFET beats in subthreshold, and it degrades badly with heat, which is why a
+   hot-corner design loses swing exactly where leakage is worst. The body-effect factor is process-
+   dependent and is left out rather than assumed, since the data carries no oxide thickness. */
+function ssReport(){
+  const out = document.getElementById('ssOut');
+  const T = toKelvinRaw(num(tools.jnT) || 0, tools.jnTUnit);
+  const n = num(tools.subN);
+  if(!(T > 0)){ out.innerHTML = '<span class="warn-note">Temperature must be above absolute zero.</span>'; return; }
+  if(!(isNum(n) && n >= 0.5 && n <= 3)){ out.innerHTML = '<span class="warn-note">Body factor must be between 0.5 and 3.</span>'; return; }
+  const VT = KB*T/QE;
+  const ss = VT*Math.LN10;
+  const gmID = 1/(n*VT);
+  if(![VT, ss, gmID].every(isFinite) || ss <= 0){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  out.innerHTML = '<div class="out"><b>Subthreshold swing floor '+engFmt(ss*1e3, 2)+' mV per decade</b> at '+engFmt(T, 1)+' K</div>'+
+    '<div class="out">V_T = '+engFmt(VT*1e3, 2)+' mV, so weak-inversion g_m/I_D at body factor '+engFmt(n, 2)+' is '+engFmt(gmID, 2)+' V<sup>-1</sup></div>'+
+    '<div class="hint">SS = (kT/q) ln 10 is the gate voltage a MOSFET needs per decade of drain current in subthreshold, and '+
+    engFmt(ss*1e3, 2)+' mV at '+engFmt(T, 1)+' K is the floor: no device beats it there. '+
+    'It scales linearly with temperature, so the floor rises to '+engFmt(KB*400/QE*Math.LN10*1e3, 2)+' mV per decade at 400 K, '+
+    'which is why a hot-corner design loses swing exactly where leakage is worst. '+
+    'g_m/I_D in weak inversion is 1/(n V_T); the body factor n is process-dependent and cannot be derived '+
+    'from anything in this file, so it is taken as an input. The body-effect factor 1 + C_dep/C_ox is '+
+    'left out entirely, since the data carries no oxide thickness or capacitance.</div>';
+}
+/* Intrinsic carrier density against temperature. n_i scales as T^1.5 exp(-Eg/2kT), and only the ratio
+   needs Eg and kT, so this is derivable even though the absolute value is not: the absolute figure
+   would need the effective densities of states Nc and Nv, which the data set does not carry. The
+   ratio is the physics behind the rule that junction leakage roughly doubles every ten degrees, and
+   the Si and Ge intervals answer which process survives a hot environment. Holding Eg constant
+   ignores the Varshni narrowing of the gap, so this understates the rise. */
+function niReport(){
+  const out = document.getElementById('niOut');
+  const el = ELEMENTS.find(e => e.s === tools.niEl);
+  if(!el || !isNum(el.bandgap) || el.bandgap <= 0){ out.innerHTML = '<span class="warn-note">Pick an element with a band gap in this file.</span>'; return; }
+  const T = toKelvinRaw(num(tools.jnT) || 0, tools.jnTUnit);
+  if(!(T > 0)){ out.innerHTML = '<span class="warn-note">Temperature must be above absolute zero.</span>'; return; }
+  const Eg = el.bandgap, T0 = 300;
+  const ratio = tt => Math.pow(tt/T0, 1.5)*Math.exp(-Eg*QE/(2*KB)*(1/tt - 1/T0));
+  const r = ratio(T);
+  if(!isFinite(r) || r <= 0 || !isFinite(ratio(400))){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  /* Doubling interval by bisection rather than a scan, so it does not depend on a step size. */
+  let lo = T0, hi = T0 + 500;
+  for(let i = 0; i < 60; i++){ const mid = (lo + hi)/2; if(ratio(mid) < 2) lo = mid; else hi = mid; }
+  const dbl = (lo + hi)/2 - T0;
+  const r400 = ratio(400);
+  out.innerHTML = '<div class="out"><b>n_i rises '+engFmt(r, 1)+' x from 300 K at '+engFmt(T, 1)+' K</b> ('+el.s+', Eg = '+Eg+' eV)</div>'+
+    '<div class="out">n_i doubles every '+engFmt(dbl, 2)+' K above 300 K, and reaches '+engFmt(r400, 1)+' x its 300 K value at 400 K</div>'+
+    '<div class="hint">n_i scales as T^1.5 exp(-Eg/2kT), so only the ratio needs Eg and kT. '+
+    'This is the physics behind the rule that junction leakage roughly doubles every ten degrees, and '+
+    'the doubling interval is the comparison an IC designer makes when choosing a process for a hot '+
+    'environment. Two limits belong in the figure rather than in a footnote: the ratio holds Eg constant, '+
+    'which ignores the Varshni narrowing of the gap with temperature and so understates the rise, and the '+
+    'absolute n_i needs Nc and Nv, which this file does not carry, so no carriers-per-cubic-centimetre '+
+    'figure is printed here.</div>';
+}
 /* Metal-metal contact potential. The file carries work function for 63 metals and uses it only in
    two derived properties and a trend table, so no calculator reads it; this is the panel
    ELECTRONICS.md R3 blesses after ruling out the Schottky form. The honest output is a band, not a
@@ -7215,6 +7272,13 @@ function renderTools(){
       '<div class="fields">metal A <select id="cpA" aria-label="First metal">'+ELEMENTS.filter(e => isNum(e.wf)).sort((a,b) => a.s < b.s ? -1 : 1).map(e => '<option value="'+e.s+'"'+(e.s===tools.cpA?' selected':'')+'>'+e.s+'</option>').join('')+'</select>'+
       ', metal B <select id="cpB" aria-label="Second metal">'+ELEMENTS.filter(e => isNum(e.wf)).sort((a,b) => a.s < b.s ? -1 : 1).map(e => '<option value="'+e.s+'"'+(e.s===tools.cpB?' selected':'')+'>'+e.s+'</option>').join('')+'</select></div>'+
       '<div id="cpOut"></div></div>'+
+    '<div class="calc"><h4>MOSFET subthreshold</h4>'+
+      '<div class="fields">body factor n <input type="number" id="subN" aria-label="Body factor" step="0.1" min="0.5" max="3" value="'+tools.subN+'"> '+
+      '<span style="font-size:9px;color:var(--muted)">Temperature comes from the Johnson panel</span></div>'+
+      '<div id="ssOut"></div></div>'+
+    '<div class="calc"><h4>Intrinsic carrier density</h4>'+
+      '<div class="fields">semiconductor <select id="niEl" aria-label="Semiconductor">'+ELEMENTS.filter(e => isNum(e.bandgap)).sort((a,b) => a.s < b.s ? -1 : 1).map(e => '<option value="'+e.s+'"'+(e.s===tools.niEl?' selected':'')+'>'+e.s+' ('+e.bandgap+' eV)</option>').join('')+'</select></div>'+
+      '<div id="niOut"></div></div>'+
     '<div class="calc"><h4>Fillet weld shear</h4>'+
       '<div class="fields">electrode <select id="weldElec" aria-label="Welding electrode">'+WELD_ELEC.map(w => '<option value="'+esc(w[0])+'"'+(w[0]===tools.weldElec?' selected':'')+'>'+esc(w[0])+'</option>').join('')+'</select></div>'+
       '<div class="fields">leg a <input type="number" id="weldLeg" aria-label="Fillet weld leg size, millimetres" step="any" value="'+tools.weldLeg+'"> mm, length L <input type="number" id="weldLen" aria-label="Weld length, millimetres" step="any" value="'+tools.weldLen+'"> mm</div>'+
@@ -7693,6 +7757,8 @@ function renderTools(){
   on('bgN', e => { tools.bgN = num(e.target.value); bgReport(); });
   document.getElementById('cpA').addEventListener('change', e => { tools.cpA = e.target.value; cpReport(); });
   document.getElementById('cpB').addEventListener('change', e => { tools.cpB = e.target.value; cpReport(); });
+  on('subN', e => { tools.subN = num(e.target.value); ssReport(); });
+  document.getElementById('niEl').addEventListener('change', e => { tools.niEl = e.target.value; niReport(); });
   on('weldLeg', e => { tools.weldLeg = num(e.target.value); weldReport(); });
   on('weldLen', e => { tools.weldLen = num(e.target.value); weldReport(); });
   on('weldF', e => { tools.weldF = num(e.target.value); weldReport(); });
@@ -7862,7 +7928,7 @@ function renderTools(){
   pvReport(); boltReport(); sprReport(); skinReport(); xrdReport(); rtdReport(); combReport();
   pipeReport(); cylReport(); acReport(); fltReport(); wslReport(); earthReport(); rodReport(); brgReport(); ledReport(); battReport();
   bdReport(); fitReport(); toothReport(); psychReport(); valveReport(); critReport();
-  gearReport(); motReport(); pumpReport(); hxReport(); orifReport(); loopReport(); opaReport(); rcReport(); rtReport(); bgReport(); cpReport();
+  gearReport(); motReport(); pumpReport(); hxReport(); orifReport(); loopReport(); opaReport(); rcReport(); rtReport(); bgReport(); cpReport(); ssReport(); niReport();
   weldReport(); keyReport(); manningReport(); weirReport(); whReport(); hsReport(); t55Report(); sgReport(); ceReport();
   vdivReport(); znrReport(); i2cReport(); smcapReport(); lcrestReport(); buckcReport(); pfcReport(); shuntReport(); adcReport(); cdropReport(); tfReport(); cpeReport(); mfReport(); stReport(); ntcReport(); packReport(); rbReport(); fsReport(); coordReport(); tradeReport(); lsReport(); boReport(); awgReport();
   /* restoring comes last, once every field has its handler, so a stored value drives

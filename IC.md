@@ -130,11 +130,20 @@ than leaving them out:
 
 # Suggested order
 
-1. **C1 subthreshold swing floor** - cheapest, needs no new data, and is the number an IC designer
-   recognises instantly. Chains to the existing thermal voltage panel.
-2. **C2 intrinsic density versus temperature** - uses `bandgap`, and the doubling intervals (9.25 K
-   for Si, 15.28 K for Ge) answer the hot-corner question directly. Ratios only, with the Varshni
-   caveat stated.
-3. **C3 weak-inversion g_m/I_D** - needs `n` as an input, which is legitimate rather than a dodge.
-4. **The Si mobility cross-check** as a regression test rather than a panel, since it validates
-   stored data rather than computing anything.
+All four are now built, in the order above. Two panels shipped rather than three, because C1 and C3
+both read off `V_T` and belong together: the MOSFET subthreshold panel prints the swing floor and
+`g_m/I_D` side by side, and intrinsic carrier density is separate because it needs an element rather
+than a body factor.
+
+Two things building them turned up, both worth recording because they are the kind of failure that
+hides:
+
+- **`subOut` was already taken.** The element-substitute panel owns that id and that `subReport` name,
+  so reusing both shadowed its function and silently broke that panel. The new panel became `ssOut`
+  and `ssReport`. Nothing in the value tests caught it; only the substitute suite noticed, because its
+  output still looked plausible. A new suite now asserts statically that no element id and no top-level
+  function is declared twice, across 613 ids and 268 functions, which guards the class rather than the
+  instance.
+- **The default temperature is 298.15 K, not 300 K**, so the panel prints 59.16 mV per decade rather
+  than the 59.53 the table above quotes for exactly 300 K. Both are correct: the tests set `jnT = 300`
+  and check the reference value, while the shipped default reflects 25 C.
