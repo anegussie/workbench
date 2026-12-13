@@ -1,8 +1,18 @@
-# IC Design workspace
+# IC Design Workbench
 
-Open **IC Design** in `periodic-table.html` or its standalone build. The nine tools
-share VDD, temperature in °C and clock frequency in MHz where applicable.
-The separate Calculators page retains its own inputs. All computation runs locally.
+Open **IC Design** in `periodic-table.html#t=ic` or its standalone build. The workspace opens on the **IC Block Dashboard** and organizes 15 tools across five engineering workflows (**Overview**, **Devices**, **Analog Blocks**, **Digital & Physical**, **Mixed-Signal & Export**). All computation runs locally.
+
+## Workbench capabilities (Phases 1–6)
+
+- **Projects & Block Dashboard**: Save multiple IC blocks and revisions locally (`New block`, `+ SKY130 OTA`, `New rev`, `Delete`). The dashboard summarizes worst-case PVT sign-off checks across `TT`, `FF`, `SS`, `FS`, and `SF` corners; click any row to open its tool.
+- **PVT Corner Matrix**: Evaluates OTA gain, GBW, phase margin, quiescent power, MOSFET $I_D$, and mirror ratio error across configurable supply ($\pm\%$), process ($\Delta V_{th}, \mu$), and temperature ($T_{\min}\text{–}T_{\max}$) corners.
+- **All-Region EKV & PDK $g_m/I_D$ LUT**: Switch between **Square-law**, **All-region EKV** (continuous weak/moderate/strong inversion with slope factor $n$ and velocity saturation $E_{\text{crit}}$), and **PDK $g_m/I_D$ LUT** (includes an illustrative SKY130 180 nm table and JSON/CSV import).
+- **Mismatch & Noise**: Pelgrom $\sigma(V_{th})$ and $\sigma(\Delta\beta/\beta)$ for $3\sigma$ diff-pair offset and mirror ratio yield, plus thermal + $1/f$ flicker noise PSD plot, corner frequency $f_c$, and integrated RMS noise.
+- **OTA Designer**: Two-stage Miller and Folded-Cascode topologies with dominant/non-dominant poles, nulling resistor zero, one-click **Auto-size $C_C$ & $R_Z$ (60° PM)**, slew rate, offset, noise, and interactive Bode magnitude/phase SVG plot.
+- **EM, Coupling, Repeaters & OCV**: DC electromigration density ($J$ vs $J_{\max}$), Miller coupling capacitance, optimal repeater count/spacing, and OCV-derated STA setup/hold slacks.
+- **SPICE Export**: Generates runnable **ngspice / Xyce** `.cir` testbenches (`.op`, `.ac`, `.noise`, `.dc`, `.tran`) for OTA, Current Mirror, Differential Pair, Single MOSFET, and RC Interconnect.
+- **LDO & Bandgap** (Phase 7): Evaluates LDO dropout, load pole, ESR zero, light/full-load phase margin, efficiency, and PSRR alongside PTAT/CTAT bandgap reference temperature coefficient, auto-zero $R_2/R_1$, and amplified $3\sigma$ offset.
+- **PLL & SAR ADC** (Phase 8): Synthesizes Type-II 2nd-order charge-pump PLL loop filters ($R_p, C_1, C_2$) with Gardner stability and VCO jitter checks, plus switched-capacitor SAR ADC $kT/C$ noise, $R_{on}$ settling error, and DAC $3\sigma$ DNL/INL.
 
 ## Compare two routes
 
@@ -223,3 +233,8 @@ hides:
 - **The default temperature is 298.15 K, not 300 K**, so the panel prints 59.16 mV per decade rather
   than the 59.53 the table above quotes for exactly 300 K. Both are correct: the tests set `jnT = 300`
   and check the reference value, while the shipped default reflects 25 C.
+
+## Live Transistor-Level IC Schematics & xschem (`.sch`) Export
+
+- **Dedicated `Schematics` view (`#t=ic&ic=schematics`)**: Full-width interactive CMOS schematic viewer covering all 8 topologies (Two-Stage Miller OTA, Folded-Cascode OTA, PMOS Pass-FET LDO, Kuijk/Brokaw Bandgap, Type-II Charge-Pump PLL, Switched-Cap SAR ADC, Current Mirror, Differential Pair) with zoom (`80%–150%`), Virtuoso-style DC operating-point annotation toggle, live device sizing table, `Edit Sizing →` jump, and one-click SVG / `xschem` (`.sch`) / SPICE (`.cir`) export.
+- **Embedded schematics & `xschem` exporter**: Live transistor-level schematics with `Download SVG ↓` also appear inside **OTA Designer**, **LDO & Bandgap**, and **PLL & SAR ADC**, and `SPICE Export` supports switching between **SPICE / ngspice (`.cir`)** and **xschem Schematic (`.sch`)**.

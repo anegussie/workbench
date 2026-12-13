@@ -118,7 +118,7 @@ async function launch(target) {
 }
 async function closeSharedBrowser(){ if(SHARED_BROWSER){ await SHARED_BROWSER.close(); SHARED_BROWSER = null; } }
 
-const TABS = ['table', 'tools', 'trends', 'eng', 'ic', 'pcb', 'mats', 'shop', 'data', 'chem', 'phys'];
+const TABS = ['table', 'tools', 'trends', 'eng', 'ic', 'pcb', 'dsp', 'ant', 'ana', 'mats', 'shop', 'data', 'chem', 'phys'];
 
 /* Runs a function in every tab and returns the visible text of <body>. */
 async function allTabsText(page) {
@@ -137,6 +137,330 @@ async function allTabsText(page) {
 /* ------------------------------------------------------------------ suites --- */
 
 
+
+suite('Analog circuit design models and workspace', async () => {
+  const {browser,page,errs} = await launch(TARGET);
+  try{
+    await page.click('[data-tab="ana"]');
+    const task = k => page.click('[data-anatask="'+k+'"]');
+    check('Analog dashboard renders verification checks',await page.evaluate(()=>ui('anaCustom').querySelectorAll('[data-agoto]').length>=7));
+    await task('budget');
+    check('signal-chain error & noise budget computes DC RTI, SNR, ENOB and NFB',await page.evaluate(()=>{
+      const r = anaEvaluateBudget(anaState);
+      return r.dcRtiUv>0 && r.rmsRtoUv>0 && r.snrDb>70 && r.enob>12 && r.nfb<r.enob;
+    }));
+    await task('filter');
+    check('active filter synthesizes E96/E12 stages, GBW margin and renders Bode SVG',await page.evaluate(()=>{
+      const r = anaEvaluateFilter(anaState);
+      return r.stages.length===1 && r.stages[0].r1>0 && r.gbwMargin>1 && !!ui('anaCustom').querySelector('svg');
+    }));
+    await task('tia');
+    check('TIA and capacitive-load stability compute Cf, BW, noise and Riso',await page.evaluate(()=>{
+      const r = anaEvaluateTia(anaState);
+      return r.cfOptPf>0 && r.bwKhz>0 && r.noiseGainPeak>1 && r.risoOptOhm>0 && r.cfDualPf>0;
+    }));
+    await task('inamp');
+    check('3-op-amp In-Amp computes RG, CMRR and diamond-plot internal node checks',await page.evaluate(()=>{
+      const r = anaEvaluateInamp(anaState);
+      return r.rgSnapOhm>0 && r.cmrrDb>70 && r.a1Ok && r.a2Ok && r.outOk && r.bridgeOutMv>0;
+    }));
+    await task('smps');
+    check('SMPS Buck/Boost computes L, ripple, efficiency and Type-II/III compensation',await page.evaluate(()=>{
+      const r = anaEvaluateSmps(anaState);
+      return r.lUh>0 && r.iPk>anaState.smps.ioutA && r.effPct>85 && r.rcKohm>0 && r.ccNf>0;
+    }));
+    await task('adc');
+    check('SAR ADC kickback RC and Schmitt trigger compute Rflt, kT/C and R2',await page.evaluate(()=>{
+      const r = anaEvaluateAdc(anaState);
+      return r.cfltPf>0 && r.rfltSnap>0 && r.ktcUv>0 && r.r2SnapKohm>0 && Math.abs(r.vHysMv-400)<1e-6;
+    }));
+    await task('spice');
+    check('SPICE and KiCad .kicad_sch exporters generate valid decks',await page.evaluate(()=>
+      ui('anaSpOut').value.includes('.ac dec') && anaGenerateSpice(anaState,'tia').includes('.noise') &&
+      anaGenerateSpice(anaState,'smps').includes('.tran') && anaGenerateKicadSch(anaState,'filter').includes('(kicad_sch') &&
+      anaGenerateKicadSch(anaState,'inamp').includes('Amplifier_Instrumentation:INA')));
+    check('live topology schematics render SVGs for In-Amp, SMPS and Ref/LDO',await page.evaluate(()=>
+      anaInampSchematicSvg(anaState.inamp, anaEvaluateInamp(anaState)).includes('anaSvgInamp') &&
+      anaSmpsSchematicSvg(anaState.smps, anaEvaluateSmps(anaState)).includes('anaSvgSmps') &&
+      anaRefLdoSchematicSvg(anaState.refldo, anaEvaluateRefLdo(anaState)).includes('anaSvgRefLdo')));
+    await task('mc');
+    check('Monte Carlo runs 500 trials, computes 3-sigma/EVA/yield and renders histogram SVG',await page.evaluate(()=>{
+      const r = anaEvaluateMc(anaState);
+      return r.n===500 && r.sigma3>0 && r.evaPct>=r.sigma3*0.5 && r.yieldPct>50 && r.yieldPct<=100 && !!ui('anaCustom').querySelector('svg');
+    }));
+    await task('sense');
+    check('shunt, E96 divider optimizer and crystal load caps compute accurate values',await page.evaluate(()=>{
+      const r = anaEvaluateSense(anaState);
+      return r.rShuntMohm===10 && r.pShuntMw>0 && Math.abs(r.divErrPct)<0.5 && r.cLoadEachPf===16 && r.driveUw>0 && r.negResMinOhm===300;
+    }));
+    await task('refldo');
+    check('Ref & LDO computes shunt Rs bounds, RC filter noise and cascaded ripple attenuation',await page.evaluate(()=>{
+      const r = anaEvaluateRefLdo(anaState);
+      return r.rValid && r.rRecOhm>=r.rMinOhm && r.rRecOhm<=r.rMaxOhm && r.fcRefHz>0 && r.totAttenDb>50 && r.outRipUv<50;
+    }));
+    await task('osc');
+    check('Oscillators synthesize Wien-bridge, relaxation and 555 astable/monostable E96 values',await page.evaluate(()=>{
+      const r = anaEvaluateOsc(anaState);
+      return r.wienROhm>0 && r.relaxROhm>0 && r.ra555>0 && r.rb555>0 && r.monoROhm>0 && r.d555Act>50;
+    }));
+    check('active filter supports MFB Band-Pass and 60 Hz Twin-T Notch',await page.evaluate(()=>{
+      const bp = anaEvaluateFilter({...anaState, filter:{...anaState.filter, type:'bpf', f0Hz:1000, qTarget:5}});
+      const nt = anaEvaluateFilter({...anaState, filter:{...anaState.filter, type:'notch', f0Hz:60, qTarget:8}});
+      return bp.stages[0].r1>0 && nt.stages[0].r3>0 && Math.min(...nt.pts.map(p=>p.db))<-20;
+    }));
+    await page.click('#anaTiaPre');
+    check('10 MHz TIA preset updates TIA GBW and 4th-order Bessel filter',await page.evaluate(()=>anaState.tia.gbwMhz===150 && anaState.filter.order===4));
+    await task('schematics');
+    check('Analog Schematics view renders interactive canvas, Print-Light toggle and row highlight',await page.evaluate(()=>{
+      const ok1 = !!ui('anaSchTopo') && !!ui('anaCustom').querySelector('[data-sch-stage] svg');
+      ui('anaCustom').querySelector('[data-sch-theme]').click();
+      const lightOk = ui('anaCustom').querySelector('[data-sch-stage]').classList.contains('light');
+      ui('anaCustom').querySelector('[data-sch-row="0"]').click();
+      const rowOk = ui('anaCustom').querySelector('[data-sch-row="0"]').classList.contains('sch-row-hi');
+      return ok1 && lightOk && rowOk;
+    }));
+    check('no Analog workspace errors',!errs.length,errs.join('; '));
+  }finally{await browser.close();}
+});
+
+suite('Antenna design models and workspace', async () => {
+  const {browser,page,errs} = await launch(TARGET);
+  try{
+    await page.click('[data-tab="ant"]');
+    const task = k => page.click('[data-anttask="'+k+'"]');
+    check('Antenna dashboard renders verification checks',await page.evaluate(()=>ui('antCustom').querySelectorAll('tr.pb-click').length>=7));
+    await page.click('#antProj5g');
+    check('28 GHz 5G preset loads mmWave frequency and RT5880 substrate',await page.evaluate(()=>antState.fMhz===28000&&antState.patch.sub==='rt5880'));
+    await task('patch');
+    check('microstrip patch computes W/L/inset y0 and renders geometry SVG',await page.evaluate(()=>{
+      const ev=antEvaluatePatch(antState);
+      return ev.W>0 && ev.L>0 && ev.y0>0 && ev.effPct>50 && !!ui('antCustom').querySelector('svg');
+    }));
+    await task('smith');
+    check('Smith chart evaluates S11/VSWR/stub match and renders SVG',await page.evaluate(()=>{
+      const ev=antEvaluateSmith(antState);
+      return ev.s11Db<0 && ev.vswr>1 && ev.dLam>=0 && ev.lStubLam>=0 && !!ui('antCustom').querySelector('svg');
+    }));
+    await task('wire');
+    check('wire/helix/Yagi calculator computes resonant dimensions and gain',await page.evaluate(()=>{
+      const ev=antEvaluateWire(antState);
+      return ev.dipLenMm>0 && ev.helGainDbi>8 && ev.yagiGainDbi>8;
+    }));
+    await task('array');
+    check('planar phased array computes directivity and renders polar pattern SVG',await page.evaluate(()=>{
+      const ev=antEvaluateArray(antState);
+      return ev.dirDbi>15 && ev.bw3>0 && !!ui('antCustom').querySelector('svg');
+    }));
+    await task('link');
+    check('link budget computes EIRP, path loss, margin and Fresnel zone',await page.evaluate(()=>{
+      const ev=antEvaluateLink(antState);
+      return ev.fsplDb>80 && ev.fresnel1M>0 && Number.isFinite(ev.marginDb);
+    }));
+    await task('sparam');
+    check('S-parameter converter computes VSWR and Fraunhofer far-field',await page.evaluate(()=>{
+      const ev=antEvaluateSparam(antState);
+      return ev.vswr>1 && ev.vswr<2 && ev.fraunhoferM>0;
+    }));
+    await task('export');
+    check('CAD exporter generates KiCad patch footprint',await page.evaluate(()=>ui('antExpOut').value.includes('(footprint "Antenna_Patch_')));
+    await page.selectOption('#antExpFmt','s1p');
+    check('EM exporter generates Touchstone .s1p header',await page.evaluate(()=>ui('antExpOut').value.includes('# MHz S DB R 50')));
+    await page.selectOption('#antExpFmt','nec');
+    check('EM exporter generates NEC2 wire geometry deck',await page.evaluate(()=>ui('antExpOut').value.includes('GW 1 21')));
+    await page.selectOption('#antExpFmt','openems');
+    check('EM exporter generates openEMS 3D FDTD Python script',await page.evaluate(()=>ui('antExpOut').value.includes('from openEMS import openEMS')));
+    // Antenna v2 Phases 8-12 (VNA S1P/S2P + ECC, Wilkinson/Multi-Section, Waveguide/Dish, EMC/MPE)
+    await task('vna');
+    check('VNA viewer parses MIMO .s2p, computes bandwidth/ECC and renders SVGs',await page.evaluate(()=>{
+      const ev=antEvaluateVna(antState,antVnaParsed);
+      return ev.is2p && ev.minS11<-10 && ev.maxEcc<0.5 && ui('antCustom').querySelectorAll('svg').length>=2;
+    }));
+    await task('feed');
+    check('Wilkinson feed and multi-section transformer compute loss and widths',await page.evaluate(()=>{
+      const ev=antEvaluateFeed(antState);
+      return ev.matchLossDb>0 && ev.secs.length===3 && ev.rIso===100 && ev.wArmMm>0;
+    }));
+    await task('aperture');
+    check('waveguide, horn and parabolic dish compute cutoff, gain and G/T',await page.evaluate(()=>{
+      const ev=antEvaluateAperture(antState);
+      return ev.fc10Ghz>6 && ev.dishGainDbi>30 && Number.isFinite(ev.gOverT);
+    }));
+    await task('emc');
+    check('EMC and MPE compute Antenna Factor, E-field and safe separation',await page.evaluate(()=>{
+      const ev=antEvaluateEmc(antState);
+      return Number.isFinite(ev.afDbm) && ev.sMwCm2>0 && ev.minSepCm>0;
+    }));
+    await task('schematics');
+    check('Antenna Schematics view switches RF feed/patch/stub/array topologies',await page.evaluate(()=>{
+      const ok1 = !!ui('antSchTopo') && !!ui('antSvgSch');
+      ui('antSchTopo').value = 'patch'; ui('antSchTopo').dispatchEvent(new Event('change'));
+      return ok1 && ui('antSvgSch').outerHTML.includes('Inset y0');
+    }));
+    check('no Antenna workspace errors',!errs.length,errs.join('; '));
+  }finally{await browser.close();}
+});
+
+suite('DSP design models and workspace', async () => {
+  const {browser,page,errs} = await launch(TARGET);
+  try{
+    await page.click('[data-tab="dsp"]');
+    const task = k => page.click('[data-dsptask="'+k+'"]');
+    check('DSP dashboard renders pipeline checks',await page.evaluate(()=>ui('dspCustom').querySelectorAll('tr.pb-click').length>=7));
+    await page.click('#dspProjSdr');
+    check('100 MSPS SDR preset loads high-rate chain',await page.evaluate(()=>dspState.fs===100e6&&dspState.meta.name.includes('SDR')));
+    await task('fir');
+    await page.click('#dspKaiserAuto');
+    check('FIR designer synthesizes Kaiser taps and renders float/quant SVG',await page.evaluate(()=>{
+      const ev=dspEvaluateFir(dspState);
+      return ev.N>=5 && ev.minStopDb>40 && ev.minStopQDb>35 && !!ui('dspCustom').querySelector('svg');
+    }));
+    await task('iir');
+    check('IIR designer computes stable SOS poles and renders Z-plane SVG',await page.evaluate(()=>{
+      const ev=dspEvaluateIir(dspState);
+      return ev.sections.length===2 && ev.stable && ev.maxPoleR<1 && ui('dspCustom').querySelectorAll('svg').length>=2;
+    }));
+    await task('multirate');
+    check('CIC and Nyquist folder compute bit growth, droop and folded carrier',await page.evaluate(()=>{
+      const ev=dspEvaluateMulti(dspState);
+      return ev.fsOut===dspState.fs/dspState.multi.r && ev.bitGrowth>0 && ev.zone===3 && ev.fAliasCarrier===35e6;
+    }));
+    await task('fft');
+    check('FFT budget computes bin spacing and window comparison',await page.evaluate(()=>{
+      const ev=dspEvaluateFft(dspState);
+      return Math.abs(ev.df - 100e6/4096)<1e-6 && ev.procGainDb>30 && ui('dspCustom').querySelectorAll('tbody tr').length===7;
+    }));
+    await task('fixed');
+    check('fixed-point analyzer computes Q-format SQNR and accumulator bits',await page.evaluate(()=>{
+      const ev=dspEvaluateFixed(dspState,dspEvaluateFir(dspState));
+      return ev.totBits===17 && ev.sqnrDb>95 && ev.macsM>0;
+    }));
+    await task('comms');
+    check('comms and DDS calculate EVM, BER and tuning resolution',await page.evaluate(()=>{
+      const ev=dspEvaluateComms(dspState);
+      return ev.evmPct>0 && ev.ber>0 && ev.ber<0.1 && ev.ddsResHz<1 && ev.ddsSpurDbc<-80;
+    }));
+    await task('export');
+    await page.selectOption('#dspLangSel','verilog');
+    check('code exporter generates SystemVerilog fixed-point FIR ROM',await page.evaluate(()=>ui('dspCodeOut').value.includes('localparam logic signed')));
+    await page.selectOption('#dspLangSel','sv_tb');
+    check('code exporter generates self-checking SV testbench with golden vectors',await page.evaluate(()=>ui('dspCodeOut').value.includes('module fir_tb')&&ui('dspCodeOut').value.includes('GOLD')));
+    // DSP v2 Phases 9-14 (Sandbox, Half-Band/CIC-comp, Pipeline Chain, Adaptive/CORDIC, Radar/ULA)
+    await task('fir');
+    await page.selectOption('#dspFirType','halfband');
+    check('half-band FIR zeroes even non-center taps for ~50% MAC savings',await page.evaluate(()=>{
+      const ev=dspEvaluateFir(dspState);
+      return ev.nonZeroTaps < ev.N*0.6;
+    }));
+    await task('sandbox');
+    check('live signal sandbox runs radix-2 FFT and measures SNR/SFDR',await page.evaluate(()=>{
+      const ev=dspRunSandbox(dspState);
+      return Number.isFinite(ev.snrMeas) && ev.sfdrMeas>10 && ui('dspCustom').querySelectorAll('svg').length>=2;
+    }));
+    await task('chain');
+    check('pipeline composer computes composite response and latency',await page.evaluate(()=>{
+      const ev=dspEvaluateChain(dspState);
+      return ev.stages.length>=2 && ev.totDelayMs>0 && !!ui('dspCustom').querySelector('svg');
+    }));
+    await task('adaptive');
+    check('adaptive lab runs NLMS convergence and computes CORDIC gain',await page.evaluate(()=>{
+      const ev=dspEvaluateAdaptive(dspState);
+      return ev.stable && ev.finalMseDb<-10 && ev.cordicK>1.64 && ev.cordicK<1.65 && !!ui('dspCustom').querySelector('svg');
+    }));
+    await task('radar');
+    check('radar and ULA beamformer compute range resolution and array pattern',await page.evaluate(()=>{
+      const ev=dspEvaluateRadar(dspState);
+      return ev.bt===3000 && ev.rangeResM<1.05 && ev.bw3>0 && !!ui('dspCustom').querySelector('svg');
+    }));
+    // DSP v3 Phases 15-20 (Equiripple/Min-Phase, HW/RTL, Polyphase/Farrow, OFDM/Sigma-Delta, Kalman, STFT)
+    await task('fir');
+    await page.selectOption('#dspFirType','equiripple');
+    await page.check('#dspMinPh');
+    check('equiripple + minimum-phase FIR halves group delay and computes valid stopband',await page.evaluate(()=>{
+      const ev=dspEvaluateFir(dspState);
+      return dspState.fir.minPhase && ev.minStopDb>30 && ev.groupDelayMs>0;
+    }));
+    await task('hw');
+    check('HW architecture explorer compares FIR/FFT DSP48 and BRAM usage',await page.evaluate(()=>{
+      const ev=dspEvaluateHw(dspState);
+      return ev.archs.length===6 && ev.symTaps<dspState.fir.taps && ui('dspCustom').querySelectorAll('tbody tr').length>=7;
+    }));
+    await task('resamp');
+    check('polyphase resampler reduces 44.1->48 kHz to 160/147 and computes Farrow weights',await page.evaluate(()=>{
+      const ev=dspEvaluateResamp(dspState);
+      return ev.P===160 && ev.Q===147 && ev.polyMacsM<ev.naiveMacsM && ev.farrowH.length===4;
+    }));
+    await task('ofdm');
+    check('OFDM numerology and live Sigma-Delta modulator compute throughput and SNR',await page.evaluate(()=>{
+      const ev=dspEvaluateOfdm(dspState);
+      return ev.cpOk && ev.rateMbps>50 && ev.sdSnrDb>30 && !!ui('dspCustom').querySelector('svg');
+    }));
+    await task('adaptive');
+    check('2-state Kalman tracker reduces RMS measurement noise',await page.evaluate(()=>{
+      const kal=dspEvaluateKalman(dspState);
+      return kal.rmsKal<kal.rmsRaw && kal.gainDb>0 && ui('dspCustom').querySelectorAll('svg').length>=2;
+    }));
+    await task('export');
+    await page.selectOption('#dspLangSel','sv_rtl');
+    check('synthesizable AXI-Stream FIR RTL generator emits valid module',await page.evaluate(()=>
+      ui('dspCodeOut').value.includes('module fir_axis_sym') && ui('dspCodeOut').value.includes('s_axis_tvalid')));
+    await page.selectOption('#dspLangSel','sv_csd');
+    check('multiplierless CSD RTL generator emits shift-add module',await page.evaluate(()=>
+      ui('dspCodeOut').value.includes('module fir_csd') && dspEvaluateCsd(dspState).csdDigits<=dspEvaluateCsd(dspState).binOnes));
+    await task('dfe');
+    check('DFE and FEC analyzer compute IRR, PA compression and Shannon gap',await page.evaluate(()=>{
+      const ev=dspEvaluateDfe(dspState);
+      return ev.irrDb>20 && ev.compDb>0 && ev.shannonGapDb>0 && ev.codedRateMbps>0;
+    }));
+    await task('audio_dwt');
+    check('wavelet denoising, audio DRC and TDOA compute SNR gain, GR and delay',await page.evaluate(()=>{
+      const ev=dspEvaluateAdwt(dspState);
+      return ev.dwtGainDb>0 && ev.maxGrDb>0 && Math.abs(ev.delayErr)<1.0 && ev.melCenters.length>=4 && !!ui('dspCustom').querySelector('svg');
+    }));
+    // DSP v5 Phases 25-28 (Constellation/Eye, Word-Length Pareto, RTOS/DMA, Hilbert, CA-CFAR)
+    await task('constell');
+    check('constellation and RRC eye diagram compute EVM and render SVGs',await page.evaluate(()=>{
+      const ev=dspEvaluateConstell(dspState);
+      return ev.evmMeasPct>0 && ev.eyeOpenPct>0 && ui('dspCustom').querySelectorAll('svg').length>=2;
+    }));
+    await task('fixed');
+    check('word-length Pareto optimizer sweeps 8..20 bits and renders SVG',await page.evaluate(()=>{
+      const par=dspEvaluatePareto(dspState);
+      return par.pts.length===7 && !!ui('dspCustom').querySelector('svg');
+    }));
+    await task('rtos');
+    check('real-time DMA planner computes WCET, CPU load and ping-pong SRAM',await page.evaluate(()=>{
+      const ev=dspEvaluateRtos(dspState);
+      return ev.frameMs>0 && ev.wcetMs>0 && ev.dmaSramKb>0 && ev.ioLatencyMs>ev.frameMs;
+    }));
+    await task('fir');
+    await page.selectOption('#dspFirType','hilbert');
+    check('Hilbert 90-deg FIR zeroes even taps',await page.evaluate(()=>dspEvaluateFir(dspState).nonZeroTaps < dspState.fir.taps*0.6));
+    // DSP v6 Phases 29-32 (Sync Loops & MIMO, Auto-Decimator, COE/MIF/HEX, Web Audio buttons)
+    await task('sync_mimo');
+    check('Costas/Gardner sync loop and MIMO equalizer compute Kp/Ki, capacity and ZF/MMSE',await page.evaluate(()=>{
+      const ev=dspEvaluateSyncMimo(dspState);
+      return ev.kp>0 && ev.ki>0 && ev.capMimo>ev.capSiso && ev.mmseNoiseEnhDb<ev.zfNoiseEnhDb;
+    }));
+    await task('multirate');
+    check('multi-stage decimation auto-partitioner reduces MMAC/s vs single stage',await page.evaluate(()=>{
+      const a=dspAutoDecim(dspState);
+      return a.rCic*(2**a.kHb)*a.rFir===a.D && a.multiMacsM<a.singleMacsM;
+    }));
+    await task('export');
+    await page.selectOption('#dspLangSel','coe');
+    check('FPGA memory exporter generates Xilinx .coe, Intel .mif and Verilog .hex',await page.evaluate(()=>
+      dspExportCode(dspState,'coe').includes('memory_initialization_radix=16') &&
+      dspExportCode(dspState,'mif').includes('CONTENT BEGIN') &&
+      dspExportCode(dspState,'hex').includes('$readmemh')));
+    await task('schematics');
+    check('DSP Schematics view switches architectures, renders SVG and word-length table',await page.evaluate(()=>{
+      const ok1 = !!ui('dspSchTopo') && !!ui('dspSvgSch') && ui('dspCustom').querySelectorAll('tbody tr').length>=3;
+      ui('dspSchTopo').value = 'fft'; ui('dspSchTopo').dispatchEvent(new Event('change'));
+      return ok1 && ui('dspSvgSch').outerHTML.includes('W_N^k');
+    }));
+    check('no DSP workspace errors',!errs.length,errs.join('; '));
+  }finally{await browser.close();}
+});
 
 suite('PCB design models and workspace', async () => {
   const {browser,page,errs}=await launch(TARGET);
@@ -205,7 +529,7 @@ suite('PCB design models and workspace', async () => {
     await page.click('#pbPreset');
     const gap='[data-param=h][data-layer="1"]';
     await page.fill(gap,'0.3');
-    check('asymmetric stripline clears results',await page.evaluate(()=>!ui('pbGraph')&&!ui('pbMetrics').children.length&&ui('pbMessage').textContent.includes('equal dielectric')));
+    check('asymmetric stripline computes valid impedance',await page.evaluate(()=>!!ui('pbGraph')&&ui('pbMetrics').children.length>0&&ui('pbOverview').textContent.includes('Asymmetric stripline')));
     await page.fill(gap,'0.25');
     await page.click('#pbDone');
     await solve(1);
@@ -248,6 +572,91 @@ suite('PCB design models and workspace', async () => {
     await page.reload();
     await page.waitForSelector('#pb-freq',{timeout:3000});
     check('reload remembers active board and tool',await page.evaluate(()=>boardTask==='pdn'&&board.rail===2&&board.values.count===2));
+
+    // Phases 1-6: Workbench features (Dashboard, Projects, DRC, Power Tree, High-Speed, Stackup, BGA)
+    await task('dashboard');
+    check('dashboard renders verification checks',await page.evaluate(()=>ui('pbCustom').querySelectorAll('tr.pb-click').length>=6));
+    await page.click('#pbProjFpga');
+    check('8-layer FPGA preset loads cascaded rails and stackup',await page.evaluate(()=>board.stack.length===8&&board.rails.length===4&&board.rails[1].parent===0&&board.meta.name.includes('FPGA')));
+    await page.click('#pbProjClone');
+    check('clone revision increments Rev A to Rev B and pins baseline',await page.evaluate(()=>board.meta.rev==='Rev B'&&boardBase!==null&&boardProjects.length>=3));
+    await task('power');
+    check('cascaded power tree computes parent load and renders SVG',await page.evaluate(()=>{
+      const tree=boardPowerTree(board);
+      return tree.nodes[0].childAmps>0 && tree.nodes[0].totalOutAmps>board.rails[0].amps && !!ui('pbTreeViz').querySelector('svg');
+    }));
+    await task('drc');
+    await page.selectOption('#pbFabPreset','proto2');
+    check('fab profile switch updates DRC violations',await page.evaluate(()=>board.fab==='proto2'&&boardCheckAll(board).drcMfg.some(r=>r.status==='fail')));
+    await task('interfaces');
+    await page.selectOption('#pbHsPreset','pcie4');
+    check('high-speed interface calculates timing and insertion loss',await page.evaluate(()=>{
+      const ev=boardEvaluateHs(board);
+      return board.hs.preset==='pcie4'&&ev.reqWDiff>0&&ev.totalLossDb>0&&ev.stubResGhz>0;
+    }));
+    await task('stackup');
+    await page.check('#pbOptMask');
+    await page.check('#pbOptCpwg');
+    check('stackup designer updates solder mask, CPWG and impedance table',await page.evaluate(()=>board.stackOpts.mask&&board.stackOpts.cpwg&&ui('pbCustom').querySelectorAll('[data-sel-layer]').length>=4));
+    await task('bga');
+    await page.selectOption('#pbBgaPreset','wlcsp64');
+    check('BGA planner evaluates VIPPO escape layers and renders SVG',await page.evaluate(()=>{
+      const ev=boardEvaluateBga(board);
+      return board.bga.style==='vippo'&&ev.estLayers>=1&&!!ui('pbCustom').querySelector('.pb-bga-svg');
+    }));
+    // PCB Phases 7-9 (Thermal & PDN Opt, RF, Assembly/BOM, KiCad)
+    await task('thermal');
+    check('thermal compares cooling options and scans PDN peaks',await page.evaluate(()=>{
+      const ev=boardEvaluateThermal(board);
+      return ev.tjHs<ev.tjBare && ev.tjForced<ev.tjBare && ev.maxZ>0;
+    }));
+    await task('rf');
+    check('RF matching and Butterworth filter compute L/C and lambda/4',await page.evaluate(()=>{
+      const ev=boardEvaluateRf(board);
+      return ev.q>0 && ev.lpL_nH>0 && ev.ladder.length===5 && ev.lam4Mm>0;
+    }));
+    await task('mfg');
+    check('assembly checks stencil area ratio and BOM savings',await page.evaluate(()=>{
+      const ev=boardEvaluateMfg(board);
+      return ev.areaRatio>0 && ev.bomUnit>ev.bomAlt && ev.savings>0;
+    }));
+    await task('kicad');
+    await page.click('#pbKicadSample');
+    check('KiCad parser extracts nets/lengths and generates .kicad_dru',await page.evaluate(()=>
+      boardKicadData.segCount===4 && boardKicadData.viaCount===2 && ui('pbDruOut').value.includes('(constraint track_width')));
+    await task('hv');
+    check('HV creepage & clearance computes IPC-2221B, IEC 60664-1 and altitude derating',await page.evaluate(()=>{
+      const r0 = boardEvaluateHv(board);
+      const hi = boardEvaluateHv({...board, hv:{...board.hv, altM:4000, pd:3}});
+      return r0.ipcMinMm>0 && r0.iecCreepBasicMm>=r0.iecClearBasicMm &&
+        r0.iecCreepReinfMm===r0.iecCreepBasicMm*2 && hi.altFactor>1.2 && hi.iecCreepBasicMm>r0.iecCreepBasicMm;
+    }));
+    await task('xtalk');
+    check('crosstalk & via 3D parasitics compute NEXT/FEXT, 3W rule and 50-ohm anti-pad',await page.evaluate(()=>{
+      const r = boardEvaluateXtalk(board);
+      return r.lSatMm>0 && r.cur.nextPct>0 && r.rules.length===4 && r.rules[2].nextPct<r.rules[0].nextPct &&
+        r.cViaPf>0 && r.lViaNh>0 && r.zViaOhm>10 && r.antipadOpt50Mm>0 && r.fStubGhz>0;
+    }));
+    await task('emc_pcb');
+    check('EMC pre-compliance computes DM/CM emissions, stitching pitch and cavity modes',await page.evaluate(()=>{
+      const r = boardEvaluateEmcPcb(board);
+      return Number.isFinite(r.eDmDbuv) && Number.isFinite(r.eCmDbuv) && r.fccLimitDbuv===43.5 &&
+        r.stitchL20Mm>0 && r.stitchL10Mm>r.stitchL20Mm && r.modes.length===4 && r.modes[0].fMhz>0;
+    }));
+    await task('flex_panel');
+    check('flex bend radius and panelization optimizer compute strain, packing and unit cost',await page.evaluate(()=>{
+      const r = boardEvaluateFlexPanel(board);
+      const dyn = boardEvaluateFlexPanel({...board, flex:{...board.flex, flexMode:'dynamic'}});
+      return r.minBendRmm>0 && r.strainPct>0 && dyn.minBendRmm>r.minBendRmm &&
+        r.bestN>=Math.max(r.n0,r.n90) && r.utilPct>0 && r.utilPct<=100 &&
+        r.tiers.length===4 && r.tiers[3].unitUsd<r.tiers[0].unitUsd;
+    }));
+    await task('schematics');
+    check('PCB Schematics view switches topologies, renders SVG and exports KiCad .kicad_sch',await page.evaluate(()=>{
+      const ok1 = !!ui('pbSchTopo') && !!ui('pbSvgSch') && ui('pbCustom').querySelectorAll('tbody tr').length>=1;
+      ui('pbSchTopo').value = 'hs_diff'; ui('pbSchTopo').dispatchEvent(new Event('change'));
+      return ok1 && ui('pbSvgSch').outerHTML.includes('Diff Pair') && boardGenerateKicadSch(board,'pdn').includes('(kicad_sch');
+    }));
     check('no PCB workspace errors',!errs.length,errs.join('; '));
   }finally{await browser.close();}
 });
@@ -398,6 +807,68 @@ suite('IC design models and workspace', async () => {
     await task('timing');
     await page.fill('#ic-pathMin','900');
     check('invalid delay order clears stale results',/Minimum delays/.test(await read('#icMessage'))&&!(await read('#icMetrics')));
+
+    // IC Workbench Phases 1-6 (Dashboard, PVT Corners, EKV/LUT, Mismatch/Noise, OTA, EM/OCV, SPICE)
+    await task('dashboard');
+    check('IC dashboard renders PVT sign-off checks',await page.evaluate(()=>ui('icCustom').querySelectorAll('tr.pb-click').length>=8));
+    await page.click('#icProjOta');
+    check('SKY130 OTA preset switches to EKV and SKY130 stack',await page.evaluate(()=>icState.profile==='sky'&&icState.deviceModel==='ekv'&&icState.meta.name.includes('OTA')));
+    await page.click('#icProjClone');
+    check('IC clone revision increments Rev A to Rev B and pins baseline',await page.evaluate(()=>icState.meta.rev==='Rev B'&&icPinned!==null&&icProjects.length>=3));
+    await task('corners');
+    check('PVT corner matrix evaluates all 5 corners',await page.evaluate(()=>ui('icCustom').querySelectorAll('tbody tr').length===5));
+    await task('mos');
+    await page.fill('#ic-gate','0.35');
+    check('EKV model computes subthreshold weak-inversion current',await page.evaluate(()=>{
+      const r=icEvaluate('mos',icState).results;
+      return r[0].value>0 && r[3].value>15 && ui('icOverview').textContent.includes('Weak inv.');
+    }));
+    await page.selectOption('#icDevModel','lut');
+    await task('sizing');
+    check('PDK gm/ID LUT sizing reports ID/W and fT',await page.evaluate(()=>ui('icOverview').textContent.includes('LUT:')&&icEvaluate('sizing',icState).results[2].value>0));
+    await task('noise');
+    check('Pelgrom mismatch and thermal+1/f noise render PSD plot',await page.evaluate(()=>{
+      const ev=icEvaluateNoiseMismatch(icState);
+      return ev.sigVos3Mv>0 && ev.fcHz>0 && ev.vrmsTotUv>0 && !!ui('icCustom').querySelector('svg');
+    }));
+    await task('ota');
+    await page.click('#icOtaAuto');
+    check('OTA designer computes gain/GBW/PM and renders Bode plot',await page.evaluate(()=>{
+      const ev=icEvaluateOta(icState);
+      return ev.gainDb>40 && ev.gbwMhz>0 && ev.pmDeg>50 && !!ui('icCustom').querySelector('svg');
+    }));
+    await task('em');
+    check('EM and repeater planner flags SKY130 M1 density violation',await page.evaluate(()=>{
+      const ev=icEvaluateEm(icState);
+      return ev.jDc>ev.jLim && ev.nOpt>=1 && ev.minWidthEm>1;
+    }));
+    await task('spice');
+    check('SPICE and xschem exporters generate valid .cir and .sch decks',await page.evaluate(()=>{
+      const txt=ui('icSpiceOut').value;
+      const xsch=icXschemExport(icState,'ota');
+      return txt.includes('.model nch') && txt.includes('.ac dec 20') && txt.includes('.noise') &&
+        xsch.includes('xschem version') && xsch.includes('devices/nfet_01v8.sym');
+    }));
+    // IC Phases 7-8 (LDO & Bandgap, PLL & SAR ADC) + Transistor Schematics
+    await task('ldo');
+    await page.click('#icBgrZero');
+    check('LDO & Bandgap compute stability, zero TC and render transistor schematics',await page.evaluate(()=>{
+      const ev=icEvaluateLdo(icState);
+      return ev.dropoutV>0 && ev.pmFull>0 && Math.abs(ev.netTcPpm)<5 && ev.vrefMv>1000 &&
+        !!ui('icSvgLdo') && !!ui('icSvgBgr');
+    }));
+    await task('pll');
+    check('PLL loop filter and SAR ADC compute settling and render schematics',await page.evaluate(()=>{
+      const ev=icEvaluatePll(icState);
+      return ev.foutMhz===2000 && ev.rpK>0 && ev.c1Pf>0 && ev.ktcUv>0 && ev.reqSettleNs>0 &&
+        !!ui('icSvgPll') && !!ui('icSvgSar');
+    }));
+    await task('schematics');
+    check('IC Schematics view switches topologies, renders SVG and device table',await page.evaluate(()=>{
+      const ok1 = !!ui('icSchTopo') && !!ui('icCustom').querySelector('svg') && ui('icCustom').querySelectorAll('tbody tr').length>=4;
+      ui('icSchTopo').value = 'bgr'; ui('icSchTopo').dispatchEvent(new Event('change'));
+      return ok1 && !!ui('icSvgBgr');
+    }));
     check('IC workspace ran without exceptions',!errs.length,errs.join('; '));
   }finally{await browser.close();}
 });
@@ -1102,7 +1573,7 @@ suite('sortable tables re-order', async () => {
   try {
     const r = await page.evaluate(() => {
       const out = { tables: 0, dead: [] };
-      for (const t of ['table', 'tools', 'trends', 'eng', 'ic', 'pcb', 'mats', 'data', 'chem', 'phys']) {
+      for (const t of ['table', 'tools', 'trends', 'eng', 'ic', 'pcb', 'dsp', 'ant', 'mats', 'data', 'chem', 'phys']) {
         switchTab(t);
         const view = document.querySelector('.view.active') || document.body;
         /* index the tables rather than holding references: some renders replace the
@@ -1152,7 +1623,7 @@ suite('accessible names', async () => {
   try {
     const r = await page.evaluate(() => {
       const out = { unnamed: [], total: 0, liveRegions: 0, labelled: 0 };
-      for (const t of ['table', 'tools', 'trends', 'eng', 'ic', 'pcb', 'mats', 'data', 'chem', 'phys']) {
+      for (const t of ['table', 'tools', 'trends', 'eng', 'ic', 'pcb', 'dsp', 'ant', 'mats', 'data', 'chem', 'phys']) {
         switchTab(t);
         for (const el of document.querySelectorAll('input, select, textarea')) {
           if (el.type === 'hidden') continue;
@@ -1190,7 +1661,7 @@ suite('responsive layout', async () => {
       await page.waitForSelector('#pt .cell', { timeout: 20000 });
       const worst = await page.evaluate(() => {
         let max = 0, who = '';
-        for (const t of ['table', 'tools', 'trends', 'eng', 'ic', 'pcb', 'mats', 'data', 'chem', 'phys']) {
+        for (const t of ['table', 'tools', 'trends', 'eng', 'ic', 'pcb', 'dsp', 'ant', 'mats', 'data', 'chem', 'phys']) {
           switchTab(t);
           const d = document.documentElement;
           const over = d.scrollWidth - d.clientWidth;
@@ -1647,7 +2118,7 @@ suite('bundle guard', () => {
     return;
   }
   const size = fs.statSync(file).size;
-  check('standalone reference stays below 1 MB', size > 400000 && size < 1000000, size + ' bytes');
+  check('standalone reference stays below 1.58 MB', size > 400000 && size < 1580000, size + ' bytes');
   const html = fs.readFileSync(file, 'utf8');
   const [before,after] = fs.readFileSync(SOURCE,'utf8').split('<script src="elements.js"></script>');
   const data = fs.readFileSync(path.join(ROOT,'elements.js'),'utf8').trim();
@@ -3509,7 +3980,7 @@ suite('missing data guard', async () => {
     await page.goto('file://' + target);
     await page.waitForSelector('.tab', { timeout: 20000 });
     const r = await page.evaluate(() => {
-      const tabs = ['table', 'trends', 'chem', 'eng', 'ic', 'pcb', 'mats', 'shop', 'phys', 'tools', 'data'];
+      const tabs = ['table', 'trends', 'chem', 'eng', 'ic', 'pcb', 'dsp', 'ant', 'ana', 'mats', 'shop', 'phys', 'tools', 'data'];
       const out = { views: {} };
       tabs.forEach(t => switchTab(t));
       tabs.forEach(t => { const v = document.getElementById(t + '-view'); out.views[t] = (v ? v.textContent : '').trim().slice(0, 80); });
