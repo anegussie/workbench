@@ -156,7 +156,7 @@ body.comparing .table-wrap{padding-right:392px}
 /* ---------- calculators / rules cards ---------- */
 .calc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:10px}
 .calc{background:var(--bg3);border:1px solid var(--border);border-radius:8px;padding:10px}
-.calc h4{font-size:11px;color:var(--blue);margin-bottom:6px}
+.calc h4{font-size:12px;color:var(--blue);margin-bottom:6px}
 .calc-search{display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}
 .calc-search input{background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:7px 11px;border-radius:6px;font-size:12px;width:100%;max-width:440px}
 .calc-search input:focus{outline:none;border-color:var(--blue)}
@@ -166,9 +166,14 @@ body.comparing .table-wrap{padding-right:392px}
 .calc input[type="text"]{min-width:120px}
 .calc input[type="number"]{width:78px}
 .calc select.halfsel{max-width:320px;min-width:200px;font-size:10px;flex:1 1 200px}
-.calc .out{font-size:11px;line-height:1.5}
+.calc .out{font-size:12px;line-height:1.5}
 .calc .out b{color:var(--cyan)}
-.calc .hint{font-size:9px;color:var(--muted);margin-top:5px;line-height:1.4}
+/* The hint carries the caveats - what a number does not account for - so it was set smaller than the
+   figure it qualifies, at 9px in muted colour. Raised to 11px so the caveat is readable rather than
+   faint, keeping the hierarchy title >= figure >= hint. */
+.calc .hint{font-size:11px;color:var(--muted);margin-top:6px;line-height:1.45}
+.calc-section{grid-column:1/-1;font-size:12px;font-weight:600;color:var(--blue);margin-top:6px;padding-bottom:3px;border-bottom:1px solid var(--border)}
+.calc-section:first-child{margin-top:0}
 .out-list{margin-top:6px}
 .chips{display:flex;gap:4px;flex-wrap:wrap}
 .chip{background:var(--bg);border:1px solid var(--border);border-radius:4px;padding:2px 7px;font-size:9px;cursor:pointer;color:var(--text)}
@@ -3888,7 +3893,10 @@ function partReport(){
   const mass = kg >= 0.1 ? kg.toFixed(3)+' kg ('+(kg*2.2046).toFixed(2)+' lb)' : g >= 1 ? g.toFixed(1)+' g ('+(kg*2.2046).toFixed(3)+' lb)' : (g*1000).toFixed(0)+' mg';
   out.innerHTML = '<div class="out"><b>'+shape+' of '+m.name+'</b> - volume '+(Vmm3/1000).toFixed(Vmm3/1000 >= 10 ? 1 : 3)+' cm3, mass '+mass+'</div>'+
     (m.cost != null ? '<div class="out">Material cost roughly $'+(kg*m.cost).toFixed(2)+' at $'+m.cost+'/kg.</div>' : '<div class="hint">No cost figure for this material.</div>')+
-    '<div class="hint">'+(isNum(m.strength) ? 'Strength about '+m.strength+' MPa'+(m.isMat ? '' : ' (pure element; its alloys are usually stronger). ') : '')+'Simple shapes only - apply the safety factors your code requires.</div>';
+    /* the strength is a figure, not a caveat: it belongs in .out, and gluing it to the next sentence
+       with no delimiter printed "215 MPaSimple shapes only" */
+    (isNum(m.strength) ? '<div class="out">Strength about '+m.strength+' MPa'+(m.isMat ? '' : ' (pure element; its alloys are usually stronger).')+'</div>' : '')+
+    '<div class="hint">Simple shapes only - apply the safety factors your code requires.</div>';
 }
 /* AWG: exact diameter from the standard formula, so any gauge works, not just
    the four sizes a lookup table would carry */
@@ -6910,6 +6918,97 @@ function awgReport(){
     '<div class="hint">Allowable rise '+engFmt(dT,0)+' K ('+insT+' C rating minus '+engFmt(amb,0)+' C ambient). Ampacity comes from the heat balance I = pi*sqrt(h*dT/(4*rho))*d^1.5, anchored on AWG 12 copper at 20 A, so it is a fit rather than a table value.'+(bund > 1 ? ' Bundling derate'+bundNote+' is an empirical allowance for shared heat, not a code factor.' : '')+' Neighbouring gauges at the same conditions: '+tbl+'. For building wire consult the NEC/IEC tables - this is a reference estimate, not a code compliance figure.</div>';
 }
 let toolsFilterQ = '';
+
+/* The calculator tab holds 100 panels in one flat auto-fill grid, so it can only be searched, never
+   scanned. Domains are declared as an ordered list of [heading, titles] and the cards are regrouped
+   under those headings at render time, which keeps this list as the single source of truth instead of
+   editing the long renderTools literal. A title that is not listed falls into a "More calculators"
+   bucket rather than disappearing, and the test suite asserts that bucket is empty. */
+const CALC_DOMAINS = [
+  ['Chemistry and materials', [
+    'Molar mass & composition', 'Making a solution', 'Ideal gas', 'Phase state at T and P',
+    'Radioactivity and decay', 'pH and buffers', 'Cell voltage from two half-reactions',
+    'Empirical formula from an analysis', 'Alloy mixer (rule of mixtures)',
+    'Vapor pressure at a temperature', 'Galvanic couple check', 'Element substitutes',
+    'Carbon equivalent (weldability)', 'X-ray diffraction (Bragg)']],
+  ['Electrical and power distribution', [
+    'Wire resistance and heating', 'PCB trace current capacity', 'Skin depth and AC wire resistance',
+    'Three-phase power', 'Fault current and interrupting rating', 'Cable short-circuit withstand',
+    'Earthing loop verification', 'Earth electrode resistance', 'DC cable voltage drop',
+    'AWG wire ampacity', 'Conductor material trade', 'Transformer ratio and reflected impedance',
+    'Fuse size and derating', 'Fuse and cable coordination']],
+  ['Electronics and semiconductors', [
+    'Johnson noise floor', 'Thermal voltage and transconductance', 'Shot and kTC noise floors',
+    'Metal contact potential', 'MOSFET subthreshold', 'Intrinsic carrier density',
+    'Bandgap reference', 'LED series resistor', '4-20 mA loop reading', 'Op-amp gain',
+    'RC filter corner', 'Rise time to bandwidth', '555 astable', 'Strain gauge bridge',
+    'Voltage divider under load', 'Zener shunt regulator', 'I2C pull-up sizing',
+    'Smoothing capacitor', 'LC resonance', 'Buck converter', 'Power factor correction',
+    'Current sense shunt', 'ADC resolution', 'MOSFET switching and gate losses',
+    'Schmitt trigger hysteresis', 'NTC thermistor (B-parameter)', 'Battery energy and runtime',
+    'Battery pack builder',
+    'Resistor colour code', 'Logic level shifter (BSS138)', 'Boost converter',
+    'Capacitor energy and pulse']],
+  ['Thermal and heat', [
+    'Heat a chunk of element', 'Thermal conductivity from resistivity', 'Insulation and heat loss',
+    'Time to reach temperature', 'Service temperature vs melting point',
+    'Humid air (psychrometrics)', 'Heat exchanger LMTD and area',
+    'Heat sink thermal resistance', 'RTD resistance']],
+  ['Mechanical and structural', [
+    'Part weight and material cost', 'Beam bending stress and deflection', 'Column buckling (Euler)',
+    'Shaft torsion and twist', 'Minimum rebar for shrinkage and temperature',
+    'Pressure vessel wall (thin cylinder)', 'Belt or chain drive sizing',
+    'Interference (shrink or press) fit', 'Gear tooth bending (Lewis)',
+    'Shaft critical speed (whirling)', 'Bolt tightening torque', 'Compression spring',
+    'Bearing life (L10)', 'Spur gear pair', 'Motor torque and synchronous speed',
+    'Shaft key shear and bearing', 'Fillet weld shear', 'Thermal stress & CTE mismatch']],
+  ['Fluids and process', [
+    'Valve flow coefficient (Kv / Cv)', 'Pipe pressure loss', 'Hydraulic cylinder',
+    'Pump and fan affinity laws', 'Orifice and venturi flow', 'Open channel flow (Manning)',
+    'Weir flow', 'Water hammer surge', 'Combustion air and flue gas']],
+  ['Reference', [
+    'Unit converter', 'Constants you keep needing', 'Screen elements by requirement']]
+];
+const CALC_DOMAIN_OF = (() => {
+  const m = new Map();
+  CALC_DOMAINS.forEach(([d, titles]) => titles.forEach(t => m.set(t, d)));
+  return m;
+})();
+
+function groupCalcCards(){
+  const grid = document.querySelector('#tools-view .calc-grid');
+  if(!grid) return;
+  const cards = Array.from(grid.querySelectorAll(':scope > .calc'));
+  const buckets = new Map();
+  const stray = [];
+  cards.forEach(c => {
+    const h4 = c.querySelector('h4');
+    const d = h4 ? CALC_DOMAIN_OF.get(h4.textContent) : undefined;
+    if(!d){ stray.push(c); return; }
+    if(!buckets.has(d)) buckets.set(d, []);
+    buckets.get(d).push(c);
+  });
+  const frag = document.createDocumentFragment();
+  CALC_DOMAINS.forEach(([d]) => {
+    const list = buckets.get(d);
+    if(!list || !list.length) return;
+    const h = document.createElement('div');
+    h.className = 'calc-section';
+    h.textContent = d;
+    frag.appendChild(h);
+    list.forEach(c => frag.appendChild(c));
+  });
+  if(stray.length){
+    const h = document.createElement('div');
+    h.className = 'calc-section';
+    h.textContent = 'More calculators';
+    frag.appendChild(h);
+    stray.forEach(c => frag.appendChild(c));
+  }
+  grid.textContent = '';
+  grid.appendChild(frag);
+}
+
 function toolsFilter(){
   const q = toolsFilterQ.trim().toLowerCase();
   const cards = document.querySelectorAll('#tools-view .calc');
@@ -6922,8 +7021,18 @@ function toolsFilter(){
     c.style.display = match ? '' : 'none';
     if(match) shown++;
   });
+  /* Hide any heading whose cards are all filtered out, so a query does not leave orphan headings. */
+  document.querySelectorAll('#tools-view .calc-section').forEach(h => {
+    let vis = 0;
+    for(let n = h.nextElementSibling; n && !n.classList.contains('calc-section'); n = n.nextElementSibling){
+      if(n.style.display !== 'none') vis++;
+    }
+    h.style.display = vis ? '' : 'none';
+  });
   const info = document.getElementById('toolsFilterInfo');
-  if(info) info.textContent = q ? (shown + ' of ' + cards.length + ' calculators match \u201C' + toolsFilterQ.trim() + '\u201D') : '';
+  if(info) info.textContent = q
+    ? (shown + ' of ' + cards.length + ' calculators match \u201C' + toolsFilterQ.trim() + '\u201D')
+    : (cards.length + ' calculators');
 }
 function renderTools(){
   const v = document.getElementById('tools-view');
@@ -7466,6 +7575,8 @@ function renderTools(){
       '<option value="fermi">Fermi energy</option></select></div>'+
       '<div id="selOut"></div></div>'+
     '</div>';
+  groupCalcCards();
+  toolsFilter();
   v.querySelectorAll('[id$="Out"]').forEach(el => el.setAttribute('aria-live', 'polite'));
   renderSheet();
   const on = (id, handler) => document.getElementById(id).addEventListener('input', handler);

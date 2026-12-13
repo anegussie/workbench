@@ -2858,10 +2858,39 @@ suite('tools search filter', async () => {
       type('BEARING');
       if (shown().length === 0) out.hits.push('filter is case sensitive');
 
-      // clearing restores everything and empties the info line
+      // clearing restores everything and reports the total rather than an empty line
       type('');
       if (shown().length !== total) out.hits.push('clearing did not restore all: ' + shown().length + '/' + total);
-      if (document.getElementById('toolsFilterInfo').textContent !== '') out.hits.push('info not cleared');
+      const cleared = document.getElementById('toolsFilterInfo').textContent;
+      if (!new RegExp('^' + total + ' calculators$').test(cleared)) out.hits.push('info after clear should report the total, got: ' + cleared);
+
+      // panels are grouped under domain headings so the tab can be scanned, not only searched
+      const secs = [...document.querySelectorAll('#tools-view .calc-section')];
+      if (secs.length < 5) out.hits.push('expected several domain headings, got ' + secs.length);
+      if (secs.some(s => /More calculators/.test(s.textContent))) out.hits.push('a calculator fell outside every declared domain');
+      const headingTexts = secs.map(s => s.textContent);
+      if (new Set(headingTexts).size !== headingTexts.length) out.hits.push('duplicate domain heading');
+      const grid = document.querySelector('#tools-view .calc-grid');
+      if (!grid || !grid.firstElementChild || !grid.firstElementChild.classList.contains('calc-section'))
+        out.hits.push('grid does not start with a domain heading');
+      // every card under the grid must sit under some heading, none orphaned before the first one
+      const unheaded = [...grid.children].filter(el => el.classList.contains('calc') && !el.previousElementSibling);
+      if (unheaded.length) out.hits.push(unheaded.length + ' card(s) sit before the first heading');
+
+      // no heading may be visible with no visible card beneath it
+      const cardsUnder = h => {
+        for (let n = h.nextElementSibling; n && !n.classList.contains('calc-section'); n = n.nextElementSibling)
+          if (n.classList.contains('calc') && n.style.display !== 'none') return true;
+        return false;
+      };
+      const checkHeadings = label => {
+        const orphan = secs.filter(s => s.style.display !== 'none' && !cardsUnder(s));
+        if (orphan.length) out.hits.push('orphan heading(s) after ' + label + ': ' + orphan.map(s => s.textContent).join(', '));
+      };
+      checkHeadings('no query');
+      type('weld');
+      checkHeadings('"weld"');
+      type('');
 
       // filter survives a tab switch away and back (renderTools rebuilds the view)
       type('transformer');
@@ -2873,6 +2902,61 @@ suite('tools search filter', async () => {
       return out;
     });
     check('tools search filters, counts, and persists', r.hits.length === 0, r.hits.join(' | '));
+    check('no errors', errs.length === 0, errs.join('; '));
+  } finally {
+    await browser.close();
+  }
+});
+
+/* A calculator's caveat is the sentence that tells the reader what the figure omits, so it must never
+   be visually smaller than the figure it qualifies, and it must never be glued onto that figure
+   without a delimiter (one panel printed "215 MPaSimple shapes only"). Both are checked here. */
+suite('calculator caveat typography and sentence delimiters', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#tools-view .calc-grid', { timeout: 10000 });
+    const r = await page.evaluate(() => {
+      const out = { hits: [], cards: 0, hints: 0 };
+      const cards = [...document.querySelectorAll('#tools-view .calc-grid .calc')];
+      out.cards = cards.length;
+      const px = el => parseFloat(getComputedStyle(el).fontSize);
+
+      /* title >= figure >= hint, in every panel that has all three */
+      let ordered = 0;
+      cards.forEach(c => {
+        const h4 = c.querySelector('h4'), fig = c.querySelector('.out'), hint = c.querySelector('.hint');
+        if (!h4 || !fig || !hint) return;
+        ordered++;
+        out.hints++;
+        const t = px(h4), f = px(fig), h = px(hint);
+        if (h < 11) out.hits.push('caveat hint below 11px: ' + h);
+        if (h > f) out.hits.push(((h4.textContent) || '') + ': hint ' + h + 'px larger than figure ' + f + 'px');
+        if (t < f) out.hits.push(((h4.textContent) || '') + ': title ' + t + 'px smaller than figure ' + f + 'px');
+      });
+      if (ordered < 20) out.hits.push('only ' + ordered + ' panels had title, figure and hint to compare');
+
+      /* no two sentences may abut without a delimiter. The legitimate abutments are chemistry and
+         unit fragments (NaCl, pKa, kPa, kWh, kHz), where the capital belongs to the token itself,
+         so they are named explicitly rather than pattern-matched away. */
+      const UNIT = /^(?:Cl|Ka|Pa|Wh|Hz|BSS|SiC|ACI|LMTD|MPa)$/;
+      cards.forEach(c => {
+        const t = ((c.querySelector('h4') || {}).textContent) || '';
+        c.querySelectorAll('.hint, .out').forEach(e => {
+          const s = e.textContent;
+          const re = /[a-z)](?=[A-Z][a-z])/g;
+          let m;
+          while ((m = re.exec(s))) {
+            const word = /[A-Z][a-z]+/.exec(s.slice(m.index + 1));
+            if (word && UNIT.test(word[0])) continue;
+            out.hits.push(t + ': sentence abuts without a delimiter at "' + s.slice(Math.max(0, m.index - 10), m.index + 12) + '"');
+          }
+        });
+      });
+      return out;
+    });
+    check('calculator caveats keep the title/figure/hint hierarchy', r.hits.length === 0, r.hits.slice(0, 6).join(' | '));
+    check('caveat checks actually ran', r.cards >= 90 && r.hints >= 60, 'cards ' + r.cards + ', caveated panels ' + r.hints);
     check('no errors', errs.length === 0, errs.join('; '));
   } finally {
     await browser.close();
