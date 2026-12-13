@@ -4640,41 +4640,74 @@ suite('Shot and kTC noise floors follow sqrt(2qIB) and sqrt(kBT/C)', async () =>
   } finally { await page.close(); }
 });
 
-suite('ADC panel folds the Johnson floor into effective bits', async () => {
+suite('ADC panel folds the Johnson floor, jitter and oversampling into effective bits', async () => {
   /* Independent reference. Signal is a full-scale sine at rms Vref/(2 sqrt 2), noise is the Johnson
      density integrated over the stated bandwidth:
        1 V, 16-bit, 10k, 1 MHz -> noise 12.83 uV rms, SNR 88.80 dB, ENOB 14.46 bits, costs 1.54
        3.3 V, 12-bit, 10k, 1 MHz -> SNR 99.17 dB, ENOB 16.18 bits, which exceeds 12, so quantization
-     is the limit and the panel must NOT claim thermal noise costs 4.18 bits. That branch is the
-     defect this suite exists to lock down. The panel draws its temperature from tools.jnT, so a
-     temperature change in the Johnson panel must refresh it too. */
+     is the limit and the panel must NOT claim thermal noise costs 4.18 bits.
+     Jitter floor is -20 log10(2 pi f t_j), which depends only on the product f x t_j:
+       1 MHz at 1 ps -> 104.04 dB, ENOB 16.99; 1 MHz at 10 ps and 10 MHz at 1 ps both -> 84.04 dB.
+     That coincidence is the free cross-check: two different (f, t_j) pairs must give one answer.
+     Oversampling buys 0.5 bit per doubling and only where quantization binds: 4x -> +1.00 bit. */
   const { browser, page, errs } = await launch(TARGET);
   try {
     await page.evaluate(() => switchTab('tools'));
     await page.waitForSelector('#adcOut', { timeout: 10000 });
     const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
-    const run = (vref, bits, rs, bw) => page.evaluate(([v, n, r, b]) => {
-      tools.adcVref = v; tools.adcBits = n; tools.adcRs = r; tools.adcBw = b; adcReport();
+    const run = (vref, bits, rs, bw, fin = 1e6, tj = 1, osr = 1) => page.evaluate(([v, n, r, b, f, j, o]) => {
+      tools.adcVref = v; tools.adcBits = n; tools.adcRs = r; tools.adcBw = b;
+      tools.adcFin = f; tools.adcTj = j; tools.adcOsR = o; adcReport();
       return document.getElementById('adcOut').innerText.replace(/\n/g, ' | ');
-    }, [vref, bits, rs, bw]);
+    }, [vref, bits, rs, bw, fin, tj, osr]);
 
     const t16 = await run(1.0, 16, 10000, 1e6);
     check('1 V 16-bit against 10k over 1 MHz gives 88.8 dB and 14.46 ENOB',
       Math.abs(num(/SNR ([\d.]+) dB, ENOB ([\d.]+) bits/, t16) - 88.8) < 0.1 &&
       Math.abs(num(/ENOB ([\d.]+) bits/, t16) - 14.46) < 0.02, t16.slice(0, 260));
     check('thermal noise costs 1.54 of the 16 bits',
-      Math.abs(num(/costs ([\d.]+) of the 16/, t16) - 1.54) < 0.02, t16.slice(0, 260));
-    check('the hint labels the figure as the thermal floor only, still ignoring jitter',
-      /thermal floor only/.test(t16) && /still ignores jitter/.test(t16), t16.slice(0, 400));
+      Math.abs(num(/cost(?:s|ing) ([\d.]+) of the 16/, t16) - 1.54) < 0.02, t16.slice(0, 300));
+    check('at 1 MHz and 1 ps the binding limit is thermal noise, not jitter',
+      /limited by thermal noise/.test(t16) && !/limited by aperture jitter/.test(t16), t16.slice(0, 300));
+
+    const tJ = await run(1.0, 16, 10000, 1e6, 1e6, 1);
+    check('1 MHz at 1 ps gives a 104.0 dB jitter floor and 16.99 ENOB',
+      Math.abs(num(/Jitter floor.*?SNR ([\d.]+) dB, ENOB ([\d.]+) bits/, tJ) - 104.0) < 0.1 &&
+      Math.abs(num(/Jitter floor.*?ENOB ([\d.]+) bits/, tJ) - 16.99) < 0.02, tJ.slice(0, 320));
+
+    const j10ps = await run(1.0, 16, 10000, 1e6, 1e6, 10);
+    const j10mhz = await run(1.0, 16, 10000, 1e6, 1e7, 1);
+    const n10ps = num(/Jitter floor.*?SNR ([\d.]+) dB/, j10ps);
+    const n10mhz = num(/Jitter floor.*?SNR ([\d.]+) dB/, j10mhz);
+    check('1 MHz at 10 ps and 10 MHz at 1 ps give the same 84.0 dB, since only f x t_j matters',
+      Math.abs(n10ps - 84.0) < 0.1 && Math.abs(n10mhz - 84.0) < 0.1 && Math.abs(n10ps - n10mhz) < 0.01,
+      'got ' + n10ps + ' and ' + n10mhz);
+    check('when jitter binds the panel says aperture jitter is the limit',
+      /limited by aperture jitter/.test(j10ps), j10ps.slice(0, 300));
+
+    check('the hint names the jitter formula and keeps reference drift as ignored',
+      /-20 log10\(2 pi f t_j\)/.test(tJ) && /Reference drift is still ignored/.test(tJ), tJ.slice(0, 500));
 
     const t12 = await run(3.3, 12, 10000, 1e6);
     check('12-bit 3.3 V gives 99.2 dB and 16.18 ENOB',
       Math.abs(num(/SNR ([\d.]+) dB, ENOB ([\d.]+) bits/, t12) - 99.2) < 0.1 &&
       Math.abs(num(/ENOB ([\d.]+) bits/, t12) - 16.18) < 0.02, t12.slice(0, 260));
     check('when ENOB exceeds the bit count it says quantization is the limit, never a negative cost',
-      /quantization is the limit here, not noise/.test(t12) && !/costs/.test(t12), t12.slice(0, 300));
+      /quantization is the limit here, not noise/.test(t12) && !/cost/.test(t12), t12.slice(0, 300));
     check('the source resistance is rendered through engOhm, not as a dash',
       /10\.00 k\u03a9/.test(t12), t12.slice(0, 260));
+
+    const os4 = await run(3.3, 12, 10000, 1e6, 1e6, 1, 4);
+    check('oversampling 4x adds 1.00 bit where quantization binds',
+      /adds ([\d.]+) bits/.test(os4) && Math.abs(num(/adds ([\d.]+) bits/, os4) - 1.00) < 0.02,
+      os4.slice(0, 300));
+    check('effective ENOB with 4x oversampling is 13.00 bits, not the 12-bit ideal',
+      Math.abs(num(/Effective ENOB ([\d.]+) bits/, os4) - 13.00) < 0.02, os4.slice(0, 300));
+
+    const os4t = await run(1.0, 16, 10000, 1e6, 1e6, 1, 4);
+    check('oversampling 4x adds nothing where thermal noise already dominates',
+      /adds nothing/.test(os4t) && Math.abs(num(/Effective ENOB ([\d.]+) bits/, os4t) - 14.46) < 0.02,
+      os4t.slice(0, 300));
 
     await page.evaluate(() => { tools.jnT = 100; tools.jnTUnit = 'C'; jnReport(); adcReport(); snReport(); });
     const hot = await page.evaluate(() => document.getElementById('adcOut').innerText.replace(/\n/g, ' | '));
@@ -4683,8 +4716,225 @@ suite('ADC panel folds the Johnson floor into effective bits', async () => {
 
     check('a non-positive source resistance is refused', /positive number of ohms/.test(await run(1.0, 16, 0, 1e6)), 'expected a refusal');
     check('a zero bandwidth is refused', /positive number of hertz/.test(await run(1.0, 16, 10000, 0)), 'expected a refusal');
+    check('a zero input frequency is refused', /positive number of hertz/.test(await run(1.0, 16, 10000, 1e6, 0)), 'expected a refusal');
+    check('a negative aperture jitter is refused', /between 0 and 10,000 ps/.test(await run(1.0, 16, 10000, 1e6, 1e6, -1)), 'expected a refusal');
 
-    check('no page errors while probing the ADC thermal floor', errs.length === 0,
+    check('no page errors while probing the ADC floors', errs.length === 0,
+      errs.slice(0, 2).join('; '));
+  } finally { await page.close(); }
+});
+
+suite('Op-amp feedback noise is sqrt(4 kB T (R1||R2)) times the noise gain', async () => {
+  /* Independent reference. The feedback network's thermal density at the summing node is
+     sqrt(4 kB T (R1||R2)), multiplied by the noise gain, which is 1 + R2/R1 in BOTH topologies.
+     At tools.jnT = 25 C = 298.15 K:
+       10k/100k -> R1||R2 = 9.0909 k, density 12.235 nV/sqrt(Hz), noise gain 11,
+                    output density 134.58 nV/sqrt(Hz), 19.03 uV over 20 kHz.
+       1k/1k unity inverter -> R1||R2 = 500, noise gain 2, density 5.7386 nV/sqrt(Hz).
+     The unity case is the cross-check: sqrt(4 kB T x 2R) x 2 must equal sqrt(8 kB T R) exactly,
+     and both routes give 5.7386 nV/sqrt(Hz). */
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#opaOut', { timeout: 10000 });
+    const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
+    const run = (mode, r1, r2, bw) => page.evaluate(([m, a, c, b]) => {
+      tools.opaMode = m; tools.opaR1 = a; tools.opaR2 = c; tools.opaBw = b; opaReport();
+      return document.getElementById('opaOut').innerText.replace(/\n/g, ' | ');
+    }, [mode, r1, r2, bw]);
+
+    const t = await run('non', 10000, 100000, 20000);
+    check('10k/100k gives 134.58 nV/sqrt(Hz) at the output with noise gain 11',
+      Math.abs(num(/density ([\d.]+) nV/, t) - 134.58) < 0.1 &&
+      Math.abs(num(/noise gain ([\d.]+) \(/, t) - 11.00) < 0.01, t.slice(0, 320));
+    check('parallel combination is 9.09 k, not R1 alone',
+      /R1\|\|R2 = 9\.09 k\u03a9/.test(t), t.slice(0, 260));
+    check('integrated over 20 kHz that is 19.03 uV rms',
+      Math.abs(num(/Integrated.*?([\d.]+) \u00b5V rms/, t) - 19.03) < 0.05, t.slice(0, 320));
+
+    const u = await run('inv', 1000, 1000, 20000);
+    check('a unity-gain inverter gives 5.7386 nV/sqrt(Hz), matching sqrt(8 kB T R)',
+      Math.abs(num(/density ([\d.]+) nV/, u) - 5.7386) < 0.01, u.slice(0, 320));
+    const inv10 = await run('inv', 1000, 10000, 20000);
+    check('an inverting stage of gain -10 has noise gain 11, not 10',
+      Math.abs(num(/noise gain ([\d.]+) \(/, inv10) - 11.00) < 0.01 &&
+      /inverting, so 1 \+ R2\/R1 rather than R2\/R1/.test(inv10), inv10.slice(0, 320));
+    check('the inverting gain is not rendered with a doubled sign',
+      /inverting gain -10\.00 x/.test(inv10) && !/--10\.00/.test(inv10), inv10.slice(0, 260));
+
+    check('the hint keeps the op-amp own noise as absent from the data set',
+      /not in this file\u2019s data set/.test(t), t.slice(0, 700));
+
+    await page.evaluate(() => { tools.jnT = 373.15; tools.jnTUnit = 'K'; opaReport(); });
+    const hot = await run('non', 10000, 100000, 20000);
+    check('raising the Johnson temperature refreshes the density, scaling as sqrt(T)',
+      Math.abs(num(/density ([\d.]+) nV/, hot) - 150.56) < 0.15, hot.slice(0, 260));
+
+    check('a zero noise bandwidth is refused', /positive number of hertz/.test(await run('non', 10000, 100000, 0)), 'expected a refusal');
+
+    check('no page errors while probing op-amp feedback noise', errs.length === 0,
+      errs.slice(0, 2).join('; '));
+  } finally { await page.close(); }
+});
+
+suite('Cascaded RC stages shift the corner by 0.6436 buffered or 0.3742 loaded', async () => {
+  /* Independent reference, derived from the transfer functions rather than quoted. R = 10k,
+     C = 100 nF gives fc = 1/(2 pi RC) = 159.155 Hz.
+     Two buffered sections: |H| = 1/(1 + x^2), which hits 1/sqrt(2) at x = sqrt(sqrt(2) - 1)
+     = 0.6436, so the corner moves to 102.431 Hz. Two cascaded sections interact: the denominator
+     is (1 - x^2) + 3jx, so (1 - x^2)^2 + 9x^2 = 2 at x^2 = (sqrt(53) - 7)/2, giving x = 0.3742
+     and a corner of 59.562 Hz. High-pass mirrors both: x = sqrt(sqrt(2) + 1) = 1.5538 and
+     x = sqrt((7 + sqrt(53))/2) = 2.6721, so 247.291 Hz and 425.276 Hz.
+     Gain at 1 kHz (ratio 6.2832): buffered 0.0248 at -32.1 dB with phase -161.9 deg, and
+     cascaded 0.0233 at -32.6 dB with phase -153.9 deg. The failure this locks down is silent:
+     an engineer measuring 370 Hz from two "1 kHz" stages has not erred. */
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#rcOut', { timeout: 10000 });
+    const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
+    const run = (casc, type) => page.evaluate(([c, ty]) => {
+      tools.rcR = 10000; tools.rcC = 100; tools.rcCUnit = 'nF'; tools.rcType = ty; tools.rcAt = 1000; tools.rcCascade = c; rcReport();
+      return document.getElementById('rcOut').innerText.replace(/\n/g, ' | ');
+    }, [casc, type]);
+
+    const single = await run('single', 'lp');
+    check('one 10k/100nF stage corners at 159.155 Hz',
+      Math.abs(num(/corner frequency ([\d.]+) Hz/, single) - 159.155) < 0.01, single.slice(0, 260));
+
+    const buf = await run('buf2', 'lp');
+    check('two buffered stages corner at 102.431 Hz, which is 0.6436 x 159.155',
+      Math.abs(num(/corner frequency ([\d.]+) Hz/, buf) - 102.431) < 0.01 &&
+      /0\.6436 x the single-stage 159\.155 Hz/.test(buf), buf.slice(0, 300));
+    const load = await run('load2', 'lp');
+    check('two cascaded stages corner at 59.562 Hz, which is 0.3742 x 159.155',
+      Math.abs(num(/corner frequency ([\d.]+) Hz/, load) - 59.562) < 0.01 &&
+      /0\.3742 x the single-stage 159\.155 Hz/.test(load), load.slice(0, 300));
+
+    check('buffered gain at 1 kHz is 0.025 at -32.1 dB with phase -161.9 deg',
+      /gain 0\.025 \(-32\.1 dB\), phase -161\.9/.test(buf), buf.slice(0, 320));
+    check('cascaded gain at 1 kHz is 0.023 at -32.6 dB with phase -153.9 deg',
+      /gain 0\.023 \(-32\.6 dB\), phase -153\.9/.test(load), load.slice(0, 320));
+
+    const hbuf = await run('buf2', 'hp');
+    const hload = await run('load2', 'hp');
+    check('high-pass buffered corners at 247.291 Hz and cascaded at 425.276 Hz',
+      Math.abs(num(/corner frequency ([\d.]+) Hz/, hbuf) - 247.291) < 0.01 &&
+      Math.abs(num(/corner frequency ([\d.]+) Hz/, hload) - 425.276) < 0.01,
+      hbuf.slice(0, 260) + ' // ' + hload.slice(0, 260));
+
+    check('the hint states both factors, not just that the sections interact',
+      /0\.6436 x fc/.test(buf) && /0\.3742 x fc/.test(buf), buf.slice(0, 700));
+
+    check('no page errors while probing cascaded RC stages', errs.length === 0,
+      errs.slice(0, 2).join('; '));
+  } finally { await page.close(); }
+});
+
+suite('Rise time to bandwidth is 0.35/tr and the RC corner read backwards', async () => {
+  /* Independent reference. 0.35 is 2.2/(2 pi) = 0.3501, the 10-90% rise of a single pole counted
+     as 2.2 time constants, so the exact span ln(9) - ln(10/9) = 2.0919 gives 0.3329 instead and
+     0.35 runs about 5% high. At R = 1 kOhm:
+       1 ns   -> 0.35/1e-9 = 350.0 MHz, C = 1/(2 pi R bw) = 0.4547 pF
+       10 ns  -> 35.0 MHz, 4.547 pF
+       100 ns -> 3.5 MHz, 45.473 pF
+       1 us   -> 350.0 kHz, 454.728 pF
+     The point of the panel is that it is the RC panel's own equation seen from the other end, so
+     the bandwidth figure and the corner figure cannot drift apart. */
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#rtOut', { timeout: 10000 });
+    const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
+    const run = (tr, unit, r) => page.evaluate(([t, u, rr]) => {
+      tools.rtTr = t; tools.rtTrUnit = u; tools.rtR = rr; rtReport();
+      return document.getElementById('rtOut').innerText.replace(/\n/g, ' | ');
+    }, [tr, unit, r]);
+
+    const one = await run(1, 'ns', 1000);
+    check('a 1 ns rise needs 350.0 MHz', Math.abs(num(/needs ([\d.]+) MHz/, one) - 350.0) < 0.01, one.slice(0, 260));
+    check('across 1 kOhm that is 0.4547 pF', Math.abs(num(/that is ([\d.]+) pF/, one) - 0.4547) < 0.002, one.slice(0, 260));
+
+    const ten = await run(10, 'ns', 1000);
+    const hundred = await run(100, 'ns', 1000);
+    check('10 ns gives 35.0 MHz and 100 ns gives 3.5 MHz',
+      Math.abs(num(/needs ([\d.]+) MHz/, ten) - 35.0) < 0.01 &&
+      Math.abs(num(/needs ([\d.]+) MHz/, hundred) - 3.5) < 0.01,
+      ten.slice(0, 260) + ' // ' + hundred.slice(0, 260));
+    check('the capacitance scales inversely with rise time, 4.547 pF then 45.473 pF',
+      Math.abs(num(/that is ([\d.]+) pF/, ten) - 4.547) < 0.01 &&
+      Math.abs(num(/that is ([\d.]+) pF/, hundred) - 45.473) < 0.05,
+      ten.slice(0, 260) + ' // ' + hundred.slice(0, 260));
+
+    const micro = await run(1, 'us', 1000);
+    check('a 1 us rise is 350.0 kHz, not MHz', /needs 350\.000 kHz/.test(micro), micro.slice(0, 260));
+
+    check('the hint gives the coefficient origin and its 5 percent overshoot',
+      /2\.2\/\(2 pi\)/.test(micro) && /0\.3329/.test(micro) && /about 5% high/.test(micro), micro.slice(0, 700));
+    check('the hint ties it back to the RC panel rather than leaving it standalone',
+      /the RC panel corner read backwards/.test(micro), micro.slice(0, 700));
+
+    check('a zero rise time is refused', /positive number/.test(await run(0, 'ns', 1000)), 'expected a refusal');
+    check('a zero resistance is refused', /between 1 milliohm and 1 G-ohm/.test(await run(1, 'ns', 0)), 'expected a refusal');
+
+    check('no page errors while probing rise time and bandwidth', errs.length === 0,
+      errs.slice(0, 2).join('; '));
+  } finally { await page.close(); }
+});
+
+suite('Bandgap reference derives the PTAT slope from kB/q and reads the gap from the data set', async () => {
+  /* Independent reference at the Johnson panel's default 25 C = 298.15 K. The gap is data-set
+     value (e.bandgap in eV, and eV divided by the electron charge is volts). The PTAT slope is
+     derived: (kB/q) ln(N) = 8.61733e-5 x ln(8) = 179.19 uV/K, so the term at 298.15 K is 53.426 mV.
+     Vbe is labelled representative, 0.7 - 0.002 x (T - 300) = 0.7037 V, and the pair sums to
+     0.7571 V. The ratio needed to land on silicon's 1.12 V is (1.12 - 0.7037)/0.053426 = 7.79.
+     Doubling N to 16 gives 238.92 uV/K and 71.235 mV, needing only 5.84. Germanium's 0.66 V gap
+     sits below the Vbe, so no positive ratio reaches it, and N = 1 gives no PTAT at all. */
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#bgOut', { timeout: 10000 });
+    const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
+    const run = (el, n) => page.evaluate(([e, nn]) => {
+      tools.bgEl = e; tools.bgN = nn; tools.jnT = 25; tools.jnTUnit = 'C'; bgReport();
+      return document.getElementById('bgOut').innerText.replace(/\n/g, ' | ');
+    }, [el, n]);
+
+    const si = await run('Si', 8);
+    check('silicon reads 1.12 eV and states it is 1.12 V across the charges',
+      /Si bandgap 1\.12 eV, that is 1\.12 V/.test(si), si.slice(0, 260));
+    check('the PTAT slope at N = 8 is 179.2 uV/K, matching (kB/q) ln 8',
+      Math.abs(num(/slope \(kB\/q\) ln\(8\) = ([\d.]+) \u00b5V\/K/, si) - 179.19) < 0.05, si.slice(0, 300));
+    check('the PTAT term at 298.15 K is 53.43 mV',
+      Math.abs(num(/giving ([\d.]+) mV at 298\.15 K/, si) - 53.426) < 0.01, si.slice(0, 300));
+    check('the pair sums to 0.757 V against a representative 0.704 V Vbe',
+      /0\.704 V Vbe the pair sums to 0\.757 V/.test(si), si.slice(0, 300));
+    check('landing on 1.12 V needs R2/R1 = 7.79',
+      Math.abs(num(/need R2\/R1 = ([\d.]+) on that/, si) - 7.79) < 0.02, si.slice(0, 320));
+
+    const n16 = await run('Si', 16);
+    check('doubling N to 16 raises the slope to 238.9 uV/K and the term to 71.24 mV',
+      Math.abs(num(/slope \(kB\/q\) ln\(16\) = ([\d.]+) \u00b5V\/K/, n16) - 238.92) < 0.05 &&
+      Math.abs(num(/giving ([\d.]+) mV at/, n16) - 71.235) < 0.01, n16.slice(0, 320));
+    check('more PTAT means a smaller required ratio, 5.84 instead of 7.79',
+      Math.abs(num(/need R2\/R1 = ([\d.]+) on that/, n16) - 5.84) < 0.02, n16.slice(0, 320));
+
+    const ge = await run('Ge', 8);
+    check('germanium reads 0.66 eV and refuses a ratio below its Vbe rather than printing a negative',
+      /Ge bandgap 0\.66 eV/.test(ge) && /sits below the 0\.704 V Vbe/.test(ge) && !/R2\/R1 = -/.test(ge),
+      ge.slice(0, 320));
+
+    const c1 = await run('C', 1);
+    check('N = 1 gives no PTAT term instead of an infinite ratio',
+      /N = 1 gives no PTAT term/.test(c1) && !/Infinity/.test(c1), c1.slice(0, 320));
+
+    check('the hint keeps Vbe and its tempco as representative, not data-set values',
+      /representative device behaviour and are NOT in this file\u2019s data set/.test(si), si.slice(0, 700));
+    check('the temperature comes from the Johnson panel', /temperature comes from the Johnson panel/.test(si), si.slice(0, 700));
+
+    check('a device ratio of zero is refused', /between 1 and 1024/.test(await run('Si', 0)), 'expected a refusal');
+
+    check('no page errors while probing the bandgap reference', errs.length === 0,
       errs.slice(0, 2).join('; '));
   } finally { await page.close(); }
 });

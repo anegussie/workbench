@@ -3200,8 +3200,10 @@ const tools = {
   hxThIn:80, hxThOut:50, hxTcIn:20, hxTcOut:35, hxU:800, hxQ:20,
   orifFluid:'Water 20 C', orifCd:'Sharp-edged orifice plate', orifD:25, orifDP:50,
   loopLo:0, loopHi:100, loopMa:12,
-  opaR1:1000, opaR2:10000, opaMode:'non',
-  rcR:10000, rcC:100, rcCUnit:'nF', rcType:'lp', rcAt:1000,
+  opaR1:1000, opaR2:10000, opaMode:'non', opaBw:20000,
+  rcR:10000, rcC:100, rcCUnit:'nF', rcType:'lp', rcAt:1000, rcCascade:'single',
+  rtTr:1, rtTrUnit:'ns', rtR:1000,
+  bgEl:'Si', bgN:8,
   /* shop tab calculators: fillet weld, key, Manning, weir, water hammer, heat sink, 555, bridge, carbon equivalent */
   weldElec:'E7018', weldLeg:6, weldLen:100, weldF:25,
   keyD:30, keyW:8, keyH:7, keyL:50, keyT:150, keyTau:55, keySig:110,
@@ -3238,7 +3240,7 @@ const tools = {
   bcVin:12, bcVout:3.3, bcIout:1, bcFsw:500, bcL:10,
   pfcP:5, pfcPf1:0.7, pfcPf2:0.95,
   shImax:10, shVs:50,
-  adcVref:3.3, adcBits:12, adcRs:10000, adcBw:1000000,
+  adcVref:3.3, adcBits:12, adcRs:10000, adcBw:1000000, adcFin:1000000, adcTj:1, adcOsR:1,
   cdI:10, cdVsys:12, cdL:5, cdLenUnit:'m', cdMetal:'Cu', cdPct:3,
   wslI:2092, wslT:0.1, wslMetal:'Cu', wslInsl:'PVC',
   coordS:6, coordFuse:32, coordType:'slow', coordMetal:'Cu', coordInsl:'PVC',
@@ -5471,8 +5473,24 @@ function opaReport(){
   const inv = tools.opaMode === 'inv';
   const gain = inv ? -r2/r1 : 1 + r2/r1;
   const gAbs = Math.abs(gain);
-  out.innerHTML = '<div class="out"><b>'+(inv ? 'inverting' : 'non-inverting')+' gain '+(inv ? '-' : '')+gain.toFixed(2)+' x</b>'+(gAbs >= 1 ? ' ('+(20*Math.log10(gAbs)).toFixed(1)+' dB)' : ' ('+(20*Math.log10(gAbs)).toFixed(1)+' dB, attenuation)')+'</div>'+
-    '<div class="hint">Non-inverting: gain = 1 + R2/R1, input on the + terminal, phase preserved. Inverting: gain = -R2/R1, input through R1 into the virtual-ground - terminal, phase inverted. Keep both resistors in the 1k-100k range: higher values add Johnson noise and bias-current offset, lower ones load the previous stage. For AC, the feedback capacitor across R2 sets a low-frequency corner at 1/(2 x pi x R2 x C).</div>';
+  /* The hint below already says "higher values add Johnson noise" without ever computing it. The
+     feedback network's thermal density is sqrt(4 kB T (R1||R2)) at the summing node, and it is
+     multiplied by the noise gain, which is 1 + R2/R1 in BOTH topologies - so an inverting stage of
+     gain -10 has noise gain 11, not 10. Cross-check: a unity-gain inverter has R1 = R2, giving
+     sqrt(4 kB T x 2R) x 2, which is exactly sqrt(8 kB T R). */
+  const bw = num(tools.opaBw);
+  const T = toKelvinRaw(num(tools.jnT) || 0, tools.jnTUnit);
+  if(!(isNum(bw) && bw > 0)){ out.innerHTML = '<span class="warn-note">Noise bandwidth must be a positive number of hertz.</span>'; return; }
+  if(!(T > 0)){ out.innerHTML = '<span class="warn-note">Temperature must be above absolute zero.</span>'; return; }
+  const rp = r1*r2/(r1 + r2);
+  const ng = 1 + r2/r1;
+  const dens = Math.sqrt(4*KB*T*rp)*ng;
+  const tot = dens*Math.sqrt(bw);
+  if(![rp, ng, dens, tot].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  out.innerHTML = '<div class="out"><b>'+(inv ? 'inverting' : 'non-inverting')+' gain '+gain.toFixed(2)+' x</b>'+(gAbs >= 1 ? ' ('+(20*Math.log10(gAbs)).toFixed(1)+' dB)' : ' ('+(20*Math.log10(gAbs)).toFixed(1)+' dB, attenuation)')+'</div>'+
+    '<div class="out">Feedback noise density '+engFmt(dens*1e9, 2)+' nV/\u221aHz at R1||R2 = '+engOhm(rp)+', noise gain '+engFmt(ng, 2)+' ('+(inv ? 'inverting, so 1 + R2/R1 rather than R2/R1' : 'non-inverting')+')</div>'+
+    '<div class="out">Integrated over '+bw.toLocaleString()+' Hz: '+engFmt(tot*1e6, 2)+' \u00b5V rms at the output</div>'+
+    '<div class="hint">Non-inverting: gain = 1 + R2/R1, input on the + terminal, phase preserved. Inverting: gain = -R2/R1, input through R1 into the virtual-ground - terminal, phase inverted. Keep both resistors in the 1k-100k range: higher values add Johnson noise and bias-current offset, lower ones load the previous stage. The noise figure above is the feedback network only - it takes the temperature from the Johnson panel and multiplies sqrt(4 kB T (R1||R2)) by the noise gain 1 + R2/R1. The op-amp\u2019s own voltage and current noise are not in this file\u2019s data set, so real noise is higher. For AC, the feedback capacitor across R2 sets a low-frequency corner at 1/(2 x pi x R2 x C).</div>';
 }
 function rcReport(){
   const out = document.getElementById('rcOut');
@@ -5482,18 +5500,102 @@ function rcReport(){
   const Cfarad = C*({pF:1e-12, nF:1e-9, uF:1e-6})[tools.rcCUnit];
   const fc = 1/(2*Math.PI*R*Cfarad);
   if(!isFinite(fc) || fc <= 0){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
-  let atLine = '';
+  /* Two identical sections are NOT the same corner as one. Buffering them gives 1/(1 + x^2),
+     which reaches 1/sqrt(2) at x = sqrt(sqrt(2) - 1) = 0.6436. Cascading them directly makes the
+     second stage load the first, giving (1 - x^2) + 3jx, so (1 - x^2)^2 + 9x^2 = 2 at
+     x^2 = (sqrt(53) - 7)/2 and x = 0.3742. High-pass is the mirror image. The hint below already
+     says the sections "interact" without saying by how much, and a measured 370 Hz from two
+     "1 kHz" stages is not an error - it is this factor. */
   const lp = tools.rcType !== 'hp';
+  const casc = tools.rcCascade;
+  const fBuf = lp ? Math.sqrt(Math.sqrt(2) - 1) : Math.sqrt(Math.sqrt(2) + 1);
+  const fLoad = lp ? Math.sqrt((Math.sqrt(53) - 7)/2) : Math.sqrt((7 + Math.sqrt(53))/2);
+  const fcAsc = casc === 'buf2' ? fc*fBuf : (casc === 'load2' ? fc*fLoad : fc);
+  let atLine = '';
   if(isNum(at) && at > 0 && at <= 1e9){
     const ratio = at/fc;
-    const g = lp ? 1/Math.sqrt(1 + ratio*ratio) : ratio/Math.sqrt(1 + ratio*ratio);
-    const phase = (lp ? -Math.atan(ratio) : Math.PI/2 - Math.atan(ratio))*180/Math.PI;
+    let g, phase;
+    if(casc === 'buf2'){
+      g = lp ? 1/(1 + ratio*ratio) : ratio*ratio/(1 + ratio*ratio);
+      phase = lp ? -2*Math.atan(ratio) : Math.PI - 2*Math.atan(ratio);
+    } else if(casc === 'load2'){
+      const den = Math.sqrt(Math.pow(1 - ratio*ratio, 2) + 9*ratio*ratio);
+      const ang = Math.atan2(3*ratio, 1 - ratio*ratio);
+      g = lp ? 1/den : ratio*ratio/den;
+      phase = lp ? -ang : Math.PI - ang;
+    } else {
+      g = lp ? 1/Math.sqrt(1 + ratio*ratio) : ratio/Math.sqrt(1 + ratio*ratio);
+      phase = (lp ? -Math.atan(ratio) : Math.PI/2 - Math.atan(ratio));
+    }
+    phase *= 180/Math.PI;
     atLine = '<div class="out">at '+at.toLocaleString()+' Hz: gain '+(g >= 0.001 ? g.toFixed(3) : g.toExponential(2))+' ('+(20*Math.log10(g)).toFixed(1)+' dB), phase '+phase.toFixed(1)+'&deg;</div>';
   }
   const t = R*Cfarad;
-  out.innerHTML = '<div class="out"><b>'+(lp ? 'low-pass' : 'high-pass')+' corner frequency '+fmtFreq(fc)+'</b>, time constant '+(t >= 1 ? t.toFixed(3)+' s' : (t*1e6).toFixed(1)+' us')+'</div>'+
+  const cascNote = casc === 'buf2' ? ' (two buffered stages, '+fBuf.toFixed(4)+' x the single-stage '+fmtFreq(fc)+')'
+    : (casc === 'load2' ? ' (two cascaded stages, '+fLoad.toFixed(4)+' x the single-stage '+fmtFreq(fc)+', the second loading the first)' : '');
+  out.innerHTML = '<div class="out"><b>'+(lp ? 'low-pass' : 'high-pass')+' corner frequency '+fmtFreq(fcAsc)+cascNote+'</b>, time constant '+(t >= 1 ? t.toFixed(3)+' s' : (t*1e6).toFixed(1)+' us')+'</div>'+
     atLine+
-    '<div class="hint">fc = 1 / (2 x pi x R x C). Below the corner a low-pass passes nearly untouched and a high-pass attenuates; above it the roles reverse, with gain falling 20 dB per decade and phase heading to 90 degrees. Two identical RC sections in cascade give 40 dB per decade but interact - buffer them if the load is not high impedance.</div>';
+    '<div class="hint">fc = 1 / (2 x pi x R x C). Below the corner a low-pass passes nearly untouched and a high-pass attenuates; above it the roles reverse, with gain falling 20 dB per decade and phase heading to 90 degrees. Two identical RC sections in cascade give 40 dB per decade but interact: buffered they reach -3 dB at 0.6436 x fc, and cascaded directly at 0.3742 x fc, because the second stage loads the first. Buffer them if the load is not high impedance.</div>';
+}
+/* Rise time to bandwidth. The 0.35 coefficient is not an empirical fudge factor: it is 2.2/(2 pi),
+   the 10-90% rise of a single pole expressed as 2.2 time constants, so bw = 0.35/tr is the same
+   equation as the RC panel's corner read backwards. The exact span is ln(9) - ln(9/10) = 2.0919 RC,
+   which gives 0.3329, so 0.35 runs about 5% high - worth saying, since the file computes rise time
+   in three panels and never once drew this link. */
+function rtReport(){
+  const out = document.getElementById('rtOut');
+  const tr = num(tools.rtTr), r = num(tools.rtR);
+  if(!(isNum(tr) && tr > 0 && tr <= 1e6)){ out.innerHTML = '<span class="warn-note">Rise time must be a positive number.</span>'; return; }
+  if(!(isNum(r) && r >= 1e-3 && r <= 1e9)){ out.innerHTML = '<span class="warn-note">Resistance must be between 1 milliohm and 1 G-ohm.</span>'; return; }
+  const trS = tr*(tools.rtTrUnit === 'us' ? 1e-6 : 1e-9);
+  const bw = 0.35/trS;
+  const c = 1/(2*Math.PI*r*bw);
+  if(![bw, c].every(isFinite) || bw <= 0 || c <= 0){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  out.innerHTML = '<div class="out"><b>A '+engFmt(tr, 2)+' '+tools.rtTrUnit+' rise needs '+fmtFreq(bw)+' of bandwidth</b> (bw = 0.35/tr)</div>'+
+    '<div class="out">Across '+engOhm(r)+' that is '+engFmt(c*1e12, 3)+' pF, the RC corner read backwards</div>'+
+    '<div class="hint">bw = 0.35/tr comes from 2.2/(2 pi), the 10-90% rise of a single pole counted as 2.2 time constants. '+
+    'The exact span is 2.0919 time constants, giving 0.3329, so 0.35 runs about 5% high. '+
+    'This is the same equation as the RC panel corner read backwards: a '+engFmt(tr, 2)+' '+tools.rtTrUnit+' edge across '+engOhm(r)+
+    ' needs '+engFmt(c*1e12, 3)+' pF, so the bandwidth figure and the corner figure cannot drift apart. '+
+    'It holds for a single-pole response; a cascaded pair or a slow op-amp slews and needs more.</div>';
+}
+/* Bandgap reference. The gap comes from this file's data set (e.bandgap, in eV, which divided by
+   the electron charge is a voltage). The PTAT term is derived, not quoted: a diode string of N
+   matched devices differs by (kB T/q) ln N, so the slope is (kB/q) ln N, 179.2 uV/K at N = 8.
+   The sum against a CTAT Vbe is what a reference lands on. Vbe and its -2 mV/K tempco are
+   representative device behaviour, not values in this file, and are labelled as such. */
+function bgReport(){
+  const out = document.getElementById('bgOut');
+  const el = ELEMENTS.find(e => e.s === tools.bgEl);
+  const eg = el && isNum(el.bandgap) ? el.bandgap : null;
+  const n = num(tools.bgN);
+  if(!(isNum(n) && n >= 1 && n <= 1024)){ out.innerHTML = '<span class="warn-note">Device ratio must be between 1 and 1024.</span>'; return; }
+  if(eg === null){ out.innerHTML = '<span class="warn-note">That element carries no bandgap in this file.</span>'; return; }
+  const T = toKelvinRaw(num(tools.jnT) || 0, tools.jnTUnit);
+  if(!(T > 0)){ out.innerHTML = '<span class="warn-note">Temperature must be above absolute zero.</span>'; return; }
+  const slope = (KB/QE)*Math.log(n);          /* V per K, the PTAT slope */
+  const ptat = slope*T;                        /* V, the PTAT term at this temperature */
+  const vbe = 0.7 - 0.002*(T - 300);           /* representative CTAT, labelled below */
+  if(![slope, ptat, vbe].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  const vref = vbe + ptat;
+  /* How much PTAT amplification lands the pair on the gap. For silicon that is about 7.8 at N = 8.
+     Germanium's 0.66 V gap sits BELOW a 0.70 V Vbe, so no positive ratio reaches it - worth saying
+     rather than printing a negative resistor ratio. */
+  const need = (eg - vbe)/ptat;
+  const needLine = !(n > 1)
+    ? '<div class="out">N = 1 gives no PTAT term, so there is nothing to amplify</div>'
+    : (need > 0
+      ? '<div class="out">To land on '+eg.toFixed(2)+' V you need R2/R1 = '+need.toFixed(2)+' on that '+engFmt(ptat*1e3, 2)+' mV</div>'
+      : '<div class="out">'+el.s+'\u2019s '+eg.toFixed(2)+' V gap sits below the '+vbe.toFixed(3)+' V Vbe, so no positive ratio reaches it</div>');
+  out.innerHTML = '<div class="out"><b>'+el.s+' bandgap '+eg.toFixed(2)+' eV, that is '+eg.toFixed(2)+' V across the charges</b></div>'+
+    '<div class="out">PTAT slope (kB/q) ln('+n+') = '+engFmt(slope*1e6, 1)+' \u00b5V/K, giving '+engFmt(ptat*1e3, 2)+' mV at '+T.toFixed(2)+' K</div>'+
+    '<div class="out">Against a '+vbe.toFixed(3)+' V Vbe the pair sums to '+vref.toFixed(3)+' V</div>'+
+    needLine+
+    '<div class="hint">The gap is this file\u2019s data: '+el.s+'\u2019s bandgap of '+eg+' eV, and dividing eV by the electron charge leaves volts, so '+eg+' eV is '+eg.toFixed(2)+' V. '+
+    'The PTAT term is derived: a string of '+n+' matched diodes differs by (kB T/q) ln '+n+', so the slope is '+engFmt(slope*1e6, 1)+' \u00b5V/K and the term at '+T.toFixed(2)+' K is '+engFmt(ptat*1e3, 2)+' mV. '+
+    'A reference adds that to a Vbe and nulls its drift, but Vbe of about 0.7 V and its -2 mV/K tempco are '+
+    'representative device behaviour and are NOT in this file\u2019s data set - '+el.s+'\u2019s '+eg+' eV is, and that is the number to trust. '+
+    'The temperature comes from the Johnson panel.</div>';
 }
 function fmtFreq(f){
   if(f >= 1e6) return (f/1e6).toFixed(3)+' MHz';
@@ -5965,9 +6067,13 @@ function adcReport(){
   if(!(isNum(vref) && vref >= 0.01 && vref <= 1e4)){ out.innerHTML = '<span class="warn-note">Reference voltage must be between 10 mV and 10,000 V.</span>'; return; }
   if(!(isNum(bits) && bits >= 1 && bits <= 32)){ out.innerHTML = '<span class="warn-note">Resolution must be between 1 and 32 bits.</span>'; return; }
   const rs = num(tools.adcRs), bw = num(tools.adcBw);
+  const fin = num(tools.adcFin), tjPs = num(tools.adcTj), osr = num(tools.adcOsR);
   const T = toKelvinRaw(num(tools.jnT) || 0, tools.jnTUnit);
   if(!(isNum(rs) && rs > 0)){ out.innerHTML = '<span class="warn-note">Source resistance must be a positive number of ohms.</span>'; return; }
   if(!(isNum(bw) && bw > 0)){ out.innerHTML = '<span class="warn-note">Noise bandwidth must be a positive number of hertz.</span>'; return; }
+  if(!(isNum(fin) && fin > 0)){ out.innerHTML = '<span class="warn-note">Input signal frequency must be a positive number of hertz.</span>'; return; }
+  if(!(isNum(tjPs) && tjPs > 0 && tjPs <= 1e4)){ out.innerHTML = '<span class="warn-note">Aperture jitter must be between 0 and 10,000 ps.</span>'; return; }
+  if(!(isNum(osr) && osr >= 1 && osr <= 32)){ out.innerHTML = '<span class="warn-note">Oversampling ratio must be between 1x and 32x.</span>'; return; }
   if(!(T > 0)){ out.innerHTML = '<span class="warn-note">Temperature must be above absolute zero.</span>'; return; }
   const lsb = vref/Math.pow(2, bits);
   const codes = Math.pow(2, bits);
@@ -5979,17 +6085,37 @@ function adcReport(){
   const vss = vref/(2*Math.sqrt(2));
   const vnoise = Math.sqrt(4*KB*T*rs)*Math.sqrt(bw);
   const snrT = 20*Math.log10(vss/vnoise);
-  const enob = (snrT - 1.76)/6.02;
-  if(![vnoise, snrT, enob].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  const enobT = (snrT - 1.76)/6.02;
+  if(![vnoise, snrT, enobT].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  /* Aperture jitter limit, SNR = -20 log10(2 pi f t_j). This closes the hint's own "still
+     ignores jitter" claim, and only the product f x t_j matters, so 1 MHz at 10 ps and
+     10 MHz at 1 ps give the same answer - a free cross-check on the formula. */
+  const snrJ = -20*Math.log10(2*Math.PI*fin*tjPs*1e-12);
+  const enobJ = (snrJ - 1.76)/6.02;
+  if(![snrJ, enobJ].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  /* Oversampling buys half a bit per doubling, but only for white noise spreading over a wider
+     band, so it helps only where quantization is what binds. Where thermal noise already
+     dominates, extra sample rate changes nothing. */
+  const quantLimited = enobT >= bits && enobJ >= bits;
+  const extraBits = quantLimited ? 0.5*Math.log2(osr) : 0;
+  const noiseEnob = Math.min(enobT, enobJ);
+  const enob = Math.min(bits, noiseEnob) + extraBits;
+  const binding = quantLimited ? 'quantization' : (enobT <= enobJ ? 'thermal noise' : 'aperture jitter');
+  if(![enob, extraBits].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
   out.innerHTML = '<div class="out"><b>'+engFmt(lsb*1e6, 1)+' &#956;V</b> per LSB ('+engFmt(lsb, 6)+' V) on a '+bits+'-bit converter with a '+engFmt(vref, 2)+' V reference</div>'+
     '<div class="out">'+codes.toLocaleString()+' codes, ideal SNR '+engFmt(snr, 1)+' dB</div>'+
-    '<div class="out">Thermal floor '+engFmt(vnoise*1e6, 2)+' \u00b5V rms over '+bw.toLocaleString()+' Hz from '+engOhm(rs)+': SNR '+engFmt(snrT, 1)+' dB, ENOB '+engFmt(enob, 2)+' bits'+
-      (enob < bits ? ', so thermal noise costs '+engFmt(bits - enob, 2)+' of the '+bits+'.'
-        : ' - above the '+bits+'-bit ideal, so quantization is the limit here, not noise.')+'</div>'+
+    '<div class="out">Thermal floor '+engFmt(vnoise*1e6, 2)+' \u00b5V rms over '+bw.toLocaleString()+' Hz from '+engOhm(rs)+': SNR '+engFmt(snrT, 1)+' dB, ENOB '+engFmt(enobT, 2)+' bits</div>'+
+    '<div class="out">Jitter floor at '+fmtFreq(fin)+' with '+engFmt(tjPs, 2)+' ps: SNR '+engFmt(snrJ, 1)+' dB, ENOB '+engFmt(enobJ, 2)+' bits</div>'+
+    '<div class="out"><b>Effective ENOB '+engFmt(enob, 2)+' bits</b>, limited by '+binding+
+      (quantLimited ? ' - above the '+bits+'-bit ideal, so quantization is the limit here, not noise.'
+        : ', costing '+engFmt(bits - noiseEnob, 2)+' of the '+bits+' bits.')+
+      (osr > 1 && quantLimited ? ' oversampling by '+osr+'x adds '+engFmt(extraBits, 2)+' bits.'
+        : (osr > 1 ? ' oversampling by '+osr+'x adds nothing, since noise already dominates.' : ''))+'</div>'+
     '<div class="hint">LSB = Vref / 2^N, and every extra bit halves the step while adding 6.02 dB of ideal SNR. '+
-    'The ENOB figure is the thermal floor only - it takes the Johnson density from sqrt(4 kB T R) against a full-scale sine at rms Vref/(2 sqrt 2), '+
-    'and still ignores jitter and reference drift, so real converters fall further short than this number says. '+
-    'A quiet reference and clean layout matter as much as the bit count.</div>';
+    'The thermal floor takes the Johnson density from sqrt(4 kB T R) against a full-scale sine at rms Vref/(2 sqrt 2); '+
+    'the jitter floor is -20 log10(2 pi f t_j), which depends only on the product of input frequency and aperture jitter. '+
+    'The lower of the two binds, and oversampling only helps where quantization is the limit, since it spreads quantization noise over a wider band. '+
+    'Reference drift is still ignored, so real converters fall further short than this says.</div>';
 }
 function cdropReport(){
   const out = document.getElementById('cdropOut');
@@ -6987,11 +7113,19 @@ function renderTools(){
       '<div id="loopOut"></div></div>'+
     '<div class="calc"><h4>Op-amp gain</h4>'+
       '<div class="fields">topology <select id="opaMode" aria-label="Op-amp topology"><option value="non"'+(tools.opaMode==='non'?' selected':'')+'>non-inverting</option><option value="inv"'+(tools.opaMode==='inv'?' selected':'')+'>inverting</option></select>, R1 <input type="number" id="opaR1" aria-label="Resistor R1, ohms" step="any" value="'+tools.opaR1+'"> &Omega;, R2 <input type="number" id="opaR2" aria-label="Resistor R2, ohms" step="any" value="'+tools.opaR2+'"> &Omega;</div>'+
+      '<div class="fields">noise bandwidth <input type="number" id="opaBw" aria-label="Noise bandwidth in hertz" step="any" value="'+tools.opaBw+'"> Hz</div>'+
       '<div id="opaOut"></div></div>'+
     '<div class="calc"><h4>RC filter corner</h4>'+
       '<div class="fields">R <input type="number" id="rcR" aria-label="Resistance, ohms" step="any" value="'+tools.rcR+'"> &Omega;, C <input type="number" id="rcC" aria-label="Capacitance" step="any" value="'+tools.rcC+'"> <select id="rcCUnit" aria-label="Capacitance unit">'+['pF','nF','uF'].map(u => '<option'+(u===tools.rcCUnit?' selected':'')+'>'+u+'</option>').join('')+'</select></div>'+
       '<div class="fields">type <select id="rcType" aria-label="Filter type"><option value="lp"'+(tools.rcType==='lp'?' selected':'')+'>low-pass</option><option value="hp"'+(tools.rcType==='hp'?' selected':'')+'>high-pass</option></select>, at <input type="number" id="rcAt" aria-label="Frequency at which to report gain and phase" step="any" value="'+tools.rcAt+'"> Hz</div>'+
+      '<div class="fields">sections <select id="rcCascade" aria-label="Number of cascaded RC sections"><option value="single"'+(tools.rcCascade==='single'?' selected':'')+'>one stage</option><option value="buf2"'+(tools.rcCascade==='buf2'?' selected':'')+'>two, buffered</option><option value="load2"'+(tools.rcCascade==='load2'?' selected':'')+'>two, cascaded</option></select></div>'+
       '<div id="rcOut"></div></div>'+
+    '<div class="calc"><h4>Rise time to bandwidth</h4>'+
+      '<div class="fields">rise time <input type="number" id="rtTr" aria-label="Rise time" step="any" value="'+tools.rtTr+'"> <select id="rtTrUnit" aria-label="Rise time unit"><option value="ns"'+(tools.rtTrUnit==='ns'?' selected':'')+'>ns</option><option value="us"'+(tools.rtTrUnit==='us'?' selected':'')+'>us</option></select>, across <input type="number" id="rtR" aria-label="Resistance in ohms" step="any" value="'+tools.rtR+'"> &Omega;</div>'+
+      '<div id="rtOut"></div></div>'+
+    '<div class="calc"><h4>Bandgap reference</h4>'+
+      '<div class="fields">semiconductor <select id="bgEl" aria-label="Semiconductor"><option value="Si"'+(tools.bgEl==='Si'?' selected':'')+'>Si</option><option value="Ge"'+(tools.bgEl==='Ge'?' selected':'')+'>Ge</option><option value="C"'+(tools.bgEl==='C'?' selected':'')+'>C</option><option value="Se"'+(tools.bgEl==='Se'?' selected':'')+'>Se</option><option value="Sn"'+(tools.bgEl==='Sn'?' selected':'')+'>Sn</option><option value="Sb"'+(tools.bgEl==='Sb'?' selected':'')+'>Sb</option><option value="Te"'+(tools.bgEl==='Te'?' selected':'')+'>Te</option><option value="I"'+(tools.bgEl==='I'?' selected':'')+'>I</option><option value="Pb"'+(tools.bgEl==='Pb'?' selected':'')+'>Pb</option><option value="Po"'+(tools.bgEl==='Po'?' selected':'')+'>Po</option><option value="At"'+(tools.bgEl==='At'?' selected':'')+'>At</option></select>, device ratio N <input type="number" id="bgN" aria-label="Matched diode device ratio N" step="1" value="'+tools.bgN+'"></div>'+
+      '<div id="bgOut"></div></div>'+
     '<div class="calc"><h4>Fillet weld shear</h4>'+
       '<div class="fields">electrode <select id="weldElec" aria-label="Welding electrode">'+WELD_ELEC.map(w => '<option value="'+esc(w[0])+'"'+(w[0]===tools.weldElec?' selected':'')+'>'+esc(w[0])+'</option>').join('')+'</select></div>'+
       '<div class="fields">leg a <input type="number" id="weldLeg" aria-label="Fillet weld leg size, millimetres" step="any" value="'+tools.weldLeg+'"> mm, length L <input type="number" id="weldLen" aria-label="Weld length, millimetres" step="any" value="'+tools.weldLen+'"> mm</div>'+
@@ -7080,7 +7214,10 @@ function renderTools(){
     '<div class="calc"><h4>ADC resolution</h4>'+
       '<div class="fields">reference <input type="number" id="adcVref" aria-label="ADC reference voltage, volts" step="any" value="'+tools.adcVref+'"> V, resolution <input type="number" id="adcBits" aria-label="ADC resolution, bits" step="any" value="'+tools.adcBits+'"> bits'+
       ' source <input type="number" id="adcRs" aria-label="Source resistance in ohms" step="any" value="'+tools.adcRs+'"> \u03a9'+
-      ' over <input type="number" id="adcBw" aria-label="Noise bandwidth in hertz" step="any" value="'+tools.adcBw+'"> Hz</div>'+
+      ' over <input type="number" id="adcBw" aria-label="Noise bandwidth in hertz" step="any" value="'+tools.adcBw+'"> Hz'+
+      ' input <input type="number" id="adcFin" aria-label="Input signal frequency in hertz" step="any" value="'+tools.adcFin+'"> Hz'+
+      ' aperture jitter <input type="number" id="adcTj" aria-label="Aperture jitter in picoseconds" step="any" value="'+tools.adcTj+'"> ps'+
+      ' oversampled by <select id="adcOsR" aria-label="Oversampling ratio"><option value="1"'+(tools.adcOsR===1?' selected':'')+'>1x</option><option value="2"'+(tools.adcOsR===2?' selected':'')+'>2x</option><option value="4"'+(tools.adcOsR===4?' selected':'')+'>4x</option><option value="8"'+(tools.adcOsR===8?' selected':'')+'>8x</option><option value="16"'+(tools.adcOsR===16?' selected':'')+'>16x</option><option value="32"'+(tools.adcOsR===32?' selected':'')+'>32x</option></select></div>'+
       '<div id="adcOut"></div></div>'+
     '<div class="calc"><h4>DC cable voltage drop</h4>'+
       '<div class="fields">current <input type="number" id="cdI" aria-label="Load current, amps" step="any" value="'+tools.cdI+'"> A, system <input type="number" id="cdVsys" aria-label="System voltage, volts" step="any" value="'+tools.cdVsys+'"> V, one-way length <input type="number" id="cdL" aria-label="One-way cable length" step="any" value="'+tools.cdL+'"> <select id="cdLenUnit" aria-label="Cable length unit">'+['m','ft'].map(u => '<option'+(u===tools.cdLenUnit?' selected':'')+'>'+u+'</option>').join('')+'</select></div>'+
@@ -7453,11 +7590,18 @@ function renderTools(){
   document.getElementById('opaMode').addEventListener('change', e => { tools.opaMode = e.target.value; opaReport(); });
   on('opaR1', e => { tools.opaR1 = num(e.target.value); opaReport(); });
   on('opaR2', e => { tools.opaR2 = num(e.target.value); opaReport(); });
+  on('opaBw', e => { tools.opaBw = num(e.target.value); opaReport(); });
   on('rcR', e => { tools.rcR = num(e.target.value); rcReport(); });
   on('rcC', e => { tools.rcC = num(e.target.value); rcReport(); });
   document.getElementById('rcCUnit').addEventListener('change', e => { tools.rcCUnit = e.target.value; rcReport(); });
   document.getElementById('rcType').addEventListener('change', e => { tools.rcType = e.target.value; rcReport(); });
+  document.getElementById('rcCascade').addEventListener('change', e => { tools.rcCascade = e.target.value; rcReport(); });
   on('rcAt', e => { tools.rcAt = num(e.target.value); rcReport(); });
+  on('rtTr', e => { tools.rtTr = num(e.target.value); rtReport(); });
+  document.getElementById('rtTrUnit').addEventListener('change', e => { tools.rtTrUnit = e.target.value; rtReport(); });
+  on('rtR', e => { tools.rtR = num(e.target.value); rtReport(); });
+  document.getElementById('bgEl').addEventListener('change', e => { tools.bgEl = e.target.value; bgReport(); });
+  on('bgN', e => { tools.bgN = num(e.target.value); bgReport(); });
   on('weldLeg', e => { tools.weldLeg = num(e.target.value); weldReport(); });
   on('weldLen', e => { tools.weldLen = num(e.target.value); weldReport(); });
   on('weldF', e => { tools.weldF = num(e.target.value); weldReport(); });
@@ -7519,7 +7663,8 @@ function renderTools(){
   ['pfcP','pfcPf1','pfcPf2'].forEach(id => on(id, e => { tools[id] = num(e.target.value); pfcReport(); }));
   ['shImax','shVs'].forEach(id => on(id, e => { tools[id] = num(e.target.value); shuntReport(); }));
   ['adcVref','adcBits'].forEach(id => on(id, e => { tools[id] = num(e.target.value); adcReport(); }));
-  ['adcRs','adcBw'].forEach(id => on(id, e => { tools[id] = num(e.target.value); adcReport(); }));
+  ['adcRs','adcBw','adcFin','adcTj'].forEach(id => on(id, e => { tools[id] = num(e.target.value); adcReport(); }));
+  on('adcOsR', e => { tools.adcOsR = num(e.target.value); adcReport(); });
   ['cdI','cdL','cdVsys','cdPct'].forEach(id => on(id, e => { tools[id] = num(e.target.value); cdropReport(); }));
   document.getElementById('cdLenUnit').addEventListener('change', e => { tools.cdLenUnit = e.target.value; cdropReport(); });
   document.getElementById('cdMetal').addEventListener('change', e => { tools.cdMetal = e.target.value; cdropReport(); });
@@ -7626,7 +7771,7 @@ function renderTools(){
   pvReport(); boltReport(); sprReport(); skinReport(); xrdReport(); rtdReport(); combReport();
   pipeReport(); cylReport(); acReport(); fltReport(); wslReport(); earthReport(); rodReport(); brgReport(); ledReport(); battReport();
   bdReport(); fitReport(); toothReport(); psychReport(); valveReport(); critReport();
-  gearReport(); motReport(); pumpReport(); hxReport(); orifReport(); loopReport(); opaReport(); rcReport();
+  gearReport(); motReport(); pumpReport(); hxReport(); orifReport(); loopReport(); opaReport(); rcReport(); rtReport(); bgReport();
   weldReport(); keyReport(); manningReport(); weirReport(); whReport(); hsReport(); t55Report(); sgReport(); ceReport();
   vdivReport(); znrReport(); i2cReport(); smcapReport(); lcrestReport(); buckcReport(); pfcReport(); shuntReport(); adcReport(); cdropReport(); tfReport(); cpeReport(); mfReport(); stReport(); ntcReport(); packReport(); rbReport(); fsReport(); coordReport(); tradeReport(); lsReport(); boReport(); awgReport();
   /* restoring comes last, once every field has its handler, so a stored value drives

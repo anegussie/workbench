@@ -346,7 +346,7 @@ comparison tables or summary block.
    mechanical panels: gear tooth bending, compression spring, hydraulic cylinder and the
    pump affinity laws.
 3. **#5/#6** finish the independent-reference and scaling coverage for rebar, welds,
-   vessel heads and psychrometrics. 620 checks run in about 50 seconds through one
+   vessel heads and psychrometrics. 670 checks run in about 60 seconds through one
    shared Chromium instance.
 4. The generator follow-ups above (live re-fetch once the network is reachable, and a
    vapour-pressure consistency warning at generation time rather than only in the UI).

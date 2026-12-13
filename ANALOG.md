@@ -222,8 +222,11 @@ estimated, because a plausible-looking wrong number is worse than an absent one.
 
 # Round 2: what is still missing for an analog engineer
 
-R1-R4 shipped and R5 is partial. The panels below close claims the file already makes but never
-quantifies, and each one chains two panels together. Every figure was recomputed before being
+R1-R4 shipped and R5 is partial. A1 through A6 below have since been implemented in
+`periodic-table.html` and locked down by regression suites: aperture jitter and oversampling in the
+ADC panel, feedback noise in the op-amp panel, cascade factors in the RC panel, a bandgap reference
+panel, and a rise-time-to-bandwidth panel. The panels below close claims the file already makes but
+never quantifies, and each one chains two panels together. Every figure was recomputed before being
 written here; the numbers quoted are the ones the formulas actually produce.
 
 ## A1. Aperture jitter, closing the ADC panel's own caveat - STRONGEST
