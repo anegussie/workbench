@@ -136,6 +136,59 @@ async function allTabsText(page) {
 
 /* ------------------------------------------------------------------ suites --- */
 
+suite('engineering workspace', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  const tab = name => page.click('[data-tab="' + name + '"]');
+  try {
+    await page.click('.cell[data-z="29"]');
+    check('selecting Cu shows its properties', await page.evaluate(() =>
+      document.querySelector('#properties').innerText.includes('59.6 MS/m')));
+    await page.click('#pickCompare');
+    await page.selectOption('#addComparison','13');
+    await page.selectOption('#unitsSys','US');
+    const download = page.waitForEvent('download', {timeout:5000});
+    await page.click('#cmpExport');
+    const csv = fs.readFileSync(await (await download).path(),'utf8');
+    check('comparison CSV pairs numeric values with the selected units',
+      csv.includes('Property,Cu,Cu unit,Al,Al unit') &&
+      csv.includes('Melting point,1984,F,1221,F') &&
+      csv.includes('Density,557.82,lb/ft3,168.50,lb/ft3'));
+    await page.selectOption('#colorBy','mp');
+    check('legend converts the actual scale endpoints', await page.evaluate(() => {
+      const text = document.getElementById('legend').textContent;
+      return [PROPS.mp.min,PROPS.mp.max].every(k => text.includes(((k-273.15)*1.8+32).toFixed(PROPS.mp.dec)+' F'));
+    }));
+    await tab('mats');
+    await page.fill('#matFilter','6061');
+    await page.selectOption('#matCmp0','Al 7075-T6');
+    await page.selectOption('#unitsSys','SI');
+    await tab('tools');
+    await page.fill('#toolsSearch','trace width');
+    await page.click('#toolLinks button');
+    check('trace width opens just the PCB calculator', await page.evaluate(() =>
+      document.querySelector('.focused h4').textContent === 'PCB trace current capacity' &&
+      [...document.querySelectorAll('#tools-view .calc')].filter(c => c.offsetWidth).length === 1));
+    await page.click('.focused .favorite');
+    await tab('mats');
+    check('selection and filter survive both tab and unit changes', await page.evaluate(() =>
+      document.getElementById('matCmp0').value === 'Al 7075-T6' &&
+      document.getElementById('matFilter').value === '6061' &&
+      document.querySelectorAll('#matsTable tbody tr').length === 1));
+    await page.fill('#search','heatsink');
+    await page.click('#suggestions button');
+    check('global search opens the heat sink calculator', await page.evaluate(() =>
+      document.querySelector('.focused h4').textContent === 'Heat sink thermal resistance'));
+    await page.evaluate(() => commitHash());
+    await page.reload();
+    check('focused calculator link restores after reload', await page.evaluate(() =>
+      document.querySelector('.focused h4')?.textContent === 'Heat sink thermal resistance'));
+    await page.selectOption('#toolIndex','Favorites');
+    check('favorite appears in the directory', await page.evaluate(() =>
+      document.getElementById('toolLinks').innerText === 'PCB trace current capacity'));
+    check('workspace runs without browser errors', errs.length === 0, errs.join(', '));
+  } finally { await browser.close(); }
+});
+
 suite('load & render', async () => {
   const { browser, page, errs } = await launch(TARGET);
   try {
@@ -1328,8 +1381,12 @@ suite('bundle guard', () => {
     return;
   }
   const size = fs.statSync(file).size;
-  check('bundle size in plausible range (400-900 KB)', size > 400000 && size < 900000, size + ' bytes');
+  check('standalone reference stays below 1 MB', size > 400000 && size < 1000000, size + ' bytes');
   const html = fs.readFileSync(file, 'utf8');
+  const [before,after] = fs.readFileSync(SOURCE,'utf8').split('<script src="elements.js"></script>');
+  const data = fs.readFileSync(path.join(ROOT,'elements.js'),'utf8').trim();
+  check('bundle matches the current reference and element data',
+    html.startsWith(before) && html.endsWith(after) && html.includes(data));
   check('element data is inlined', /const ELEMENTS = \[/.test(html));
   check('no external script reference left', !/script src="elements\.js"/.test(html));
   check('inlining note present', html.includes('inlined by build_table.sh'));

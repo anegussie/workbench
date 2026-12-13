@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Periodic Table - Reference for Chemists, Chemical Engineers &amp; Physicists</title>
+<title>Periodic Table · Engineering reference</title>
 <!--
   Single-file periodic table reference. Element data pipeline:
   gen_data.py -> data/*.json -> elements.js (inlined into dist/ by build_table.sh).
@@ -20,7 +20,7 @@
 :root{
   --cell:52px;
   --bg:#0d1117; --bg2:#161b22; --bg3:#21262d; --border:#30363d;
-  --text:#e6edf3; --muted:#8b949e;
+  --text:#e6edf3; --muted:#adb9c9;
   --blue:#58a6ff; --green:#3fb950; --red:#f85149; --yellow:#d29922;
   --purple:#bc8cff; --cyan:#39d2c0; --orange:#f0883e;
 }
@@ -28,28 +28,93 @@
 body{font-family:'Inter','Segoe UI',system-ui,sans-serif;background:var(--bg);color:var(--text);min-height:100vh;font-size:13px}
 
 /* ---------- header / tabs / controls ---------- */
-.header{text-align:center;padding:10px 12px 6px;background:var(--bg2);border-bottom:1px solid var(--border)}
-.header h1{font-size:18px;font-weight:600}
-.header h1 .accent{color:var(--blue)}
-.header p{font-size:10px;color:var(--muted);margin-top:2px}
-.header kbd{background:var(--bg3);border:1px solid var(--border);border-radius:4px;padding:1px 5px;font-size:9px;color:var(--text)}
-.tabs{display:flex;justify-content:center;gap:4px;padding:6px 8px;background:var(--bg2);border-bottom:1px solid var(--border);flex-wrap:wrap}
-.tab{background:var(--bg3);border:1px solid var(--border);color:var(--muted);padding:5px 12px;border-radius:6px;font-size:11px;cursor:pointer}
-.tab:hover{background:var(--border);color:var(--text)}
-.tab.active{background:var(--blue);color:#000;border-color:var(--blue)}
-.controls{display:flex;justify-content:center;align-items:center;gap:8px;padding:8px;flex-wrap:wrap;background:var(--bg2);border-bottom:1px solid var(--border)}
-.controls input[type="text"],.controls select{background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:5px 8px;border-radius:6px;font-size:11px}
-.controls input[type="text"]{width:200px}
-.controls input[type="text"]:focus,.controls select:focus{outline:none;border-color:var(--blue)}
-.controls button{background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:5px 10px;border-radius:6px;font-size:10px;cursor:pointer}
-.controls button:hover{background:var(--border)}
-.controls button.on{background:var(--blue);color:#000;border-color:var(--blue)}
-.cg{display:flex;align-items:center;gap:4px;font-size:10px;color:var(--muted)}
-.result-count{font-size:10px;color:var(--muted)}
+[hidden]{display:none!important}
+body{--bar:60px;--rail:182px;color-scheme:dark}
+.header,.section-head,.controls,.cg,.tab,.lookup{display:flex;align-items:center;gap:10px}
+.header{height:var(--bar);padding:0 16px;position:sticky;top:0;z-index:60;background:var(--bg2);border-bottom:1px solid var(--border)}
+.brand{font-size:16px;letter-spacing:-.4px;margin-right:14px}
+.brand span{color:var(--cyan)}
+.header svg,.tab svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.65;flex:none}
+#navToggle{display:grid;place-items:center;padding:7px}
+.lookup{position:relative;flex:1;max-width:580px;margin-right:auto;min-width:0}
+.lookup svg{position:absolute;left:11px;color:var(--muted);width:16px}
+#search{width:100%;padding:8px 10px 8px 35px;background:var(--bg)}
+input,select,summary{border:1px solid #3b4756;border-radius:6px;font:inherit;font-size:13px;padding:7px 9px;background:var(--bg3);color:var(--text);max-width:100%}
+select,summary{cursor:pointer}
+summary{list-style:none}
+summary::-webkit-details-marker{display:none}
+summary:hover,.tab:hover{background:var(--bg3);color:var(--text)}
+input:focus-visible,select:focus-visible,summary:focus-visible,.tab:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+details{position:relative}
+.flyout{position:absolute;top:calc(100% + 8px);right:0;z-index:40;width:min(342px,94vw);max-height:65vh;overflow:auto;padding:12px;background:var(--bg2);border:1px solid #425165;box-shadow:0 14px 40px #0008;border-radius:10px}
+.flyout>*+*{margin-top:8px}
+.flyout>button,.flyout input{display:block;width:100%;text-align:left}
+#suggestions{left:0;width:100%}
+#suggestions button{border:0;background:none;margin:0}
+#suggestions button:is(:hover,:focus-visible){background:var(--bg3)}
+#suggestions small{color:var(--cyan);display:block;padding:6px 9px}
+#filterMenu summary::after{content:' ▾';color:var(--muted)}
+#filterMenu .cg input{flex:1;min-width:0}
+#presets{border-top:1px solid var(--border);padding-top:10px}
+.workspace{display:grid;grid-template-columns:var(--rail) minmax(0,1fr)}
+.tabs{position:sticky;top:var(--bar);height:calc(100dvh - var(--bar));padding:0 10px 15px;background:var(--bg2);border-right:1px solid var(--border);overflow:auto}
+.tab{padding:11px 10px;border-radius:7px;font-size:14px;cursor:pointer;color:var(--muted);margin:3px 0}
+.tab.active,button.on{color:#72e5d6;background:#173936}
+.nav-label{color:var(--muted);text-transform:uppercase;letter-spacing:1.3px;font-weight:600;font-size:10px;padding:25px 10px 8px}
+main{min-width:0;padding:20px clamp(12px,1.6vw,32px) 32px}
+.section-head{margin-bottom:14px}
+.section-head h1,.view h2{font-size:22px;letter-spacing:-.6px;font-weight:620;color:var(--text)}
+.section-head h3,.result-count{margin-right:auto}
+.cg,.result-count{font-size:13px;color:var(--muted);gap:6px}
+.cg{white-space:nowrap}
+.controls{flex-wrap:wrap;margin-bottom:14px}
+#colorBy{max-width:190px}
+#cellValue{max-width:148px}
+.table-layout{display:flex;align-items:flex-start;gap:14px}
+.table-area{min-width:0;flex:1;container-type:inline-size}
+#inspector{flex:0 0 272px;position:sticky;top:calc(var(--bar) + 12px);background:var(--bg2);border:1px solid var(--border);border-radius:12px;padding:15px;max-height:calc(100dvh - var(--bar) - 28px);overflow:auto}
+#closeInspector{float:right;font-size:18px;padding:2px 8px}
+#properties h2{font-size:18px;margin-bottom:3px}
+#properties h3{font-size:13px;color:var(--cyan);margin-top:16px}
+#properties p{font-size:13px;color:var(--muted)}
+#properties button{margin:14px 4px 0 0}
+#properties .di{font-size:13px;padding:7px 0;flex-wrap:wrap}
+@media(min-width:901px){
+  body.collapsed{--rail:62px}
+  .collapsed .tab span,.collapsed .nav-label{display:none}
+  .collapsed .tabs{padding-top:12px}
+}
+@media(max-width:1100px){
+  .brand,.header label{display:none}
+  .table-layout{flex-direction:column}
+  .table-area{width:100%;flex:auto}
+  #inspector{position:fixed;inset:auto 0 0;z-index:45;max-height:54dvh;border-radius:14px 14px 0 0;box-shadow:0 -10px 35px #0008}
+}
+@media(max-width:900px){
+  .workspace{display:block}
+  .tabs{display:none;position:fixed;left:0;z-index:50;width:210px;box-shadow:12px 12px 32px #0008}
+  .nav-open .tabs{display:block}
+  .header{padding:0 9px;gap:6px}
+  main{padding:14px 10px}
+}
+@media(max-width:680px){
+  body{--bar:54px}
+  .header select{padding:7px 3px}
+  #suggestions,#filterMenu .flyout{position:fixed;top:var(--bar);left:3vw;width:94vw}
+  .section-head{gap:6px;flex-wrap:wrap;margin-bottom:10px}
+  .section-head h1{font-size:18px;margin-right:auto}
+  .result-count{order:4;width:100%;font-size:12px}
+  .controls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:8px}
+  .controls>.cg{flex-direction:column;align-items:stretch;gap:3px;font-size:12px}
+  #colorBy,#cellValue,.controls select{width:100%;max-width:100%;padding:7px 4px}
+  #filterMenu{grid-column:span 2}
+  #filterMenu summary{text-align:center}
+  .dg{grid-template-columns:1fr}
+}
 
 /* ---------- legend ---------- */
 .legend{display:flex;justify-content:center;flex-wrap:wrap;gap:4px;padding:6px}
-.legend-item{display:flex;align-items:center;gap:4px;font-size:9px;color:var(--muted);padding:2px 6px;border-radius:4px;background:var(--bg3)}
+.legend-item{display:flex;align-items:center;gap:4px;font-size:11px;color:var(--muted);padding:2px 6px;border-radius:4px;background:var(--bg3)}
 .no-results{margin:12px auto;padding:8px 12px;max-width:520px;text-align:center;background:var(--bg3);
   border:1px solid var(--border);border-radius:6px;font-size:10px;color:var(--muted)}
 .lc{width:12px;height:12px;border-radius:3px;border:1px solid rgba(255,255,255,0.15)}
@@ -57,19 +122,13 @@ body{font-family:'Inter','Segoe UI',system-ui,sans-serif;background:var(--bg);co
 
 /* ---------- table ---------- */
 .table-wrap{overflow-x:auto;padding:6px}
-/* when the compare panel is open it takes the right-hand strip, so the table
-   centres in what is left instead of sitting under the panel */
-body.comparing .table-wrap{padding-right:392px}
-#pt{position:relative;display:grid;grid-template-columns:26px repeat(18,var(--cell));grid-template-rows:16px repeat(7,var(--cell)) 8px repeat(2,var(--cell));gap:1px;width:fit-content;margin:0 auto}
-@media (max-width:960px){:root{--cell:44px}}
-@media (max-width:800px){:root{--cell:36px}.cell .name{display:none}}
-@media (max-width:720px){:root{--cell:32px}.cell .val{display:none}}
-@media (max-width:620px){:root{--cell:28px}.cell .grp{display:none}}
-@media (max-width:480px){:root{--cell:25px}}
-@media (max-width:400px){:root{--cell:22px}.cell .z{display:none}}
+#pt{--size:clamp(36px,calc((100cqw - 80px)/18),70px);position:relative;display:grid;grid-template-columns:30px repeat(18,var(--size));grid-template-rows:18px repeat(7,clamp(42px,5.6cqw,68px)) 9px repeat(2,clamp(42px,5.6cqw,68px));gap:2px;width:fit-content;margin:0 auto}
+@container (max-width:1020px){#pt .name{display:none}}
+@container (max-width:860px){#pt .val,#pt .grp{display:none}}
+@container (max-width:726px){.table-wrap:before{content:'Scroll horizontally for all groups →';display:block;font-size:12px;color:var(--muted);padding-bottom:5px}}
 .scroll-x{overflow-x:auto}
-.group-header{display:flex;align-items:center;justify-content:center;font-size:9px;color:var(--muted)}
-.period-header{display:flex;align-items:center;justify-content:center;font-size:9px;color:var(--muted)}
+.group-header{display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--muted)}
+.period-header{display:flex;align-items:center;justify-content:center;font-size:10px;color:var(--muted)}
 .cell{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:4px;cursor:pointer;border:1px solid rgba(255,255,255,0.10);transition:transform .12s ease,box-shadow .12s ease;overflow:hidden;user-select:none}
 .cell:hover{transform:scale(1.14);z-index:10;box-shadow:0 0 12px rgba(88,166,255,0.35)}
 .cell:focus-visible{outline:2px solid var(--blue);outline-offset:2px;z-index:10}
@@ -77,11 +136,13 @@ body.comparing .table-wrap{padding-right:392px}
 .cell.sel{border:2px solid var(--yellow);box-shadow:0 0 10px rgba(210,153,34,0.45)}
 .cell.dim{border-color:rgba(255,255,255,.06)}
 .cell.unstable{border-style:dashed}   /* the legend promises a dashed border for no stable isotope */
-.cell .z{position:absolute;top:2px;left:3px;font-size:6px;opacity:.8}
-.cell .grp{position:absolute;top:2px;right:3px;font-size:6px;opacity:.6}
-.cell .sym{font-size:14px;font-weight:700;line-height:1.1}
-.cell .name{font-size:6px;line-height:1;white-space:nowrap;opacity:.65}
-.cell .val{font-size:7px;line-height:1;opacity:.85}
+.cell{padding-top:8px}
+.cell .z,.cell .grp{position:absolute;top:1px;font-size:9px;line-height:1}
+.cell .z{left:3px}
+.cell .grp{right:3px;opacity:.75}
+.cell .sym{font-size:17px;font-weight:720;line-height:1.12}
+.cell .name,.cell .val{font-size:10px;line-height:1.18;white-space:nowrap;max-width:95%;text-overflow:ellipsis;overflow:hidden}
+.cell .val{font-size:11px;font-variant-numeric:tabular-nums}
 .cell .phase-dot{position:absolute;bottom:2px;left:3px;width:4px;height:4px;border-radius:50%}
 .cell .radio{position:absolute;bottom:2px;right:3px;font-size:6px;opacity:.7}
 .cell.match{box-shadow:0 0 10px rgba(210,153,34,0.7);border-color:var(--yellow)}
@@ -95,14 +156,14 @@ body.comparing .table-wrap{padding-right:392px}
 #dc h2{font-size:24px}
 #dc .sub{color:var(--muted);font-size:11px;margin-bottom:10px}
 .navbtns{display:flex;gap:6px;margin:8px 0}
-.navbtns button{background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:4px 8px;border-radius:6px;font-size:10px;cursor:pointer}
+.navbtns button{background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:4px 8px;border-radius:6px;font-size:13px;cursor:pointer}
 .navbtns button:hover{background:var(--border)}
 .dgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 @media (max-width:700px){.dgrid{grid-template-columns:1fr}}
 .ds{background:var(--bg3);border-radius:8px;padding:8px 10px}
-.ds h3{font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:.7px;margin-bottom:6px;color:var(--blue)}
+.ds h3{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.7px;margin-bottom:6px;color:var(--blue)}
 .dg{display:grid;grid-template-columns:1fr 1fr;gap:2px 12px}
-.di{display:flex;justify-content:space-between;gap:8px;padding:2px 0;border-bottom:1px solid rgba(255,255,255,0.05);font-size:10px}
+.di{display:flex;justify-content:space-between;gap:8px;padding:2px 0;border-bottom:1px solid rgba(255,255,255,0.05);font-size:12px}
 .di .lb{color:var(--muted)}
 .di .vl{color:var(--text);font-weight:500;text-align:right}
 .mono{font-family:ui-monospace,monospace}
@@ -119,8 +180,8 @@ body.comparing .table-wrap{padding-right:392px}
 .rxn .ev{color:var(--cyan);font-weight:600;white-space:nowrap}
 .ox-neutral{background:rgba(188,140,255,.25);color:var(--purple)}
 
-.flag{display:inline-block;padding:1px 6px;border-radius:4px;font-size:9px;background:var(--bg);border:1px solid var(--border)}
-.flag.warn{color:var(--red);border-color:rgba(248,81,73,.4)}
+.flag{display:inline-block;padding:3px 6px;border-radius:4px;font-size:13px;background:var(--bg);border:1px solid var(--border)}
+.flag.warn{color:#ff8f87;border-color:rgba(248,81,73,.4)}
 .flag.ok{color:var(--green);border-color:rgba(63,185,80,.4)}
 .flag.mid{color:var(--yellow);border-color:rgba(210,153,34,.4)}
 .vpform{display:flex;gap:6px;align-items:center;margin-top:6px;font-size:10px}
@@ -137,16 +198,16 @@ body.comparing .table-wrap{padding-right:392px}
 .cb:hover{color:var(--text)}
 
 /* ---------- compare ---------- */
-#cp{display:none;position:fixed;top:var(--cpTop,190px);right:10px;background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:10px;z-index:150;min-width:280px;max-width:380px;max-height:72vh;overflow-y:auto;font-size:10px}
-@media (max-width:1440px){body.comparing #pt{grid-template-columns:22px repeat(18,46px);grid-template-rows:14px repeat(7,46px) 6px repeat(2,46px)}}
-/* 1270px = widest table (869px) + panel strip (392px) + margins. Below that the
-   side panel would sit on top of the table, so it drops into the flow instead. */
-@media (max-width:1270px){
-  #cp{position:static;max-width:none;margin:12px auto 0;max-height:none}
-  body.comparing .table-wrap{padding-right:6px}
-}
+#cp{display:none;background:var(--bg2);border:1px solid var(--border);border-radius:10px;padding:14px;margin-top:14px;scroll-margin-top:calc(var(--bar) + 10px)}
 #cp.active{display:block}
-#cp h3{font-size:11px;color:var(--blue);margin-bottom:6px}
+#cp h3{font-size:16px}
+#cc .scroll-x{max-height:56vh;margin:12px 0}
+#cc th{position:sticky;top:0;background:var(--bg3)}
+#cc td,#cc th{padding:7px 9px;font-size:13px}
+#cc button{margin:0 6px 6px 0}
+#cc p{margin-top:10px;color:var(--muted)}
+#cc td:first-child{position:sticky;left:0;background:var(--bg2)}
+#cc th{z-index:1}
 .ct{width:100%;border-collapse:collapse}
 .ct th{color:var(--muted);text-align:left;padding:2px 4px;border-bottom:1px solid var(--border);font-size:9px}
 .ct td{padding:2px 4px;border-bottom:1px solid rgba(255,255,255,0.05)}
@@ -154,44 +215,71 @@ body.comparing .table-wrap{padding-right:392px}
 .ct td.hi{color:var(--yellow);font-weight:600}
 
 /* ---------- calculators / rules cards ---------- */
-.calc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:10px}
-.calc{background:var(--bg3);border:1px solid var(--border);border-radius:8px;padding:10px}
-.calc h4{font-size:12px;color:var(--blue);margin-bottom:6px}
+.calc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,380px),1fr));gap:10px}
+.calc{min-width:0;overflow-wrap:break-word;background:var(--bg3);border:1px solid var(--border);border-radius:8px;padding:10px}
+.calc h4{font-size:16px;color:var(--blue);margin-bottom:6px}
 /* A panel header row: title on the left, a reset control on the right. The reset lives beside the
    title rather than inside it, because the title text is what the filter matches on and what the
    domain headings are keyed by - putting a button inside <h4> would corrupt both. */
 .calc-head{display:flex;align-items:center;gap:8px;margin-bottom:6px}
 .calc-head h4{margin-bottom:0;flex:1 1 auto;min-width:0}
 .calc-reset{background:var(--bg);border:1px solid var(--border);border-radius:5px;color:var(--muted);
-  font-size:10px;padding:3px 8px;cursor:pointer;flex:0 0 auto}
+  font-size:12px;padding:3px 8px;cursor:pointer;flex:0 0 auto}
 .calc-reset:hover{border-color:var(--blue);color:var(--blue)}
-.calc-search{display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}
-.calc-search input{background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:7px 11px;border-radius:6px;font-size:12px;width:100%;max-width:440px}
+.tool-layout{display:grid;grid-template-columns:218px minmax(0,1fr);gap:14px;align-items:start}
+.tool-directory,.calc-search{position:sticky;background:var(--bg);z-index:4}
+.tool-directory{top:calc(var(--bar) + 64px);display:flex;flex-wrap:wrap;gap:6px}
+#toolIndex{flex:1;min-width:0}
+#toolLinks{width:100%;max-height:calc(100dvh - var(--bar) - 132px);overflow:auto;scrollbar-width:thin}
+#toolLinks button{display:block;text-align:left;width:100%;background:none;border:0;border-radius:5px;line-height:1.4;color:var(--muted)}
+#toolLinks button:hover,#toolLinks .on{background:var(--bg3);color:var(--cyan)}
+.favorite{font-size:20px;color:var(--muted);background:none;border:0;padding:3px}
+.favorite[aria-pressed=true]{color:#ffc852}
+.single-tool .calc-grid{grid-template-columns:1fr}
+.single-tool .calc{padding:18px}
+.single-tool .calc-head{margin-bottom:16px}
+.single-tool .fields{margin:12px 0}
+.single-tool .out{margin:14px 0;line-height:1.7}
+.single-tool .calc-section{display:none}
+@media(max-width:760px){
+  .tool-layout{grid-template-columns:minmax(0,1fr)}
+  .tool-directory{position:static}
+  #toolLinks{max-height:140px;border-bottom:1px solid var(--border)}
+  .single-tool #toolLinks{display:none}
+}
+@media print{.tool-directory,.calc-search,.favorite{display:none!important}.tool-layout{display:block}}
+.calc-search{position:sticky;top:var(--bar);padding:8px 0;display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+.calc-search input{background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:7px 11px;border-radius:6px;font-size:14px;width:100%;max-width:440px}
 .calc-search input:focus{outline:none;border-color:var(--blue)}
-.calc-search-info{font-size:11px;color:var(--muted)}
+.calc-search-info{font-size:13px;color:var(--muted)}
 .calc .fields{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:6px}
-.calc input[type="text"],.calc input[type="number"],.calc select{background:var(--bg);border:1px solid var(--border);color:var(--text);padding:5px 7px;border-radius:5px;font-size:11px}
+.calc input[type="text"],.calc input[type="number"],.calc select{background:var(--bg);border:1px solid var(--border);color:var(--text);padding:5px 7px;border-radius:5px;font-size:13px}
 .calc input[type="text"]{min-width:120px}
-.calc input[type="number"]{width:78px}
-.calc select.halfsel{max-width:320px;min-width:200px;font-size:10px;flex:1 1 200px}
-.calc .out{font-size:12px;line-height:1.5}
-.calc .out b{color:var(--cyan)}
+.calc input[type="number"]{width:94px}
+.calc .qr-table{overflow-wrap:normal}
+.calc .qr-table td{white-space:nowrap}
+.calc-grid{margin-top:10px}
+.fields{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.qr-section .fields{margin-bottom:10px}
+.calc select.halfsel{max-width:320px;min-width:200px;font-size:13px;flex:1 1 200px}
+.calc .out{font-size:14px;line-height:1.5}
+.calc .out b{font-size:17px;color:var(--cyan)}
 /* The hint carries the caveats - what a number does not account for - so it was set smaller than the
    figure it qualifies, at 9px in muted colour. Raised to 11px so the caveat is readable rather than
    faint, keeping the hierarchy title >= figure >= hint. */
-.calc .hint{font-size:11px;color:var(--muted);margin-top:6px;line-height:1.45}
-.calc-section{grid-column:1/-1;font-size:12px;font-weight:600;color:var(--blue);margin-top:6px;padding-bottom:3px;border-bottom:1px solid var(--border)}
+.calc .hint{font-size:13px;color:var(--muted);margin-top:6px;line-height:1.45}
+.calc-section{grid-column:1/-1;font-size:15px;font-weight:600;color:var(--blue);margin-top:6px;padding-bottom:3px;border-bottom:1px solid var(--border)}
 .calc-section:first-child{margin-top:0}
 .out-list{margin-top:6px}
 .chips{display:flex;gap:4px;flex-wrap:wrap}
-.chip{background:var(--bg);border:1px solid var(--border);border-radius:4px;padding:2px 7px;font-size:9px;cursor:pointer;color:var(--text)}
+.chip{background:var(--bg);border:1px solid var(--border);border-radius:4px;padding:2px 7px;font-size:12px;cursor:pointer;color:var(--text)}
 .chip:hover{border-color:var(--blue);color:var(--blue)}
 .chip.on{background:var(--blue);color:#000;border-color:var(--blue)}
 .rule{background:var(--bg3);border-radius:6px;padding:8px 10px;border-left:3px solid var(--cyan)}
-.rule h4{font-size:10px;color:var(--cyan);margin-bottom:3px}
-.rule p{font-size:9px;line-height:1.45;color:var(--text)}
-.rule .eq{font-family:ui-monospace,monospace;font-size:9px;color:var(--muted);margin-top:3px}
-.warn-note{font-size:9px;color:var(--muted);font-style:italic}
+.rule h4{font-size:14px;color:var(--cyan);margin-bottom:3px}
+.rule p{font-size:13px;line-height:1.45;color:var(--text)}
+.rule .eq{font-family:ui-monospace,monospace;font-size:12px;color:var(--muted);margin-top:3px}
+.warn-note{font-size:12px;color:var(--muted);font-style:italic}
 /* resistor colour-code visual */
 .rb-res{display:flex;align-items:center;justify-content:center;margin:8px 0}
 .rb-lead{width:26px;height:2px;background:var(--muted)}
@@ -201,23 +289,25 @@ body.comparing .table-wrap{padding-right:392px}
 .rb-bandpick select{font-size:10px;padding:3px 5px}
 
 /* ---------- generic content blocks ---------- */
-.view{padding:12px}
-button{background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:5px 9px;border-radius:6px;font-size:10px;cursor:pointer}
+.view{min-width:0}
+#eng-view h3{scroll-margin-top:calc(var(--bar) + 12px)}
+#eng-view>.chips{margin-bottom:14px}
+button{background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:7px 10px;border-radius:6px;font-size:13px;cursor:pointer}
 button:hover{background:var(--border)}
 button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
-.view h2{font-size:14px;color:var(--blue);margin-bottom:8px}
-.view h3{font-size:12px;color:var(--blue);margin:12px 0 6px}
+.view h2{margin-bottom:14px}
+.view h3{font-size:16px;color:var(--blue);margin:12px 0 6px}
 .qr-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px}
 .qr-section{background:var(--bg3);border-radius:8px;padding:10px;overflow-x:auto}
-.qr-section h4{font-size:11px;color:var(--blue);margin-bottom:6px}
-.qr-table{width:100%;font-size:9px;border-collapse:collapse}
-.qr-table th{color:var(--muted);text-align:left;padding:3px 4px;border-bottom:1px solid var(--border);font-weight:600}
-.qr-table td{padding:2px 4px;border-bottom:1px solid rgba(255,255,255,0.05)}
+.qr-section h4{font-size:14px;color:var(--blue);margin-bottom:6px}
+.qr-table{width:100%;font-size:13px;border-collapse:collapse}
+.qr-table th{color:var(--muted);text-align:left;padding:8px 7px;border-bottom:1px solid var(--border);font-weight:600}
+.qr-table td{padding:6px 7px;font-variant-numeric:tabular-nums;border-bottom:1px solid rgba(255,255,255,0.05)}
 .qr-table tr:hover{background:rgba(255,255,255,.04)}
 .ind-card{background:var(--bg3);border-radius:6px;padding:8px;margin:6px 0;border-left:3px solid var(--yellow)}
 .ind-card h4{font-size:10px;color:var(--yellow);margin-bottom:4px}
-.ind-card p{font-size:9px;line-height:1.4}
-.ind-card .meta{font-size:8px;color:var(--muted);margin-top:4px}
+.ind-card p{font-size:13px;line-height:1.4}
+.ind-card .meta{font-size:12px;color:var(--muted);margin-top:4px}
 .trend-note{font-size:10px;color:var(--muted);margin-bottom:8px}
 .mini-pt{display:grid;grid-template-columns:26px repeat(18,var(--cell));grid-template-rows:16px repeat(7,var(--cell)) 8px repeat(2,var(--cell));gap:1px;width:fit-content;margin:0 auto}
 .mini-pt-fit{grid-template-columns:16px repeat(18,34px);grid-template-rows:12px repeat(7,34px) 6px repeat(2,34px)}
@@ -229,8 +319,8 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 .sortable th.sorted{color:var(--blue)}
 .chipdel{border:none;background:none;color:inherit;opacity:.55;font-size:11px;cursor:pointer;margin-left:4px;padding:0 2px}
 .chipdel:hover{opacity:1}
-.ibar{display:flex;justify-content:center;gap:10px;padding:6px;font-size:9px;color:var(--muted);flex-wrap:wrap}
-.ibar kbd{background:var(--bg3);border:1px solid var(--border);padding:1px 4px;border-radius:3px;font-size:8px}
+.ibar{display:flex;justify-content:center;gap:10px;padding:6px;font-size:12px;color:var(--muted);flex-wrap:wrap}
+.ibar kbd{background:var(--bg3);border:1px solid var(--border);padding:1px 4px;border-radius:3px;font-size:11px}
 #tt{position:fixed;background:var(--bg2);border:1px solid var(--border);border-radius:5px;padding:6px 8px;font-size:10px;pointer-events:none;z-index:300;display:none;white-space:nowrap;box-shadow:0 4px 10px rgba(0,0,0,.4);max-width:min(320px,calc(100vw - 12px))}
 
 @media (prefers-reduced-motion: reduce){
@@ -241,13 +331,15 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 @media print{
   :root{--bg:#fff; --bg2:#fff; --bg3:#f4f4f4; --border:#9aa0a6; --text:#111; --muted:#555;}
   body{background:#fff;color:#111}
-  .controls,.tabs,.cb,#cp,#tt,.ibar,.no-results,.csvbtn,.navbtns{display:none!important}
+  .workspace{display:block}main{padding:0}.table-area{container-type:normal}
+  .header,.controls,.section-head button,#inspector,.tabs,.cb,#cp,#tt,.ibar,.no-results,.csvbtn,.navbtns{display:none!important}
   .cell{border:1px solid #999}
   .qr-section,.ind-card,.calc{border:1px solid #999;background:#fff}
   .plot-bg{fill:#fff}
   svg text{fill:#333}
   #pt,.mini-pt{grid-template-columns:22px repeat(18,34px)}
-  .cell .grp,.cell .radio{display:none}
+  #pt{grid-template-rows:16px repeat(7,36px) 6px repeat(2,36px)}
+  .cell .grp,.cell .radio,.cell .name,.cell .val{display:none}
   .qr-table th,.qr-table td{border-color:#999}
   .qr-section,.ind-card,.calc,tr{break-inside:avoid}
   @page{margin:1.2cm}
@@ -257,32 +349,70 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 </style>
 </head>
 <body>
-<div class="header">
-  <h1>Periodic Table <span class="accent">- chemist / chemical engineer / physicist reference</span></h1>
-  <p>118 elements - thermodynamic, electronic, mechanical, nuclear and resource data. Click an element for the full dossier. Keyboard: <kbd>/</kbd> search, arrows walk the table, <kbd>Enter</kbd> opens, <kbd>Shift</kbd>+click compares, <kbd>Esc</kbd> closes.</p>
+<header class="header">
+  <button id="navToggle" aria-label="Toggle navigation" aria-controls="navigation" title="Toggle navigation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M3 12h18M3 19h18"/></svg></button>
+  <strong class="brand">Engineering <span>Reference</span></strong>
+  <div class="lookup">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+    <input type="search" id="search" aria-label="Search elements, materials and calculators" autocomplete="off" spellcheck="false" placeholder="Search elements, materials, calculators…" aria-controls="suggestions">
+    <div class="flyout" id="suggestions" hidden></div>
+  </div>
+  <div class="cg"><label for="tempUnit">Temp</label>
+    <select id="tempUnit" aria-label="Temperature unit"><option value="K">K</option><option value="C">°C</option><option value="F">°F</option></select>
+  </div>
+  <div class="cg"><label for="unitsSys">Units</label>
+    <select id="unitsSys" aria-label="Unit system"><option value="SI">SI</option><option value="US">US</option></select>
+  </div>
+  <details id="actions"><summary aria-label="Actions and help" title="Actions and help">•••</summary>
+    <div class="flyout">
+      <button id="shareBtn">Copy view link</button>
+      <button id="exportBtn">All elements CSV · source units</button>
+      <button id="printBtn">Print view</button>
+      <details><summary>Shortcuts &amp; sources</summary><div class="ibar">
+  <span><kbd>Click</kbd> inspect element</span>
+  <span><kbd>Shift+Click</kbd> add to comparison</span>
+  <span><kbd>&larr;</kbd><kbd>&rarr;</kbd> prev/next element</span>
+  <span><kbd>/</kbd> search - queries work too: <kbd>mp&gt;1500</kbd>, <kbd>density about 8</kbd>, <kbd>Fe Ni Cu</kbd>, <kbd>ferromagnetic</kbd></span>
+  <span><kbd>Esc</kbd> close</span>
+  <span><kbd>Tab</kbd> focus a cell, <kbd>&larr;</kbd><kbd>&rarr;</kbd> walk the elements, <kbd>Enter</kbd> inspect</span>
+  <span>data: Wikipedia infoboxes + Bowserinator JSON (built by gen_data.py)</span>
 </div>
 
-<div class="tabs" role="tablist">
-  <div class="tab active" role="tab" aria-selected="true" tabindex="0" data-tab="table">Table</div>
-  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="trends">Trends</div>
-  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="chem">Chemistry</div>
-  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="eng">Engineering</div>
-  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="mats">Materials</div>
-  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="shop">Shop</div>
-  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="phys">Physics</div>
-  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="tools">Calculators</div>
-  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="data">All data</div>
+</details>
+    </div>
+  </details>
+</header>
+<div class="workspace">
+<div class="tabs" role="tablist" aria-label="Reference pages" aria-orientation="vertical" id="navigation">
+  <div class="nav-label" aria-hidden="true">Reference</div>
+  <div class="tab active" role="tab" aria-selected="true" tabindex="0" data-tab="table" title="Periodic table" aria-label="Periodic table"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h5v5H3z M16 5h5v5h-5z M3 14h5v5H3z M10 14h4v5h-4z M16 14h5v5h-5z"/></svg><span>Periodic table</span></div>
+  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="trends" title="Trends" aria-label="Trends"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v17h18 M6 14l5-6 4 3 6-7"/></svg><span>Trends</span></div>
+  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="chem" title="Chemistry" aria-label="Chemistry"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6 M10 3v7L4 19q-1 2 2 2h12q3 0 2-2l-6-9V3 M8 14h8"/></svg><span>Chemistry</span></div>
+  <div class="nav-label" aria-hidden="true">Engineering</div>
+  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="eng" title="Engineering" aria-label="Engineering"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19L17 6l2 2L6 21z M3 6l3-3 4 4-3 3z M14 17l3-3 4 4-3 3z"/></svg><span>Engineering</span></div>
+  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="mats" title="Materials" aria-label="Materials"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5"/></svg><span>Materials</span></div>
+  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="shop" title="Shop" aria-label="Shop"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5a5 5 0 0 0-5 6L3 17a2.8 2.8 0 0 0 4 4l6-6a5 5 0 0 0 6-7l-4 4-3-3 4-4z"/></svg><span>Shop</span></div>
+  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="phys" title="Physics" aria-label="Physics"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12h.1 M4 4C-2 10 14 26 20 20S10-2 4 4 M20 4C14-2-2 14 4 20S26 10 20 4"/></svg><span>Physics</span></div>
+  <div class="nav-label" aria-hidden="true">Workspace</div>
+  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="tools" title="Calculators" aria-label="Calculators"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2h14v20H5z M8 6h8v3H8z M9 13h.1 M15 13h.1 M9 17h.1 M15 17h.1"/></svg><span>Calculators</span></div>
+  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="data" title="All data" aria-label="All data"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3z M3 9h18 M3 14h18 M9 4v16"/></svg><span>All data</span></div>
 </div>
 
-<div class="controls">
-  <input type="text" id="search" aria-label="Search elements" autocomplete="off" spellcheck="false" placeholder='search: mp>1500, density<5, refractory, Fe Ni Cu'>
-  <div class="cg"><label>Colour by</label>
+<main>
+<section id="tableTools">
+  <div class="section-head">
+    <h1>Periodic table</h1><span class="result-count" id="count" aria-live="polite"></span>
+    <button id="compareBtn" aria-controls="cp">Compare</button>
+    <button id="inspectBtn" aria-controls="inspector" aria-expanded="false">Properties</button>
+  </div>
+  <div class="controls">
+  <div class="cg"><label for="colorBy">Colour by</label>
     <select id="colorBy" aria-label="Colour elements by"></select>
   </div>
-  <div class="cg"><label>Cell value</label>
+  <div class="cg"><label for="cellValue">Cell value</label>
     <select id="cellValue" aria-label="Value printed in each cell">
       <option value="">none</option>
-      <option value="en" selected>EN</option>
+      <option value="en" selected>EN · Pauling</option>
       <option value="m">mass</option>
       <option value="mp">MP</option>
       <option value="bp">BP</option>
@@ -293,7 +423,7 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
       <option value="risk">supply risk</option>
     </select>
   </div>
-  <div class="cg"><label>Filter</label>
+  <div class="cg"><label for="filter">Filter</label>
     <select id="filter" aria-label="Filter the table">
       <option value="">all elements</option>
       <option value="metal">metals (all)</option>
@@ -314,29 +444,30 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
       <option value="radioactive">radioactive</option>
     </select>
   </div>
-  <div class="cg"><label>Temperature</label>
-    <select id="tempUnit" aria-label="Temperature unit"><option value="K">K</option><option value="C">C</option><option value="F">F</option></select>
-  </div>
-  <div class="cg"><label>Units</label>
-    <select id="unitsSys" aria-label="Unit system"><option value="SI">SI</option><option value="US">US customary</option></select>
-  </div>
-  <div class="cg"><label>My filters</label>
+  <details id="filterMenu"><summary>Presets</summary>
+    <div class="flyout">
+      <input type="search" id="findPreset" aria-label="Find a preset" placeholder="Find a preset">
+  <div class="cg"><label for="saveName">Save as</label>
     <input type="text" id="saveName" aria-label="Name for this saved filter" placeholder="filter name">
     <button id="saveFilter">Save</button>
   </div>
   <div class="chips" id="savedChips"></div>
   <div class="chips" id="presets"></div>
-  <button id="compareBtn">Compare</button>
-  <button id="exportBtn">Export CSV</button>
-  <button id="printBtn" title="Print the current view">Print</button>
-  <button id="shareBtn">Copy link</button>
+    </div>
+  </details>
   <button id="resetBtn">Reset</button>
-  <span class="result-count" id="count" aria-live="polite"></span>
-</div>
-
-<div class="legend" id="legend"></div>
-
+  </div>
+</section>
+<div class="table-layout">
+<div class="table-area">
 <div id="table-view" class="table-wrap"><div id="pt"></div><p class="no-results" id="emptyNote" hidden>No element matches that search or filter - try Reset, or widen the query.</p></div>
+<div class="legend" id="legend"></div>
+</div>
+<aside id="inspector" aria-label="Element properties" hidden>
+  <button id="closeInspector" aria-label="Close properties">×</button>
+  <div id="properties"></div>
+</aside>
+</div>
 <div id="trends-view" class="view" style="display:none"></div>
 <div id="chem-view" class="view" style="display:none"></div>
 <div id="eng-view" class="view" style="display:none"></div>
@@ -346,20 +477,14 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 <div id="tools-view" class="view" style="display:none"></div>
 <div id="data-view" class="view" style="display:none"></div>
 
-<div class="ibar">
-  <span><kbd>Click</kbd> element dossier</span>
-  <span><kbd>Shift+Click</kbd> add to comparison</span>
-  <span><kbd>&larr;</kbd><kbd>&rarr;</kbd> prev/next element</span>
-  <span><kbd>/</kbd> search - queries work too: <kbd>mp&gt;1500</kbd>, <kbd>density about 8</kbd>, <kbd>Fe Ni Cu</kbd>, <kbd>ferromagnetic</kbd></span>
-  <span><kbd>Esc</kbd> close</span>
-  <span><kbd>Tab</kbd> focus a cell, <kbd>&larr;</kbd><kbd>&rarr;</kbd> walk the elements, <kbd>Enter</kbd> open</span>
-  <span>data: Wikipedia infoboxes + Bowserinator JSON (built by gen_data.py)</span>
+<section id="cp" aria-label="Element comparison">
+  <div class="section-head"><h3>Comparison</h3><button id="closeCompare">Close</button></div>
+  <div id="cc"></div>
+</section>
+</main>
 </div>
-
 <div id="tt" role="tooltip"></div>
 <div id="dp" role="dialog" aria-modal="true" aria-label="Element dossier"><div id="dc"><button class="cb" id="closeDetail" title="Close dossier" aria-label="Close dossier">&times;</button><div id="db"></div></div></div>
-<div id="cp" role="region" aria-label="Element comparison"><h3>Comparison</h3><div id="cc"><p style="color:var(--muted)">Shift+click elements to compare (up to 4)</p></div></div>
-
 <script src="elements.js"></script>
 <script>
 /* ============================================================
@@ -806,17 +931,18 @@ const IMPERIAL = {
   tc:      {f: 0.57779, u: 'BTU/h ft F', dec: 1},
   sound:   {f: 3.28084, u: 'ft/s',   dec: 0}
 };
+/* Shared by display and numeric exports. Density units can vary within a row. */
+function measurement(k,v){
+  if(!isNum(v)) return {number:'', unit:''};
+  if(TEMP_KEYS.includes(k)) return {number:toTemp(v).toFixed(dec(k)), unit:state.tempUnit};
+  const us = state.units === 'US' && IMPERIAL[k];
+  if(us) return {number:(v*us.f).toFixed(us.dec), unit:us.u};
+  if(k === 'rho' && v < 0.02) return {number:(v*1000).toFixed(3), unit:'g/L'};
+  return {number:fmtNum(k,v), unit:k === 'epot' ? 'V' : propUnit(k)};
+}
 function fmtVal(k,v){
-  if(!isNum(v)) return '-';
-  if(TEMP_KEYS.includes(k) && state.tempUnit !== 'K') return toTemp(v).toFixed(dec(k)) + ' ' + state.tempUnit;
-  if(state.units === 'US' && IMPERIAL[k]) return (v * IMPERIAL[k].f).toFixed(IMPERIAL[k].dec) + ' ' + IMPERIAL[k].u;
-  if(k === 'rho'){
-    if(v < 0.02) return (v*1000).toFixed(3)+' g/L';   // gases: report in the unit people expect
-    return v.toFixed(dec(k))+' g/cm3';
-  }
-  const s = fmtNum(k,v);
-  const u = propUnit(k);
-  return u ? s+' '+u : s;
+  const {number,unit} = measurement(k,v);
+  return number ? number + (unit ? ' '+unit : '') : '-';
 }
 function tempText(v){
   if(!isNum(v)) return '-';
@@ -1706,7 +1832,10 @@ function renderLegend(){
     const p = PROPS[state.colorBy];
     /* one unit across the whole scale: a gradient that reads 0.09 g/L at one end and
        22.6 g/cm3 at the other invites a misread of the colour bar */
-    const lo = fmtNum(state.colorBy, p.min), hi = fmtNum(state.colorBy, p.max), u = propUnit(state.colorBy);
+    const k = state.colorBy;
+    const scale = n => k === 'rho' && state.units === 'SI'
+      ? {number:fmtNum(k,n),unit:'g/cm3'} : measurement(k,n);
+    const {number:lo,unit:u} = scale(p.min), hi = scale(p.max).number;
     const stops = [];
     for(let i = 0; i <= 10; i++) stops.push(rampColor(normVal(state.colorBy, p.min + (p.max - p.min)*i/10)));
     add('<span class="scale-bar" style="background:linear-gradient(90deg,'+stops.join(',')+')"></span>'+
@@ -1718,6 +1847,7 @@ function renderLegend(){
 }
 
 function renderTable(){
+  renderProperties();
   const pt = document.getElementById('pt');
   pt.innerHTML = '';
   renderLegend();
@@ -1741,10 +1871,13 @@ function renderTable(){
     if(state.selected === el.z || state.compare.includes(el.z)) cell.classList.add('sel');
     cell.setAttribute('role','button');
     cell.tabIndex = 0;
-    cell.setAttribute('aria-label', el.s+' '+el.n+', atomic number '+el.z+', '+el.cat+', '+el.phase+', open dossier');
+    cell.setAttribute('aria-label', el.s+' '+el.n+', atomic number '+el.z+', '+el.cat+', '+el.phase+', inspect properties');
 
     let val = '';
-    if(state.cellValue) val = '<span class="val">'+fmtVal(state.cellValue, el[state.cellValue])+'</span>';
+    if(state.cellValue){
+      const k = state.cellValue, full = fmtVal(k,el[k]);
+      val = '<span class="val" title="'+esc(full)+'">'+(k === 'en' ? full.replace(' Pauling','') : full)+'</span>';
+    }
     cell.innerHTML = '<span class="z">'+el.z+'</span><span class="grp">'+el.grp+'</span><span class="sym">'+el.s+
       '</span><span class="name">'+el.n+'</span>'+val;
     const dot = document.createElement('span');
@@ -1839,8 +1972,9 @@ const PRESETS = [
 ];
 function buildPresets(){
   const c = document.getElementById('presets');
-  c.innerHTML = PRESETS.map(p => '<span class="chip" data-q="'+p[1]+'">'+p[0]+'</span>').join('');
+  c.innerHTML = PRESETS.map(p => '<button class="chip" data-q="'+p[1]+'">'+p[0]+'</button>').join('');
   c.querySelectorAll('.chip').forEach(ch => ch.addEventListener('click', () => {
+    document.getElementById('filterMenu').open = false;
     state.search = ch.dataset.q;
     document.getElementById('search').value = ch.dataset.q;
     renderTable();
@@ -1900,6 +2034,7 @@ function renderSaved(){
 function updateHash(){
   const h = {};
   if(state.tab !== 'table') h.t = state.tab;
+  if(state.tab === 'tools' && focusedTool) h.tool = focusedTool;
   if(state.search) h.q = state.search;
   if(state.filter) h.f = state.filter;
   if(state.colorBy !== 'category') h.c = state.colorBy;
@@ -1943,6 +2078,7 @@ function applyState(){
   const cp = document.getElementById('cp'), cb = document.getElementById('compareBtn');
   if(state.compare.length){ cp.classList.add('active'); cb.classList.add('on'); renderCompare(); }
   else { cp.classList.remove('active'); cb.classList.remove('on'); }
+  positionCompare();
 }
 
 function restoreHash(){
@@ -1980,7 +2116,8 @@ function restoreHash(){
   state.compare = typeof h.cp === 'string'
     ? h.cp.split(/[-,]/).map(Number).filter(z => BY_Z.has(z)).slice(0, 4)
     : [];
-  if(typeof h.t === 'string' && TABS.includes(h.t)) state.tab = h.t;
+  state.tab = TABS.includes(h.t) ? h.t : 'table';
+  focusedTool = toolTitles.includes(h.tool) ? h.tool : '';
   state.selEl = typeof h.sel === 'string' && BY_Z.has(+h.sel) ? +h.sel : null;
 }
 /* open the dossier named by the link, if any */
@@ -2003,6 +2140,7 @@ function showTT(el, x, y){
   t.style.top = Math.max(8, Math.min(window.innerHeight-130, y-40))+'px';
 }
 function ttForCell(cell){
+  if(!ui('inspector').hidden || window.matchMedia('(hover:none)').matches) return;
   const el = elByZ(+cell.dataset.z);
   if(!el) return;
   const r = cell.getBoundingClientRect();
@@ -2011,56 +2149,93 @@ function ttForCell(cell){
 function hideTT(){document.getElementById('tt').style.display='none'}
 
 /* ---------- element click / compare ---------- */
-function onElementClick(el, e){
+const ui = id => document.getElementById(id);
+function renderProperties(){
+  if(ui('inspector').hidden) return;
+  const el = elByZ(state.selected);
+  if(!el){
+    ui('properties').innerHTML = '<h2>Properties</h2><p>Select an element in the table to inspect it.</p>';
+    return;
+  }
+  const groups = [
+    ['Electrical',['cond','res','bandgap']],['Thermal',['tc','mp','bp']],
+    ['Mechanical',['rho','young','mohs']]
+  ];
+  ui('properties').innerHTML = '<h2>'+el.s+' · '+esc(el.n)+'</h2><p>No. '+el.z+' · '+CAT_NAMES[el.cat]+'</p>'+
+    '<button id="fullDetail">Full dossier</button><button id="pickCompare">'+
+    (state.compare.includes(el.z) ? 'Remove' : '+ Compare')+'</button>'+
+    groups.map(([label,keys]) => '<h3>'+label+'</h3>'+keys.map(k => row(propLabel(k),fmtVal(k,el[k]))).join('')).join('');
+  ui('fullDetail').onclick = () => { detailOrigin = ui('fullDetail'); showDetail(el); };
+  ui('pickCompare').onclick = () => {
+    changeComparison(el);
+    setInspector(false);
+    ui('cp').scrollIntoView({block:'nearest'});
+  };
+}
+function setInspector(open){
+  ui('inspector').hidden = !open;
+  ui('inspectBtn').classList.toggle('on',open);
+  ui('inspectBtn').setAttribute('aria-expanded',String(open));
+  if(open){ hideTT(); renderProperties(); }
+}
+function onElementClick(el,e){
+  hideTT();
   if(e.shiftKey){
-    if(!state.compare.includes(el.z)){
-      if(state.compare.length >= 4) state.compare.shift();
-      state.compare.push(el.z);
-      state.compare.sort((a,b) => a - b);
-    } else {
-      state.compare = state.compare.filter(z => z !== el.z);
-    }
-    document.getElementById('cp').classList.add('active');
-    document.getElementById('compareBtn').classList.add('on');
-    positionCompare();
-    renderCompare();
+    changeComparison(el);
+    grid.querySelector('[data-z="'+el.z+'"]')?.focus({preventScroll:true});
     return;
   }
   state.selected = el.z;
-  showDetail(el);
+  setInspector(true);
   renderTable();
+  const cell = grid.querySelector('[data-z="'+el.z+'"]');
+  if(cell) cell.focus({preventScroll:true});
 }
-
-function positionCompare(){
-  const bar = document.querySelector('.controls');
-  const cp = document.getElementById('cp');
-  if(!cp) return;
-  document.body.classList.toggle('comparing', cp.classList.contains('active'));
-  if(bar && cp.classList.contains('active') && window.innerWidth >= 1271){
-    cp.style.top = Math.round(bar.getBoundingClientRect().bottom) + 10 + 'px';
+function changeComparison(el){
+  if(state.compare.includes(el.z)) state.compare = state.compare.filter(z => z !== el.z);
+  else if(state.compare.length < 4) state.compare.push(el.z);
+  else {
+    ui('cp').classList.add('active');
+    positionCompare();
+    renderCompare();
+    ui('compareBtn').textContent = 'Full · remove one';
+    ui('cp').scrollIntoView({block:'nearest'});
+    return;
   }
-}
-
-function toggleCompare(){
-  const cp = document.getElementById('cp'), btn = document.getElementById('compareBtn');
-  const open = cp.classList.contains('active');
-  if(open){
-    cp.classList.remove('active'); btn.classList.remove('on');
-  } else {
-    cp.classList.add('active'); btn.classList.add('on');
-  }
+  ui('cp').classList.add('active');
   positionCompare();
   renderCompare();
   renderTable();
+}
+function positionCompare(){
+  const open = ui('cp').classList.contains('active');
+  ui('compareBtn').classList.toggle('on',open);
+  ui('compareBtn').setAttribute('aria-expanded',String(open));
+  ui('compareBtn').textContent = 'Compare'+(state.compare.length ? ' ('+state.compare.length+')' : '');
+}
+function toggleCompare(){
+  ui('cp').classList.toggle('active');
+  positionCompare();
+  renderCompare();
+  if(ui('cp').classList.contains('active')){
+    setInspector(false);
+    ui('cp').scrollIntoView({block:'nearest'});
+  }
 }
 
 function renderCompare(){
   updateHash();
   const cc = document.getElementById('cc');
   const els = state.compare.map(z => elByZ(z)).filter(Boolean);
+  const picks = els.map(e => '<button data-remove="'+e.z+'" aria-label="Remove '+e.n+'">'+e.s+' ×</button>').join('');
+  const picker = '<select id="addComparison" aria-label="Add element to comparison"'+(els.length === 4 ? ' disabled' : '')+'>'+
+    '<option value="">'+(els.length === 4 ? 'Four selected' : '+ Add element')+'</option>'+
+    ELEMENTS.filter(e => !state.compare.includes(e.z)).map(e => '<option value="'+e.z+'">'+e.s+' · '+e.n+'</option>').join('')+'</select>';
+  cc.innerHTML = picks + picker;
+  cc.querySelectorAll('[data-remove]').forEach(b => b.onclick = () => changeComparison(elByZ(+b.dataset.remove)));
+  ui('addComparison').onchange = e => { if(e.target.value) changeComparison(elByZ(+e.target.value)); };
   if(els.length < 2){
-    cc.innerHTML = '<p style="color:var(--muted)">Shift+click at least two elements</p>';
-    if(els.length === 1) cc.innerHTML += '<p>'+els[0].s+' selected</p>';
+    cc.insertAdjacentHTML('beforeend','<p>Select two to four elements here or Shift-click cells in the table.</p>');
     return;
   }
   const keys = ['m','en','i1','i2','mp','bp','rho','ar','cov','rion','epot','tc','hc','hv','young','mohs','bandgap','res','ppm','prod','wf','susceptibility',
@@ -2074,25 +2249,27 @@ function renderCompare(){
   for(const k of keys){
     const vals = els.map(e => e[k]);
     if(vals.every(v => !isNum(v))) continue;
-    const maxIdx = vals.map((v,i) => [isNum(v) ? v : -Infinity, i]).sort((a,b) => b[0]-a[0])[0][1];
-    rows += '<tr><td>'+propLabel(k)+'</td>'+vals.map((v,i) =>
-      '<td class="'+(isNum(v) && i === maxIdx ? 'hi' : '')+'">'+fmtVal(k,v)+'</td>').join('')+'</tr>';
+    rows += '<tr><td>'+propLabel(k)+'</td>'+vals.map(v => '<td>'+fmtVal(k,v)+'</td>').join('')+'</tr>';
   }
-  cc.innerHTML = '<table class="ct"><thead>'+head+'</thead><tbody>'+rows+'</tbody></table>'+
-    '<div style="margin-top:8px"><button class="bt" id="cmpExport">Export comparison CSV</button></div>';
+  cc.insertAdjacentHTML('beforeend','<div class="scroll-x"><table class="ct"><thead>'+head+'</thead><tbody>'+rows+'</tbody></table></div>'+
+    '<button id="cmpExport">Export comparison CSV</button>');
   document.getElementById('cmpExport').addEventListener('click', () => {
-    const lines = ['property,'+els.map(e => e.s).join(',')];
-    lines.push('category,'+els.map(e => CAT_NAMES[e.cat]).join(','));
-    lines.push('oxidation states,'+els.map(e => fmtOv(e.ov)).join(','));
-    lines.push('electron config,'+els.map(e => e.ec).join(','));
-    lines.push('crystal structure,'+els.map(e => e.cs||'').join(','));
-    lines.push('magnetism,'+els.map(e => e.mag||'').join(','));
-    for(const k of keys) lines.push(propLabel(k)+','+els.map(e => isNum(e[k]) ? e[k] : '').join(','));
-    const blob = new Blob([lines.join('\n')], {type:'text/csv'});
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'compare-'+els.map(e => e.s).join('-')+'.csv';
-    a.click();
+    const rows = [['Property', ...els.flatMap(e => [e.s,e.s+' unit'])]];
+    for(const [label,read] of [
+      ['Category',e => CAT_NAMES[e.cat]], ['Oxidation states',e => fmtOv(e.ov)],
+      ['Electron config',e => e.ec], ['Crystal structure',e => e.cs], ['Magnetism',e => e.mag]
+    ]) rows.push([label, ...els.flatMap(e => [read(e) || '', ''])]);
+    for(const k of keys){
+      if(!els.some(e => isNum(e[k]))) continue;
+      rows.push([propLabel(k), ...els.flatMap(e => {
+        const {number,unit} = measurement(k,e[k]);
+        // Group separators vary by locale. Only abundance and production use them.
+        const grouped = (k === 'ppm' || k === 'prod') && e[k] >= 1000 && e[k] < 1e7;
+        return [grouped ? String(Math.round(e[k])) : number,unit];
+      })]);
+    }
+    downloadText('compare-'+els.map(e => e.s).join('-')+'.csv',
+      rows.map(row => row.map(csvField).join(',')).join('\n'));
   });
 }
 
@@ -2374,11 +2551,12 @@ function showDetail(el){
   document.getElementById('prevEl').onclick = () => step(-1);
   document.getElementById('nextEl').onclick = () => step(1);
   document.getElementById('cmpAdd').onclick = () => {
-    if(!state.compare.includes(el.z)){ state.compare.push(el.z); state.compare.sort((a,b) => a - b); }
-    document.getElementById('cp').classList.add('active');
-    document.getElementById('compareBtn').classList.add('on');
-    positionCompare();
-    renderCompare(); renderTable();
+    closeDetail();
+    setInspector(false);
+    if(state.tab !== 'table') switchTab('table');
+    if(!state.compare.includes(el.z)) changeComparison(el);
+    if(!ui('cp').classList.contains('active')) toggleCompare();
+    ui('cp').scrollIntoView({block:'nearest'});
   };
   document.getElementById('copyEl').onclick = () => {
     try{ navigator.clipboard.writeText(JSON.stringify(el,null,2)); }catch(err){ console.warn('clipboard blocked', err); }
@@ -2429,6 +2607,10 @@ function focusOrigin(){
 }
 function closeDetail(){
   const dp = document.getElementById('dp');
+  if(dp.classList.contains('active') && !ui('inspector').hidden){
+    renderTable();
+    detailOrigin = ui('fullDetail');
+  }
   if(dp.classList.contains('active') && dp.contains(document.activeElement)) focusOrigin();
   detailOrigin = null;
   detailOriginZ = null;
@@ -2695,8 +2877,19 @@ const GOALS = [
     ['Wear resistant', e => isNum(e.vickers) ? e.vickers : null, ['vickers','rho'], 'Vickers hardness'],
     ['Low thermal expansion', e => isNum(e.texp) ? -e.texp : null, ['texp','young'], 'negative alpha']
   ];
+/* Capture the current controls before replacing a view, including on unit changes. */
+function retainSelections(view){
+  const saved = [...view.querySelectorAll('input[id],select[id]')].map(el => [el.id,el.value]);
+  return () => {
+    for(const [id,value] of saved){
+      const el = document.getElementById(id);
+      if(el && view.contains(el)) el.value = value;
+    }
+  };
+}
 function renderEngineering(){
   const v = document.getElementById('eng-view');
+  const restore = retainSelections(v);
   const ind = [
     ['Petrochemicals',['C','H','S','N','Cl','Fe','Al','Pt'],'H and C are the feedstock; S compounds must be hydro-treated; Cl for PVC; Pt/Al2O3 in reforming.','Steam cracking, catalytic reforming, hydrocracking, Fischer-Tropsch'],
     ['Fertilisers',['N','P','K','S','Ca','Mg'],'N from NH3 (Haber-Bosch), P from phosphate rock, K from sylvite, S for sulphate routes.','Haber-Bosch, contact process, wet/dry phosphate digestion'],
@@ -2772,6 +2965,17 @@ function renderEngineering(){
   attachSort(v);
   attachRowLinks(v);
   wrapWideTables(v);
+  restore();
+  const jumps = document.createElement('div');
+  jumps.className = 'chips';
+  const sections = [...v.querySelectorAll('h3')];
+  sections.forEach(h => {
+    const b = document.createElement('button');
+    b.textContent = h.textContent.split(' (')[0];
+    b.onclick = () => h.scrollIntoView({block:'start'});
+    jumps.appendChild(b);
+  });
+  v.prepend(jumps);
   renderScatter(v);
   renderGoal(v);
   v.querySelector('#scX').addEventListener('change', () => renderScatter(v));
@@ -2852,6 +3056,7 @@ const MAT_RANKS = [
 ];
 function renderMaterials(){
   const v = document.getElementById('mats-view');
+  const restore = retainSelections(v);
   const cats = [...new Set(MATERIALS.map(m => m[1]))].sort();
   v.innerHTML = '<h2>Engineering materials</h2>'+
     '<div class="qr-section"><div class="fields">'+
@@ -2930,6 +3135,7 @@ function renderMaterials(){
     out.innerHTML = '<div class="scroll-x"><table class="qr-table"><thead><tr><th>Property</th>'+mats.map(m => '<th>'+esc(m[0])+'</th>').join('')+'</tr></thead><tbody>'+body+winRow+'</tbody></table></div>';
   };
   [0,1,2].forEach(i => document.getElementById('matCmp'+i).addEventListener('change', drawCmp));
+  restore();
   draw();
   drawCmp();
 }
@@ -4368,11 +4574,12 @@ function loadToolsState(){
 function toolsSnapshot(){
   const snap = {};
   document.querySelectorAll('#tools-view input, #tools-view select').forEach(el => {
-    if(el.id && el.id !== 'toolsSearch') snap[el.id] = el.value;
+    if(el.id && el.closest('.calc')) snap[el.id] = el.value;
   });
   return snap;
 }
 function saveToolsState(){
+  if(!document.querySelector('#tools-view .calc-grid')) return;
   try { localStorage.setItem(TOOLS_KEY, JSON.stringify(toolsSnapshot())); } catch(e) {}
 }
 function queueToolsSave(){
@@ -4381,9 +4588,8 @@ function queueToolsSave(){
 }
 function restoreToolsState(){
   for(const id in toolsSaved){
-    if(id === 'toolsSearch') continue;
     const el = document.getElementById(id);
-    if(!el) continue;
+    if(!el || !el.closest('#tools-view .calc')) continue;
     const v = toolsSaved[id];
     if(typeof v !== 'string' && typeof v !== 'number') continue;
     const s = String(v);
@@ -4421,6 +4627,8 @@ function fireField(el){
 function chainTo(id, value){
   const el = document.getElementById(id);
   if(!el || !isNum(value)) return false;
+  const card = el.closest('.calc');
+  if(card && (focusedTool || card.style.display === 'none')) openTool(card.querySelector('h4').textContent);
   el.value = value;
   fireField(el);
   el.scrollIntoView({block:'center', behavior:'smooth'});
@@ -7070,18 +7278,114 @@ function addCalcResets(){
   });
 }
 
+const aliases = {
+  'PCB trace current capacity':'trace width pcb track copper thickness ampacity',
+  'Heat sink thermal resistance':'heatsink cooling junction temperature',
+  'Wire resistance and heating':'ohms law ohm voltage drop cable gauge',
+  'AWG wire ampacity':'american wire gauge cable size',
+  'Op-amp gain':'opamp operational amplifier',
+  'RC filter corner':'cutoff frequency low pass high pass',
+  'Smoothing capacitor':'ripple filter',
+  'DC cable voltage drop':'wire loss conductor length',
+  'Thermal stress & CTE mismatch':'thermal expansion',
+  'Unit converter':'convert units conversion'
+};
+const toolTitles = ['Design sheet', ...CALC_DOMAIN_OF.keys()];
+function storedTitles(key){
+  try{
+    const data = JSON.parse(localStorage.getItem(key));
+    if(Array.isArray(data)) return data.filter(t => toolTitles.includes(t));
+  }catch{}
+  return [];
+}
+const favorites = new Set(storedTitles('ptFavorites'));
+let recentTools = storedTitles('ptRecent');
+let focusedTool = '', toolGroup = '';
+function rememberTools(key,titles){
+  try{ localStorage.setItem(key,JSON.stringify([...titles])); }catch{}
+}
+function recordTool(title){
+  if(!title || recentTools[0] === title) return;
+  recentTools = [title,...recentTools.filter(t => t !== title)].slice(0,6);
+  rememberTools('ptRecent',recentTools);
+}
+function openTool(title){
+  focusedTool = title;
+  if(title) recordTool(title);
+  toolsFilter();
+  window.scrollTo(0,0);
+  const active = document.querySelector('#tools-view .calc.focused h4');
+  if(active){ active.tabIndex = -1; active.focus({preventScroll:true}); }
+}
+function matchesTool(title,q,extra=''){
+  const hay = [title,aliases[title] || '',extra].join(' ').toLowerCase();
+  return q.toLowerCase().trim().split(/\s+/).every(word => hay.includes(word));
+}
+function buildDirectory(){
+  const view = ui('tools-view');
+  const index = ui('toolIndex');
+  const cards = [...view.querySelectorAll('.calc')];
+  const titles = cards.map(c => c.querySelector('h4').textContent);
+  cards.forEach((card,i) => {
+    const title = titles[i];
+    const fields = [...card.querySelectorAll('input,select')];
+    card.dataset.keywords = [card.querySelector('.hint')?.textContent || '',
+      ...fields.map(el => [el.getAttribute('aria-label'),el.title,el.placeholder].join(' '))].join(' ');
+    fields.forEach(el => el.addEventListener('input',e => { if(e.isTrusted) recordTool(title); }));
+    const star = document.createElement('button');
+    star.className = 'favorite';
+    star.setAttribute('aria-label','Favorite '+title);
+    star.onclick = () => {
+      if(favorites.has(title)) favorites.delete(title); else favorites.add(title);
+      rememberTools('ptFavorites',favorites);
+      toolsFilter();
+    };
+    const h = card.querySelector('h4');
+    if(!h.closest('.calc-head')){
+      const head = document.createElement('div');
+      head.className = 'calc-head';
+      h.before(head);
+      head.append(h);
+    }
+    h.after(star);
+  });
+  index.innerHTML = '<option value="">All disciplines</option><option>Favorites</option><option>Recent</option>'+
+    CALC_DOMAINS.map(([d]) => '<option>'+d+'</option>').join('');
+  index.value = toolGroup;
+  index.onchange = () => { toolGroup = index.value; focusedTool = ''; toolsFilter(); window.scrollTo(0,0); };
+  ui('allPanels').onclick = () => {
+    focusedTool = toolGroup = toolsFilterQ = '';
+    index.value = ui('toolsSearch').value = '';
+    toolsFilter();
+    window.scrollTo(0,0);
+  };
+  ui('toolLinks').onclick = e => { if(e.target.matches('button')) openTool(e.target.textContent); };
+}
 function toolsFilter(){
   const q = toolsFilterQ.trim().toLowerCase();
   const cards = document.querySelectorAll('#tools-view .calc');
   let shown = 0;
+  const links = [];
   cards.forEach(c => {
-    const h4 = c.querySelector('h4');
-    const hint = c.querySelector('.hint');
-    const hay = ((h4 ? h4.textContent : '') + ' ' + (hint ? hint.textContent : '')).toLowerCase();
-    const match = !q || q.split(/\s+/).every(t => hay.includes(t));
+    const title = c.querySelector('h4').textContent;
+    const star = c.querySelector('.favorite');
+    const saved = favorites.has(title);
+    star.textContent = saved ? '★' : '☆';
+    star.setAttribute('aria-pressed',String(saved));
+    const domain = CALC_DOMAIN_OF.get(title) || 'Reference';
+    const inGroup = !toolGroup || (toolGroup === 'Favorites' ? saved :
+      toolGroup === 'Recent' ? recentTools.includes(title) : toolGroup === domain);
+    const hit = inGroup && matchesTool(title,q,c.dataset.keywords);
+    if(hit) links.push(title);
+    const match = focusedTool ? focusedTool === title : hit;
     c.style.display = match ? '' : 'none';
+    c.classList.toggle('focused',!!focusedTool && match);
     if(match) shown++;
   });
+  if(toolGroup === 'Recent') links.sort((a,b) => recentTools.indexOf(a)-recentTools.indexOf(b));
+  ui('toolLinks').innerHTML = links.map(t => '<button'+(t === focusedTool ? ' class="on"' : '')+'>'+esc(t)+'</button>').join('') ||
+    (toolGroup === 'Favorites' ? 'Star a calculator to save it here.' : toolGroup === 'Recent' ? 'Open a calculator to see it here.' : 'No matches. Try a shorter search.');
+  ui('tools-view').classList.toggle('single-tool',!!focusedTool);
   /* Hide any heading whose cards are all filtered out, so a query does not leave orphan headings. */
   document.querySelectorAll('#tools-view .calc-section').forEach(h => {
     let vis = 0;
@@ -7091,14 +7395,19 @@ function toolsFilter(){
     h.style.display = vis ? '' : 'none';
   });
   const info = document.getElementById('toolsFilterInfo');
-  if(info) info.textContent = q
+  updateHash();
+  if(info) info.textContent = focusedTool ? 'Focused view' : toolGroup ? shown+' panels' : q
     ? (shown + ' of ' + cards.length + ' calculators match \u201C' + toolsFilterQ.trim() + '\u201D')
     : (cards.length + ' calculators');
 }
 function renderTools(){
   const v = document.getElementById('tools-view');
+  if(v.querySelector('.calc-grid')) toolsSaved = toolsSnapshot();
   v.innerHTML = '<h2>Calculators</h2>'+
     '<div class="calc-search"><input type="search" id="toolsSearch" aria-label="Filter calculators by name" placeholder="filter calculators - try weld, capacitor, bearing, transformer" value="'+toolsFilterQ.replace(/"/g, '&quot;')+'"><span id="toolsFilterInfo" class="calc-search-info" aria-live="polite"></span></div>'+
+    '<div class="tool-layout"><aside class="tool-directory" aria-label="Calculator directory">'+
+    '<select id="toolIndex" aria-label="Calculator discipline"></select><button id="allPanels">Show all</button>'+
+    '<div id="toolLinks"></div></aside><div class="tool-panels">'+
     '<div class="calc"><h4>Design sheet</h4>'+
       '<div class="fields"><button id="sheetCapture">Capture verdicts</button><button id="sheetExport">Export CSV</button><button id="sheetClear">Clear</button><span class="hint">Verdicts from the sizing calculators land here and survive a reload, so the sheet can be handed to someone else.</span></div>'+
       '<div id="sheetList"></div></div>'+
@@ -7635,10 +7944,11 @@ function renderTools(){
       '<option value="cond">conductivity</option><option value="mohs">hardness</option><option value="mp">melting point</option>'+
       '<option value="fermi">Fermi energy</option></select></div>'+
       '<div id="selOut"></div></div>'+
-    '</div>';
+    '</div></div></div>';
   takeCalcDefaults();
   addCalcResets();
   groupCalcCards();
+  buildDirectory();
   toolsFilter();
   v.querySelectorAll('[id$="Out"]').forEach(el => el.setAttribute('aria-live', 'polite'));
   renderSheet();
@@ -8108,7 +8418,7 @@ function renderTools(){
   /* restoring comes last, once every field has its handler, so a stored value drives
      the real panel rather than only landing in the markup */
   restoreToolsState();
-  document.getElementById('toolsSearch').addEventListener('input', e => { toolsFilterQ = e.target.value; toolsFilter(); });
+  document.getElementById('toolsSearch').addEventListener('input', e => { toolsFilterQ = e.target.value; focusedTool = ''; toolsFilter(); window.scrollTo(0,0); });
   document.getElementById('sheetCapture').addEventListener('click', () => {
     const n = captureVerdicts();
     const btn = document.getElementById('sheetCapture');
@@ -8199,10 +8509,11 @@ function downloadText(name, text, mime){
   setTimeout(() => URL.revokeObjectURL(a.href), 0);
 }
 /* serialise any rendered table to CSV using exactly what the screen shows */
+function csvField(t){ return /[",\r\n]/.test(t) ? '"'+t.replace(/"/g,'""')+'"' : t;
+}
 function tableToCsv(table){
-  const q = t => /[",\r\n]/.test(t) ? '"'+t.replace(/"/g,'""')+'"' : t;
   return [...table.querySelectorAll('tr')].map(tr =>
-    [...tr.querySelectorAll('th,td')].map(c => q(c.textContent.replace(/\s+/g,' ').trim())).join(',')
+    [...tr.querySelectorAll('th,td')].map(c => csvField(c.textContent.replace(/\s+/g,' ').trim())).join(',')
   ).join('\n');
 }
 function csvNameFor(table){
@@ -8293,8 +8604,18 @@ function wrapWideTables(scope){
 
 function switchTab(tab){
   state.tab = tab;
+  document.body.classList.remove('nav-open');
+  ui('tableTools').hidden = tab !== 'table';
+  document.querySelector('.table-layout').hidden = tab !== 'table';
+  ui('cp').hidden = tab !== 'table';
+  ui('filterMenu').open = false;
+  ui('suggestions').hidden = true;
+  ui('search').value = tab === 'table' ? state.search : '';
+  hideTT();
+  window.scrollTo(0,0);
   document.querySelectorAll('.tab').forEach(t => {
     t.classList.toggle('active', t.dataset.tab === tab);
+    t.tabIndex = t.dataset.tab === tab ? 0 : -1;
     t.setAttribute('aria-selected', t.dataset.tab === tab ? 'true' : 'false');
     t.setAttribute('aria-controls', t.dataset.tab + '-view');
   });
@@ -8325,6 +8646,97 @@ function switchTab(tab){
   updateHash();
 }
 
+function suggest(query){
+  const box = ui('suggestions');
+  box.replaceChildren();
+  const q = query.trim().toLowerCase();
+  box.hidden = !q;
+  if(!q) return;
+  function group(label,items,action){
+    if(!items.length) return;
+    const heading = document.createElement('small');
+    heading.textContent = label;
+    box.append(heading);
+    items.slice(0,4).forEach(item => {
+      const btn = document.createElement('button');
+      btn.textContent = item;
+      btn.onclick = () => { box.hidden = true; action(item); };
+      box.append(btn);
+    });
+  }
+  const elements = ELEMENTS.filter(e => e.s.toLowerCase() === q || e.n.toLowerCase().startsWith(q) || String(e.z) === q)
+    .sort((a,b) => Number(b.s.toLowerCase() === q) - Number(a.s.toLowerCase() === q));
+  group('Elements',elements.map(e => e.s+' · '+e.n),text => {
+    state.search = ''; state.filter = ''; ui('filter').value = '';
+    switchTab('table');
+    onElementClick(elOf(text.split(' ')[0]),{});
+    grid.querySelector('.cell.sel[data-z="'+state.selected+'"]').scrollIntoView({block:'nearest',inline:'center'});
+  });
+  group('Calculators',toolTitles.filter(title => matchesTool(title,q)),title => {
+    if(state.tab === 'table'){ state.search = ''; renderTable(); }
+    toolsFilterQ = toolGroup = '';
+    switchTab('tools'); openTool(title);
+  });
+  group('Materials',MATERIALS.map(m => m[0]).filter(name => name.toLowerCase().includes(q)),name => {
+    if(state.tab === 'table'){ state.search = ''; renderTable(); }
+    switchTab('mats');
+    ui('matCat').value = '';
+    ui('matFilter').value = name;
+    ui('matFilter').dispatchEvent(new Event('input'));
+  });
+  if(state.tab !== 'table') group('Periodic table',['Filter elements by “'+query+'”'],() => {
+    state.search = query; switchTab('table'); renderTable();
+  });
+  box.hidden = !box.childElementCount;
+}
+function bindWorkspace(){
+  const narrow = window.matchMedia('(max-width:900px)');
+  const phone = window.matchMedia('(max-width:680px)');
+  const searchHint = () => { ui('search').placeholder = phone.matches ? 'Search…' : 'Search elements, materials, calculators…'; };
+  phone.addEventListener('change',searchHint);
+  searchHint();
+  const navState = () => ui('navToggle').setAttribute('aria-expanded',String(narrow.matches ?
+    document.body.classList.contains('nav-open') : !document.body.classList.contains('collapsed')));
+  ui('navToggle').onclick = () => {
+    document.body.classList.toggle(narrow.matches ? 'nav-open' : 'collapsed');
+    navState();
+  };
+  narrow.addEventListener('change',navState);
+  navState();
+  ui('inspectBtn').onclick = () => setInspector(ui('inspector').hidden);
+  ui('closeInspector').onclick = () => setInspector(false);
+  ui('closeCompare').onclick = () => { toggleCompare(); ui('compareBtn').focus(); };
+  ui('findPreset').oninput = e => {
+    const q = e.target.value.trim().toLowerCase();
+    ui('presets').querySelectorAll('button').forEach(b => b.hidden = !b.textContent.toLowerCase().includes(q));
+  };
+  document.addEventListener('click',e => {
+    if(!e.target.closest('.lookup')) ui('suggestions').hidden = true;
+    if(!e.target.closest('#actions')) ui('actions').open = false;
+    if(!e.target.closest('#filterMenu')) ui('filterMenu').open = false;
+    if(!e.target.closest('#navToggle')) document.body.classList.remove('nav-open');
+    navState();
+  });
+  let timer;
+  ui('search').oninput = e => {
+    const q = e.target.value.trim();
+    suggest(q);
+    if(state.tab !== 'table') return;
+    state.search = q;
+    clearTimeout(timer);
+    timer = setTimeout(renderTable,120);
+  };
+  document.querySelector('.lookup').addEventListener('focusout',e => {
+    if(!e.currentTarget.contains(e.relatedTarget)) ui('suggestions').hidden = true;
+  });
+  ui('search').onkeydown = e => {
+    if(e.key === 'ArrowDown') { e.preventDefault(); ui('suggestions').querySelector('button')?.focus(); }
+    if(e.key === 'Enter'){
+      if(state.tab !== 'table') ui('suggestions').querySelector('button')?.click();
+      ui('suggestions').hidden = true;
+    }
+  };
+}
 function init(){
   computeDerived();
   buildSelects();
@@ -8369,12 +8781,7 @@ function init(){
       if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); switchTab(t.dataset.tab); }
     });
   });
-  let searchTimer = null;
-  document.getElementById('search').addEventListener('input', e => {
-    state.search = e.target.value.trim();
-    if(searchTimer) clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => { searchTimer = null; renderTable(); }, 120);
-  });
+  bindWorkspace();
   document.getElementById('colorBy').addEventListener('change', e => { state.colorBy = e.target.value; renderTable(); });
   document.getElementById('cellValue').addEventListener('change', e => { state.cellValue = e.target.value; renderTable(); });
   document.getElementById('filter').addEventListener('change', e => { state.filter = e.target.value; renderTable(); });
@@ -8383,6 +8790,7 @@ function init(){
     renderTable();
     renderCompare();
     if(state.tab === 'mats') renderMaterials();
+    if(state.tab === 'eng') renderEngineering();
     if(state.tab === 'data') renderData();
     if(state.tab === 'trends') renderTrends();
   });
@@ -8434,6 +8842,7 @@ function init(){
     document.getElementById('cp').classList.remove('active');
     document.getElementById('compareBtn').classList.remove('on');
     positionCompare();
+    setInspector(false);
     closeDetail();
     renderTable();
   });
@@ -8446,18 +8855,26 @@ function init(){
     else prompt('Copy this link:', url);
   });
   document.addEventListener('keydown', e => {
-    if(e.key === 'Escape'){ closeDetail(); document.getElementById('cp').classList.remove('active'); document.getElementById('compareBtn').classList.remove('on'); positionCompare(); }
-    if(e.key === '/' && !e.ctrlKey && !e.metaKey && !['INPUT','TEXTAREA'].includes(document.activeElement.tagName)){
+    if(e.key === 'Escape'){
+      if(ui('dp').classList.contains('active')) closeDetail();
+      else if(!ui('suggestions').hidden){ e.preventDefault(); ui('suggestions').hidden = true; }
+      else if(ui('actions').open || ui('filterMenu').open) ui('actions').open = ui('filterMenu').open = false;
+      else if(document.body.classList.contains('nav-open')) ui('navToggle').click();
+      else if(!ui('inspector').hidden && state.tab === 'table') setInspector(false);
+      else if(ui('cp').classList.contains('active')) toggleCompare();
+    }
+    if(!ui('dp').classList.contains('active') && ((e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey)) ||
+       (e.key === '/' && !e.ctrlKey && !e.metaKey && !['INPUT','TEXTAREA'].includes(document.activeElement.tagName)))){
       e.preventDefault(); document.getElementById('search').focus();
     }
     if(document.getElementById('dp').classList.contains('active') &&
        !['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)){
       if(e.key === 'ArrowLeft') step(-1);
       if(e.key === 'ArrowRight') step(1);
-    } else if(document.activeElement.classList && document.activeElement.classList.contains('tab') && document.activeElement.dataset.tab && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')){
+    } else if(document.activeElement.classList && document.activeElement.classList.contains('tab') && document.activeElement.dataset.tab && ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){
       /* ARIA tablist: arrows move between tabs when a tab has focus */
       const i = TABS.indexOf(document.activeElement.dataset.tab);
-      const j = i + (e.key === 'ArrowRight' ? 1 : -1);
+      const j = i + (['ArrowRight','ArrowDown'].includes(e.key) ? 1 : -1);
       if(j >= 0 && j < TABS.length){
         e.preventDefault();
         switchTab(TABS[j]);
@@ -8467,9 +8884,9 @@ function init(){
   });
   renderTable();
   positionCompare();
-  if(state.tab !== 'table') switchTab(state.tab);
+  switchTab(state.tab);
   openSelEl();
-  window.addEventListener('resize', positionCompare);
+
   /* typing a link straight into the address bar should behave exactly like
      clicking one, so re-read the hash whenever it changes by hand */
   window.addEventListener('hashchange', () => {
