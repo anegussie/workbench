@@ -10,16 +10,16 @@ The problems are not layout breakage. They are that the most safety-relevant tex
 on the page, that 100 panels have no structure to scan, and that nothing an engineer types is
 shareable.
 
-# 1. The caveats are set in the smallest type on the page
+# 1. The caveats are set in the smallest type on the page - DONE (730aa4b)
 
 Measured font sizes in the calculator panels, identical at 1440 and 390:
 
-| element | size | line |
-|---|---|---|
-| `.calc h4` | 11px | 159 |
-| `.calc .out` | 11px | 169 |
-| `.calc .hint` | **9px** | 171 |
-| `.calc-search input` | 12px | 161 |
+| element | size before | size now | line |
+|---|---|---|---|
+| `.calc h4` | 11px | **12px** | 159 |
+| `.calc .out` | 11px | **12px** | 169 |
+| `.calc .hint` | **9px** | **11px** | 174 |
+| `.calc-search input` | 12px | 12px | 161 |
 
 The hint is the text that carries the caveats, and it is the smallest thing on the page. Read what
 those hints actually say in the panels built recently:
@@ -29,13 +29,20 @@ those hints actually say in the panels built recently:
 - the subthreshold panel: the body-effect factor is left out entirely because no oxide thickness exists
 - the E12 capacitor panel: tolerance stacks on top of the rounding
 
-These are the sentences that stop someone from trusting a number they should not trust, and they render
-at 9px in muted colour, which is the least readable combination available. Raising `.hint` to 11-12px
-and `.out` to 12-13px is the single highest-value change here, because it is one CSS edit that makes the
-correctness commentary legible. A muted colour paired with 9px is where low contrast and small type
-compound, and the accessibility suite measures contrast ratios rather than size, so it cannot catch this.
+These are the sentences that stop someone from trusting a number they should not trust, and they rendered
+at 9px in muted colour, which is the least readable combination available. A muted colour paired with 9px
+is where low contrast and small type compound, and the accessibility suite measures contrast ratios rather
+than size, so it cannot catch this.
 
-# 2. 100 panels in one flat grid, with nothing to scan
+Shipped as 11px for the hint rather than 11-12px, so the hierarchy is title 12px >= figure 12px >= hint
+11px: the caveat stays visibly a caveat but is no longer the smallest text on the page. Checking the
+hints afterwards surfaced a real bug in the part weight panel, which concatenated the strength figure
+into the caveat with no delimiter for alloys and printed "215 MPaSimple shapes only"; the figure is now
+its own `.out` block. A test now asserts title >= figure >= hint in every caveated panel, and that no
+two sentences abut without a delimiter, with chemistry and unit tokens (NaCl, pKa, kPa, kWh, kHz) named
+explicitly so the rule stays quiet.
+
+# 2. 100 panels in one flat grid, with nothing to scan - DONE (730aa4b)
 
 `.calc-grid` is `repeat(auto-fill, minmax(340px, 1fr))` at line 157, so every panel is the same visual
 weight and there are no section headings between them. There is a filter (`toolsSearch`, line 6931) that
@@ -50,6 +57,13 @@ changes:
   can be scanned rather than searched, which also fixes the "bandgap" case above - a user hunting for
   semiconductor panels gets one card because only one card happens to contain that word
 - show the total when the query is empty, so the filter reports "100 calculators" rather than nothing
+
+Shipped: seven headings - Chemistry and materials, Electrical and power distribution, Electronics and
+semiconductors, Thermal and heat, Mechanical and structural, Fluids and process, Reference - spanning the
+full grid width, plus the visible count. The groups live in one `CALC_DOMAINS` list applied by regrouping
+the cards at render time, so the render literal is untouched and an unlisted title falls into a "More
+calculators" bucket the test asserts is empty. Headings hide when every card beneath them is filtered out,
+so "weld" narrows to 3 of 100 under two headings with no orphan heading left visible.
 
 # 3. Wide tables scroll on mobile with no affordance
 
@@ -89,6 +103,9 @@ output are not indexed, and there is no synonym map, so a search for "cap" misse
 "bandgap" returns exactly one card. Indexing the field labels is cheap and would make the filter match
 what a user would type from the panel in front of them.
 
+Note the grouping in 2 softens this but does not replace it: the headings give orientation, while the
+missing synonym map still means "cap" finds nothing.
+
 # What is already fine, and should not be touched
 
 Worth saying, because a UI pass tends to churn working code:
@@ -104,9 +121,9 @@ Worth saying, because a UI pass tends to churn working code:
 
 # Suggested order
 
-1. **Hint typography** - one CSS edit, and it makes the caveats legible. Highest value per line changed.
-2. **Section headings plus a visible count** - makes 100 panels scannable instead of searchable-only.
-3. **Per-panel or full reset** - cheap, and removes the reload-to-escape trap.
+1. **Hint typography** - done. One CSS edit, and it makes the caveats legible.
+2. **Section headings plus a visible count** - done. 100 panels are now scannable, not searchable-only.
+3. **Per-panel or full reset** - cheap, and removes the reload-to-escape trap. Next up.
 4. **Mobile scroll affordance** - the 65px of hidden table is real but needs a design decision.
 5. **Calculator values in the hash** - the largest change, and the one that makes results shareable.
-6. **Broader filter indexing** - smallest, do it last or fold it into 2.
+6. **Broader filter indexing** - smallest, do it last.
