@@ -357,3 +357,104 @@ one. The `ea` prohibition from `ELECTRONICS.md` R3 is also still open.
 4. **A4 bandgap reference** - the only recommendation that spends `bandgap` data, with the device
    figures labelled as representative.
 5. **A5 oversampling** and **A6 rise time to bandwidth** - both cheap, both chain to existing panels.
+
+# Round 3: what an analog engineer would reach for next
+
+All of A1-A6 are now implemented, so this round looks past them. Three recommendations survive the
+bar the previous rounds set: each one is derivable from data the file already carries, each one
+chains two panels together, and each one answers a question an analog engineer actually asks. Every
+figure below was recomputed from `data/elements_full.json` before being written.
+
+## B1. Metal-metal contact potential, the one `wf` panel `ELECTRONICS.md` endorsed
+
+Work function is carried for 63 elements, and the file uses it in exactly two derived properties
+(photoemission threshold, thermionic emission at 1000 K) plus a trend table. No calculator reads it.
+`ELECTRONICS.md` R3 already rules out the Schottky-barrier form and explicitly blesses the narrower
+one:
+
+```
+contact potential = wf(A) - wf(B)   in eV, which divided by the electron charge is volts
+```
+
+The important detail is that the file carries `wf_lo` and `wf_hi` face ranges, so the honest output
+is a band and not a nominal figure. Recomputed from the data:
+
+| pair | nominal | face band | sign determined? |
+|---|---|---|---|
+| Au-Al | +1.125 V | +0.840 to +1.410 | yes |
+| Cu-Al | +0.655 V | +0.270 to +1.040 | yes |
+| Sn-Pb | +0.170 V | +0.170 to +0.170 | yes, zero-width faces |
+| Pt-Au | +0.240 V | -0.350 to +0.830 | **no, straddles zero** |
+| Ag-Cu | -0.315 V | -0.840 to +0.210 | **no** |
+| Cu-W | +0.380 V | -0.020 to +0.780 | **no** |
+
+The band is `[wf_lo(A) - wf_hi(B), wf_hi(A) - wf_lo(B)]`, which is the worst case over both faces of
+each metal, and it is much wider than the nominal figure suggests: Pt-Au looks like a clean +0.240 V
+until the faces are taken into account and the sign becomes undetermined. Three of the six pairs
+above straddle zero, so a panel that prints only the nominal number would be wrong about the sign for
+half of them. That is the whole reason this panel is worth building carefully rather than quickly.
+
+Two cases need explicit handling rather than arithmetic. An identical pair (Au-Au) gives nominal
+0.000 V but a face band of -0.370 to +0.370, so it must be special-cased as "no contact potential
+between identical metals" instead of reporting a straddling band. And a pair whose band straddles
+zero must be told that crystal face and surface contamination decide the polarity, which is exactly
+the caveat `ELECTRONICS.md` already writes down. This panel would be the first place the file uses
+`wf_lo`/`wf_hi` anywhere.
+
+## B2. ADC acquisition time, which the two panels can now chain
+
+The ADC panel knows the resolution and the RC panel knows R and C, and nothing currently connects
+them, yet the connection is the question every analog engineer driving an ADC through a filter asks.
+An RC step settles as e^(-t/RC), and landing within half an LSB of full scale needs
+
+```
+t >= (N + 1) ln 2 x RC
+```
+
+| N | time constants | at the panels' defaults (RC = 1 ms) |
+|---|---|---|
+| 8 | 6.24 | 6.24 ms |
+| 10 | 7.62 | 7.62 ms |
+| 12 | 9.01 | 9.01 ms |
+| 16 | 11.78 | 11.78 ms |
+
+Nothing new is needed: `tools.adcBits` defaults to 12, and `tools.rcR` 10 k with `tools.rcC` 100 nF
+gives RC = 1 ms, so the default pair already yields the 9.01 ms figure. That combination is itself a
+useful finding, because 9 ms is far too slow for a converter sampling at microsecond rates, and the
+panel would say so instead of leaving the reader to multiply it out. The formula is pure algebra with
+no device data, and it inherits the same caveats the RC panel already states about single-pole
+response.
+
+## B3. The nearest real capacitor, which turns the exact corner into a buildable one
+
+The RC panel solves for an exact capacitance, but capacitors come in E12, and the file already
+builds that series (`E12_M`, `E12_CAPS`, `pickStd`) for three other panels. Reusing it here is cheap
+and closes a gap between the answer the panel gives and the part an engineer can buy:
+
+| R | target corner | exact C | nearest E12 | resulting corner |
+|---|---|---|---|---|
+| 10k | 1 kHz | 15.92 nF | 15 nF | 1061 Hz (+6.1%) |
+| 4.7k | 100 Hz | 338.6 nF | 330 nF | 102.6 Hz (+2.6%) |
+
+The useful part is the bound rather than the individual cases. The widest gap in the E12 series is
+12 to 15, whose geometric mean sits 11.8% from either end, so rounding to a standard value can move
+the corner by at most about 12%, and never more. Stating that ceiling is more valuable to a designer
+than any single example, because it tells them how much tolerance they can get away with.
+
+## What should stay open
+
+R6 (resistance temperature coefficient) and R7 (op-amp offset, drift, bias current, GBW, CMRR) need
+external data and should remain unsourced, as `ANALOG.md` and `RECOMMENDATIONS.md` both already say.
+The `ea` prohibition from `ELECTRONICS.md` R3 should also stay: `ea` is atomic electron affinity, not
+the solid-state one, and using it for a barrier height is off by a factor of three. Silicon's entry is
+1.39 eV against a solid-state affinity near 4.05 eV, so the new bandgap panel must keep reading
+`bandgap` and never `ea`.
+
+## Suggested order for round 3
+
+1. **B2 ADC acquisition time** - cheapest of the three, needs no new data at all, and the default
+   inputs already produce the 9.01 ms result that makes the point.
+2. **B3 nearest E12 capacitor** - reuses existing helpers, and the 12% ceiling is the real payload.
+3. **B1 contact potential** - the most work and the most data risk, since three of six pairs have
+   undetermined sign. Build it last, and report bands rather than nominals.
+
