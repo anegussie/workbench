@@ -377,6 +377,15 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 .sch-hint{position:absolute;right:10px;bottom:7px;font-size:11px;color:#94a3b8;pointer-events:none;background:rgba(11,18,25,.75);padding:2px 7px;border-radius:4px}
 .sch-stage.light .sch-hint{color:#475569;background:rgba(248,250,252,.85)}
 .sch-row-hi{background:rgba(56,189,248,.16) !important;outline:1px solid #38bdf8}
+.sch-tune{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-top:8px;padding:8px 10px;background:var(--bg);border:var(--edge);border-radius:8px}
+.sch-tune label{flex:0 1 130px;margin:0;font-size:11px}
+.sch-tune input,.sch-tune select{padding:5px 7px;font-size:13px;height:30px;margin-top:2px}
+.sch-callout{margin-top:8px;padding:7px 10px;border-left:3px solid var(--cyan);background:var(--bg);border-radius:5px;font-size:12.5px;color:var(--text)}
+.sch-stage.flow svg line,.sch-stage.flow svg path{stroke-dasharray:6 4;animation:schFlow 1.1s linear infinite}
+@keyframes schFlow{to{stroke-dashoffset:-20}}
+.sch-stage svg text,.sch-stage svg rect,.sch-stage svg circle,.sch-stage svg polygon{cursor:pointer}
+.sch-plot-wrap{margin-top:10px;padding:8px 10px;background:var(--bg);border:var(--edge);border-radius:8px}
+.sch-plot-wrap small{display:block;color:var(--muted);font-size:11px;margin-bottom:4px}
 :is(#icMetrics,#pbMetrics){grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 :is(#icMetrics,#pbMetrics) button{text-align:left;padding:12px;color:var(--muted);background:var(--bg2);border-radius:9px;overflow-wrap:anywhere}
 :is(#icMetrics,#pbMetrics) strong{display:block;font-size:19px;font-weight:600;letter-spacing:-.35px;color:var(--text);font-variant-numeric:tabular-nums;margin-top:3px}
@@ -10132,23 +10141,29 @@ function schDownloadPng(svgEl, filename, light){
 
 function schRenderStage(opts){
   const light = opts.theme === 'light';
+  const flow = opts.flow === true;
   const z = opts.zoom || 100;
   return '<section class="ic-box pb-wide">'+
     '<div class="ic-title"><h3>'+esc(opts.title)+'</h3>'+opts.controlsHtml+
       '<button type="button" data-sch-z="-15" title="Zoom out">−</button>'+
       '<button type="button" data-sch-z="0" title="Fit to view" data-sch-zread>'+z+'%</button>'+
       '<button type="button" data-sch-z="15" title="Zoom in">+</button>'+
+      '<button type="button" data-sch-flow aria-pressed="'+flow+'">'+(flow?'⏸ Flow':'▶ Flow')+'</button>'+
       '<button type="button" data-sch-theme aria-pressed="'+light+'">'+(light?'☀ Print Light':'☾ Dark')+'</button>'+
       '<button type="button" data-sch-svg>SVG ↓</button>'+
       '<button type="button" data-sch-png>PNG 3× ↓</button>'+
       (opts.extraBtns||'')+
     '</div>'+
-    '<div class="sch-stage'+(light?' light':'')+'" data-sch-stage>'+
+    (opts.tuneHtml ? '<div class="sch-tune">'+opts.tuneHtml+'</div>' : '')+
+    '<div class="sch-stage'+(light?' light':'')+(flow?' flow':'')+'" data-sch-stage>'+
       '<div class="sch-canvas" data-sch-canvas style="transform:translate(0px,0px) scale('+(z/100)+')">'+opts.svgHtml+'</div>'+
-      '<span class="sch-hint">Drag to pan · Scroll to zoom · Double-click to fit</span>'+
+      '<span class="sch-hint">Drag to pan · Scroll to zoom · Click any symbol or row to cross-probe</span>'+
     '</div>'+
-    '<table class="pb-table" style="margin-top:12px"><thead><tr>'+opts.cols.map((c,i)=>'<th'+(i>=2?' class="num"':'')+'>'+c+'</th>').join('')+'</tr></thead><tbody>'+
-      opts.rows.map((r,idx)=>'<tr data-sch-row="'+idx+'" style="cursor:pointer" title="Click to highlight in schematic"><td><b>'+esc(r[0])+'</b></td><td>'+esc(r[1])+'</td><td class="num">'+esc(r[2])+'</td><td class="num">'+esc(r[3])+'</td></tr>').join('')+
+    (opts.probeHtml ? '<div class="pb-kpi-grid" style="margin-top:10px">'+opts.probeHtml+'</div>' : '')+
+    (opts.plotHtml ? '<div class="sch-plot-wrap">'+opts.plotHtml+'</div>' : '')+
+    '<div class="sch-callout" data-sch-callout hidden></div>'+
+    '<table class="pb-table" style="margin-top:10px"><thead><tr>'+opts.cols.map((c,i)=>'<th'+(i>=2?' class="num"':'')+'>'+c+'</th>').join('')+'</tr></thead><tbody>'+
+      opts.rows.map((r,idx)=>'<tr data-sch-row="'+idx+'" style="cursor:pointer" title="Click to probe and highlight in schematic"><td><b>'+esc(r[0])+'</b></td><td>'+esc(r[1])+'</td><td class="num">'+esc(r[2])+'</td><td class="num">'+esc(r[3])+'</td></tr>').join('')+
     '</tbody></table></section>';
 }
 
@@ -10174,6 +10189,14 @@ function schBindCanvas(box, fileBase, onThemeToggle){
     if(d===0){ scale=1; tx=0; ty=0; } else scale += d/100;
     apply();
   });
+  const flowBtn = box.querySelector('[data-sch-flow]');
+  if(flowBtn) flowBtn.onclick = () => {
+    const on = box.dataset.flow !== '1';
+    box.dataset.flow = on ? '1' : '0';
+    stage.classList.toggle('flow', on);
+    flowBtn.setAttribute('aria-pressed', String(on));
+    flowBtn.textContent = on ? '⏸ Flow' : '▶ Flow';
+  };
   const thBtn = box.querySelector('[data-sch-theme]');
   if(thBtn) thBtn.onclick = () => { box.dataset.theme = box.dataset.theme==='light'?'dark':'light'; onThemeToggle(); };
   const svgBtn = box.querySelector('[data-sch-svg]');
@@ -10183,29 +10206,143 @@ function schBindCanvas(box, fileBase, onThemeToggle){
   };
   const pngBtn = box.querySelector('[data-sch-png]');
   if(pngBtn) pngBtn.onclick = () => schDownloadPng(canvas.querySelector('svg'), fileBase+'.png', box.dataset.theme==='light');
-  // Click instance row to highlight matching labels in the SVG
-  box.querySelectorAll('[data-sch-row]').forEach(tr=>tr.onclick=()=>{
-    box.querySelectorAll('[data-sch-row]').forEach(r=>r.classList.remove('sch-row-hi'));
+  // Bi-directional cross-probing: table row <-> schematic SVG
+  const callout = box.querySelector('[data-sch-callout]');
+  const rowEls = [...box.querySelectorAll('[data-sch-row]')];
+  const selectRow = tr => {
+    rowEls.forEach(r=>r.classList.remove('sch-row-hi'));
     tr.classList.add('sch-row-hi');
-    const key = (tr.cells[0]?.textContent||'').split(/[,\s(/]+/)[0].toLowerCase();
+    const c0 = tr.cells[0]?.textContent||'', c1 = tr.cells[1]?.textContent||'', c2 = tr.cells[2]?.textContent||'', c3 = tr.cells[3]?.textContent||'';
+    if(callout){ callout.hidden = false; callout.innerHTML = '<b>Probe · '+esc(c0)+'</b> ('+esc(c1)+') — <span>'+esc(c2)+'</span> · <i>'+esc(c3)+'</i>'; }
+    const key = c0.split(/[,\s(/]+/)[0].toLowerCase();
     canvas.querySelectorAll('svg text').forEach(t=>{
       const hit = key && t.textContent.toLowerCase().includes(key);
       t.style.fontWeight = hit ? '700' : '';
       t.style.textDecoration = hit ? 'underline' : '';
     });
+  };
+  rowEls.forEach(tr=>tr.onclick=()=>selectRow(tr));
+  canvas.querySelectorAll('svg text').forEach(t=>{
+    t.onclick = e => {
+      e.stopPropagation();
+      const txt = (t.textContent||'').toLowerCase();
+      const hit = rowEls.find(tr=>{
+        const key = (tr.cells[0]?.textContent||'').split(/[,\s(/]+/)[0].toLowerCase();
+        return key && txt.includes(key);
+      });
+      if(hit) selectRow(hit);
+      else if(callout){ callout.hidden = false; callout.innerHTML = '<b>Schematic Node Probe</b> — '+esc(t.textContent||''); }
+    };
   });
+}
+
+function icDigitalStaSvg(v, setupSlackPs, holdSlackPs){
+  const S = icSym;
+  const ff=(x,y,lbl)=>'<rect x="'+x+'" y="'+y+'" width="46" height="54" rx="3" fill="#13202a" stroke="#38bdf8" stroke-width="1.4"/>'+
+    S.txt(x+23,y+16,lbl,'#38bdf8','middle',9)+S.txt(x+8,y+28,'D','#cbd5e1','start',8)+S.txt(x+38,y+28,'Q','#cbd5e1','end',8)+
+    '<polygon points="'+(x+17)+','+(y+54)+' '+(x+29)+','+(y+54)+' '+(x+23)+','+(y+46)+'" fill="none" stroke="#f59e0b" stroke-width="1.2"/>';
+  const b = ff(38,24,'FF1')+S.w(84,48,144,48)+S.txt(114,42,'tcq '+v.cqMax+'ps','#94a3b8','middle',8)+
+    '<path d="M144,30 q18,-14 42,0 q22,-10 42,4 q14,16 -4,30 q-22,12 -46,2 q-24,10 -36,-8 q-12,-14 2,-28 z" fill="#1e293b" stroke="#a78bfa" stroke-width="1.4"/>'+
+    S.txt(186,47,'Comb Logic','#a78bfa','middle',8.5)+S.txt(186,59,'tcomb '+v.pathMax+'ps','#cbd5e1','middle',8)+
+    S.w(232,48,292,48)+ff(292,24,'FF2')+S.w(338,48,376,48)+S.txt(384,51,'Q2','#4ade80','start',9)+
+    S.w(20,104,315,104,'#f59e0b')+S.w(61,78,61,104,'#f59e0b')+S.w(315,78,315,104,'#f59e0b')+S.dot(61,104,'#f59e0b')+
+    '<rect x="154" y="94" width="66" height="20" rx="3" fill="#13202a" stroke="#f59e0b"/>'+S.txt(187,107,'Skew '+v.skew+'ps','#f59e0b','middle',8)+
+    S.txt(12,107,'CLK','#f59e0b','start',8.5)+
+    S.badge(406,24,'Setup '+setupSlackPs.toFixed(0)+'ps',setupSlackPs>=0)+
+    S.badge(406,44,'Hold '+holdSlackPs.toFixed(0)+'ps',holdSlackPs>=0);
+  return icSchemWrap('icSvgSta','Register-to-Register STA Timing Path Schematic',b,128);
+}
+
+function icDigitalCdcSvg(fClkMhz, fDataMhz, tresPs, mtbfYrs){
+  const S = icSym;
+  const ff=(x,y,lbl,c)=>'<rect x="'+x+'" y="'+y+'" width="46" height="50" rx="3" fill="#13202a" stroke="'+c+'" stroke-width="1.4"/>'+
+    S.txt(x+23,y+16,lbl,c,'middle',8.5)+S.txt(x+8,y+28,'D','#cbd5e1','start',8)+S.txt(x+38,y+28,'Q','#cbd5e1','end',8)+
+    '<polygon points="'+(x+17)+','+(y+50)+' '+(x+29)+','+(y+50)+' '+(x+23)+','+(y+42)+'" fill="none" stroke="'+c+'" stroke-width="1.2"/>';
+  const b = ff(34,26,'SRC','#38bdf8')+S.w(80,48,162,48)+
+    '<line x1="122" y1="12" x2="122" y2="112" stroke="#f87171" stroke-dasharray="4,3" stroke-width="1.4"/>'+
+    S.txt(122,10,'CDC Boundary','#f87171','middle',8.5)+
+    ff(162,26,'SYNC1','#f59e0b')+S.w(208,48,266,48,'#f59e0b')+S.txt(237,40,'tres '+tresPs+'ps','#f59e0b','middle',8)+
+    ff(266,26,'SYNC2','#4ade80')+S.w(312,48,368,48)+S.txt(376,51,'D_sync','#4ade80','start',8.5)+
+    S.w(57,76,57,98,'#38bdf8')+S.txt(57,110,'CLK_A ('+fDataMhz+'M)','#38bdf8','middle',8)+
+    S.w(185,76,185,98,'#4ade80')+S.w(289,76,289,98,'#4ade80')+S.w(185,98,289,98,'#4ade80')+S.txt(237,110,'CLK_B ('+fClkMhz+'M)','#4ade80','middle',8)+
+    S.badge(396,26,'MTBF '+(mtbfYrs>1e6?'>1M yr':mtbfYrs.toFixed(1)+' yr'),mtbfYrs>=100);
+  return icSchemWrap('icSvgCdc','2-FF Clock-Domain Crossing (CDC) Synchronizer Schematic',b,124);
+}
+
+function icDigitalSramSvg(cr, pr){
+  const S = icSym;
+  const b = S.vdd(174,14)+S.vdd(286,14)+
+    S.pmos(164,40,false,'PU1','')+S.pmos(296,40,true,'PU2','')+
+    S.nmos(164,88,false,'PD1','')+S.nmos(296,88,true,'PD2','')+
+    S.w(174,56,174,72)+S.w(286,56,286,72)+S.dot(174,64)+S.dot(286,64)+
+    S.w(174,64,230,64,'#a78bfa')+S.w(230,64,282,40,'#a78bfa')+S.w(230,64,282,88,'#a78bfa')+
+    S.w(286,64,230,84,'#f59e0b')+S.w(230,84,150,40,'#f59e0b')+S.w(230,84,150,88,'#f59e0b')+
+    S.gnd(174,104)+S.gnd(286,104)+
+    S.w(68,64,174,64)+S.w(286,64,392,64)+
+    '<rect x="92" y="54" width="38" height="20" rx="3" fill="#13202a" stroke="#4ade80"/>'+S.txt(111,67,'PG1','#4ade80','middle',8.5)+
+    '<rect x="330" y="54" width="38" height="20" rx="3" fill="#13202a" stroke="#4ade80"/>'+S.txt(349,67,'PG2','#4ade80','middle',8.5)+
+    S.w(111,26,349,26,'#4ade80')+S.w(111,26,111,54,'#4ade80')+S.w(349,26,349,54,'#4ade80')+S.txt(230,22,'Wordline (WL)','#4ade80','middle',8.5)+
+    S.txt(52,67,'BL','#38bdf8','end',9)+S.txt(408,67,'BLB','#38bdf8','start',9)+
+    S.badge(72,112,'CR '+cr.toFixed(2),cr>=1.5)+S.badge(388,112,'PR '+pr.toFixed(2),pr<=1.2);
+  return icSchemWrap('icSvgSram','6T CMOS SRAM Bitcell Schematic (Read/Write Stability Ratios)',b,128);
 }
 
 function renderIcSchematics(box,s){
   const topo = box.dataset.topo || 'ota_miller';
   const zoom = +(box.dataset.zoom || 100);
   const annot = box.dataset.annot !== '0';
-  const otaEv = icEvaluateOta(s), ldoEv = icEvaluateLdo(s), pllEv = icEvaluatePll(s);
-  const o = s.ota, l = s.ldo, pl = s.pll, v = s.values;
-  let svgHtml = '', srcTask = 'ota', xschKey = 'ota', devices = [];
-  if(topo==='ota_miller'){
-    svgHtml = icOtaSchematicSvg({...o,topo:'miller'}, otaEv); srcTask='ota'; xschKey='ota';
-    devices = [
+  const corner = box.dataset.corner || 'TT';
+  // Apply non-destructive PVT corner overlay for live schematic verification
+  const cMap = {
+    TT:{k:1.0,dv:0,vdd:1.0,t:s.values.temp},
+    FF:{k:1.18,dv:-0.05,vdd:1.1,t:-40},
+    SS:{k:0.82,dv:0.06,vdd:0.9,t:125},
+    FS:{k:1.12,dv:-0.02,vdd:1.0,t:27},
+    SF:{k:0.88,dv:0.03,vdd:1.0,t:27}
+  }[corner] || {k:1.0,dv:0,vdd:1.0,t:s.values.temp};
+  const sc = JSON.parse(JSON.stringify(s));
+  sc.values.kn *= cMap.k; sc.values.kp *= cMap.k;
+  sc.values.vtn = Math.max(0.15, sc.values.vtn + cMap.dv);
+  sc.values.vtp = Math.max(0.15, sc.values.vtp + cMap.dv);
+  sc.values.vdd *= cMap.vdd; sc.values.temp = cMap.t;
+
+  const otaEv = icEvaluateOta(sc), ldoEv = icEvaluateLdo(sc), pllEv = icEvaluatePll(sc);
+  const o = sc.ota, l = sc.ldo, pl = sc.pll, v = sc.values;
+  let svgHtml = '', srcTask = 'ota', xschKey = 'ota', devices = [], tuneHtml = '', probeHtml = '', plotHtml = '';
+  const tin = (lbl, grp, key, val, step='any') => '<label>'+lbl+'<input type="number" step="'+step+'" aria-label="IC schematic '+lbl+'" data-icsch-g="'+grp+'" data-icsch-k="'+key+'" value="'+val+'"></label>';
+
+  if(topo==='ota_miller' || topo==='ota_folded'){
+    const isFold = topo==='ota_folded';
+    svgHtml = icOtaSchematicSvg({...o,topo:isFold?'folded':'miller'}, otaEv); srcTask='ota'; xschKey='ota';
+    // Live TT / FF / SS corner comparison mini-plot
+    const pvtPts = [['TT',1,0,1,27],['FF',1.18,-0.05,1.1,-40],['SS',0.82,0.06,0.9,125]].map(([nm,km,dv,vm,tm])=>{
+      const c = JSON.parse(JSON.stringify(s)); c.values.kn*=km; c.values.kp*=km; c.values.vtn=Math.max(0.15,c.values.vtn+dv); c.values.vtp=Math.max(0.15,c.values.vtp+dv); c.values.vdd*=vm; c.values.temp=tm;
+      return {nm, ev:icEvaluateOta(c)};
+    });
+    const maxGbw = Math.max(10, ...pvtPts.map(p=>p.ev.gbwMhz));
+    plotHtml = '<small>Live PVT Corner Sign-Off Comparison (TT vs FF vs SS — Phase Margin &amp; GBW)</small>'+
+      '<svg viewBox="0 0 460 76" role="img" aria-label="OTA PVT corner comparison plot" style="width:100%;max-height:84px">'+
+      pvtPts.map((p,i)=>{
+        const y = 10 + i*22, wPm = Math.min(180, p.ev.pmDeg*2), wGb = Math.min(160, (p.ev.gbwMhz/maxGbw)*160);
+        const col = p.ev.pmDeg>=o.targetPm ? '#4ade80' : '#f59e0b';
+        return '<text x="6" y="'+(y+12)+'" fill="'+(p.nm===corner?'#38bdf8':'#94a3b8')+'" font-size="10" font-weight="'+(p.nm===corner?'700':'400')+'">'+p.nm+'</text>'+
+          '<rect x="34" y="'+y+'" width="'+wPm.toFixed(1)+'" height="14" rx="3" fill="'+col+'" fill-opacity="0.75"/>'+
+          '<text x="'+(38+wPm).toFixed(1)+'" y="'+(y+11)+'" fill="#e2e8f0" font-size="9">PM '+p.ev.pmDeg.toFixed(1)+'°</text>'+
+          '<rect x="258" y="'+y+'" width="'+wGb.toFixed(1)+'" height="14" rx="3" fill="#38bdf8" fill-opacity="0.7"/>'+
+          '<text x="'+(262+wGb).toFixed(1)+'" y="'+(y+11)+'" fill="#cbd5e1" font-size="9">'+p.ev.gbwMhz.toFixed(1)+' MHz</text>';
+      }).join('')+'</svg>';
+    tuneHtml = tin('Itail (µA)','ota','itail',s.ota.itail,5)+tin('W1 (µm)','ota','w1',s.ota.w1,1)+tin('L1 (µm)','ota','l1',s.ota.l1,0.05)+
+      tin('Cc (pF)','ota','cc',s.ota.cc,0.1)+tin('Rz (kΩ)','ota','rz',s.ota.rz,0.2)+tin('CL (pF)','ota','cl',s.ota.cl,0.2);
+    probeHtml = '<div class="pb-kpi"><small>Corner ('+corner+')</small><strong>'+sc.values.vdd.toFixed(2)+'V · '+sc.values.temp+'°C</strong></div>'+
+      '<div class="pb-kpi"><small>DC Gain / GBW</small><strong>'+otaEv.gainDb.toFixed(1)+' dB · '+otaEv.gbwMhz.toFixed(1)+' MHz</strong></div>'+
+      '<div class="pb-kpi"><small>Phase Margin</small><strong>'+otaEv.pmDeg.toFixed(1)+'°</strong></div>'+
+      '<div class="pb-kpi"><small>Slew / Power</small><strong>'+otaEv.srVus.toFixed(1)+' V/µs · '+otaEv.powerUw.toFixed(0)+' µW</strong></div>';
+    devices = isFold ? [
+      ['M1, M2','NMOS Input Pair',o.w1+' µm / '+o.l1+' µm','Id = '+(o.itail/2).toFixed(1)+' µA'],
+      ['M3, M4','PMOS Folding Load','Vb1 biased','Folding node'],
+      ['M5, M6','Cascode Output','Vb1 / Vb2','DC Gain = '+otaEv.gainDb.toFixed(1)+' dB'],
+      ['CL','Load Cap',o.cl+' pF','PM = '+otaEv.pmDeg.toFixed(1)+'°']
+    ] : [
       ['M1, M2','NMOS Diff Pair',o.w1+' µm / '+o.l1+' µm','Id = '+(o.itail/2).toFixed(1)+' µA each'],
       ['M3, M4','PMOS Mirror Load',(o.w1*2).toFixed(1)+' µm / '+o.l1+' µm','Active load'],
       ['M5','NMOS Tail Source','Itail = '+o.itail+' µA','Tail bias'],
@@ -10213,53 +10350,139 @@ function renderIcSchematics(box,s){
       ['Rz, Cc','Miller Comp.',o.rz+' kΩ / '+o.cc+' pF','PM = '+otaEv.pmDeg.toFixed(1)+'°'],
       ['CL','Load Cap',o.cl+' pF','GBW = '+otaEv.gbwMhz.toFixed(1)+' MHz']
     ];
-  } else if(topo==='ota_folded'){
-    svgHtml = icOtaSchematicSvg({...o,topo:'folded'}, otaEv); srcTask='ota'; xschKey='ota';
-    devices = [
-      ['M1, M2','NMOS Input Pair',o.w1+' µm / '+o.l1+' µm','Id = '+(o.itail/2).toFixed(1)+' µA'],
-      ['M3, M4','PMOS Folding Load','Vb1 biased','Folding node'],
-      ['M5, M6','Cascode Output','Vb1 / Vb2','DC Gain = '+otaEv.gainDb.toFixed(1)+' dB'],
-      ['CL','Load Cap',o.cl+' pF','PM = '+otaEv.pmDeg.toFixed(1)+'°']
-    ];
-  } else if(topo==='ldo'){
-    svgHtml = icLdoSchematicSvg(l, ldoEv); srcTask='ldo'; xschKey='mos';
-    devices = [
+  } else if(topo==='ldo' || topo==='bgr'){
+    const isBgr = topo==='bgr';
+    svgHtml = isBgr ? icBgrSchematicSvg(l, ldoEv) : icLdoSchematicSvg(l, ldoEv); srcTask='ldo'; xschKey=isBgr?'mirror':'mos';
+    if(isBgr){
+      const ts = [-40,-10,25,60,95,125];
+      const vs = ts.map(T=>{ const c=JSON.parse(JSON.stringify(s)); c.values.temp=T; return icEvaluateLdo(c).vrefMv; });
+      const lo=Math.min(...vs)-2, hi=Math.max(...vs)+2;
+      const path = vs.map((mv,i)=>(i?'L':'M')+(28+(i/5)*404).toFixed(1)+','+(64-((mv-lo)/Math.max(1,hi-lo))*50).toFixed(1)).join(' ');
+      plotHtml = '<small>Bandgap Vref(T) Sweep (-40 °C to +125 °C · Spread '+(Math.max(...vs)-Math.min(...vs)).toFixed(2)+' mV)</small>'+
+        '<svg viewBox="0 0 460 76" role="img" aria-label="Bandgap Vref vs temperature plot" style="width:100%;max-height:84px">'+
+        '<path d="'+path+'" fill="none" stroke="#4ade80" stroke-width="2"/>'+
+        '<text x="28" y="74" fill="#94a3b8" font-size="9">-40 °C ('+(vs[0]/1000).toFixed(4)+' V)</text>'+
+        '<text x="348" y="74" fill="#94a3b8" font-size="9">+125 °C ('+(vs[5]/1000).toFixed(4)+' V)</text></svg>';
+    }
+    tuneHtml = isBgr
+      ? tin('VBE0 (mV)','ldo','vbe0',s.ldo.vbe0,5)+tin('Ratio N','ldo','nRatio',s.ldo.nRatio,1)+tin('R2 / R1','ldo','r2r1',s.ldo.r2r1,0.1)+tin('3σ Vos (mV)','ldo','eaVosMv',s.ldo.eaVosMv,0.2)
+      : tin('Vin (V)','ldo','vin',s.ldo.vin,0.1)+tin('Vout (V)','ldo','vout',s.ldo.vout,0.05)+tin('Iload (mA)','ldo','iload',s.ldo.iload,5)+tin('Cout (µF)','ldo','cout',s.ldo.cout,0.5)+tin('Ron (Ω)','ldo','rpass',s.ldo.rpass,0.1);
+    probeHtml = isBgr
+      ? '<div class="pb-kpi"><small>Corner ('+corner+')</small><strong>'+sc.values.temp+' °C</strong></div>'+
+        '<div class="pb-kpi"><small>Bandgap Vref</small><strong>'+(ldoEv.vrefMv/1000).toFixed(4)+' V</strong></div>'+
+        '<div class="pb-kpi"><small>1st-Order TC</small><strong>'+ldoEv.netTcPpm.toFixed(1)+' ppm/°C</strong></div>'+
+        '<div class="pb-kpi"><small>3σ Offset Err</small><strong>±'+ldoEv.vosErrMv.toFixed(2)+' mV</strong></div>'
+      : '<div class="pb-kpi"><small>Dropout Vdo</small><strong>'+(ldoEv.dropoutV*1000).toFixed(0)+' mV</strong></div>'+
+        '<div class="pb-kpi"><small>PM (Full / 10%)</small><strong>'+ldoEv.pmFull.toFixed(0)+'° / '+ldoEv.pmLight.toFixed(0)+'°</strong></div>'+
+        '<div class="pb-kpi"><small>Efficiency</small><strong>'+ldoEv.effPct.toFixed(1)+'%</strong></div>'+
+        '<div class="pb-kpi"><small>Power Loss</small><strong>'+ldoEv.pdissMw.toFixed(1)+' mW</strong></div>';
+    devices = isBgr ? [
+      ['MP1, MP2','PMOS Current Mirror','1:1 matched','Equal branch bias'],
+      ['Q1, Q2','Substrate PNP','1 : '+l.nRatio,'ΔVBE = VT·ln('+l.nRatio+')'],
+      ['R2 / R1','PTAT Resistor Ratio',l.r2r1.toFixed(2)+'×','TC = '+ldoEv.netTcPpm.toFixed(1)+' ppm/°C']
+    ] : [
       ['Mpass','PMOS Pass FET','Ron = '+l.rpass+' Ω','Vdo = '+(ldoEv.dropoutV*1000).toFixed(0)+' mV'],
       ['EA','Error Amplifier','Gain = '+l.eaGainDb+' dB','Vout = '+l.vout+' V'],
       ['Cout, ESR','Output Cap',l.cout+' µF / '+l.esr+' mΩ','PM = '+ldoEv.pmFull.toFixed(1)+'° (full)']
     ];
-  } else if(topo==='bgr'){
-    svgHtml = icBgrSchematicSvg(l, ldoEv); srcTask='ldo'; xschKey='mirror';
-    devices = [
-      ['MP1, MP2','PMOS Current Mirror','1:1 matched','Equal branch bias'],
-      ['Q1, Q2','Substrate PNP','1 : '+l.nRatio,'ΔVBE = VT·ln('+l.nRatio+')'],
-      ['R2 / R1','PTAT Resistor Ratio',l.r2r1.toFixed(2)+'×','TC = '+ldoEv.netTcPpm.toFixed(1)+' ppm/°C']
-    ];
-  } else if(topo==='pll'){
-    svgHtml = icPllSchematicSvg(pl, pllEv); srcTask='pll'; xschKey='ota';
-    devices = [
+  } else if(topo==='pll' || topo==='sar'){
+    const isSar = topo==='sar';
+    svgHtml = isSar ? icSarSchematicSvg(pl, pllEv) : icPllSchematicSvg(pl, pllEv); srcTask='pll'; xschKey=isSar?'mos':'ota';
+    tuneHtml = isSar
+      ? tin('Bits','pll','bits',s.pll.bits,1)+tin('Csamp (pF)','pll','csamp',s.pll.csamp,0.2)+tin('Ron (Ω)','pll','ron',s.pll.ron,10)+tin('Tsamp (ns)','pll','tsampNs',s.pll.tsampNs,1)
+      : tin('fref (MHz)','pll','fref',s.pll.fref,1)+tin('Div N','pll','ndiv',s.pll.ndiv,1)+tin('Icp (µA)','pll','icp',s.pll.icp,10)+tin('fbw (kHz)','pll','fbw',s.pll.fbw,25);
+    probeHtml = isSar
+      ? '<div class="pb-kpi"><small>kT/C Noise</small><strong>'+pllEv.ktcUv.toFixed(1)+' µVrms</strong></div>'+
+        '<div class="pb-kpi"><small>1 LSB</small><strong>'+pllEv.lsbUv.toFixed(1)+' µV</strong></div>'+
+        '<div class="pb-kpi"><small>Settling Error</small><strong>'+pllEv.settleErrLsb.toFixed(2)+' LSB</strong></div>'+
+        '<div class="pb-kpi"><small>3σ DNL / INL</small><strong>'+pllEv.dnl3SigLsb.toFixed(2)+' / '+pllEv.inl3SigLsb.toFixed(2)+'</strong></div>'
+      : '<div class="pb-kpi"><small>Output fout</small><strong>'+pllEv.foutMhz.toFixed(0)+' MHz</strong></div>'+
+        '<div class="pb-kpi"><small>Gardner Ratio</small><strong>'+pllEv.gardnerRatio.toFixed(1)+'×</strong></div>'+
+        '<div class="pb-kpi"><small>Loop R / C1</small><strong>'+pllEv.rpK.toFixed(1)+' kΩ · '+pllEv.c1Pf.toFixed(0)+' pF</strong></div>'+
+        '<div class="pb-kpi"><small>VCO Jitter</small><strong>'+pllEv.jitterPs.toFixed(2)+' ps</strong></div>';
+    devices = isSar ? [
+      ['SW','Bootstrap Switch','Ron = '+pl.ron+' Ω','Tsamp = '+pl.tsampNs+' ns'],
+      ['CDAC','Binary Cap Array',pl.bits+'-bit · Cs = '+pl.csamp+' pF','kT/C = '+pllEv.ktcUv.toFixed(1)+' µV'],
+      ['CMP + SAR','Dynamic Comp + Logic','Err = '+pllEv.settleErrLsb.toFixed(2)+' LSB','DNL/INL 3σ']
+    ] : [
       ['PFD + CP','Phase/Freq + Pump','Icp = '+pl.icp+' µA','fref = '+pl.fref+' MHz'],
       ['Rp, C1, C2','2nd-Order Loop Filter',pllEv.rpK.toFixed(1)+' kΩ · '+pllEv.c1Pf.toFixed(0)+'/'+pllEv.c2Pf.toFixed(0)+' pF','fbw = '+pl.fbw+' kHz'],
       ['VCO + ÷N','Oscillator & Divider','Kvco = '+pl.kvco+' MHz/V · N='+pl.ndiv,'fout = '+pllEv.foutMhz.toFixed(0)+' MHz']
     ];
-  } else if(topo==='sar'){
-    svgHtml = icSarSchematicSvg(pl, pllEv); srcTask='pll'; xschKey='mos';
+  } else if(topo==='dig_sta'){
+    const Tps = 1e6 / Math.max(1, v.freq);
+    const setupSlackPs = Tps + v.skew - v.cqMax - v.pathMax - v.setup - v.uncertainty;
+    const holdSlackPs = v.cqMin + v.pathMin - v.skew - v.hold - v.uncertainty;
+    const fmaxMhz = 1e6 / Math.max(1, v.cqMax + v.pathMax + v.setup + v.uncertainty - v.skew);
+    svgHtml = icDigitalStaSvg(v, setupSlackPs, holdSlackPs); srcTask='timing'; xschKey='mos';
+    tuneHtml = tin('fclk (MHz)','values','freq',s.values.freq,25)+tin('tcomb (ps)','values','pathMax',s.values.pathMax,25)+
+      tin('Skew (ps)','values','skew',s.values.skew,10)+tin('tsetup (ps)','values','setup',s.values.setup,5)+tin('thold (ps)','values','hold',s.values.hold,5);
+    probeHtml = '<div class="pb-kpi"><small>Clock Period T</small><strong>'+Tps.toFixed(0)+' ps</strong></div>'+
+      '<div class="pb-kpi"><small>Setup Slack</small><strong>'+setupSlackPs.toFixed(0)+' ps</strong></div>'+
+      '<div class="pb-kpi"><small>Hold Slack</small><strong>'+holdSlackPs.toFixed(0)+' ps</strong></div>'+
+      '<div class="pb-kpi"><small>Max fmax</small><strong>'+fmaxMhz.toFixed(0)+' MHz</strong></div>';
+    const skewPx = Math.max(-40, Math.min(40, (v.skew / Math.max(100, Tps)) * 180));
+    plotHtml = '<small>Digital STA Timing Waveform (Launch CLK → Data Valid → Capture CLK)</small>'+
+      '<svg viewBox="0 0 460 72" role="img" aria-label="Digital STA timing waveform" style="width:100%;max-height:78px">'+
+      '<path d="M48,22 h30 v-14 h90 v14 h90 v-14 h90 v14 h60" fill="none" stroke="#38bdf8" stroke-width="1.6"/>'+
+      '<text x="6" y="18" fill="#38bdf8" font-size="8.5">CLK1</text>'+
+      '<rect x="96" y="30" width="142" height="14" rx="2" fill="#a78bfa" fill-opacity="0.35" stroke="#a78bfa"/>'+
+      '<text x="167" y="40" text-anchor="middle" fill="#e2e8f0" font-size="8.5">Data Valid (tcq + tcomb)</text>'+
+      '<path d="M48,64 h'+(30+skewPx).toFixed(0)+' v-14 h90 v14 h90 v-14 h90 v14 h60" fill="none" stroke="#f59e0b" stroke-width="1.6"/>'+
+      '<text x="6" y="60" fill="#f59e0b" font-size="8.5">CLK2</text></svg>';
     devices = [
-      ['SW','Bootstrap Switch','Ron = '+pl.ron+' Ω','Tsamp = '+pl.tsampNs+' ns'],
-      ['CDAC','Binary Cap Array',pl.bits+'-bit · Cs = '+pl.csamp+' pF','kT/C = '+pllEv.ktcUv.toFixed(1)+' µV'],
-      ['CMP + SAR','Dynamic Comp + Logic','Err = '+pllEv.settleErrLsb.toFixed(2)+' LSB','DNL/INL 3σ']
+      ['FF1 (Launch)','Flip-Flop','tcq = '+v.cqMin+' / '+v.cqMax+' ps','Launches data on CLK1 rising edge'],
+      ['Comb Logic','Combinational Path','tcomb = '+v.pathMin+' / '+v.pathMax+' ps','Critical path delay'],
+      ['FF2 (Capture)','Flip-Flop','tsu = '+v.setup+' ps · th = '+v.hold+' ps','Setup slack '+setupSlackPs.toFixed(0)+' ps · Hold '+holdSlackPs.toFixed(0)+' ps']
     ];
-  } else if(topo==='mirror'){
-    const op = icEvaluate('mirror',s);
-    svgHtml = '<div style="margin-top:8px">'+icSchematic('mirror',s,op)+'</div>'; srcTask='mirror'; xschKey='mirror';
+  } else if(topo==='dig_cdc'){
+    const fClk = Math.max(1, v.freq), fData = Math.max(1, fClk * 0.25);
+    const tresPs = Math.max(50, (1e6 / fClk) - v.cqMax - v.setup);
+    const tauPs = corner==='SS' ? 42 : corner==='FF' ? 18 : 28;
+    const twS = 25e-12;
+    const mtbfSec = Math.exp(tresPs / tauPs) / (fClk*1e6 * fData*1e6 * twS);
+    const mtbfYrs = mtbfSec / (365.25 * 86400);
+    svgHtml = icDigitalCdcSvg(fClk.toFixed(0), fData.toFixed(0), tresPs.toFixed(0), mtbfYrs); srcTask='timing'; xschKey='mos';
+    tuneHtml = tin('CLK_B (MHz)','values','freq',s.values.freq,25)+tin('tcq (ps)','values','cqMax',s.values.cqMax,10)+tin('tsetup (ps)','values','setup',s.values.setup,5);
+    probeHtml = '<div class="pb-kpi"><small>Resolution tres</small><strong>'+tresPs.toFixed(0)+' ps</strong></div>'+
+      '<div class="pb-kpi"><small>FF τ ('+corner+')</small><strong>'+tauPs+' ps</strong></div>'+
+      '<div class="pb-kpi"><small>Est. MTBF</small><strong>'+(mtbfYrs>1e6?'>10⁶ yr':mtbfYrs.toFixed(1)+' yr')+'</strong></div>'+
+      '<div class="pb-kpi"><small>Sync Latency</small><strong>2–3 CLK_B</strong></div>';
     devices = [
-      ['M1','Diode Reference',v.w+' µm / '+v.l+' µm','Iref = '+v.iref+' µA'],
-      ['M2','Mirrored Output',(v.w*v.mult).toFixed(1)+' µm / '+v.l+' µm','Ratio = '+v.mult+'×']
+      ['SRC FF','Source Domain','CLK_A ≈ '+fData.toFixed(0)+' MHz','Async crossing input'],
+      ['SYNC1','Metastable Stage','τ = '+tauPs+' ps ('+corner+')','Resolution window tres = '+tresPs.toFixed(0)+' ps'],
+      ['SYNC2','Clean Capture','CLK_B = '+fClk.toFixed(0)+' MHz','MTBF '+(mtbfYrs>1e6?'>1M years':mtbfYrs.toFixed(1)+' years')]
+    ];
+  } else if(topo==='dig_sram'){
+    const cr = Math.max(0.5, (v.w / Math.max(0.1, v.l)) / 4);
+    const pr = Math.max(0.3, 1.0 / Math.max(0.4, cr * 0.6));
+    const snmMv = Math.max(40, (sc.values.vdd * 1000) * 0.19 * Math.min(1.2, cr / 1.5));
+    svgHtml = icDigitalSramSvg(cr, pr); srcTask='mos'; xschKey='mos';
+    tuneHtml = tin('PD Width (µm)','values','w',s.values.w,0.5)+tin('Gate L (µm)','values','l',s.values.l,0.05)+tin('VDD (V)','values','vdd',s.values.vdd,0.1);
+    probeHtml = '<div class="pb-kpi"><small>Cell Ratio (CR)</small><strong>'+cr.toFixed(2)+' (≥1.5)</strong></div>'+
+      '<div class="pb-kpi"><small>Pull-Up Ratio (PR)</small><strong>'+pr.toFixed(2)+' (≤1.2)</strong></div>'+
+      '<div class="pb-kpi"><small>Est. Read SNM</small><strong>'+snmMv.toFixed(0)+' mV</strong></div>'+
+      '<div class="pb-kpi"><small>Corner ('+corner+')</small><strong>'+sc.values.vdd.toFixed(2)+' V · '+sc.values.temp+'°C</strong></div>';
+    devices = [
+      ['PU1, PU2','PMOS Pull-Up','PR = '+pr.toFixed(2),'Weak PMOS ensures write-ability'],
+      ['PD1, PD2','NMOS Pull-Down','W='+v.w+'µm / L='+v.l+'µm · CR='+cr.toFixed(2),'Strong NMOS preserves Read SNM'],
+      ['PG1, PG2','Access Pass-Gates','WL → BL / BLB','Est. Read SNM ≈ '+snmMv.toFixed(0)+' mV']
     ];
   } else {
-    const op = icEvaluate('pair',s);
-    svgHtml = '<div style="margin-top:8px">'+icSchematic('pair',s,op)+'</div>'; srcTask='pair'; xschKey='pair';
-    devices = [
+    const isMir = topo==='mirror';
+    const op = icEvaluate(isMir?'mirror':'pair',sc);
+    svgHtml = '<div style="margin-top:8px">'+icSchematic(isMir?'mirror':'pair',sc,op)+'</div>'; srcTask=isMir?'mirror':'pair'; xschKey=srcTask;
+    tuneHtml = tin('W (µm)','values','w',s.values.w,0.5)+tin('L (µm)','values','l',s.values.l,0.05)+
+      (isMir ? tin('Iref (µA)','values','iref',s.values.iref,10)+tin('Ratio M','values','mult',s.values.mult,0.5)
+             : tin('Itail (µA)','values','tail',s.values.tail,10)+tin('Rd (kΩ)','values','rd',s.values.rd,0.5));
+    probeHtml = '<div class="pb-kpi"><small>Corner ('+corner+')</small><strong>'+sc.values.vdd.toFixed(2)+'V · '+sc.values.temp+'°C</strong></div>'+
+      '<div class="pb-kpi"><small>'+op.results[0].label+'</small><strong>'+icFmt(op.results[0].value)+' '+op.results[0].unit+'</strong></div>'+
+      '<div class="pb-kpi"><small>'+op.results[1].label+'</small><strong>'+icFmt(op.results[1].value)+' '+op.results[1].unit+'</strong></div>'+
+      '<div class="pb-kpi"><small>'+op.results[2].label+'</small><strong>'+icFmt(op.results[2].value)+' '+op.results[2].unit+'</strong></div>';
+    devices = isMir ? [
+      ['M1','Diode Reference',v.w+' µm / '+v.l+' µm','Iref = '+v.iref+' µA'],
+      ['M2','Mirrored Output',(v.w*v.mult).toFixed(1)+' µm / '+v.l+' µm','Ratio = '+v.mult+'×']
+    ] : [
       ['M1, M2','Differential Pair',v.w+' µm / '+v.l+' µm','Itail = '+v.tail+' µA'],
       ['Rd1, Rd2','Drain Load Resistors',v.rd+' kΩ','Vcm = '+v.cm+' V']
     ];
@@ -10267,12 +10490,18 @@ function renderIcSchematics(box,s){
   const cleanSvg = (annot ? svgHtml : svgHtml.replace(/<rect[^>]*rx="4"[^>]*><\/rect><text[^>]*>[^<]*<\/text>/g,'')).replace(/<div style="display:flex[\s\S]*?<\/div>/,'');
   box.innerHTML = schRenderStage({
     title:'IC Transistor-Level Schematic Viewer',
-    svgHtml:cleanSvg, theme:box.dataset.theme||'dark', zoom,
+    svgHtml:cleanSvg, theme:box.dataset.theme||'dark', flow:box.dataset.flow==='1', zoom, tuneHtml, probeHtml, plotHtml,
     controlsHtml:'<select id="icSchTopo" aria-label="IC schematic topology" style="width:auto">'+
         icOption('ota_miller','Two-Stage Miller OTA',topo)+icOption('ota_folded','Folded-Cascode OTA',topo)+
         icOption('ldo','PMOS Pass-FET LDO',topo)+icOption('bgr','Kuijk / Brokaw Bandgap',topo)+
         icOption('pll','Type-II Charge-Pump PLL',topo)+icOption('sar','Switched-Cap SAR ADC',topo)+
+        icOption('dig_sta','Digital: STA Timing Path',topo)+icOption('dig_cdc','Digital: CDC 2-FF Sync',topo)+
+        icOption('dig_sram','Digital: 6T SRAM Bitcell',topo)+
         icOption('mirror','Current Mirror',topo)+icOption('pair','Differential Pair',topo)+
+      '</select>'+
+      '<select id="icSchCorner" aria-label="PVT corner for schematic" style="width:auto">'+
+        icOption('TT','PVT: TT (Nom)',corner)+icOption('FF','PVT: FF (Fast/Cold)',corner)+
+        icOption('SS','PVT: SS (Slow/Hot)',corner)+icOption('FS','PVT: FS',corner)+icOption('SF','PVT: SF',corner)+
       '</select>'+
       '<button id="icSchAnnot" aria-pressed="'+annot+'">'+(annot?'✓ DC Badges':'DC Badges')+'</button>',
     extraBtns:'<button id="icSchEdit">Edit Sizing →</button>'+
@@ -10280,11 +10509,16 @@ function renderIcSchematics(box,s){
     cols:['Instance','Device / Role','Sizing / Value','Operating Point'], rows:devices
   });
   ui('icSchTopo').onchange=e=>{ box.dataset.topo=e.target.value; renderIcSchematics(box,s); };
+  ui('icSchCorner').onchange=e=>{ box.dataset.corner=e.target.value; renderIcSchematics(box,s); };
   ui('icSchAnnot').onclick=()=>{ box.dataset.annot=annot?'0':'1'; renderIcSchematics(box,s); };
   ui('icSchEdit').onclick=()=>icGoto(srcTask);
-  ui('icSchXsch').onclick=()=>downloadText('ic-'+topo+'.sch', icXschemExport(s,xschKey), 'text/plain');
-  ui('icSchCir').onclick=()=>downloadText('ic-'+topo+'.cir', icSpiceNetlist(s,xschKey), 'text/plain');
-  schBindCanvas(box, 'ic-'+topo, ()=>renderIcSchematics(box,s));
+  ui('icSchXsch').onclick=()=>downloadText('ic-'+topo+'.sch', icXschemExport(sc,xschKey), 'text/plain');
+  ui('icSchCir').onclick=()=>downloadText('ic-'+topo+'.cir', icSpiceNetlist(sc,xschKey), 'text/plain');
+  box.querySelectorAll('[data-icsch-g]').forEach(el=>el.onchange=()=>{
+    const val = el.valueAsNumber; if(!Number.isFinite(val)||val<0) return;
+    s[el.dataset.icschG][el.dataset.icschK] = val; icSaveStorage(); renderIcSchematics(box,s);
+  });
+  schBindCanvas(box, 'ic-'+topo+'-'+corner, ()=>renderIcSchematics(box,s));
 }
 
 function renderIcSpice(box,s){
@@ -15011,7 +15245,7 @@ function renderDspSchematics(box,s){
     S.txt(x+w/2,y+(sub?h/2-2:h/2+3),t,c,'middle',9)+(sub?S.txt(x+w/2,y+h/2+10,sub,'#cbd5e1','middle',7.8):'');
   const sum=(x,y,t='+')=>'<circle cx="'+x+'" cy="'+y+'" r="10" fill="#13202a" stroke="#f59e0b" stroke-width="1.4"/>'+S.txt(x,y+3.5,t,'#f59e0b','middle',11);
   const mul=(x,y,t='×')=>'<circle cx="'+x+'" cy="'+y+'" r="9" fill="#13202a" stroke="#4ade80" stroke-width="1.3"/>'+S.txt(x,y+3,t,'#4ade80','middle',10);
-  const bIn = s.bitsIn, bC = s.bitsCoeff, bAcc = bIn + bC + Math.ceil(Math.log2(Math.max(2, s.fir.taps)));
+  const bIn = s.bitsIn || 16, bC = s.bitsCoef || 16, bAcc = bIn + bC + Math.ceil(Math.log2(Math.max(2, s.fir.taps || 32)));
   let body = '', hSvg = 152, title = '', srcTask = 'fir', rows = [];
 
   if(topo==='iir'){
@@ -15032,7 +15266,7 @@ function renderDspSchematics(box,s){
       ['z⁻¹ (2×)','State Registers',(bIn+bC)+'-bit','fc = '+icFmt(s.iir.fc)+' Hz @ Fs = '+icFmt(s.fs)+' Hz']
     ];
   } else if(topo==='cic'){
-    const R = s.multi.R, N = s.multi.N, M = s.multi.M;
+    const R = s.multi.r || 8, N = s.multi.nStages || 3, M = s.multi.mDelay || 1;
     const grow = Math.ceil(N * Math.log2(Math.max(2, R * M)));
     title = 'CIC Decimator (N='+N+', R='+R+', M='+M+') Datapath Schematic'; srcTask = 'multirate';
     body = S.txt(12,62,'x[n]','#e2e8f0','start',9)+S.w(38,58,64,58)+
@@ -15047,7 +15281,7 @@ function renderDspSchematics(box,s){
       ['Combs','N = '+N+' stages, M = '+M,(bIn+grow)+'-bit → '+bIn+'-bit','Follow with CIC-Comp FIR for passband droop']
     ];
   } else if(topo==='fft'){
-    const N = s.fft.N, stages = Math.round(Math.log2(Math.max(2,N)));
+    const N = s.fft.n || 1024, stages = Math.round(Math.log2(Math.max(2,N)));
     title = 'Radix-2 DIT FFT Butterfly ('+N+'-pt, '+stages+' stages) Schematic'; srcTask = 'fft';
     body = S.txt(16,44,'A (re,im)','#e2e8f0','start',8.5)+S.w(66,40,226,40)+S.dot(140,40)+
       S.txt(16,104,'B (re,im)','#e2e8f0','start',8.5)+S.w(66,100,110,100)+
@@ -15089,6 +15323,20 @@ function renderDspSchematics(box,s){
       ['Farrow + TED','Timing Recovery','Gardner TED (2 sps)','Non-data-aided symbol lock'],
       ['PI Loop Filter','2nd-Order Loop','Damping ζ = 0.707','Tracks frequency & phase ramps']
     ];
+  } else if(topo==='dig_axi'){
+    title = 'AXI-Stream Pipelined RTL Handshake (TVALID / TREADY Skid Buffer) Schematic'; srcTask = 'hw';
+    body = blk(14,34,76,56,'Master','TDATA['+(bIn-1)+':0]','#38bdf8')+
+      S.w(90,48,144,48,'#4ade80')+S.txt(117,43,'TVALID','#4ade80','middle',8)+
+      S.w(90,74,144,74,'#f59e0b')+S.txt(117,85,'TREADY','#f59e0b','middle',8)+
+      blk(144,34,94,56,'Skid Buffer','2-Reg Slice','#a78bfa')+
+      S.w(238,48,290,48,'#4ade80')+S.w(238,74,290,74,'#f59e0b')+
+      blk(290,34,132,56,'DSP RTL Core',s.clkMhz+' MHz · 0-Bubble','#4ade80')+
+      S.badge(220,118,'Throughput '+s.clkMhz+' MSPS',true);
+    rows = [
+      ['TVALID / TREADY','AXI-Stream Handshake',bIn+'-bit TDATA','Transfer occurs on rising CLK when TVALID && TREADY'],
+      ['Skid Buffer','2-Entry Reg Slice','Breaks TREADY comb path','100% throughput with zero bubble cycles'],
+      ['DSP Core','Pipelined Datapath','fclk = '+s.clkMhz+' MHz','Latency = 1 cycle + core pipeline stages']
+    ];
   } else {
     // Direct-Form FIR Filter
     title = 'Direct-Form FIR Filter ('+s.fir.taps+' taps, Q'+bIn+'×Q'+bC+' → '+bAcc+'b Acc) Schematic'; srcTask = 'fir';
@@ -15103,20 +15351,68 @@ function renderDspSchematics(box,s){
       S.badge(390,30,s.fir.taps+' Taps',true);
     rows = [
       ['x[n] Delay Line',(s.fir.taps-1)+'× z⁻¹ registers',bIn+'-bit','Fs = '+icFmt(s.fs)+' Hz'],
-      ['Tap Multipliers',s.fir.taps+'× MAC ('+s.fir.mode+')',bIn+'×'+bC+' bit','fc = '+icFmt(s.fir.fc)+' Hz'],
+      ['Tap Multipliers',s.fir.taps+'× MAC ('+(s.fir.type||'lpf').toUpperCase()+')',bIn+'×'+bC+' bit','fp = '+icFmt(s.fir.fp)+' Hz'],
       ['Accumulator','Full-precision sum',bAcc+'-bit','Guard bits = '+Math.ceil(Math.log2(Math.max(2,s.fir.taps)))+'b → Round/Sat to '+bIn+'b']
     ];
   }
 
   const rawSvg = '<svg id="dspSvgSch" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 444 '+hSvg+'" role="img" aria-label="'+esc(title)+'" style="width:100%;max-height:'+(hSvg+32)+'px;background:#0b1219;border:var(--edge);border-radius:8px">'+body+'</svg>';
   const cleanSvg = annot ? rawSvg : rawSvg.replace(/<rect[^>]*rx="4"[^>]*><\/rect><text[^>]*>[^<]*<\/text>/g,'');
+  const dtin = (lbl, grp, key, val, step='any') => '<label>'+lbl+'<input type="number" step="'+step+'" aria-label="DSP schematic '+lbl+'" data-dspsch-g="'+grp+'" data-dspsch-k="'+key+'" value="'+val+'"></label>';
+  let tuneHtml = dtin('Fs (Hz)','root','fs',s.fs,1000)+dtin('In Bits','root','bitsIn',s.bitsIn,1)+dtin('Coeff Bits','root','bitsCoef',s.bitsCoef,1);
+  if(topo==='fir') tuneHtml += dtin('Taps','fir','taps',s.fir.taps,2)+dtin('Passband fp','fir','fp',s.fir.fp,500);
+  else if(topo==='iir') tuneHtml += dtin('Order','iir','order',s.iir.order,2)+dtin('Cutoff fc','iir','fc',s.iir.fc,500);
+  else if(topo==='cic') tuneHtml += dtin('Decim R','multi','r',s.multi.r,1)+dtin('Stages N','multi','nStages',s.multi.nStages,1)+dtin('Diff M','multi','mDelay',s.multi.mDelay,1);
+  else if(topo==='fft') tuneHtml += dtin('FFT N','fft','n',s.fft.n,128);
+  else if(topo==='lms') tuneHtml += dtin('Taps','adaptive','taps',s.adaptive.taps,2)+dtin('Step µ','adaptive','mu',s.adaptive.mu,0.01);
+  const sqnrDb = 6.02 * bIn + 1.76;
+  const mmacs = topo==='fir' ? (s.fs * s.fir.taps / 1e6) : topo==='iir' ? (s.fs * 5 * Math.ceil(s.iir.order/2) / 1e6) : topo==='lms' ? (s.fs * s.adaptive.taps * 2 / 1e6) : (s.fs / 1e6);
+  const latUs = topo==='fir' ? ((s.fir.taps-1)/(2*Math.max(1,s.fs)))*1e6 : topo==='fft' ? ((s.fft.n||1024)/Math.max(1,s.fs))*1e6 : (1/Math.max(1,s.fs))*1e6;
+  const probeHtml = '<div class="pb-kpi"><small>Datapath Width</small><strong>'+bIn+'b → '+bAcc+'b → '+bIn+'b</strong></div>'+
+    '<div class="pb-kpi"><small>Ideal Input SQNR</small><strong>'+sqnrDb.toFixed(1)+' dB</strong></div>'+
+    '<div class="pb-kpi"><small>Compute Load</small><strong>'+icFmt(mmacs)+' MMAC/s</strong></div>'+
+    '<div class="pb-kpi"><small>Est. Group Delay</small><strong>'+icFmt(latUs)+' µs</strong></div>';
+  // Live DSP frequency-response or datapath bit-width mini-plot
+  let plotHtml = '';
+  if(topo==='fir' || topo==='iir' || topo==='cic'){
+    const pts = [];
+    for(let i=0;i<=48;i++){
+      const fn = (i/48) * 0.5; // normalized f/Fs
+      let db = 0;
+      if(topo==='cic'){
+        const R = Math.max(1, s.multi.r||8), N = Math.max(1, s.multi.nStages||3), M = Math.max(1, s.multi.mDelay||1);
+        const w = Math.PI * fn;
+        const mag = fn<1e-6 ? 1 : Math.pow(Math.abs(Math.sin(w*R*M) / (R*M*Math.sin(w))), N);
+        db = 20*Math.log10(Math.max(1e-4, mag));
+      } else {
+        const fcN = Math.min(0.48, Math.max(0.01, (topo==='fir'?(s.fir.fp||6000):(s.iir.fc||6000)) / Math.max(1, s.fs)));
+        const ord = topo==='fir' ? Math.max(4, Math.round(s.fir.taps/4)) : Math.max(2, s.iir.order);
+        const mag = 1 / Math.sqrt(1 + Math.pow(fn / fcN, 2*ord));
+        db = 20*Math.log10(Math.max(1e-4, mag));
+      }
+      pts.push({x:26+(i/48)*408, y:10+(1-(Math.max(-80,Math.min(5,db))+80)/85)*58});
+    }
+    const pStr = pts.map((p,i)=>(i?'L':'M')+p.x.toFixed(1)+','+p.y.toFixed(1)).join(' ');
+    plotHtml = '<small>Live Magnitude Response (0 to Fs/2 = '+icFmt(s.fs/2)+' Hz · -80 dB to 0 dB)</small>'+
+      '<svg viewBox="0 0 460 76" role="img" aria-label="DSP schematic magnitude response" style="width:100%;max-height:84px">'+
+      '<path d="'+pStr+'" fill="none" stroke="#38bdf8" stroke-width="2"/>'+
+      '<text x="26" y="75" fill="#94a3b8" font-size="9">DC</text><text x="396" y="75" fill="#94a3b8" font-size="9">Fs/2</text></svg>';
+  } else {
+    const wIn = (bIn/bAcc)*220, wMul = ((bIn+bC)/bAcc)*220;
+    plotHtml = '<small>Fixed-Point Datapath Word-Length Allocation (Guard Bits = +'+(bAcc-bIn-bC)+'b)</small>'+
+      '<svg viewBox="0 0 460 60" role="img" aria-label="DSP fixed-point bit-width bar" style="width:100%;max-height:68px">'+
+      '<rect x="90" y="6" width="'+wIn.toFixed(1)+'" height="13" rx="2" fill="#38bdf8"/><text x="84" y="16" text-anchor="end" fill="#cbd5e1" font-size="9">Input '+bIn+'b</text>'+
+      '<rect x="90" y="23" width="'+wMul.toFixed(1)+'" height="13" rx="2" fill="#a78bfa"/><text x="84" y="33" text-anchor="end" fill="#cbd5e1" font-size="9">Prod '+(bIn+bC)+'b</text>'+
+      '<rect x="90" y="40" width="220" height="13" rx="2" fill="#4ade80"/><text x="84" y="50" text-anchor="end" fill="#cbd5e1" font-size="9">Acc '+bAcc+'b</text></svg>';
+  }
   box.innerHTML = schRenderStage({
     title:'DSP Signal-Flow & RTL Datapath Schematic Viewer',
-    svgHtml:cleanSvg, theme:box.dataset.theme||'dark', zoom,
+    svgHtml:cleanSvg, theme:box.dataset.theme||'dark', flow:box.dataset.flow==='1', zoom, tuneHtml, probeHtml, plotHtml,
     controlsHtml:'<select id="dspSchTopo" aria-label="DSP schematic topology" style="width:auto">'+
         icOption('fir','Direct-Form FIR Filter',topo)+icOption('iir','DF-II Transposed Biquad IIR',topo)+
         icOption('cic','CIC Decimator',topo)+icOption('fft','Radix-2 FFT Butterfly',topo)+
         icOption('lms','NLMS Adaptive Filter',topo)+icOption('sync','Costas + Gardner Sync Loop',topo)+
+        icOption('dig_axi','Digital: AXI-Stream Skid Buffer',topo)+
       '</select>'+
       '<button id="dspSchAnnot" aria-pressed="'+annot+'">'+(annot?'✓ Bit-Width Badges':'Bit-Width Badges')+'</button>',
     extraBtns:'<button id="dspSchEdit">Edit Block →</button><button id="dspSchSv">SV RTL (.sv) ↓</button>',
@@ -15126,6 +15422,12 @@ function renderDspSchematics(box,s){
   ui('dspSchAnnot').onclick=()=>{ box.dataset.annot=annot?'0':'1'; renderDspSchematics(box,s); };
   ui('dspSchEdit').onclick=()=>dspGoto(srcTask);
   ui('dspSchSv').onclick=()=>downloadText('dsp-'+topo+'.sv',dspExportCode(s,'sv_rtl'),'text/plain');
+  box.querySelectorAll('[data-dspsch-g]').forEach(el=>el.onchange=()=>{
+    const val = el.valueAsNumber; if(!Number.isFinite(val)||val<=0) return;
+    if(el.dataset.dspschG==='root') s[el.dataset.dspschK] = val;
+    else s[el.dataset.dspschG][el.dataset.dspschK] = val;
+    dspSaveStorage(); renderDspSchematics(box,s);
+  });
   schBindCanvas(box, 'dsp-'+topo, ()=>renderDspSchematics(box,s));
 }
 
@@ -17324,53 +17626,106 @@ function renderAnaSpice(box,s){
 function renderAnaSchematics(box,s){
   const topo = box.dataset.topo || 'filter';
   const zoom = +(box.dataset.zoom || 100);
-  let raw = '', srcTask = 'filter', kicadKey = 'filter', rows = [];
+  const atin = (lbl, grp, key, val, step='any') => '<label>'+lbl+'<input type="number" step="'+step+'" aria-label="Analog schematic '+lbl+'" data-anasch-g="'+grp+'" data-anasch-k="'+key+'" value="'+val+'"></label>';
+  let raw = '', srcTask = 'filter', kicadKey = 'filter', rows = [], tuneHtml = '', probeHtml = '', plotHtml = '';
   if(topo==='tia'){
     const r = anaEvaluateTia(s);
     raw = anaTiaSchematicSvg(s.tia, r); srcTask = 'tia'; kicadKey = 'tia';
+    tuneHtml = atin('Rf (kΩ)','tia','rfKohm',s.tia.rfKohm,5)+atin('Cin (pF)','tia','cinPf',s.tia.cinPf,1)+atin('GBW (MHz)','tia','gbwMhz',s.tia.gbwMhz,5)+atin('CL (pF)','tia','cloadPf',s.tia.cloadPf,50);
+    probeHtml = '<div class="pb-kpi"><small>Optimal Cf</small><strong>'+r.cfOptPf.toFixed(2)+' pF</strong></div>'+
+      '<div class="pb-kpi"><small>Closed-Loop BW</small><strong>'+icFmt(r.bwKhz)+' kHz</strong></div>'+
+      '<div class="pb-kpi"><small>Noise Gain Peak</small><strong>'+r.noiseGainPeak.toFixed(1)+'×</strong></div>'+
+      '<div class="pb-kpi"><small>Output Noise</small><strong>'+icFmt(r.rmsOutUv)+' µVrms</strong></div>';
     rows = [['Rf, Cf','TIA Feedback',s.tia.rfKohm+' kΩ / '+r.cfOptPf.toFixed(2)+' pF','BW = '+icFmt(r.bwKhz)+' kHz · PM ≈ '+r.pmEstDeg.toFixed(0)+'°'],
       ['Riso, CL','Output Isolation',icFmt(r.risoOptOhm)+' Ω / '+s.tia.cloadPf+' pF','Dual-FB Cf = '+icFmt(r.cfDualPf)+' pF']];
   } else if(topo==='inamp'){
     const r = anaEvaluateInamp(s);
     raw = anaInampSchematicSvg(s.inamp, r); srcTask = 'inamp'; kicadKey = 'inamp';
+    tuneHtml = atin('Gain G','inamp','gain',s.inamp.gain,10)+atin('Vcm (V)','inamp','vcmV',s.inamp.vcmV,0.1)+atin('Vdiff (mV)','inamp','vdiffMv',s.inamp.vdiffMv,1)+atin('Vref (V)','inamp','vrefV',s.inamp.vrefV,0.1);
+    probeHtml = '<div class="pb-kpi"><small>Gain RG (E96)</small><strong>'+icFmt(r.rgSnapOhm)+' Ω</strong></div>'+
+      '<div class="pb-kpi"><small>VA1 / VA2 Nodes</small><strong>'+r.vA1.toFixed(2)+'V / '+r.vA2.toFixed(2)+'V</strong></div>'+
+      '<div class="pb-kpi"><small>Output Vout</small><strong>'+r.vOut.toFixed(3)+' V</strong></div>'+
+      '<div class="pb-kpi"><small>CMRR</small><strong>'+r.cmrrDb.toFixed(1)+' dB</strong></div>';
+    // Live Diamond-Plot Headroom Map
+    const span = Math.max(0.5, s.inamp.vpV - s.inamp.vnV);
+    const xCm = 60 + ((s.inamp.vcmV - s.inamp.vnV)/span)*340;
+    const yOut = 66 - ((r.vOut - s.inamp.vnV)/span)*52;
+    plotHtml = '<small>Live 3-Op-Amp In-Amp Diamond-Plot Operating Point (Vcm vs Vout inside Rail Window)</small>'+
+      '<svg viewBox="0 0 460 76" role="img" aria-label="In-Amp diamond plot headroom map" style="width:100%;max-height:84px">'+
+      '<polygon points="60,40 230,10 400,40 230,70" fill="#14532d" fill-opacity="0.35" stroke="#4ade80" stroke-width="1.3"/>'+
+      '<circle cx="'+Math.max(40,Math.min(420,xCm)).toFixed(1)+'" cy="'+Math.max(10,Math.min(68,yOut)).toFixed(1)+'" r="5" fill="'+(r.pass?'#38bdf8':'#f87171')+'" stroke="#fff" stroke-width="1.2"/>'+
+      '<text x="14" y="43" fill="#94a3b8" font-size="9">V- '+s.inamp.vnV+'V</text><text x="406" y="43" fill="#94a3b8" font-size="9">V+ '+s.inamp.vpV+'V</text></svg>';
     rows = [['RG','Gain Resistor (E96)',icFmt(r.rgSnapOhm)+' Ω','G = '+s.inamp.gain+' V/V · CMRR '+r.cmrrDb.toFixed(1)+' dB'],
       ['A1, A2, Out','Diamond Headroom','A1='+r.vA1.toFixed(2)+'V · A2='+r.vA2.toFixed(2)+'V','Vout = '+r.vOut.toFixed(3)+' V']];
   } else if(topo==='smps'){
     const r = anaEvaluateSmps(s);
     raw = anaSmpsSchematicSvg(s.smps, r); srcTask = 'smps'; kicadKey = 'smps';
+    tuneHtml = atin('Vin (V)','smps','vinV',s.smps.vinV,0.5)+atin('Vout (V)','smps','voutV',s.smps.voutV,0.1)+atin('Iout (A)','smps','ioutA',s.smps.ioutA,0.2)+atin('fsw (kHz)','smps','fswKhz',s.smps.fswKhz,50);
+    probeHtml = '<div class="pb-kpi"><small>Inductance L</small><strong>'+r.lUh.toFixed(1)+' µH</strong></div>'+
+      '<div class="pb-kpi"><small>Peak Ipk</small><strong>'+r.iPk.toFixed(2)+' A ('+(r.ccm?'CCM':'DCM')+')</strong></div>'+
+      '<div class="pb-kpi"><small>Output Ripple</small><strong>'+r.vRipTotMv.toFixed(1)+' mVpp</strong></div>'+
+      '<div class="pb-kpi"><small>Efficiency / PM</small><strong>'+r.effPct.toFixed(1)+'% · '+r.pmDeg+'°</strong></div>';
     rows = [['L1','Power Inductor',r.lUh.toFixed(1)+' µH','Ipk = '+r.iPk.toFixed(2)+' A ('+(r.ccm?'CCM':'DCM')+')'],
       ['Cout, ESR','Output Filter',s.smps.coutUf+' µF / '+s.smps.esrMohm+' mΩ','Ripple = '+r.vRipTotMv.toFixed(1)+' mVpp · Eff '+r.effPct.toFixed(1)+'%']];
   } else if(topo==='adc'){
     const r = anaEvaluateAdc(s);
     raw = anaAdcSchematicSvg(s.adc, r); srcTask = 'adc'; kicadKey = 'filter';
+    tuneHtml = atin('Bits N','adc','bits',s.adc.bits,1)+atin('tacq (ns)','adc','tacqNs',s.adc.tacqNs,50)+atin('Csh (pF)','adc','cshPf',s.adc.cshPf,5)+atin('VTH (V)','adc','vthV',s.adc.vthV,0.05);
+    probeHtml = '<div class="pb-kpi"><small>Rflt / Cflt</small><strong>'+icFmt(r.rfltSnap)+' Ω / '+r.cfltPf.toFixed(0)+' pF</strong></div>'+
+      '<div class="pb-kpi"><small>kT/C vs 1 LSB</small><strong>'+r.ktcUv.toFixed(1)+' / '+r.lsbUv.toFixed(1)+' µV</strong></div>'+
+      '<div class="pb-kpi"><small>Req. Driver GBW</small><strong>'+r.reqGbwMhz.toFixed(1)+' MHz</strong></div>'+
+      '<div class="pb-kpi"><small>Schmitt Vhys</small><strong>'+r.vHysMv.toFixed(0)+' mV</strong></div>';
     rows = [['Rflt, Cflt','Kickback RC',icFmt(r.rfltSnap)+' Ω / '+r.cfltPf.toFixed(0)+' pF','kT/C = '+r.ktcUv.toFixed(1)+' µVrms'],
       ['R1, R2','Schmitt Hysteresis',s.adc.r1Kohm+' kΩ / '+r.r2SnapKohm.toFixed(2)+' kΩ','Vhys = '+r.vHysMv.toFixed(0)+' mV']];
   } else if(topo==='refldo'){
     const r = anaEvaluateRefLdo(s);
     raw = anaRefLdoSchematicSvg(s.refldo, r); srcTask = 'refldo'; kicadKey = 'filter';
+    tuneHtml = atin('Lpi (µH)','refldo','piLuh',s.refldo.piLuh,0.5)+atin('Cpi (µF)','refldo','piCuf',s.refldo.piCuf,1)+atin('PSRR (dB)','refldo','ldoPsrrDb',s.refldo.ldoPsrrDb,5)+atin('Rref (Ω)','refldo','refRohm',s.refldo.refRohm,100);
+    probeHtml = '<div class="pb-kpi"><small>Pi-Filter fc</small><strong>'+r.fPiKhz.toFixed(1)+' kHz</strong></div>'+
+      '<div class="pb-kpi"><small>Total Rejection</small><strong>'+r.totAttenDb.toFixed(1)+' dB</strong></div>'+
+      '<div class="pb-kpi"><small>Clean Rail Ripple</small><strong>'+r.outRipUv.toFixed(2)+' µVpp</strong></div>'+
+      '<div class="pb-kpi"><small>Ref RC Noise</small><strong>'+r.enRefRmsUv.toFixed(2)+' µVrms</strong></div>';
     rows = [['Lpi, Cpi','LC Pi-Filter',s.refldo.piLuh+' µH / '+s.refldo.piCuf+' µF','fc = '+r.fPiKhz.toFixed(1)+' kHz (-'+r.piAttenDb.toFixed(1)+' dB)'],
       ['LDO + Ref RC','Cascaded Cleanup','PSRR -'+s.refldo.ldoPsrrDb+' dB','Clean ripple = '+r.outRipUv.toFixed(2)+' µVpp']];
   } else {
     const r = anaEvaluateFilter(s), st = r.stages[0];
     raw = anaFilterSchematicSvg(s.filter, st); srcTask = 'filter'; kicadKey = 'filter';
+    tuneHtml = atin('Cutoff f0 (Hz)','filter','f0Hz',s.filter.f0Hz,100)+atin('Gain K','filter','gain',s.filter.gain,0.5)+atin('C1 (nF)','filter','cNf',s.filter.cNf,1)+atin('GBW (MHz)','filter','gbwMhz',s.filter.gbwMhz,1);
+    probeHtml = '<div class="pb-kpi"><small>Stage 1 R1 / R2</small><strong>'+icFmt(st.r1)+' / '+icFmt(st.r2)+' Ω</strong></div>'+
+      '<div class="pb-kpi"><small>Stage 1 C1 / C2</small><strong>'+st.c1Nf.toFixed(2)+' / '+st.c2Nf.toFixed(2)+' nF</strong></div>'+
+      '<div class="pb-kpi"><small>GBW Margin</small><strong>'+r.gbwMargin.toFixed(1)+'×</strong></div>'+
+      '<div class="pb-kpi"><small>Stage Q / f0</small><strong>'+st.Q.toFixed(2)+' · '+icFmt(st.fs)+' Hz</strong></div>';
+    const pDb = r.pts.map((p,i)=>(i?'L':'M')+(26+(i/(r.pts.length-1))*408).toFixed(1)+','+(10+(1-(Math.max(-60,Math.min(10,p.db))+60)/70)*58).toFixed(1)).join(' ');
+    plotHtml = '<small>Live Filter Bode Magnitude Response (0.1·f0 to 10·f0 · f0 = '+icFmt(s.filter.f0Hz)+' Hz)</small>'+
+      '<svg viewBox="0 0 460 76" role="img" aria-label="Analog schematic filter Bode plot" style="width:100%;max-height:84px">'+
+      '<path d="'+pDb+'" fill="none" stroke="#38bdf8" stroke-width="2"/>'+
+      '<text x="26" y="75" fill="#94a3b8" font-size="9">0.1·f0</text><text x="220" y="75" fill="#f59e0b" font-size="9">f0</text><text x="404" y="75" fill="#94a3b8" font-size="9">10·f0</text></svg>';
     rows = [['R1, R2','E96 Resistors',icFmt(st.r1)+' Ω / '+icFmt(st.r2)+' Ω',s.filter.topo+' '+s.filter.type.toUpperCase()+' (Q='+st.Q.toFixed(2)+')'],
       ['C1, C2','E12 Capacitors',st.c1Nf.toFixed(2)+' nF / '+st.c2Nf.toFixed(2)+' nF','f0 = '+icFmt(st.fs)+' Hz · GBW margin '+r.gbwMargin.toFixed(1)+'×']];
   }
   const cleanSvg = raw.replace(/<div style="display:flex[\s\S]*?<\/div>/,'');
   box.innerHTML = schRenderStage({
-    title:'Analog Circuit Schematic Viewer', svgHtml:cleanSvg, theme:box.dataset.theme||'dark', zoom,
+    title:'Analog Circuit Schematic Viewer', svgHtml:cleanSvg, theme:box.dataset.theme||'dark', flow:box.dataset.flow==='1', zoom, tuneHtml, probeHtml, plotHtml,
     controlsHtml:'<select id="anaSchTopo" aria-label="Analog schematic topology" style="width:auto">'+
         icOption('filter','Active Filter',topo)+icOption('tia','Photodiode TIA + Riso',topo)+
         icOption('inamp','3-Op-Amp In-Amp',topo)+icOption('smps','SMPS Buck / Boost',topo)+
         icOption('adc','SAR ADC Kickback Driver',topo)+icOption('refldo','LC Pi-Filter + LDO + Ref',topo)+
       '</select>',
-    extraBtns:'<button id="anaSchEdit">Edit Calc →</button><button id="anaSchKicad">KiCad (.kicad_sch) ↓</button><button id="anaSchCir">SPICE (.cir) ↓</button>',
+    extraBtns:'<button id="anaSchEdit">Edit Calc →</button><button id="anaSchBom">Copy BOM</button><button id="anaSchKicad">KiCad (.kicad_sch) ↓</button><button id="anaSchCir">SPICE (.cir) ↓</button>',
     cols:['Component','Function','Synthesized Value','Operating Point / Margin'], rows
   });
   ui('anaSchTopo').onchange=e=>{ box.dataset.topo=e.target.value; renderAnaSchematics(box,s); };
   ui('anaSchEdit').onclick=()=>anaGoto(srcTask);
+  ui('anaSchBom').onclick=()=>{
+    const txt = rows.map(r=>r.join('\t')).join('\n');
+    navigator.clipboard?.writeText(txt); ui('anaSchBom').textContent='Copied'; setTimeout(()=>{ if(ui('anaSchBom')) ui('anaSchBom').textContent='Copy BOM'; },1200);
+  };
   ui('anaSchKicad').onclick=()=>downloadText('analog-'+topo+'.kicad_sch',anaGenerateKicadSch(s,kicadKey),'text/plain');
   ui('anaSchCir').onclick=()=>downloadText('analog-'+topo+'.cir',anaGenerateSpice(s,kicadKey),'text/plain');
+  box.querySelectorAll('[data-anasch-g]').forEach(el=>el.onchange=()=>{
+    const val = el.valueAsNumber; if(!Number.isFinite(val)||val<=0) return;
+    s[el.dataset.anaschG][el.dataset.anaschK] = val; anaSaveStorage(); renderAnaSchematics(box,s);
+  });
   schBindCanvas(box, 'analog-'+topo, ()=>renderAnaSchematics(box,s));
 }
 

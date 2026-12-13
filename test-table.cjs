@@ -211,13 +211,15 @@ suite('Analog circuit design models and workspace', async () => {
     await page.click('#anaTiaPre');
     check('10 MHz TIA preset updates TIA GBW and 4th-order Bessel filter',await page.evaluate(()=>anaState.tia.gbwMhz===150 && anaState.filter.order===4));
     await task('schematics');
-    check('Analog Schematics view renders interactive canvas, Print-Light toggle and row highlight',await page.evaluate(()=>{
-      const ok1 = !!ui('anaSchTopo') && !!ui('anaCustom').querySelector('[data-sch-stage] svg');
+    check('Analog Schematics view renders live Bode plot, inline tuner, flow toggle, Print-Light and cross-probe',await page.evaluate(()=>{
+      const ok1 = !!ui('anaSchTopo') && !!ui('anaCustom').querySelector('[data-sch-stage] svg') && !!ui('anaCustom').querySelector('.sch-plot-wrap svg');
+      ui('anaCustom').querySelector('[data-sch-flow]').click();
+      const flowOk = ui('anaCustom').querySelector('[data-sch-stage]').classList.contains('flow');
       ui('anaCustom').querySelector('[data-sch-theme]').click();
       const lightOk = ui('anaCustom').querySelector('[data-sch-stage]').classList.contains('light');
-      ui('anaCustom').querySelector('[data-sch-row="0"]').click();
-      const rowOk = ui('anaCustom').querySelector('[data-sch-row="0"]').classList.contains('sch-row-hi');
-      return ok1 && lightOk && rowOk;
+      ui('anaCustom').querySelector('[data-sch-stage] svg text').dispatchEvent(new MouseEvent('click',{bubbles:true}));
+      const probeOk = !ui('anaCustom').querySelector('[data-sch-callout]').hidden;
+      return ok1 && flowOk && lightOk && probeOk;
     }));
     check('no Analog workspace errors',!errs.length,errs.join('; '));
   }finally{await browser.close();}
@@ -453,10 +455,10 @@ suite('DSP design models and workspace', async () => {
       dspExportCode(dspState,'mif').includes('CONTENT BEGIN') &&
       dspExportCode(dspState,'hex').includes('$readmemh')));
     await task('schematics');
-    check('DSP Schematics view switches architectures, renders SVG and word-length table',await page.evaluate(()=>{
-      const ok1 = !!ui('dspSchTopo') && !!ui('dspSvgSch') && ui('dspCustom').querySelectorAll('tbody tr').length>=3;
-      ui('dspSchTopo').value = 'fft'; ui('dspSchTopo').dispatchEvent(new Event('change'));
-      return ok1 && ui('dspSvgSch').outerHTML.includes('W_N^k');
+    check('DSP Schematics view switches architectures including Digital AXI-Stream Skid Buffer',await page.evaluate(()=>{
+      const ok1 = !!ui('dspSchTopo') && !!ui('dspSvgSch') && !!ui('dspCustom').querySelector('.sch-plot-wrap svg') && ui('dspCustom').querySelectorAll('.pb-kpi').length===4;
+      ui('dspSchTopo').value = 'dig_axi'; ui('dspSchTopo').dispatchEvent(new Event('change'));
+      return ok1 && ui('dspSvgSch').outerHTML.includes('Skid Buffer');
     }));
     check('no DSP workspace errors',!errs.length,errs.join('; '));
   }finally{await browser.close();}
@@ -864,10 +866,16 @@ suite('IC design models and workspace', async () => {
         !!ui('icSvgPll') && !!ui('icSvgSar');
     }));
     await task('schematics');
-    check('IC Schematics view switches topologies, renders SVG and device table',await page.evaluate(()=>{
-      const ok1 = !!ui('icSchTopo') && !!ui('icCustom').querySelector('svg') && ui('icCustom').querySelectorAll('tbody tr').length>=4;
-      ui('icSchTopo').value = 'bgr'; ui('icSchTopo').dispatchEvent(new Event('change'));
-      return ok1 && !!ui('icSvgBgr');
+    check('IC Schematics view switches topologies, PVT corners, Digital STA/CDC/SRAM and live plots',await page.evaluate(()=>{
+      const ok1 = !!ui('icSchTopo') && !!ui('icSchCorner') && !!ui('icCustom').querySelector('.sch-plot-wrap svg');
+      ui('icSchCorner').value = 'SS'; ui('icSchCorner').dispatchEvent(new Event('change'));
+      const ssOk = ui('icCustom').textContent.includes('Corner (SS)') && ui('icCustom').textContent.includes('125°C');
+      ui('icSchTopo').value = 'dig_sta'; ui('icSchTopo').dispatchEvent(new Event('change'));
+      const staOk = !!ui('icSvgSta') && !!ui('icCustom').querySelector('.sch-plot-wrap svg');
+      ui('icSchTopo').value = 'dig_cdc'; ui('icSchTopo').dispatchEvent(new Event('change'));
+      const cdcOk = !!ui('icSvgCdc') && ui('icCustom').textContent.includes('MTBF');
+      ui('icSchTopo').value = 'dig_sram'; ui('icSchTopo').dispatchEvent(new Event('change'));
+      return ok1 && ssOk && staOk && cdcOk && !!ui('icSvgSram');
     }));
     check('IC workspace ran without exceptions',!errs.length,errs.join('; '));
   }finally{await browser.close();}
@@ -2118,7 +2126,7 @@ suite('bundle guard', () => {
     return;
   }
   const size = fs.statSync(file).size;
-  check('standalone reference stays below 1.58 MB', size > 400000 && size < 1580000, size + ' bytes');
+  check('standalone reference stays below 1.6 MB', size > 400000 && size < 1600000, size + ' bytes');
   const html = fs.readFileSync(file, 'utf8');
   const [before,after] = fs.readFileSync(SOURCE,'utf8').split('<script src="elements.js"></script>');
   const data = fs.readFileSync(path.join(ROOT,'elements.js'),'utf8').trim();
