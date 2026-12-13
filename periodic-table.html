@@ -323,6 +323,110 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 .ibar kbd{background:var(--bg3);border:1px solid var(--border);padding:1px 4px;border-radius:3px;font-size:11px}
 #tt{position:fixed;background:var(--bg2);border:1px solid var(--border);border-radius:5px;padding:6px 8px;font-size:10px;pointer-events:none;z-index:300;display:none;white-space:nowrap;box-shadow:0 4px 10px rgba(0,0,0,.4);max-width:min(320px,calc(100vw - 12px))}
 
+
+/* Shared IC and PCB workspaces */
+:is(#ic-view,#pcb-view){--edge:1px solid var(--border);max-width:1530px;margin:auto;line-height:1.45}
+:is(#ic-view,#pcb-view) button{line-height:1.35}
+:is(#ic-view,#pcb-view) :disabled{cursor:default;opacity:.46}
+:is(#ic-view,#pcb-view) h2,:is(#ic-view,#pcb-view) h3{margin:0 auto 0 0;color:var(--text)}
+.ic-title,.ic-tabs,.ic-pair,.ic-bar,.ic-cursor{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ic-title span{color:var(--cyan);margin-right:8px}
+.ic-bar,.ic-box,#icModel{background:var(--bg2);border:var(--edge);padding:15px;border-radius:10px}
+.ic-bar{margin:12px 0 0;align-items:flex-end;gap:12px}
+.ic-bar label{flex:1 1 117px;min-width:0}
+.ic-bar label:first-child{flex:1.5 1 175px}
+:is(#ic-view,#pcb-view) label{display:block;color:var(--muted);font-size:12px}
+:is(#ic-view,#pcb-view) input:not([type=checkbox]),:is(#ic-view,#pcb-view) select{width:100%;background:var(--bg);font-size:14px;padding:8px;margin-top:4px;font-variant-numeric:tabular-nums}
+:is(#ic-view,#pcb-view) select{height:36px}
+:is(#ic-view,#pcb-view) input[type=number]{min-width:0}
+.ic-input{display:flex;align-items:center;gap:5px}
+.ic-input small{font-size:12px;white-space:nowrap}
+.ic-tabs{margin:15px 0 12px;gap:5px}
+.ic-tabs button,.ic-pair button{background:transparent;border-color:transparent;color:var(--muted);font-weight:550}
+:is(#ic-view,#pcb-view) button[aria-pressed=true]{border-color:#338a82;background:#143834;color:#71ebd7}
+:is(#ic-view,#pcb-view) button:hover:not(:disabled){border-color:var(--cyan)}
+.ic-layout{display:grid;grid-template-columns:minmax(315px,0.85fr) minmax(0,1.45fr);gap:12px}
+.ic-box{min-width:0}
+.ic-fields,.ic-range,:is(#icMetrics,#pbMetrics){display:grid;gap:12px;margin-top:14px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.ic-range{grid-template-columns:1.6fr 1.5fr 1fr 1fr;gap:8px}
+#icCircuit svg{display:block;width:100%;max-height:154px;color:#a5bed7;font-size:12px;margin:6px auto;border-bottom:var(--edge);padding-bottom:6px}
+.ic-help{margin-top:12px}
+.ic-help summary{padding:4px 0;color:var(--muted);background:none;border:none}
+.ic-help summary::before{content:'＋ '}.ic-help[open] summary::before{content:'− '}
+.ic-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px;font-size:12px}
+.ic-change{display:block;color:#ffc076;font-size:12px}
+.ic-actions button{padding:5px 8px}
+@media(min-width:1081px) and (max-width:1279px){.ic-range{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.ic-range label{min-width:0}
+:is(#ic-view,#pcb-view) p{font-size:13px;line-height:1.55;color:var(--muted);margin-top:11px}
+:is(#ic-view,#pcb-view) a{color:var(--blue)}
+.ic-pair,#icApply,#icModel,#icCopy,.ic-stack{margin-top:12px}
+#icModel .ic-fields{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
+#icModel>label{display:inline-block;margin-left:10px}
+:is(#icMessage,#pbMessage){color:#ffc374;font-weight:500}
+:is(#icOverview,#pbOverview):not(:empty){margin:12px 0;padding:10px 12px;background:var(--bg);border-left:3px solid var(--cyan);border-radius:5px;color:var(--muted)}
+:is(#icOverview,#pbOverview) strong{display:block;font-size:22px;font-weight:600;color:var(--cyan);font-variant-numeric:tabular-nums}
+:is(#icOverview,#pbOverview) small{display:block;font-size:13px;color:#ffc374}
+:is(#icMessage,#pbMessage):not(:empty){padding:10px 0}
+:is(#icMetrics,#pbMetrics){grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+:is(#icMetrics,#pbMetrics) button{text-align:left;padding:12px;color:var(--muted);background:var(--bg2);border-radius:9px;overflow-wrap:anywhere}
+:is(#icMetrics,#pbMetrics) strong{display:block;font-size:19px;font-weight:600;letter-spacing:-.35px;color:var(--text);font-variant-numeric:tabular-nums;margin-top:3px}
+:is(#icMetrics,#pbMetrics) small{font-size:13px;font-weight:450;color:var(--muted)}
+:is(#icPlot,#pbPlot){margin-top:16px;color:var(--muted);min-height:220px}
+.ic-caption b,:is(#icValue,#pbValue){color:var(--cyan)}
+.ic-caption em{color:var(--orange);font-style:normal}
+:is(#icGraph,#pbGraph){display:block;width:100%;fill:var(--muted);font-size:13px;cursor:crosshair;touch-action:pan-y}
+:is(#ic-view,#pcb-view) .ic-cursor{display:flex;font-size:14px}
+:is(#ic-view,#pcb-view) :is(#icCursor,#pbCursor){flex:1 1 105px;accent-color:var(--cyan);padding:0;margin:0}
+.ic-stack button{display:flex;width:100%;align-items:center;gap:10px;margin-bottom:3px;padding:3px 8px;font-size:12px}
+.ic-stack i{flex:1;background:currentColor;opacity:.6;border-radius:2px}
+:is(#ic-view,#pcb-view) .ic-via{font-size:13px;margin-top:9px}
+@media(max-width:1080px){
+  .ic-layout{grid-template-columns:minmax(0,1fr)}
+  .ic-box .ic-fields{grid-template-columns:repeat(auto-fit,minmax(142px,1fr))}
+}
+@media(max-width:680px){
+  .ic-title span{display:none}
+  .ic-title{gap:5px}
+  .ic-bar,.ic-box{padding:11px}
+  .ic-bar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ic-bar>button{grid-column:1/-1}
+  .ic-box .ic-fields,:is(#icMetrics,#pbMetrics){grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ic-range{gap:5px;grid-template-columns:repeat(2,minmax(0,1fr))}
+  :is(#ic-view,#pcb-view) h2{font-size:19px}
+  :is(#ic-view,#pcb-view) button{padding:7px;font-size:12px}
+  :is(#icGraph,#pbGraph){font-size:16px}
+}
+@media print{.ic-title button,.ic-tabs,:is(#icCursor,#pbCursor),#icEdit{display:none}.ic-layout{display:block}.ic-box{break-inside:avoid}}
+
+
+.pb-presets,#pbSolve,.pb-rails button,.pb-cross button{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.pb-presets{align-items:end;margin:10px 0}
+#pbSolve{margin-top:12px}
+#pbStack{margin-top:12px}
+.pb-grid{width:100%;border-spacing:6px;text-align:left}
+.pb-grid input{min-width:75px!important}
+.pb-grid select{min-width:110px}
+#pbCross{margin-bottom:14px}
+.pb-section small{display:block;margin-top:6px;color:var(--muted);font-size:12px}
+.pb-cross button{width:100%;font-size:12px;padding:4px 7px;color:var(--muted);background:var(--bg)}
+.pb-cross button>span:first-child{width:72px;text-align:left}
+.pb-cross button>span:last-child{width:60px;text-align:right}
+.pb-copper{flex:1;display:flex;align-items:center;justify-content:center}
+.pb-copper i{background:#dea36c;border-radius:1px}
+.pb-cross button[aria-pressed=true] i{background:#ffc372}
+.pb-dielectric{margin:0 3px;text-align:center;font-size:11px;color:#a9c5bd;background:repeating-linear-gradient(135deg,#1c3835,#1c3835 5px,#1d413c 5px,#1d413c 6px)}
+.pb-rails button{width:100%;justify-content:space-between;margin-bottom:5px;overflow-wrap:anywhere}
+.pb-rails b{color:var(--cyan)}
+#pbPeak{color:#ffc374;margin-top:8px}
+#pcb-view .ic-bar>label:first-child{flex:0 1 120px}
+#pcb-view .ic-bar #pbEdit{order:1}
+#pcb-view .ic-box{align-self:start}
+#pcb-view #pbMetrics{grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr))}
+#pbMetrics strong{font-size:16px}
+#pbName{max-width:160px}
+#pbPlot:empty{min-height:0}
+#pbMessage:not(:empty){border-left:3px solid var(--orange);padding-left:12px}
 @media (prefers-reduced-motion: reduce){
   .cell,.tab,button{transition:none}
   .cell:hover{transform:none}
@@ -390,6 +494,8 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
   <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="chem" title="Chemistry" aria-label="Chemistry"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6 M10 3v7L4 19q-1 2 2 2h12q3 0 2-2l-6-9V3 M8 14h8"/></svg><span>Chemistry</span></div>
   <div class="nav-label" aria-hidden="true">Engineering</div>
   <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="eng" title="Engineering" aria-label="Engineering"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19L17 6l2 2L6 21z M3 6l3-3 4 4-3 3z M14 17l3-3 4 4-3 3z"/></svg><span>Engineering</span></div>
+  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="ic" title="IC Design" aria-label="IC Design"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5z M9 9h6v6H9z M8 2v3m4-3v3m4-3v3M8 19v3m4-3v3m4-3v3M2 8h3m-3 4h3m-3 4h3M19 8h3m-3 4h3m-3 4h3"/></svg><span>IC Design</span></div>
+  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="pcb" title="PCB Design" aria-label="PCB Design"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M2 9h5l3 3h5M22 16h-6l-2 2H9M14 3v4"/><circle cx="16" cy="12" r="1.6"/><circle cx="14" cy="8" r="1.4"/><circle cx="7" cy="18" r="1.5"/></svg><span>PCB Design</span></div>
   <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="mats" title="Materials" aria-label="Materials"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5"/></svg><span>Materials</span></div>
   <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="shop" title="Shop" aria-label="Shop"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5a5 5 0 0 0-5 6L3 17a2.8 2.8 0 0 0 4 4l6-6a5 5 0 0 0 6-7l-4 4-3-3 4-4z"/></svg><span>Shop</span></div>
   <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="phys" title="Physics" aria-label="Physics"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12h.1 M4 4C-2 10 14 26 20 20S10-2 4 4 M20 4C14-2-2 14 4 20S26 10 20 4"/></svg><span>Physics</span></div>
@@ -471,6 +577,8 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 <div id="trends-view" class="view" style="display:none"></div>
 <div id="chem-view" class="view" style="display:none"></div>
 <div id="eng-view" class="view" style="display:none"></div>
+<div id="ic-view" class="view" style="display:none"></div>
+<div id="pcb-view" class="view" style="display:none"></div>
 <div id="mats-view" class="view" style="display:none"></div>
 <div id="shop-view" class="view" style="display:none"></div>
 <div id="phys-view" class="view" style="display:none"></div>
@@ -501,7 +609,7 @@ const BY_S = (typeof ELEMENTS !== 'undefined' && ELEMENTS.length) ? new Map(ELEM
 function ELEMENTS_SAFE(){ return (typeof ELEMENTS === 'undefined' || !ELEMENTS) ? [] : ELEMENTS; }
 function PROPS_SAFE(){ return (typeof PROPS === 'undefined' || !PROPS) ? {} : PROPS; }
 function elByZ(z){ return BY_Z.get(z); }
-const TABS = ['table','trends','chem','eng','mats','shop','phys','tools','data'];
+const TABS = ['table','trends','chem','eng','ic','pcb','mats','shop','phys','tools','data'];
 const CAT_COLORS = {
   'alkali':'#e74c3c','alkaline':'#f39c12','transition':'#5b6ab0','post-transition':'#4c82b4',
   'metalloid':'#5cb85c','nonmetal':'#46b4dc','halogen':'#8c64e6','noble':'#b464f0',
@@ -2035,6 +2143,8 @@ function updateHash(){
   const h = {};
   if(state.tab !== 'table') h.t = state.tab;
   if(state.tab === 'tools' && focusedTool) h.tool = focusedTool;
+  if(state.tab === 'ic') h.ic = icTask;
+  if(state.tab === 'pcb') h.pcb = boardTask;
   if(state.search) h.q = state.search;
   if(state.filter) h.f = state.filter;
   if(state.colorBy !== 'category') h.c = state.colorBy;
@@ -2118,6 +2228,8 @@ function restoreHash(){
     : [];
   state.tab = TABS.includes(h.t) ? h.t : 'table';
   focusedTool = toolTitles.includes(h.tool) ? h.tool : '';
+  if(state.tab === 'pcb') boardTask = Object.keys(boardTasks).includes(h.pcb) ? h.pcb : 'trace';
+  if(state.tab === 'ic'){ icTask = Object.keys(icTasks).includes(h.ic) ? h.ic : 'mos'; icMetric = 0; }
   state.selEl = typeof h.sel === 'string' && BY_Z.has(+h.sel) ? +h.sel : null;
 }
 /* open the dossier named by the link, if any */
@@ -4873,6 +4985,7 @@ function torsReport(){
     '<div class="hint">Elastic torsion only. The shear allowable assumes a ductile metal at the von Mises limit, yield over root 3, so it is a guess for brittle or cold-worked material. Stress and twist both scale as 1/d cubed and 1/d to the fourth, so a small diameter increase is a large relief.</div>';
 }
 function pcbReport(){
+  delete verdictCache.trace;
   const out = document.getElementById('pcbOut');
   const w = dim(tools.pcbW), oz = num(tools.pcbOz), dT = num(tools.pcbDT);
   if(!isNum(w) || !(isNum(oz) && oz > 0) || !(isNum(dT) && dT > 0 && dT < 200)){
@@ -4899,7 +5012,7 @@ function pcbReport(){
     '<div class="out">'+w+' mil wide, '+oz+' oz copper ('+A.toFixed(1)+' sq mils), '+dT+' C rise: about <b>'+I.toFixed(2)+' A</b>'+(tools.pcbWhere === 'in' ? ' (internal trace)' : ' (external trace)')+(Ireq > 0 ? ' '+verdict(vCls, vTxt) : '')+'</div>'+
     (sizing ? '<div class="out">'+sizing+'</div>' : '')+
     '<div class="hint">Steady-state, still-air estimate from the IPC-2221 curve fit. Vacuum, conformal coating, adjacent heat sources and altitude all change the answer.</div>';
-  verdictCache.trace = {title:'PCB trace', cls:vTxt ? vCls : 'mid', verdict:vTxt, inputs:w+' mil, '+oz+' oz, '+dT+' C rise, '+(tools.pcbWhere === 'in' ? 'internal' : 'external')+' trace', notes:sizing};
+  if(Ireq > 0) verdictCache.trace = {title:'PCB trace', cls:vCls, verdict:vTxt, inputs:Ireq+' A, '+w+' mil, '+oz+' oz, '+dT+' C rise, '+(tools.pcbWhere === 'in' ? 'internal' : 'external')+' trace', notes:sizing};
 }
 function rebarReport(){
   const out = document.getElementById('rebarOut');
@@ -6410,6 +6523,22 @@ function shuntReport(){
     '<div class="hint">R = Vsense / Imax. A 50 or 100 mV full scale is the common compromise: low enough to keep the loss down, high enough to stay above amplifier offset and noise. For high-side sensing use a current-sense amplifier; the shunt still sees I&#178;R either way.</div>';
   verdictCache.shunt = {title:'Current sense shunt', cls:vCls, verdict:vTxt, inputs:engFmt(imax, 2)+' A full scale at '+engFmt(vs, 0)+' mV', notes:'dissipation '+engFmt(pw, 3)+' W, rate at '+(wStd ? wStd+' W' : 'above '+STD_WATTS[STD_WATTS.length-1]+' W')};
 }
+// Independent input-referred RMS terms. Only white quantization noise is
+// spread by OSR here. Bandwidth and residual clock jitter are held fixed.
+function adcBudget(vref,bits,rs,bw,fin,jitterPs,osr,kelvin){
+  const signal = vref/Math.sqrt(8);
+  const thermal = Math.sqrt(4*KB*kelvin*rs*bw);
+  const jitter = signal*2*Math.PI*fin*jitterPs*1e-12;
+  const q = vref/2**bits/Math.sqrt(12);
+  const quant = q/Math.sqrt(osr);
+  const rms = Math.hypot(thermal,jitter,quant);
+  const snr = 20*Math.log10(signal/rms);
+  const enob = (snr-1.76)/6.02;
+  const extraBits = 20*Math.log10(Math.hypot(thermal,jitter,q)/rms)/6.02;
+  const binding = quant >= Math.max(thermal,jitter) ? 'quantization' :
+    thermal >= jitter ? 'thermal noise' : 'aperture jitter';
+  return {thermal,jitter,quant,rms,snr,enob,extraBits,binding};
+}
 function adcReport(){
   const out = document.getElementById('adcOut');
   const vref = num(tools.adcVref), bits = num(tools.adcBits);
@@ -6442,14 +6571,7 @@ function adcReport(){
   const snrJ = -20*Math.log10(2*Math.PI*fin*tjPs*1e-12);
   const enobJ = (snrJ - 1.76)/6.02;
   if(![snrJ, enobJ].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
-  /* Oversampling buys half a bit per doubling, but only for white noise spreading over a wider
-     band, so it helps only where quantization is what binds. Where thermal noise already
-     dominates, extra sample rate changes nothing. */
-  const quantLimited = enobT >= bits && enobJ >= bits;
-  const extraBits = quantLimited ? 0.5*Math.log2(osr) : 0;
-  const noiseEnob = Math.min(enobT, enobJ);
-  const enob = Math.min(bits, noiseEnob) + extraBits;
-  const binding = quantLimited ? 'quantization' : (enobT <= enobJ ? 'thermal noise' : 'aperture jitter');
+  const {enob,extraBits,binding,rms,quant,jitter} = adcBudget(vref,bits,rs,bw,fin,tjPs,osr,T);
   if(![enob, extraBits].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
   /* Acquisition time, which is the first link between this panel's resolution and the RC panel's
      R and C. An RC step settles as e^(-t/RC), and landing within half an LSB of full scale needs
@@ -6470,15 +6592,15 @@ function adcReport(){
     '<div class="out">Thermal floor '+engFmt(vnoise*1e6, 2)+' \u00b5V rms over '+bw.toLocaleString()+' Hz from '+engOhm(rs)+': SNR '+engFmt(snrT, 1)+' dB, ENOB '+engFmt(enobT, 2)+' bits</div>'+
     '<div class="out">Jitter floor at '+fmtFreq(fin)+' with '+engFmt(tjPs, 2)+' ps: SNR '+engFmt(snrJ, 1)+' dB, ENOB '+engFmt(enobJ, 2)+' bits</div>'+
     '<div class="out"><b>Effective ENOB '+engFmt(enob, 2)+' bits</b>, limited by '+binding+
-      (quantLimited ? ' - above the '+bits+'-bit ideal, so quantization is the limit here, not noise.'
-        : ', costing '+engFmt(bits - noiseEnob, 2)+' of the '+bits+' bits.')+
-      (osr > 1 && quantLimited ? ' oversampling by '+osr+'x adds '+engFmt(extraBits, 2)+' bits.'
-        : (osr > 1 ? ' oversampling by '+osr+'x adds nothing, since noise already dominates.' : ''))+'</div>'+
+      (osr > 1 ? '. Oversampling by '+osr+'x adds '+engFmt(extraBits, 2)+' bits.' : '')+'</div>'+
+    '<div class="out">Combined noise '+engFmt(rms*1e6,2)+' µV rms at '+engFmt(T,2)+' K, including '+engFmt(quant*1e6,2)+
+      ' µV quantization and '+engFmt(jitter*1e6,2)+' µV jitter.</div>'+
     acqLine+
     '<div class="hint">LSB = Vref / 2^N, and every extra bit halves the step while adding 6.02 dB of ideal SNR. '+
     'The thermal floor takes the Johnson density from sqrt(4 kB T R) against a full-scale sine at rms Vref/(2 sqrt 2); '+
     'the jitter floor is -20 log10(2 pi f t_j), which depends only on the product of input frequency and aperture jitter. '+
-    'The lower of the two binds, and oversampling only helps where quantization is the limit, since it spreads quantization noise over a wider band. '+
+    'Independent RMS noise terms combine in quadrature. Oversampling reduces white quantization noise by √OSR at fixed in-band thermal noise and residual jitter. '+
+    'This noise-only estimate excludes distortion. '+
     'Acquisition uses the RC panel\u2019s R and C: an RC step settles as e^(-t/RC), so reaching half an LSB needs '+
     '(N + 1) ln 2 time constants, which is '+tcSettle.toFixed(2)+' at '+bits+' bits. '+
     'The RC panel\u2019s single-pole caveat carries over here, and reference drift is still ignored, so real converters fall further short than this says.</div>';
@@ -7577,7 +7699,7 @@ function renderTools(){
       ' rise <input type="number" id="pcbDT" aria-label="Allowed temperature rise, degrees Celsius" step="any" value="'+tools.pcbDT+'"> C'+
       ' <select id="pcbWhere" aria-label="Trace location">'+[['out','external'],['in','internal']].map(o => '<option value="'+o[0]+'"'+(o[0]===tools.pcbWhere?' selected':'')+'>'+o[1]+'</option>').join('')+'</select></div>'+
       '<div class="fields">current the trace must carry <input type="number" id="pcbI" aria-label="Current the trace must carry, amperes" step="any" value="'+tools.pcbI+'"> A</div>'+
-      '<div id="pcbOut"></div></div>'+
+      '<div id="pcbOut"></div><button id="pcbOpen">Check drop and sizing in PCB Design →</button></div>'+
     '<div class="calc"><h4>Minimum rebar for shrinkage and temperature</h4>'+
       '<div class="fields">bar dia <input type="number" id="rebarD" aria-label="Bar diameter, millimetres" step="any" value="'+tools.rebarD+'"> mm'+
       ' cover <input type="number" id="rebarCover" aria-label="Concrete cover, millimetres" step="any" value="'+tools.rebarCover+'"> mm'+
@@ -8024,10 +8146,11 @@ function renderTools(){
   on('wfzEl', e => { tools.wfzEl = e.target.value; wfzReport(); });
   on('jnR', e => { tools.jnR = num(e.target.value); jnReport(); snReport(); });
   on('jnB', e => { tools.jnB = num(e.target.value); jnReport(); });
-  on('jnT', e => { tools.jnT = num(e.target.value); jnReport(); adcReport(); snReport(); });
+  const refreshJunction = () => { jnReport(); adcReport(); opaReport(); bgReport(); ssReport(); niReport(); };
+  on('jnT', e => { tools.jnT = num(e.target.value); refreshJunction(); });
   on('tvT', e => { tools.tvT = num(e.target.value); tvReport(); });
   on('tvI', e => { tools.tvI = num(e.target.value); tvReport(); });
-  document.getElementById('jnTUnit').addEventListener('change', e => { tools.jnTUnit = e.target.value; jnReport(); adcReport(); snReport(); });
+  document.getElementById('jnTUnit').addEventListener('change', e => { tools.jnTUnit = e.target.value; refreshJunction(); });
   document.getElementById('tvTUnit').addEventListener('change', e => { tools.tvTUnit = e.target.value; tvReport(); });
   on('snI', e => { tools.snI = num(e.target.value); snReport(); });
   on('snB', e => { tools.snB = num(e.target.value); snReport(); });
@@ -8081,6 +8204,7 @@ function renderTools(){
   on('torsD', e => { tools.torsD = num(e.target.value); torsReport(); });
   on('torsL', e => { tools.torsL = num(e.target.value); torsReport(); });
   on('torsT', e => { tools.torsT = num(e.target.value); torsReport(); });
+  ui('pcbOpen').onclick = boardFromTrace;
   on('pcbW', e => { tools.pcbW = num(e.target.value); pcbReport(); });
   document.getElementById('pcbOz').addEventListener('change', e => { tools.pcbOz = +e.target.value; pcbReport(); });
   on('pcbDT', e => { tools.pcbDT = num(e.target.value); pcbReport(); });
@@ -8602,10 +8726,1131 @@ function wrapWideTables(scope){
   });
 }
 
+/* ---------- IC design: values use the units declared here ----------
+   These are editable teaching examples. No process is inferred from elements.js.
+   A profile changes only the parameters it supplies. */
+const icFields = {
+  vdd:['Supply VDD','V',1.8,0.01,100],
+  temp:['Temperature','°C',25,-200,400],
+  freq:['Clock','MHz',1000,0.001,1e6],
+  vtn:['NMOS Vth','V',0.45,0.001,20],
+  vtp:['PMOS |Vth|','V',0.5,0.001,20],
+  kn:['NMOS μCox','µA/V²',200,0.001,1e6],
+  kp:['PMOS μCox','µA/V²',90,0.001,1e6],
+  lambda:['Channel modulation','1/V',0.04,0,10],
+  slope:['Threshold slope','mV/K',-1.5,-10,10],
+  exponent:['Mobility exponent','',1.5,0,5],
+  w:['Width','µm',10,0.001,1e6], l:['Length','µm',1,0.001,1e4],
+  gate:['Gate bias magnitude','V',0.9,0,100], drain:['Drain bias magnitude','V',1.2,0,100],
+  target:['Target bandwidth','MHz',100,0.001,1e6],
+  load:['Load','pF',2,0.0001,1e6], efficiency:['Target gm/ID','1/V',10,0.01,100],
+  budget:['Branch budget','µW',300,0.001,1e9],
+  activity:['0 → 1 events / cycle','',0.2,0,1], cap:['Switched capacitance','pF',1000,0,1e8],
+  leak:['Total leakage','µA',10,0,1e9], ratio:['PMOS / NMOS width','',2,0.01,1e4],
+  driver:['Driver resistance','Ω',100,0,1e8], fan:['Fanout','gates',4,1,1e6,1],
+  cin:['Input per gate','fF',5,0.001,1e8],
+  cqMax:['Clock to Q max','ps',80,0,1e7], cqMin:['Clock to Q min','ps',30,0,1e7],
+  pathMax:['Data path max','ps',700,0,1e7], pathMin:['Data path min','ps',60,0,1e7],
+  setup:['Setup','ps',60,-1e6,1e6], hold:['Hold','ps',30,-1e6,1e6],
+  skew:['Capture − launch','ps',10,-1e6,1e6], uncertainty:['Uncertainty','ps',20,0,1e6],
+  length:['Wire length','µm',100,0.001,1e7], width:['Wire width','µm',1,0.001,1e5],
+  vias:['Parallel vias','cuts',2,1,1e5,1], current:['DC current','mA',1,0,1e6],
+  lineCap:['Wire capacitance','fF/µm',0.2,0,1e4], receiver:['Receiver load','fF',10,0,1e8],
+  tcr:['Resistance TCR','ppm/K',0,-10000,10000],
+  bits:['Resolution','bits',12,1,32,1], resistance:['Source R','Ω',1000,0.001,1e10],
+  bandwidth:['Noise bandwidth','MHz',10,0.0001,1e6], input:['Input frequency','MHz',1,0.0001,1e6],
+  jitter:['RMS jitter','ps',30,0.0001,1e4], osr:['Oversampling','×',16,1,1024,1]
+};
+const icAnalogFields = {
+  iref:['Reference current','µA',100,0.001,1e6], mult:['Width ratio','×',2,0.01,1000],
+  offset:['Output |Vth| shift','mV',0,-1000,1000], rd:['Drain load','kΩ',4,0.001,1e6],
+  tail:['Tail current','µA',100,0.001,1e6], cm:['Input common mode','V',0.9,0,100],
+  headroom:['Tail headroom','V',0.15,0,100]
+};
+Object.assign(icFields,icAnalogFields);
+const icModelKeys = ['vtn','vtp','kn','kp','lambda','slope','exponent','tcr'];
+const icTasks = {
+  mos:{label:'MOSFET',title:'Device operating point',fields:['gate','drain','w','l'],axes:['gate','drain','temp','w','l'],
+    note:'Long-channel square law with channel modulation. Biases are VGS and VDS for NMOS, VSG and VSD for PMOS. Current is a magnitude. Cutoff omits weak inversion. No body effect or velocity saturation.'},
+  sizing:{label:'Sizing',title:'Single-stage sizing',fields:['target','load','efficiency','l','budget'],axes:['target','efficiency','load','temp','vdd'],
+    note:'gm = 2π · bandwidth · C, ID = gm / (gm/ID). Width uses the saturation square law, Vov = 2 / (gm/ID) and VDS = Vov. One branch driving a dominant capacitive load. High gm/ID needs characterized data.'},
+  mirror:{label:'Current mirror',title:'Two-device mirror',fields:['iref','mult','w','l','drain','offset'],axes:['drain','iref','offset','mult','w','l','temp'],
+    note:'M1 is diode connected. M2 shares its gate bias and length. Width is for M1. Drain bias is VDS or VSD for M2. Ratio error includes channel modulation and the entered threshold shift.'},
+  source:{label:'Common source',title:'Common-source amplifier',fields:['gate','rd','w','l','load'],axes:['gate','rd','load','w','l','vdd','temp'],
+    note:'The drain resistor sets the DC load line. Small-signal gain is −gm × (RD ∥ ro). The output pole assumes only the entered capacitance. No Miller capacitance or source degeneration.'},
+  pair:{label:'Differential pair',title:'Resistively loaded pair',fields:['tail','cm','rd','headroom','w','l','load'],axes:['tail','cm','rd','headroom','load','w','vdd','temp'],
+    note:'Matched pair, ideal tail current above the specified headroom, zero differential input. Load R and C are per side. Gain uses Vout1 − Vout2 for Vin1 − Vin2. Common-mode limits assume saturation and rail-bounded inputs.'},
+  power:{label:'CMOS power',title:'Switching & inverter',fields:['activity','cap','leak','ratio','driver','fan','cin'],axes:['vdd','freq','activity','cap','fan'],
+    note:'Dynamic power = αCVDD²f plus VDD × leakage. Use the total switched capacitance for power. The separate inverter estimate assumes equal channel lengths, square-law saturation and a first-order RC fanout. Leakage is an input. Short-circuit power is excluded.'},
+  timing:{label:'Timing',title:'Register-to-register timing',fields:['cqMax','cqMin','pathMax','pathMin','setup','hold','skew','uncertainty'],axes:['freq','skew','pathMax','pathMin','uncertainty'],
+    note:'Single-cycle path. Positive capture skew helps setup and hurts hold. Uncertainty is subtracted from both margins. Max clock is setup-only. Changing frequency cannot repair a hold violation. Supply and temperature effects require updated delay inputs.'},
+  wire:{label:'Interconnect',title:'Metal stack & IR drop',fields:['length','width','vias','current','lineCap','receiver','driver'],axes:['length','width','current','vias','lineCap','temp'],
+    note:'One uniform line followed by an optional array of identical parallel vias to the next layer. R = R□ × L/W + Rvia/N. Elmore moment includes driver and receiver. The 50% delay uses 0.38 for distributed wire RC and 0.69 for lumped terms. Capacitance is user supplied. No coupling, DRC or electromigration check.'},
+  adc:{label:'ADC noise',title:'Converter noise budget',fields:['bits','resistance','bandwidth','input','jitter','osr'],axes:['jitter','osr','input','temp','vdd'],
+    note:'Vref = VDD. Full-scale sine with independent quantization, Johnson and aperture jitter noise. Only quantization noise scales with OSR. Fixed in-band thermal noise and residual jitter. Distortion and reference noise are excluded.'}
+};
+const icProfiles = {
+  example:{name:'Generic example',sheet:[100,100,60,60,30],via:[5,4,3,1]},
+  sky:{name:'SKY130 routing',sheet:[125,125,47,47,29],via:[4.5,3.41,3.41,0.38]}
+};
+const icMetalURL = 'https://skywater-pdk.readthedocs.io/en/main/rules/rcx.html#resistance-values';
+function icDefaults(){
+  return {version:2,values:Object.fromEntries(Object.entries(icFields).map(([k,f]) => [k,f[2]])),
+    profile:'example',polarity:'n',layer:1,withVia:false,custom:null};
+}
+function icProfile(s){ return s.profile === 'custom' ? s.custom : icProfiles[s.profile]; }
+function icValidField(k,x){
+  const f = icFields[k];
+  return Number.isFinite(x) && x >= f[3] && x <= f[4] && (!f[5] || Number.isInteger(x));
+}
+function icValidate(s){
+  if(!s || ![1,2].includes(s.version) || !s.values || typeof s.values !== 'object' || Array.isArray(s.values) || !['example','sky','custom'].includes(s.profile) ||
+     !['n','p'].includes(s.polarity) || !Number.isInteger(s.layer) || s.layer < 1 || s.layer > 5 ||
+     typeof s.withVia !== 'boolean' || (s.layer === 5 && s.withVia)) throw Error('Invalid IC configuration.');
+  if(s.version===1){
+    const extra = Object.fromEntries(Object.entries(icAnalogFields).map(([k,f])=>[k,f[2]]));
+    s = {...s,version:2,values:{...extra,...s.values}};
+  }
+  for(const k of Object.keys(icFields)){
+    if(!icValidField(k,s.values[k])) throw Error('Check '+icFields[k][0]+' in your configuration.');
+  }
+  icCheckDelays(s.values);
+  const validList = (a,n) => Array.isArray(a) && a.length === n && a.every(v => Number.isFinite(v) && v > 0 && v <= 1e8);
+  if(s.custom !== null || s.profile === 'custom'){
+    if(!s.custom || typeof s.custom.name !== 'string' || !s.custom.name.trim() || s.custom.name.length > 60 ||
+       !validList(s.custom.sheet,5) || !validList(s.custom.via,4)) throw Error('A custom stack needs a name, five sheet resistances and four via resistances.');
+  }
+  const {version,values,profile,polarity,layer,withVia,custom} = s;
+  return {version,values,profile,polarity,layer,withVia,custom};
+}
+
+
+// Voltages for p-channel devices are measured from the positive rail.
+// Currents in µA, conductances in µS, resistance in kΩ, capacitance in pF.
+function icChannel(beta,lambda,over,d){
+  const triode = d < over, modulation = 1+lambda*d;
+  const factor = over <= 0 ? 0 : triode ? (over-d/2)*d : over*over/2;
+  return {
+    id:beta*factor*modulation,
+    gm:beta*Math.max(0,Math.min(d,over))*modulation,
+    gds:beta*(Math.max(0,over-d)*modulation+lambda*factor),
+    region:over<=0 ? 'Cutoff' : triode ? 'Triode' : 'Saturation'
+  };
+}
+// Bracket a monotonic current balance on the available supply.
+function icBalance(low,high,residual){
+  if(low>high || residual(low)>0 || residual(high)<0) return null;
+  for(let i=0;i<60;i++){
+    const mid = (low+high)/2;
+    if(residual(mid)<0) low = mid; else high = mid;
+  }
+  return (low+high)/2;
+}
+function icAnalog(task,p,pmos,threshold,beta,add){
+  const {vdd,lambda,rd,load} = p;
+  const rail = x => pmos ? vdd-x : x;
+  const channel = (over,d) => icChannel(beta,lambda,over,d);
+  const pole = r => 1000/(2*Math.PI*r*load);
+  if(task==='mirror'){
+    const gate = icBalance(threshold,vdd,g=>channel(g-threshold,g).id-p.iref);
+    const shifted = threshold+p.offset/1000;
+    if(shifted<=0) throw Error('Output threshold must be positive.');
+    const over = gate===null ? null : gate-shifted;
+    const m = gate===null || p.drain>vdd ? null : icChannel(beta*p.mult,lambda,over,p.drain);
+    add('Output current',m?.id??null,'µA');
+    add('Ratio error',m ? 100*(m.id/(p.mult*p.iref)-1) : null,'%');
+    add('Gate bias',gate,'V');
+    add('Min. drain bias',over>0 ? over : null,'V');
+    add('Compliance margin',m && over>0 ? p.drain-over : null,'V');
+    add('Output resistance',m?.gds>0 ? 1000/m.gds : null,'kΩ');
+    add('Output width',p.w*p.mult,'µm');
+    add('Actual ratio',m ? m.id/p.iref : null,'×');
+    if(gate===null) return 'Reference bias exceeds supply';
+    if(!m) return 'Drain bias exceeds supply';
+    return m.region==='Triode' ? 'Below compliance · triode' : m.region;
+  }
+  if(task==='source'){
+    const over = p.gate-threshold;
+    const d = p.gate>vdd ? null : icBalance(0,vdd,x=>channel(over,x).id*rd/1000+x-vdd);
+    const m = d===null ? null : channel(over,d);
+    const rout = m ? 1000/(1000/rd+m.gds) : null;
+    const gain = m ? -m.gm*rout/1000 : null;
+    add('Voltage gain',gain,'V/V');
+    add('Drain voltage',m ? rail(d) : null,'V');
+    add('Drain current',m?.id??null,'µA');
+    add('Output pole',m ? pole(rout) : null,'MHz');
+    add('Output resistance',rout,'kΩ');
+    add('Saturation margin',m && over>0 ? d-over : null,'V');
+    add('gm',m?.gm??null,'µS');
+    add('DC power',m ? vdd*m.id : null,'µW');
+    if(!m) return 'Gate bias exceeds supply';
+    return m.region==='Saturation' ? 'Saturation' : m.region+' · check the DC bias';
+  }
+  // Matched differential pair at zero differential input. Solve both ends
+  // of the common-mode window before accepting a small-signal operating point.
+  const id = p.tail/2, d = vdd-id*rd/1000;
+  const lower = d>p.headroom ? p.headroom+threshold+
+    Math.sqrt(2*id/(beta*(1+lambda*(d-p.headroom)))) : Infinity;
+  const upper = Math.min(vdd,d+threshold);
+  const windowOK = lower<=upper;
+  const cm = rail(p.cm);
+  const valid = windowOK && cm>=lower && cm<=upper;
+  const bias = valid ? icBalance(threshold,cm,g=>channel(g-threshold,d-cm+g).id-id) : null;
+  const m = bias===null ? null : channel(bias-threshold,d-cm+bias);
+  const rout = m ? 1000/(1000/rd+m.gds) : null;
+  const gain = m ? -m.gm*rout/1000 : null;
+  add('Differential gain',gain,'V/V');
+  add('Single-ended gain',m ? gain/2 : null,'V/V');
+  add('Input CM min',windowOK ? rail(pmos?upper:lower) : null,'V');
+  add('Input CM max',windowOK ? rail(pmos?lower:upper) : null,'V');
+  add('Output per side',m ? rail(d) : null,'V');
+  add('Source node',m ? rail(cm-bias) : null,'V');
+  add('Output pole',m ? pole(rout) : null,'MHz');
+  add('Branch current',m ? id : null,'µA');
+  if(!windowOK) return 'No common-mode window · reduce load or tail current';
+  return m ? 'Balanced · both devices in saturation' : 'Input outside common-mode range';
+}
+
+function icCheckDelays(p){
+  if(p.cqMin>p.cqMax || p.pathMin>p.pathMax) throw Error('Minimum delays cannot exceed maximum delays.');
+}
+function icEvaluate(task,s,p=s.values){
+  const K = 273.15+p.temp, dt = p.temp-25, vt = KB*K/QE;
+  const threshold = (s.polarity === 'n' ? p.vtn : p.vtp)+dt*p.slope/1000;
+  const gain = (s.polarity === 'n' ? p.kn : p.kp)*(K/298.15)**(-p.exponent);
+  const results = [];
+  let warning = '';
+  const add = (label,value,unit) => results.push({label,value,unit});
+  const analog = ['source','mirror','pair'].includes(task);
+  if((task==='mos' || task==='sizing' || analog) && threshold<=0) throw Error('Threshold must remain positive at this temperature.');
+  const beta = gain*p.w/p.l;
+  if(analog){
+    warning = icAnalog(task,p,s.polarity==='p',threshold,beta,add);
+  }else if(task==='mos'){
+    const over = p.gate-threshold, d = p.drain;
+    const {id,gm,gds,region} = icChannel(beta,p.lambda,over,d);
+    add('Drain current',id,'µA'); add('gm',gm,'µS'); add('gds',gds,'µS');
+    add('gm/ID',id ? gm/id : null,'1/V'); add('Intrinsic gain',gds ? gm/gds : null,'V/V');
+    add('Threshold',threshold,'V'); add('Overdrive',over,'V'); add('Thermal voltage',vt*1000,'mV');
+    warning = region+
+      (Math.max(p.gate,d) > p.vdd ? ' · bias exceeds supply' : '');
+  }else if(task === 'sizing'){
+    const gm = 2*Math.PI*p.target*p.load, id = gm/p.efficiency, ov = 2/p.efficiency;
+    const width = 2*id*p.l/(gain*ov*ov*(1+p.lambda*ov));
+    add('Required gm',gm/1000,'mS'); add('Bias current',id,'µA'); add('Width',width,'µm');
+    add('Gate bias',threshold+ov,'V'); add('Min. drain bias',ov,'V'); add('Branch power',id*p.vdd,'µW');
+    add('Budget margin',p.budget-id*p.vdd,'µW');
+    if(threshold+ov > p.vdd) warning = 'Gate bias exceeds supply. ';
+    if(id*p.vdd > p.budget) warning += 'Over power budget. ';
+    if(ov < 6*vt) warning += 'Low overdrive. Check a characterized model.';
+  }else if(task === 'power'){
+    const dyn = p.activity*p.cap*p.vdd**2*p.freq/1000, leak = p.leak*p.vdd/1000;
+    const r = Math.sqrt(p.kp*p.ratio/p.kn), tn = p.vtn+dt*p.slope/1000, tp = p.vtp+dt*p.slope/1000;
+    const valid = tn>0 && tp>0 && p.vdd > tn+tp;
+    add('Total power',dyn+leak,'mW'); add('Dynamic',dyn,'mW'); add('Leakage',leak,'mW');
+    add('Energy / cycle',(dyn+leak)*1000/p.freq,'pJ');
+    add('Trip voltage',valid ? (tn+r*(p.vdd-tp))/(1+r) : null,'V');
+    add('Fanout load',p.fan*p.cin,'fF'); add('Inverter delay',Math.LN2*p.driver*p.fan*p.cin/1000,'ps');
+    if(!valid) warning = 'Trip point outside strong-inversion model.';
+  }else if(task === 'timing'){
+    icCheckDelays(p);
+    const period = 1e6/p.freq, required = p.cqMax+p.pathMax+p.setup+p.uncertainty-p.skew;
+    const setup = period-required, hold = p.cqMin+p.pathMin-p.hold-p.skew-p.uncertainty;
+    add('Setup slack',setup,'ps'); add('Hold slack',hold,'ps'); add('Clock period',period,'ps');
+    add('Setup fmax',required>0 ? 1e6/required : null,'MHz');
+    warning = setup<0 || hold<0 ? [setup<0?'Setup violation':'',hold<0?'Hold violation':''].filter(Boolean).join(' · ') : 'Both timing margins met';
+  }else if(task === 'wire'){
+    const stack = icProfile(s), i = s.layer-1, scale = 1+p.tcr*dt/1e6;
+    if(scale <= 0) throw Error('Resistance multiplier must be positive. Check TCR and temperature.');
+    const squares = p.length/p.width, wire = stack.sheet[i]*squares*scale/1000;
+    const via = s.withVia ? stack.via[i]*scale/p.vias : 0;
+    const cap = p.length*p.lineCap, drop = (wire+via)*p.current;
+    const lumped = p.driver*(cap+p.receiver)+(wire+via)*p.receiver;
+    add('Route resistance',wire+via,'Ω'); add('IR drop',drop,'mV'); add('Supply loss',drop/(10*p.vdd),'%');
+    add('50% delay',(0.69*lumped+0.38*wire*cap)/1000,'ps');
+    add('Elmore moment',(lumped+0.5*wire*cap)/1000,'ps'); add('Wire capacitance',cap,'fF');
+    add('Via array',via,'Ω'); add('Squares',squares,'□');
+    if(drop>=1000*p.vdd) warning = 'IR drop reaches or exceeds VDD.';
+  }else if(task === 'adc'){
+    const b = adcBudget(p.vdd,p.bits,p.resistance,p.bandwidth*1e6,p.input*1e6,p.jitter,p.osr,K);
+    add('Effective bits',b.enob,'bits'); add('SNR',b.snr,'dB'); add('Total RMS',1e6*b.rms,'µV');
+    add('Quantization',1e6*b.quant,'µV'); add('Thermal',1e6*b.thermal,'µV'); add('Jitter',1e6*b.jitter,'µV');
+    warning = 'Largest contribution · '+b.binding;
+  }
+  if(results.some(r => r.value !== null && !Number.isFinite(r.value))) throw Error('Out of model range.');
+  return {results,warning};
+}
+
+
+const icStorage = 'ptIcDesign1';
+function icLoad(){
+  try{ return icValidate(JSON.parse(localStorage.getItem(icStorage))); }
+  catch{ return icDefaults(); }
+}
+let icState = icLoad(), icTask = 'mos', icPinned = null, icMetric = 0;
+// Store sweep choices apart from process inputs. Each tool has its own axes.
+const icViews = new Map();
+function icSetup(){
+  return {...icState,task:icTask,view:icViews.get(icTask),baseline:icPinned};
+}
+function icImport(raw){
+  const candidate = icValidate(raw);
+  const pinned = raw.baseline==null ? null : icValidate(raw.baseline);
+  const task = raw.task ?? icTask;
+  if(!Object.keys(icTasks).includes(task)) throw Error('Unknown IC tool.');
+  if(raw.view){
+    const {key,lo,hi,metric} = raw.view;
+    if(!icTasks[task].axes.includes(key) || (key==='vias' && !candidate.withVia) ||
+       !icValidField(key,lo) || !icValidField(key,hi) || hi<=lo ||
+       !Number.isInteger(metric) || metric<0 || metric>=icEvaluate(task,candidate).results.length)
+      throw Error('Invalid saved sweep settings.');
+  }
+  icViews.clear();
+  if(raw.view) icViews.set(task,raw.view);
+  icState = candidate;
+  icPinned = pinned;
+  icGoto(task);
+}
+function icFmt(x){
+  if(x == null) return '—';
+  if(x === 0) return '0';
+  return Math.abs(x)<0.001 || Math.abs(x)>=1e6 ? x.toExponential(3) : String(+x.toPrecision(5));
+}
+function icField(k){
+  const [label,unit,,min,max,step] = icFields[k];
+  return '<label for="ic-'+k+'">'+label+'<span class="ic-input"><input type="number" id="ic-'+k+'" data-ic="'+k+
+    '" min="'+min+'" max="'+max+'" step="'+(step || 'any')+'" value="'+icState.values[k]+'"><small>'+unit+'</small></span></label>';
+}
+function icOption(value,label,selected){
+  return '<option value="'+esc(String(value))+'"'+(selected===value?' selected':'')+'>'+esc(label)+'</option>';
+}
+function icGoto(task){
+  icTask = task;
+  icMetric = 0;
+  if(state.tab !== 'ic') switchTab('ic');
+  else { renderIC(); updateHash(); }
+}
+function icStack(){
+  const r = icProfile(icState);
+  return '<div class="ic-stack" aria-label="Select routing layer">'+[5,4,3,2,1].map(n =>
+    '<button data-metal="'+n+'" aria-pressed="'+(icState.layer===n)+'">M'+n+
+    '<i style="height:'+(n+3)+'px"></i>'+r.sheet[n-1]+' mΩ/□</button>').join('')+'</div>'+
+    (icState.layer<5 ? '<label class="ic-via" for="icVia"><input id="icVia" type="checkbox" '+(icState.withVia?'checked':'')+
+    '> Via to M'+(icState.layer+1)+' · '+r.via[icState.layer-1]+' Ω per cut</label>' : '<p>Top layer · no upper via</p>');
+}
+
+// The circuit is drawn in source-relative coordinates. Reflect the wiring
+// for PMOS, while keeping the annotations upright.
+function icSchematic(task,s,op){
+  if(!['mirror','source','pair'].includes(task)) return '';
+  const p = s.values, pm = s.polarity==='p', values = op.results.map(r=>r.value);
+  let wires = '', labels = '';
+  const path = d => { wires += '<path d="'+d+'"/>'; };
+  const dot = (x,y) => { wires += '<circle cx="'+x+'" cy="'+y+'" r="2.6" fill="currentColor"/>'; };
+  const text = (x,y,label,accent=false) => {
+    labels += '<text x="'+x+'" y="'+((pm?166-y:y)+4)+'" text-anchor="middle" fill="'+
+      (accent?'var(--cyan)':'var(--muted)')+'">'+esc(label)+'</text>';
+  };
+  function fet(x,side){
+    wires += '<g transform="translate('+x+' 82) scale('+side+' 1)">';
+    path('M0 -24V-11H-10V11H0V24 M-15 -12V12 M-30 0H'+(pm?'-21':'-15'));
+    if(pm) wires += '<circle cx="-18" cy="0" r="3"/>';
+    wires += '</g>';
+  }
+  function resistor(x){
+    wires += '<g transform="translate('+x+' 0)">';
+    path('M0 10V16l-5 3 10 5-10 5 10 5-10 5 5 3V58');
+    wires += '</g>';
+  }
+  function current(x,y){
+    wires += '<circle cx="'+x+'" cy="'+y+'" r="12"/>';
+    path('M'+x+' '+(y-7)+'v13m-4-5 4 5 4-5');
+  }
+  function value(i,u){return values[i]==null?'—':icFmt(values[i])+' '+u;}
+  path('M64 10H264 M64 156H264');
+  text(30,10,pm?'GND':'VDD'); text(30,156,pm?'VDD':'GND');
+  if(task==='source'){
+    resistor(151); fet(151,1);
+    path('M151 106V156 M121 82H83 M151 51H246V98 M233 98H259 M233 104H259 M246 104V156');
+    dot(151,51); text(192,28,icFmt(p.rd)+' kΩ'); text(48,82,'Input');
+    text(210,65,value(1,'V'),true); text(280,101,'CL'); text(106,123,value(2,'µA'),true);
+  }else if(task==='mirror'){
+    fet(83,-1); fet(243,1);
+    current(83,31);
+    path('M83 10V19 M83 43V58 M83 106V156 M243 106V156 M113 82H213 M83 50H161V82 M243 58V34H275');
+    dot(83,50); dot(161,82);
+    text(40,30,'Iref'); text(163,68,(pm?'VSG ':'VGS ')+value(2,'V'),true); text(253,22,value(0,'µA'),true);
+    text(59,84,'M1'); text(267,84,'M2'); text(160,127,'W₂ / W₁ = '+icFmt(p.mult));
+  }else{
+    resistor(93); resistor(227); fet(93,1); fet(227,-1);
+    path('M63 82H46 M257 82H274 M93 51H59 M227 51H261 M93 106V110H227V106 M160 110V119 M160 143V156');
+    current(160,131); dot(160,110); dot(93,51); dot(227,51);
+    text(25,82,'IN1'); text(296,82,'IN2'); text(34,51,'OUT1'); text(288,51,'OUT2');
+    text(160,27,icFmt(p.rd)+' kΩ each'); text(160,54,value(4,'V'),true); text(215,132,icFmt(p.tail)+' µA',true);
+  }
+  return '<svg viewBox="0 0 320 166" role="img" aria-label="'+icTasks[task].title+' · '+(pm?'PMOS':'NMOS')+
+    '"><g transform="'+(pm?'translate(0 166) scale(1 -1)':'translate(0 0)')+
+    '" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round">'+wires+'</g>'+labels+'</svg>';
+}
+
+function renderIC(){
+  const v = ui('ic-view'), task = icTasks[icTask], s = icState;
+  const device = ['mos','sizing','mirror','source','pair'].includes(icTask);
+  const fields = task.fields.filter(k=>k!=='vias'||s.withVia);
+  v.innerHTML = '<div class="ic-title"><h2>IC Design</h2><span>Analytical estimates</span>'+
+    '<button id="icSave">Export setup</button><button id="icRead">Import setup</button>'+
+    '<input id="icFile" aria-label="Import IC setup JSON" type="file" accept=".json" hidden></div>'+
+    '<div class="ic-bar"><label for="icProcess">Routing profile<select id="icProcess">'+
+    Object.entries(icProfiles).map(([k,r])=>icOption(k,r.name,s.profile)).join('')+
+    (s.custom ? icOption('custom',s.custom.name,s.profile) : '')+'</select></label>'+
+    ['vdd','temp','freq'].map(icField).join('')+
+    '<button id="icEdit">Model inputs</button></div>'+
+    '<section id="icModel" hidden>'+
+    '<p>Device values are illustrative long-channel inputs at 25 °C. Threshold magnitude varies linearly. μCox scales as (T / 298.15 K) raised to the negative mobility exponent. Resistance TCR applies to lines and vias.</p>'+
+    '<div class="ic-fields">'+icModelKeys.map(icField).join('')+'</div>'+
+    '<p>Copy the selected stack to edit its values. Import and export use a versioned JSON setup with these same units.</p>'+
+    '<button id="icCopy">Copy to custom stack</button>'+
+    (s.profile==='custom' ? '<label for="icName">Profile name<input id="icName" maxlength="60" value="'+esc(s.custom.name)+'"></label>'+
+      '<div class="ic-fields">'+['sheet','via'].map(key=>s.custom[key].map((x,i)=>
+        '<label>'+(key==='sheet'?'M'+(i+1)+' · mΩ/□':'Via '+(i+1)+' · Ω')+
+        '<input type="number" step="any" min="0" aria-label="'+(key==='sheet'?'Sheet resistance in milliohms per square M':'Via resistance in ohms ')+(i+1)+'" data-stack="'+key+'" data-index="'+i+'" value="'+x+'"></label>').join('')).join('')+'</div>' : '')+
+    '</section><div id="icMessage" role="status"></div>'+
+    '<div class="ic-tabs">'+Object.entries(icTasks).map(([k,t])=>'<button data-ictask="'+k+'" aria-pressed="'+(icTask===k)+'">'+t.label+'</button>').join('')+'</div>'+
+    '<div class="ic-layout"><section class="ic-box"><h3>'+task.title+'</h3>'+
+    '<div id="icOverview" role="status"></div>'+
+    '<div id="icCircuit"></div>'+
+    (device ? '<div class="ic-pair">'+['n','p'].map(k=>'<button data-type="'+k+'" aria-pressed="'+(s.polarity===k)+'">'+k.toUpperCase()+'MOS</button>').join('')+'</div>' : '')+
+    (icTask==='wire' ? '<div id="icLayers">'+icStack()+'</div>' : '')+
+    '<div class="ic-fields">'+fields.map(icField).join('')+'</div>'+
+    (icTask==='sizing' ? '<button id="icApply">Use sizing in MOSFET →</button>' : '')+
+    '<details class="ic-help"><summary>Model &amp; assumptions</summary><p>'+task.note+'</p></details></section>'+
+    '<section class="ic-box"><div class="ic-title"><h3>Parameter sweep</h3>'+
+    '<button id="icPin">'+(icPinned?'Clear baseline':'Pin baseline')+'</button><button id="icCSV">CSV ↓</button></div>'+
+    '<div class="ic-range"><label for="icResult">Plot result<select id="icResult"></select></label><label for="icAxis">Sweep<select id="icAxis">'+task.axes.filter(k=>k!=='vias'||s.withVia).map(k=>icOption(k,icFields[k][0])).join('')+
+    '</select></label><label for="icLow">From<input type="number" step="any" id="icLow"></label>'+
+    '<label for="icHigh">To<input type="number" step="any" id="icHigh"></label></div>'+
+    '<div id="icPlot"></div></section></div>'+
+    '<div id="icMetrics"></div>'+
+    '<p class="ic-source">'+(s.profile==='sky' ? '<a href="'+icMetalURL+'" target="_blank" rel="noopener">SKY130 · Table 91</a> supplies routing resistances only. ' :
+    s.profile==='custom' ? 'Custom routing data. ' : 'Illustrative routing values. ')+
+    'MOSFET parameters are editable estimates. Verify with your PDK and extracted circuit. VDD, temperature and clock are shared across IC tools where applicable. Other calculators keep their own inputs.</p>';
+  ui('icEdit').setAttribute('aria-expanded','false');
+  ui('icEdit').onclick = () => {
+    const visible = ui('icModel').hidden;
+    if(!visible && ui('icModel').querySelector('[aria-invalid=true]')) return;
+    ui('icModel').hidden = !visible;
+    ui('icEdit').classList.toggle('on',visible);
+    ui('icEdit').setAttribute('aria-expanded',String(visible));
+  };
+  ui('icCopy').onclick = () => {
+    const r = icProfile(s);
+    s.custom = {name:'Custom routing',sheet:r.sheet.slice(),via:r.via.slice()};
+    s.profile = 'custom'; renderIC(); ui('icEdit').click();
+  };
+  ui('icProcess').onchange = e => { s.profile = e.target.value; renderIC(); };
+  ui('icPin').onclick = () => {
+    icPinned = icPinned ? null : JSON.parse(JSON.stringify(s));
+    ui('icPin').textContent = icPinned ? 'Clear baseline' : 'Pin baseline';
+    icRefresh();
+  };
+  ui('icSave').onclick = () => downloadText('ic-setup.json',JSON.stringify(icSetup(),null,2),'application/json');
+  ui('icRead').onclick = () => ui('icFile').click();
+  ui('icFile').onchange = async e => {
+    const file = e.target.files[0];
+    if(!file) return;
+    try{
+      if(file.size>65536) throw Error('Setup exceeds 64 KB.');
+      icImport(JSON.parse(await file.text()));
+    }catch(err){ ui('icMessage').textContent = 'Import failed. '+err.message; e.target.value = ''; }
+  };
+  v.querySelectorAll('[data-ictask]').forEach(b=>b.onclick=()=>icGoto(b.dataset.ictask));
+  v.querySelectorAll('[data-type]').forEach(b=>b.onclick=()=>{ s.polarity = b.dataset.type; renderIC(); });
+  v.querySelectorAll('[data-ic], [data-stack], #icName').forEach(input=>input.oninput=icRefresh);
+  if(ui('icApply')) ui('icApply').onclick = () => {
+    const r = icEvaluate('sizing',s).results;
+    icViews.delete('mos');
+    Object.assign(s.values,{w:r[2].value,gate:r[3].value,drain:r[4].value});
+    icGoto('mos');
+  };
+  ui('icAxis').onchange = icRange;
+  ui('icLow').oninput = ui('icHigh').oninput = icRefresh;
+  const view = icViews.get(icTask);
+  if(view && (view.key!=='vias'||s.withVia)){
+    icMetric = view.metric;
+    ui('icAxis').value = view.key;
+    ui('icLow').value = view.lo;
+    ui('icHigh').value = view.hi;
+    icRefresh();
+  }else icRange();
+}
+function icRange(){
+  const key = ui('icAxis').value, x = icState.values[key], f = icFields[key];
+  let lo = Math.max(f[3],x/4), hi = Math.min(f[4],x*2 || 1);
+  if(key==='temp'){ lo = -40; hi = 125; }
+  if(key==='gate'||key==='drain'){ lo = 0; hi = Math.max(x,icState.values.vdd); }
+  if(key==='cm'||key==='headroom'){ lo = 0; hi = icState.values.vdd; }
+  if(key==='offset'){ lo = -50; hi = 50; }
+  if(key==='skew'){ lo = -100; hi = 100; }
+  if(key==='pathMax') lo = Math.max(lo,icState.values.pathMin);
+  if(key==='pathMin') hi = Math.min(hi,icState.values.pathMax);
+  if(hi<=lo){ lo = f[3]; hi = Math.min(f[4],Math.max(1,x+1)); }
+  if(f[5]){ lo = Math.floor(lo); hi = Math.ceil(hi); }
+  ui('icLow').value = +lo.toPrecision(12); ui('icHigh').value = +hi.toPrecision(12);
+  icRefresh();
+}
+function icRefresh(){
+  const s = icState, panel = ui('ic-view');
+  const msg = ui('icMessage');
+  msg.textContent = '';
+  const inputs = [...panel.querySelectorAll('[data-ic],[data-stack],#icName')];
+  const bad = inputs.find(el=>el.id==='icName' ? !el.value.trim() :
+    el.dataset.ic ? !icValidField(el.dataset.ic,el.valueAsNumber) :
+    !(el.valueAsNumber>0 && el.valueAsNumber<=1e8));
+  inputs.forEach(el => el.setAttribute('aria-invalid', String(el===bad)));
+  for(const id of ['icSave','icCSV','icApply','icPin']) if(ui(id)) ui(id).disabled = true;
+  ui('icMetrics').replaceChildren();
+  ui('icOverview').replaceChildren();
+  ui('icPlot').replaceChildren();
+  ui('icCircuit').replaceChildren();
+  ui('icResult').disabled = true;
+  if(bad){
+    const f = icFields[bad.dataset.ic];
+    msg.textContent = f ? f[0]+' must be '+(f[5]?'an integer ':'')+'between '+f[3]+' and '+f[4]+'.' :
+      'Provide a profile name and positive stack resistances up to 10⁸.';
+    return;
+  }
+  const next = {...s.values};
+  for(const el of inputs) if(el.dataset.ic) next[el.dataset.ic] = el.valueAsNumber;
+  try{ icCheckDelays(next); } catch(err){ msg.textContent = err.message; return; }
+  s.values = next;
+  for(const el of inputs){
+    if(el.id==='icName') s.custom.name = el.value;
+    else if(el.dataset.stack) s.custom[el.dataset.stack][+el.dataset.index] = el.valueAsNumber;
+  }
+  if(s.profile==='custom') ui('icProcess').selectedOptions[0].textContent = s.custom.name;
+  if(ui('icLayers')){
+    ui('icLayers').innerHTML = icStack();
+    panel.querySelectorAll('[data-metal]').forEach(b=>b.onclick=()=>{
+      s.layer = +b.dataset.metal;
+      if(s.layer===5) s.withVia = false;
+      renderIC();
+    });
+    if(ui('icVia')) ui('icVia').onchange = e => { s.withVia = e.target.checked; renderIC(); };
+  }
+  try{ localStorage.setItem(icStorage,JSON.stringify(s)); }
+  catch{ msg.textContent = 'Storage unavailable. Export the setup to retain it.'; }
+  ui('icSave').disabled = false;
+  let op;
+  try{ op = icEvaluate(icTask,s); }
+  catch(err){ msg.textContent = err.message; return; }
+  ui('icPin').disabled = false;
+  if(ui('icApply')){
+    const r = op.results;
+    ui('icApply').disabled = !icValidField('w',r[2].value) || !icValidField('gate',r[3].value) ||
+      !icValidField('drain',r[4].value) || r[3].value>s.values.vdd;
+  }
+  ui('icCircuit').innerHTML = icSchematic(icTask,s,op);
+  ui('icResult').disabled = false;
+  ui('icResult').innerHTML = op.results.map((r,i)=>icOption(i,r.label,icMetric)).join('');
+  ui('icResult').onchange = e => { icMetric = +e.target.value; icRefresh(); };
+  let reference = null;
+  if(icPinned){
+    try{ reference = icEvaluate(icTask,icPinned).results; }
+    catch{ /* A pinned setup may be outside this model's operating range. */ }
+  }
+  const delta = (r,i) => {
+    if(!icPinned) return '';
+    const old = reference?.[i]?.value;
+    if(old==null || r.value==null) return '<span class="ic-change">Δ unavailable</span>';
+    const diff = r.value-old;
+    return '<span class="ic-change">Δ '+(diff>0?'+':'')+icFmt(diff)+' '+r.unit+'</span>';
+  };
+  const headline = op.results[icMetric];
+  ui('icOverview').innerHTML = '<span>'+headline.label+'</span><strong>'+icFmt(headline.value)+' '+headline.unit+'</strong>'+
+    delta(headline,icMetric)+(op.warning ? '<small>'+op.warning+'</small>' : '');
+  ui('icMetrics').innerHTML = op.results.map((r,i)=>'<button data-metric="'+i+'" aria-pressed="'+(icMetric===i)+'" title="Plot '+r.label+'">'+
+    r.label+'<strong>'+icFmt(r.value)+' <small>'+r.unit+'</small></strong>'+delta(r,i)+'</button>').join('');
+  panel.querySelectorAll('[data-metric]').forEach(b=>b.onclick=()=>{icMetric = +b.dataset.metric; icRefresh(); ui('icMetrics').children[icMetric].focus({preventScroll:true});});
+  icSweep(op.results[icMetric]);
+}
+
+
+function icSweep(metric){
+  drawSweep(metric,{
+    prefix:'ic', task:icTask, fields:icFields, model:icState, baseline:icPinned,
+    index:icMetric, views:icViews, evaluate:icEvaluate, refresh:icRefresh, reset:icRange
+  });
+}
+function drawSweep(metric,{prefix,task,fields,model,baseline,index,views,evaluate,refresh,reset,logKey,limit}){
+  const get = name=>ui(prefix+name);
+  const key = get('Axis').value, [label,unit,,min,max,integer] = fields[key];
+  const valid = x=>Number.isFinite(x) && x>=min && x<=max && (!integer || Number.isInteger(x));
+  const lo = get('Low').valueAsNumber, hi = get('High').valueAsNumber;
+  const resetBounds = () => {
+    const b = document.createElement('button');
+    b.textContent = 'Reset range';
+    b.onclick = reset;
+    box.append(' ',b);
+  };
+  const box = get('Plot');
+  if(!valid(lo)||!valid(hi)||hi<=lo || hi-lo<1e-12*Math.max(1,Math.abs(hi))){
+    box.textContent = 'Use increasing '+(integer?'integer ':'')+'bounds between '+min+' and '+max+'.';
+    resetBounds();
+    return;
+  }
+  views.set(task,{metric:index,key,lo,hi});
+  const log = key===logKey;
+  const ratio = x=>log ? Math.log(x/lo)/Math.log(hi/lo) : (x-lo)/(hi-lo);
+  const at = t=>log ? lo*(hi/lo)**t : lo+(hi-lo)*t;
+  const count = log ? 300 : integer ? Math.min(100,hi-lo) : 100;
+  const xs = Array.from({length:count+1},(_,i)=>{
+    const x = i===count ? hi : at(i/count);
+    return integer ? Math.round(x) : x;
+  });
+  const active = model.values[key];
+  if(!integer && active>lo && active<hi){
+    // Put an exact sample at the operating point so the cursor agrees with the readout.
+    const idx = Math.round(ratio(active)*count);
+    if(idx>0 && idx<count) xs[idx] = active;
+  }
+  const traces = [model,baseline].filter(Boolean).map(s=>xs.map(x=>{
+    try{ return evaluate(task,s,{...s.values,[key]:x}).results[index].value; }
+    catch{ return null; }
+  }));
+  if(log && Number.isFinite(limit)){
+    const peak=traces[0].reduce((best,y,i)=>y>traces[0][best]?i:best,0);
+    get('Peak').textContent='Sampled peak '+icFmt(traces[0][peak])+' '+metric.unit+' at '+icFmt(xs[peak])+' '+unit+
+      (traces[0][peak]>limit?' · exceeds target':' · within target at sampled points');
+  }
+  const points = traces.flat().filter(Number.isFinite);
+  if(!points.length){ box.textContent = 'No valid points. Change the range or choose another result.'; resetBounds(); return; }
+  if(Number.isFinite(limit)) points.push(limit);
+  const ymin = Math.min(...points), ymax = Math.max(...points);
+  const span = ymax-ymin || Math.abs(ymax)*0.2 || 1;
+  const scale = 10**Math.floor(Math.log10(span/4));
+  const tick = ([1,2,2.5,5,10].find(n=>n*scale>=span/4) || 10)*scale;
+  const bottom = Math.floor((ymin===ymax?ymin-span/2:ymin)/tick)*tick;
+  const top = Math.ceil((ymin===ymax?ymax+span/2:ymax)/tick)*tick;
+  const X = x => 78+466*ratio(x), Y = y => 16+162*(top-y)/(top-bottom);
+  const colors = ['var(--cyan)','var(--orange)'];
+  let svg = '';
+  const ticks = Math.round((top-bottom)/tick);
+  for(let i=0;i<=ticks;i++){
+    const y = Math.abs(bottom+i*tick)<tick*1e-8 ? 0 : bottom+i*tick;
+    svg += '<path d="M78 '+Y(y)+'H544" stroke="'+(y===0?'#758599':'var(--border)')+'"/>'+
+      '<text x="70" y="'+(Y(y)+4)+'" text-anchor="end">'+icFmt(y)+'</text>';
+  }
+  const xSteps = Math.min(4,count);
+  for(let i=0;i<=xSteps;i++){
+    const x = integer ? Math.round(lo+(hi-lo)*i/xSteps) : at(i/xSteps);
+    svg += '<path d="M'+X(x)+' 16V178" stroke="var(--border)"/>'+
+      '<text x="'+X(x)+'" y="200" text-anchor="middle">'+icFmt(x)+'</text>';
+  }
+  if(Number.isFinite(limit)) svg += '<path d="M78 '+Y(limit)+'H544" stroke="var(--red)" stroke-dasharray="3 4"/>';
+  traces.forEach((a,j)=>{
+    const d = a.map((y,i)=> y===null ? '' : (i===0||a[i-1]===null?'M':'L')+X(xs[i])+' '+Y(y)).join(' ');
+    if(d.trim()) svg += '<path d="'+d+'" stroke="'+colors[j]+'" stroke-width="2.5" fill="none"'+(j?' stroke-dasharray="6 4"':'')+'/>';
+    a.forEach((y,i)=>{
+      if(y!==null && (integer || (a[i-1]==null && a[i+1]==null))) svg += '<circle cx="'+X(xs[i])+'" cy="'+Y(y)+'" r="2" fill="'+colors[j]+'"/>';
+    });
+  });
+  const ylabel = metric.label+' ('+metric.unit+')', xlabel = label+(unit?' ('+unit+')':'');
+  box.innerHTML = '<div class="ic-caption"><b>'+ylabel+'</b> vs '+xlabel+(log?' · log scale':'')+(Number.isFinite(limit)?' · target '+icFmt(limit)+' '+metric.unit:'')+(baseline?' · <em>Baseline</em>':'')+'</div>'+
+    '<svg id="'+prefix+'Graph" viewBox="0 0 585 212" role="img" aria-label="'+esc(ylabel+' vs '+xlabel)+'">'+svg+
+    '<path id="'+prefix+'Guide" stroke="var(--text)" opacity=".55"/><g id="'+prefix+'Dots"></g></svg>'+
+    '<label class="ic-cursor"><input type="range" min="0" max="'+count+'" id="'+prefix+'Cursor" aria-label="Inspect sweep samples">'+
+    '<output id="'+prefix+'Value"></output></label>'+
+    '<div class="ic-actions"><button id="'+prefix+'Use">Use point</button><button id="'+prefix+'Fit">Reset range</button>'+
+    '<span>Gaps indicate unavailable values.</span></div>'+
+    (baseline ? '<p>The dashed curve uses baseline inputs at each sweep value. Δ compares the current operating point with the pinned one.</p>' : '');
+  const cursor = get('Cursor');
+  function inspect(i){
+    cursor.value = i;
+    get('Guide').setAttribute('d','M'+X(xs[i])+' 16V178');
+    get('Dots').innerHTML = traces.map((a,j)=>a[i]==null ? '' :
+      '<circle cx="'+X(xs[i])+'" cy="'+Y(a[i])+'" r="4.4" fill="'+colors[j]+'" stroke="var(--bg)" stroke-width="2"/>').join('');
+    get('Use').disabled = traces[0][i]==null || xs[i]===active;
+    get('Value').textContent = icFmt(xs[i])+' '+unit+' → '+traces.map(a=>icFmt(a[i])+' '+metric.unit).join('  /  ');
+    cursor.setAttribute('aria-valuetext',get('Value').textContent);
+  }
+  get('Use').onclick = () => {
+    const field = get('-'+key);
+    field.value = xs[+cursor.value];
+    refresh();
+    field.focus({preventScroll:true});
+  };
+  get('Fit').onclick = reset;
+  cursor.oninput = () => inspect(+cursor.value);
+  const nearest = x => xs.reduce((best,n,i)=>Math.abs(n-x)<Math.abs(xs[best]-x)?i:best,0);
+  get('Graph').onpointermove = get('Graph').onpointerdown = e => {
+    const r = e.currentTarget.getBoundingClientRect();
+    inspect(nearest(at(((e.clientX-r.left)/r.width*585-78)/466)));
+  };
+  inspect(nearest(model.values[key]));
+  get('CSV').disabled = false;
+  get('CSV').onclick = () => {
+    const rows = [[xlabel,ylabel,...(baseline?['Baseline '+ylabel]:[])],
+      ...xs.map((x,i)=>[x,...traces.map(a=>a[i]??'')])];
+    downloadText(prefix+'-'+task+'-'+key+'.csv',rows.map(r=>r.map(c=>csvField(String(c))).join(',')).join('\n'));
+  };
+}
+
+
+/* PCB design. Field schema: label, unit, initial value, minimum, maximum, integer.
+   Stack gaps are always mm. User geometry can be displayed in mm or mil. */
+const boardFields = {
+  volts:['Rail voltage','V',3.3,0.01,1000], amps:['Load current','A',2,0.001,1000],
+  eff:['Efficiency','%',90,1,100], inputV:['Input bus','V',12,0.01,1000],
+  temp:['Copper temp.','°C',20,-100,250], rise:['Allowed rise','°C',10,2,100],
+  width:['Trace width','mm',0.8,0.005,200], length:['Total path','mm',100,0.01,1e5],
+  parallel:['Equal paths','',1,1,100,1], drop:['Drop budget','mV',50,0.01,1e5],
+  hole:['Finished hole','mm',0.3,0.025,10], pad:['Pad diameter','mm',0.6,0.05,30],
+  plate:['Barrel plating','µm',25,1,200], count:['Parallel vias','',4,1,500,1],
+  heat:['Heat through vias','W',1,0,1e4], copperK:['Thermal k','W/m·K',390,1,1000],
+  line:['Signal width','mm',0.28,0.005,20], gap:['Edge spacing','mm',0.2,0.005,20],
+  goal:['Target Z₀','Ω',50,1,500], diff:['Target pair','Ω',100,1,1000],
+  tol:['Width variation','%',10,0,40], route:['Route length','mm',100,0.01,1e5],
+  mismatch:['Length mismatch','mm',2,0,1e5], skew:['Skew budget','ps',25,0,1e6],
+  edge:['Rise time','ps',500,0.01,1e8], driver:['Driver R','Ω',20,0,1e6], end:['Load R','Ω',100,0,1e9],
+  step:['Load step','A',1,0.001,1e4], ripple:['AC budget','mV',50,0.001,1e5],
+  response:['Hold-up','µs',1,0.001,1e6], freq:['Frequency','MHz',1,0.000001,1e5],
+  feedR:['Feed R','mΩ',10,0.001,1e6], feedL:['Feed L','nH',10,0,1e6],
+  ca:['Bulk effective C','µF',22,0.00001,1e6], ra:['Bulk ESR','mΩ',10,0.001,1e6],
+  la:['Bulk ESL','nH',1.5,0.001,1e5], na:['Bulk count','',1,1,1000,1],
+  cb:['Local effective C','µF',0.1,0.00001,1e6], rb:['Local ESR','mΩ',20,0.001,1e6],
+  lb:['Local ESL','nH',0.5,0.001,1e5], nb:['Local count','',4,0,1000,1]
+};
+const boardTasks = {
+  trace:{label:'Trace sizing',title:'DC path & temperature rise',fields:['width','length','parallel','rise','drop','temp'],
+    axes:['width','length','amps','rise','temp','parallel'],
+    note:'Total copper length includes the return. Each parallel path is identical. Voltage drop uses copper resistivity 17.2 nΩ·m at 20 °C and TCR 0.00393/K. Temperature is the operating copper temperature. Width is per path, excluding via and contact losses. Thermal fits assume still air and omit mutual heating.'},
+  via:{label:'Vias',title:'Through-via array',fields:['hole','pad','plate','count','heat','copperK','temp'],
+    axes:['count','hole','plate','amps','heat','temp'],
+    note:'Through-board plated cylinders with equal current and heat sharing. Annular ring uses estimated drill diameter before plating. Thermal resistance is axial copper conduction only. Spreading, planes, solder, pads and convection are excluded. No via current rating is inferred.'},
+  impedance:{label:'Impedance',title:'Controlled impedance',fields:['line','gap','goal','diff','tol'],
+    axes:['line','gap','tol'],
+    note:'First-order bare microstrip or centered stripline with adjacent reference planes. Gap is edge to edge. Tolerance is a width-only sweep. Mask, roughness, etch shape and frequency dependence are omitted. Confirm the geometry with your fabricator and a field solver.'},
+  delay:{label:'Delay & matching',title:'Flight time & termination',fields:['line','route','mismatch','skew','edge','driver','end'],
+    axes:['route','mismatch','line','skew','edge','driver','end'],
+    note:'Single-ended point-to-point estimates. Compare the one-way flight time with the rise time. Series matching assumes a high-impedance receiver. Parallel match is an alternative at the load. Reflection uses the entered resistive load alone. Package and connector delays are excluded.'},
+  power:{label:'Power budget',title:'Supply tree',fields:['inputV'],axes:['amps','volts','eff','inputV'],
+    note:'All regulators draw directly from the input bus. Totals use simultaneous rail loads and fixed efficiencies. No startup surge, standby current or wiring loss. Select a rail to edit its values or use it in the other tools.'},
+  pdn:{label:'Decoupling',title:'Power distribution network',fields:['freq','step','ripple','response','feedR','feedL','ca','ra','la','na','cb','rb','lb','nb'],
+    axes:['freq','step','ripple','ca','na','cb','nb','la','lb','feedL'],
+    note:'The feed R–L branch and two series RLC banks are in parallel. Enter capacitance after DC-bias derating and include mounting in each ESL. Set local count to zero to omit that bank. The flat target is AC budget / load step. This lumped model omits plane resonances, shared inductance and regulator dynamics.'}
+};
+function boardStack(n){
+  // Example 1.60 mm finished thickness. Six layers include a centered L3.
+  const h = (1.6-0.035*n)/(n-1);
+  const gaps = n===4 ? [0.18,1.1,0.18] : n===6 ? [0.16,0.25,0.25,0.57,0.16] : Array(n-1).fill(h);
+  return Array.from({length:n},(_,i)=>({
+    role:i===0 || (i===n-1 && n>2) || (i===2 && n>=6) ? 'Signal' : (i===1||i===3?'Ground':'Power'),
+    cu:35, h:gaps[i]??0, dk:4.2
+  }));
+}
+function boardDefaults(){
+  return {version:1,unit:'mm',fit:'2221',layer:0,stack:boardStack(4),rail:0,
+    rails:[{name:'3V3',volts:3.3,amps:2,eff:90},{name:'1V8',volts:1.8,amps:1,eff:88}],
+    values:Object.fromEntries(Object.entries(boardFields).map(([k,f])=>[k,f[2]]))};
+}
+const boardFactor = s => s.unit==='mil' ? 0.0254 : 1;
+function boardSchema(s){
+  const factor = boardFactor(s);
+  return Object.fromEntries(Object.entries(boardFields).map(([k,f])=>[k,
+    f[1]==='mm' ? [f[0],s.unit,f[2]/factor,f[3]/factor,f[4]/factor] : f]));
+}
+function boardUnits(s,unit){
+  const scale = boardFactor(s)/boardFactor({unit}), fields=boardSchema({unit});
+  for(const [k,f] of Object.entries(boardFields)) if(f[1]==='mm'){
+    const x=s.values[k]*scale;
+    s.values[k]=Math.min(fields[k][4],Math.max(fields[k][3],+x.toPrecision(12)));
+  }
+  s.unit = unit;
+}
+function boardValid(f,x){
+  return Number.isFinite(x) && x>=f[3] && x<=f[4] && (!f[5] || Number.isInteger(x));
+}
+function boardValidate(s){
+  const within = (x,a,b)=>Number.isFinite(x)&&x>=a&&x<=b;
+  const slot = (a,i,n)=>Array.isArray(a)&&a.length<=n&&Number.isInteger(i)&&i>=0&&i<a.length;
+  if(!s || s.version!==1 || !['mm','mil'].includes(s.unit) || !['2221','2152'].includes(s.fit) ||
+     !slot(s.stack,s.layer,16) || s.stack.length%2 || !slot(s.rails,s.rail,20) || !s.values) throw Error('Invalid board configuration.');
+  for(const [i,l] of s.stack.entries()){
+    if(!l || !['Signal','Ground','Power'].includes(l.role)||!within(l.cu,1,500)||!within(l.dk,1,25)||
+       (i===s.stack.length-1 ? l.h!==0 : !within(l.h,0.005,10))) throw Error('Check copper, gap and Dk on L'+(i+1)+'.');
+  }
+  for(const r of s.rails){
+    if(!r || typeof r.name!=='string'||!r.name.trim()||r.name.length>32||
+       !['volts','amps','eff'].every(k=>boardValid(boardFields[k],r[k]))) throw Error('Invalid rail name, voltage, current or efficiency.');
+  }
+  const f = boardSchema(s);
+  for(const k of Object.keys(f)) if(!boardValid(f[k],s.values[k])) throw Error('Check '+f[k][0]+'.');
+  const {volts,amps,eff}=s.rails[s.rail];
+  Object.assign(s.values,{volts,amps,eff});
+  return s;
+}
+function boardHeight(s){return s.stack.reduce((a,l)=>a+l.cu/1000+l.h,0);}
+function boardThermal(fit,outer,rise){
+  if(fit==='2152'){
+    // SMPS.us regression of IPC-2152 Fig. 5-2, area in square mils.
+    return [117.555*rise**(-0.913)+1.15,0.84*rise**(-0.108)+1.159];
+  }
+  const k=outer?0.048:0.024;
+  return [(1/(k*rise**0.44))**(1/0.725),1/0.725];
+}
+function boardLine(s,p){
+  const i=s.layer, l=s.stack[i], upper=s.stack[i-1], lower=s.stack[i+1];
+  const outer=!upper||!lower, h=(lower?l:upper).h, dk=(lower?l:upper).dk, t=l.cu/1000;
+  if(l.role!=='Signal'||upper?.role==='Signal'||lower?.role==='Signal') throw Error('Select a signal layer next to continuous reference planes.');
+  if(!outer && (Math.abs(upper.h-l.h)>1e-8 || upper.dk!==l.dk)) throw Error('Centered stripline needs equal dielectric thickness and Dk above and below. Try L3 on the six-layer preset.');
+  const b=2*h+t;
+  const a=outer?87/Math.sqrt(dk+1.41):60/Math.sqrt(dk);
+  const c=outer?5.98*h:4*b/(0.67*Math.PI);
+  const f=outer?0.48:0.347, g=outer?0.96/h:2.9/b;
+  const z=w=>a*Math.log(c/(0.8*w+t));
+  const coupling=1-f*Math.exp(-g*p.gap);
+  const solve=target=>(c/Math.exp(target/a)-t)/0.8;
+  return {z,solve,z0:z(p.line),coupling,f,g,h,dk,outer,delay:Math.sqrt(outer?0.475*dk+0.67:dk)/0.299792458};
+}
+function boardEvaluate(task,s,raw=s.values){
+  const scale=boardFactor(s), p={...raw}, results=[];
+  for(const k of Object.keys(boardFields)) if(boardFields[k][1]==='mm') p[k]*=scale;
+  const add=(label,value,unit)=>results.push({label,value,unit});
+  const dim=(label,v)=>add(label,v===null?null:v/scale,s.unit);
+  const l=s.stack[s.layer], rho=1.72e-5*(1+0.00393*(p.temp-20)); // Ω·mm
+  let warning='', limit, solutions=[];
+  if(task==='trace'){
+    const outer=s.layer===0||s.layer===s.stack.length-1, t=l.cu/1000;
+    const [a,b]=boardThermal(s.fit,outer,p.rise);
+    const thermal=a*(p.amps/p.parallel)**b*0.0254**2/t;
+    const electrical=1000*rho*p.length*p.amps/(p.parallel*t*p.drop);
+    const required=Math.max(thermal,electrical), r=rho*p.length/(p.width*t*p.parallel);
+    const capacity=(p.width*t/0.0254**2/a)**(1/b)*p.parallel;
+    const drop=1000*r*p.amps;
+    add('Voltage drop',drop,'mV'); add('Loss',p.amps**2*r,'W'); add('Path resistance',r*1000,'mΩ');
+    add('Thermal estimate',capacity,'A'); dim('Thermal width',thermal); dim('Drop width',electrical);
+    dim('Required width',required); add('Drop margin',p.drop-drop,'mV');
+    limit=p.drop;
+    warning=(required>p.width?'Widen trace':'Within estimates')+' · '+(thermal>electrical?'temperature rise':'voltage drop')+' governs';
+    if(drop>=p.volts*1000) warning='Drop reaches or exceeds supply';
+    solutions=[['Use required width','width',Math.ceil(required/scale*1e5)/1e5]];
+  }else if(task==='via'){
+    const h=boardHeight(s), t=p.plate/1000, area=Math.PI*t*(p.hole+t)*p.count;
+    const r=rho*h/area, theta=1000*h/(area*p.copperK), drill=p.hole+2*t;
+    add('Array resistance',r*1000,'mΩ'); add('Voltage drop',p.amps*r*1000,'mV');
+    add('Loss',p.amps**2*r*1000,'mW'); add('Per barrel',p.amps/p.count,'A');
+    dim('Annular ring',(p.pad-drill)/2); add('Aspect ratio',h/drill,'∶1');
+    add('Axial thermal R',theta,'K/W'); add('Axial ΔT',theta*p.heat,'°C');
+    warning=p.pad<=drill?'Pad does not clear the estimated drill':'Through vias · '+icFmt(h)+' mm board';
+  }else if(task==='impedance'||task==='delay'){
+    const {z,solve,z0,coupling,f,g,h,dk,outer,delay}=boardLine(s,p);
+    const valid=z0>0;
+    warning=(outer?'Microstrip':'Centered stripline')+' · h '+icFmt(h)+' mm · Dk '+dk;
+    if(!valid) warning='Unsupported width for this geometry. Try a narrower line.';
+    if(task==='impedance'){
+      const ws=solve(p.goal), wd=solve(p.diff/(2*coupling)), ratio=(1-p.diff/(2*z0))/f;
+      const gap=valid&&ratio>0&&ratio<1?-Math.log(ratio)/g:null;
+      const low=z(p.line*(1+p.tol/100)), high=z(p.line*(1-p.tol/100));
+      add('Single-ended Z₀',valid?z0:null,'Ω'); add('Differential Z',valid?2*z0*coupling:null,'Ω');
+      dim('Width for Z₀',ws>0?ws:null); dim('Width for pair',wd>0?wd:null); dim('Gap for pair',gap);
+      add('Z₀ at wide limit',low>0?low:null,'Ω'); add('Z₀ at narrow limit',high>0?high:null,'Ω');
+      add('Delay density',delay,'ps/mm'); limit=p.goal;
+      solutions=[['Solve Z₀ width','line',ws/scale],['Solve pair width','line',wd/scale],['Solve pair gap','gap',gap===null?null:gap/scale]];
+    }else{
+      add('Flight time',delay*p.route,'ps'); add('Skew',delay*p.mismatch,'ps'); dim('Length allowance',p.skew/delay);
+      add('Skew margin',p.skew-delay*p.mismatch,'ps'); add('Flight / rise',delay*p.route/p.edge,'×');
+      add('Series R',valid&&p.driver<=z0?z0-p.driver:null,'Ω'); add('Parallel R',valid?z0:null,'Ω');
+      add('Load reflection',valid?(p.end-z0)/(p.end+z0):null,'Γ');
+      if(delay*p.mismatch>p.skew) warning='Skew exceeds budget';
+      if(valid&&p.driver>z0) warning+=' · driver R exceeds Z₀';
+    }
+  }else if(task==='power'){
+    const totals=s.rails.reduce((a,r,i)=>{
+      if(i===s.rail) r=p;
+      const w=r.volts*r.amps;
+      return [a[0]+w,a[1]+w*100/r.eff];
+    },[0,0]);
+    const [out,input]=totals, w=p.volts*p.amps;
+    add('Input power',input,'W'); add('Input current',input/p.inputV,'A'); add('Delivered power',out,'W');
+    add('Regulator loss',input-out,'W'); add('Efficiency',100*out/input,'%');
+    add('Rail power',w,'W'); add('Rail loss',w*(100/p.eff-1),'W'); add('Rail input',w*100/p.eff/p.inputV,'A');
+    warning=s.rails.length+' rails · '+icFmt(p.inputV)+' V bus';
+  }else if(task==='pdn'){
+    // mΩ, MHz, µF, nH. Sum admittances before taking the reciprocal.
+    const omega=2*Math.PI*p.freq;
+    let re=0, im=0;
+    function branch(n,r,x){const m=n/(r*r+x*x);re+=m*r;im-=m*x;}
+    branch(1,p.feedR,omega*p.feedL);
+    branch(p.na,p.ra,omega*p.la-1000/(omega*p.ca));
+    branch(p.nb,p.rb,omega*p.lb-1000/(omega*p.cb));
+    const z=1/Math.hypot(re,im), target=p.ripple/p.step, c=p.na*p.ca+p.nb*p.cb;
+    add('PDN |Z|',z,'mΩ'); add('Target |Z|',target,'mΩ'); add('AC estimate',z*p.step,'mV');
+    add('Total effective C',c,'µF'); add('Ideal hold-up C',1000*p.step*p.response/p.ripple,'µF');
+    add('Bulk resonance',Math.sqrt(1000/(p.ca*p.la))/(2*Math.PI),'MHz');
+    add('Local resonance',p.nb?Math.sqrt(1000/(p.cb*p.lb))/(2*Math.PI):null,'MHz');
+    add('Target margin',target-z,'mΩ'); limit=target;
+    warning=(z>target?'Above target':'Within target')+' at '+icFmt(p.freq)+' MHz · budget '+icFmt(p.ripple/(10*p.volts))+'% of rail';
+    if(p.step>p.amps) warning+=' · step exceeds rail load';
+  }
+  return {results,warning,limit,solutions};
+}
+
+
+const boardKey='ptBoard1', boardViews=new Map();
+let board=boardDefaults(), boardBase=null, boardTask='trace', boardMetric=0;
+try{ board=boardValidate(JSON.parse(localStorage.getItem(boardKey))); }catch{}
+function boardGo(task){
+  boardTask=task;
+  if(state.tab!=='pcb') switchTab('pcb');
+  else { renderBoard(); updateHash(); }
+}
+function boardFromTrace(){
+  const s=JSON.parse(JSON.stringify(board)), p=s.values;
+  const inner=tools.pcbWhere==='in';
+  const layer=s.stack.findIndex((l,i)=>l.role==='Signal' && (i>0 && i<s.stack.length-1)===inner);
+  if(layer<0){
+    pcbReport();
+    ui('pcbOut').insertAdjacentHTML('beforeend','<p>Choose a board stack with a matching signal layer first. The six-layer preset includes an inner signal.</p>');
+    return;
+  }
+  s.layer=layer; s.fit='2221';
+  s.stack[layer].cu=tools.pcbOz*35;
+  p.width=tools.pcbW*0.0254/boardFactor(s); p.parallel=1; p.rise=tools.pcbDT;
+  s.rails[s.rail].amps=tools.pcbI;
+  try{board=boardValidate(s);}
+  catch{ pcbReport(); ui('pcbOut').insertAdjacentHTML('beforeend','<p>Check width, load and rise. PCB Design accepts 2–100 °C rise.</p>'); return; }
+  boardViews.delete('trace'); boardGo('trace');
+}
+function boardSetup(){
+  return {format:'PCB-1',task:boardTask,board,baseline:boardBase,view:boardViews.get(boardTask)};
+}
+function boardImport(data){
+  if(data?.format!=='PCB-1' || !Object.keys(boardTasks).includes(data.task)) throw Error('Expected a PCB-1 setup.');
+  const s=boardValidate(data.board), base=data.baseline==null?null:boardValidate(data.baseline);
+  const {task,view}=data;
+  if(base && base.unit!==s.unit) throw Error('Baseline units must match.');
+  if(view){
+    const {metric,key,lo,hi}=view, f=boardSchema(s)[key];
+    if(!boardTasks[task].axes.includes(key)||!boardValid(f,lo)||!boardValid(f,hi)||hi<=lo||
+      !Number.isInteger(metric)||metric<0||metric>=boardEvaluate(task,s).results.length)
+      throw Error('Invalid sweep settings.');
+  }
+  board=s; boardBase=base; boardViews.clear();
+  if(view) boardViews.set(task,view);
+  boardGo(task);
+}
+function boardInput(k){
+  const [label,u,,lo,hi,step]=boardSchema(board)[k];
+  return '<label for="pb-'+k+'">'+label+'<span class="ic-input"><input type="number" id="pb-'+k+
+    '" data-pb="'+k+'" step="'+(step||'any')+'" min="'+lo+'" max="'+hi+'" value="'+board.values[k]+'"><small>'+u+'</small></span></label>';
+}
+function boardSelect(id,title,options){
+  return '<label for="'+id+'">'+title+'<select id="'+id+'">'+options+'</select></label>';
+}
+function boardStackEditor(){
+  const s=board;
+  const edit=(l,i,k,title)=>'<input type="number" step="any" data-layer="'+i+'" data-param="'+k+'" aria-label="L'+(i+1)+' '+title+'" value="'+l[k]+'">';
+  return '<div class="pb-presets">Replace stack with example '+boardSelect('pbLayers','Layers',
+    [2,4,6,8,10,12,14,16].map(n=>icOption(n,String(n),s.stack.length)).join(''))+
+    '<button id="pbPreset">Load preset</button></div>'+
+    '<p>Set finished copper and the dielectric below each layer. Select a signal layer for routing. Thickness excludes mask. The six-layer preset includes a centered stripline on L3.</p>'+
+    '<div class="scroll-x"><table class="pb-grid"><thead><tr><th>Layer</th><th>Role</th><th>Copper µm</th><th>Gap mm</th><th>Dk</th></tr></thead><tbody>'+
+    s.stack.map((l,i)=>'<tr><td>L'+(i+1)+'</td><td><select data-param="role" data-layer="'+i+'" aria-label="L'+(i+1)+' role">'+
+      ['Signal','Ground','Power'].map(r=>icOption(r,r,l.role)).join('')+'</select></td><td>'+edit(l,i,'cu','copper µm')+'</td>'+
+      (i===s.stack.length-1?'<td>—</td><td>—</td>':'<td>'+edit(l,i,'h','dielectric gap mm')+'</td><td>'+edit(l,i,'dk','Dk')+'</td>')+'</tr>').join('')+
+    '</tbody></table></div><button id="pbDone">Done</button>';
+}
+function boardSection(){
+  const s=board;
+  return '<div class="pb-section"><div class="pb-cross">'+s.stack.map((l,i)=>{
+    const signal=l.role==='Signal', isLine=['impedance','delay'].includes(boardTask);
+    const w=boardTask==='trace'?s.values.width:isLine?s.values.line:0;
+    const width=Math.max(4,Math.min(34,34*w*boardFactor(s)));
+    const gap=Math.max(2,Math.min(25,boardFactor(s)*s.values.gap*30));
+    const pair=boardTask==='impedance' && i===s.layer;
+    const bar='<i style="width:'+(signal&&i===s.layer&&w?width:signal?22:100)+'%;height:'+Math.min(10,Math.max(3,l.cu/7))+'px"></i>';
+    return '<button data-route="'+i+'" aria-pressed="'+(i===s.layer)+'"><span>L'+(i+1)+' '+l.role+'</span>'+
+      '<span class="pb-copper" style="gap:'+gap+'%">'+bar+(pair?bar:'')+'</span><span>'+l.cu+' µm</span></button>'+
+      (l.h?'<div class="pb-dielectric" style="min-height:'+Math.min(36,12+l.h*12)+'px">'+icFmt(l.h)+' mm · Dk '+l.dk+'</div>':'');
+  }).join('')+'</div><small>'+s.stack.length+' layers · '+icFmt(boardHeight(s))+' mm · schematic cross-section</small></div>';
+}
+function boardRails(){
+  return '<div class="pb-rails">'+board.rails.map((r,i)=>'<button data-rail="'+i+'" aria-pressed="'+(i===board.rail)+'"><span>'+
+    esc(r.name)+'</span><span>'+r.volts+' V · '+r.amps+' A</span><b>'+icFmt(r.volts*r.amps)+' W</b></button>').join('')+'</div>';
+}
+function renderBoard(){
+  const s=board, task=boardTasks[boardTask], v=ui('pcb-view'), saved=boardViews.get(boardTask);
+  boardMetric=saved?.metric??0;
+  const power=boardTask==='power', usesRail=['trace','via','power','pdn'].includes(boardTask);
+  const railOptions=s.rails.map((r,i)=>icOption(i,r.name,s.rail)).join('');
+  v.innerHTML='<div class="ic-title"><h2>PCB Design</h2><span>Board estimates</span>'+
+    '<button id="pbSave">Export setup</button><button id="pbRead">Import setup</button>'+
+    '<input id="pbFile" aria-label="Import PCB setup JSON" type="file" accept=".json" hidden></div>'+
+    '<div class="ic-bar">'+boardSelect('pbUnits','Geometry',['mm','mil'].map(x=>icOption(x,x,s.unit)).join(''))+
+    '<button id="pbEdit" aria-expanded="false" aria-controls="pbStack">Edit stackup</button>'+
+    (usesRail?boardSelect('pbRail','Rail',railOptions)+['volts','amps','eff'].filter(k=>power||k!=='eff').map(boardInput).join(''):'')+
+    '</div><section class="ic-box" id="pbStack" hidden>'+boardStackEditor()+'</section>'+
+    '<div class="ic-tabs">'+Object.entries(boardTasks).map(([k,t])=>'<button data-btask="'+k+'" aria-pressed="'+(k===boardTask)+'">'+t.label+'</button>').join('')+
+    '</div><div id="pbMessage" role="alert"></div><div class="ic-layout"><section class="ic-box"><h3>'+task.title+'</h3>'+
+    '<div id="pbOverview" role="status"></div>'+
+    (power?'<div id="pbRails"></div><div class="pb-presets"><label for="pbName">Rail name<input id="pbName" maxlength="32" value="'+esc(s.rails[s.rail].name)+'"></label>'+
+       '<button id="pbAdd">Add rail</button><button id="pbRemove">Remove</button></div>':
+      boardTask==='pdn'?'':'<div id="pbCross"></div>')+
+    (boardTask==='trace'?boardSelect('pbThermal','Thermal estimate',icOption('2221','IPC-2221 curve fit',s.fit)+icOption('2152','IPC-2152 Fig. 5-2 · generic fit',s.fit)):'')+
+    '<div class="ic-fields">'+task.fields.map(boardInput).join('')+'</div><div id="pbSolve"></div>'+
+    '<details class="ic-help"><summary>Model &amp; assumptions</summary><p>'+task.note+'</p></details></section>'+
+    '<section class="ic-box"><div class="ic-title"><h3>Parameter sweep</h3><button id="pbPin">'+(boardBase?'Clear baseline':'Pin baseline')+'</button>'+
+    '<button id="pbCSV">CSV ↓</button></div>'+
+    '<div class="ic-range">'+boardSelect('pbResult','Plot result','')+
+    boardSelect('pbAxis','Sweep',task.axes.map(k=>icOption(k,boardFields[k][0],saved?.key)).join(''))+
+    '<label for="pbLow">From<input type="number" step="any" id="pbLow"></label>'+
+    '<label for="pbHigh">To<input type="number" step="any" id="pbHigh"></label></div><div id="pbPlot"></div>'+
+    '<div id="pbPeak"></div><div id="pbMetrics"></div></section></div>'+
+    '<p class="ic-source">Example stackups are editable. Check finished dimensions, material properties and temperature rise against fabricator data. '+
+    '<a href="https://www.smps.us/mobile/pcb-calculator.html" target="_blank" rel="noopener">Thermal fit</a> · '+
+    '<a href="https://www.ti.com/lit/ug/snla187/snla187.pdf#page=39" target="_blank" rel="noopener">Transmission lines</a> · '+
+    '<a href="https://download.ni.com/support/manuals/374488a.pdf#page=191" target="_blank" rel="noopener">Stripline model</a></p>';
+  ui('pbEdit').onclick=()=>{
+    ui('pbStack').hidden=!ui('pbStack').hidden;
+    ui('pbEdit').setAttribute('aria-expanded',String(!ui('pbStack').hidden));
+  };
+  ui('pbDone').onclick=()=>{if(boardRefresh()) ui('pbEdit').click();};
+  ui('pbPreset').onclick=()=>{
+    s.stack=boardStack(+ui('pbLayers').value);
+    s.layer=s.stack.length===6?2:0;
+    renderBoard(); ui('pbEdit').click();
+  };
+  v.querySelectorAll('[data-btask]').forEach(b=>b.onclick=()=>boardGo(b.dataset.btask));
+  ui('pbUnits').onchange=e=>{
+    boardUnits(s,e.target.value);
+    if(boardBase) boardUnits(boardBase,e.target.value);
+    boardViews.clear(); renderBoard();
+  };
+  const selectRail=i=>{
+    s.rail=i; boardValidate(s); renderBoard();
+  };
+  if(usesRail) ui('pbRail').onchange=e=>selectRail(+e.target.value);
+  if(power){
+    ui('pbAdd').disabled=s.rails.length>=20;
+    ui('pbAdd').onclick=()=>{
+      s.rails.push({name:'Rail '+(s.rails.length+1),volts:5,amps:1,eff:90});
+      selectRail(s.rails.length-1);
+    };
+    ui('pbRemove').disabled=s.rails.length===1;
+    ui('pbRemove').onclick=()=>{s.rails.splice(s.rail,1); selectRail(Math.min(s.rail,s.rails.length-1));};
+  }
+  v.querySelectorAll('[data-pb],[data-param],#pbName,#pbThermal,#pbLow,#pbHigh').forEach(e=>e.oninput=boardRefresh);
+  ui('pbPin').onclick=()=>{
+    boardBase=boardBase?null:JSON.parse(JSON.stringify(s));
+    ui('pbPin').textContent=boardBase?'Clear baseline':'Pin baseline'; boardRefresh();
+  };
+  ui('pbSave').onclick=()=>downloadText('pcb-setup.json',JSON.stringify(boardSetup(),null,2),'application/json');
+  ui('pbRead').onclick=()=>ui('pbFile').click();
+  ui('pbFile').onchange=async e=>{
+    const file=e.target.files[0];
+    if(!file) return;
+    try{
+      if(file.size>65536) throw Error('Setup exceeds 64 KB.');
+      boardImport(JSON.parse(await file.text()));
+    }catch(err){ui('pbMessage').textContent='Import failed. '+err.message; e.target.value='';}
+  };
+  ui('pbResult').onchange=e=>{boardMetric=+e.target.value;boardRefresh();};
+  ui('pbAxis').onchange=boardRange;
+  if(saved){ui('pbLow').value=saved.lo;ui('pbHigh').value=saved.hi;boardRefresh();}
+  else boardRange();
+}
+function boardRange(){
+  const k=ui('pbAxis').value, x=board.values[k], f=boardSchema(board)[k];
+  let lo=Math.max(f[3],x/4), hi=Math.min(f[4],x*2 || 1);
+  if(k==='freq'){lo=0.001;hi=1000;}
+  if(k==='temp'){lo=-20;hi=125;}
+  if(f[5]){lo=Math.floor(lo);hi=Math.ceil(hi);}
+  ui('pbLow').value=lo; ui('pbHigh').value=hi;
+  boardRefresh();
+}
+function boardRefresh(){
+  const v=ui('pcb-view'), msg=ui('pbMessage'), s=board, schema=boardSchema(s);
+  msg.textContent='';
+  for(const id of ['pbSolve','pbOverview','pbPlot','pbMetrics','pbPeak']) ui(id).replaceChildren();
+  for(const id of ['pbSave','pbCSV','pbResult','pbPin']) ui(id).disabled=true;
+  const draft=JSON.parse(JSON.stringify(s)), rail=draft.rails[draft.rail];
+  try{
+    for(const el of v.querySelectorAll('[data-pb]')){
+      const k=el.dataset.pb, x=el.valueAsNumber, f=schema[k];
+      if(!boardValid(f,x)) throw Error(f[0]+' must be '+(f[5]?'an integer ':'')+'between '+icFmt(f[3])+' and '+icFmt(f[4])+' '+f[1]+'.');
+      draft.values[k]=x;
+      if(['volts','amps','eff'].includes(k)) rail[k]=x;
+    }
+    if(ui('pbName')) rail.name=ui('pbName').value;
+    if(ui('pbThermal')) draft.fit=ui('pbThermal').value;
+    for(const el of v.querySelectorAll('[data-param]')){
+      const k=el.dataset.param;
+      draft.stack[+el.dataset.layer][k]=k==='role'?el.value:el.valueAsNumber;
+    }
+    Object.assign(s,boardValidate(draft));
+  }catch(err){msg.textContent=err.message;return false;}
+  if(ui('pbRails')){
+    ui('pbRail').selectedOptions[0].textContent=rail.name;
+    ui('pbRails').innerHTML=boardRails();
+    v.querySelectorAll('[data-rail]').forEach(b=>b.onclick=()=>{
+      s.rail=+b.dataset.rail;boardValidate(s);renderBoard();
+    });
+  }
+  if(ui('pbCross')){
+    ui('pbCross').innerHTML=boardSection();
+    v.querySelectorAll('[data-route]').forEach(b=>b.onclick=()=>{
+      s.layer=+b.dataset.route; boardRefresh();
+    });
+  }
+  try{localStorage.setItem(boardKey,JSON.stringify(s));}
+  catch{msg.textContent='Storage unavailable. Export setup to save this design.';}
+  let op;
+  try{op=boardEvaluate(boardTask,s);}
+  catch(err){msg.textContent=err.message;return true;}
+  ui('pbSave').disabled=ui('pbResult').disabled=ui('pbPin').disabled=false;
+  ui('pbResult').innerHTML=op.results.map((r,i)=>icOption(i,r.label,boardMetric)).join('');
+  const r=op.results[boardMetric];
+  let previous;
+  if(boardBase){
+    try{previous=boardEvaluate(boardTask,boardBase).results;}
+    catch{ /* No compatible reference plane for the pinned geometry. */ }
+  }
+  const change=(result,i)=>{
+    if(!boardBase) return '';
+    const old=previous?.[i].value;
+    if(old==null||result.value==null) return '<span class="ic-change">Δ unavailable</span>';
+    const d=result.value-old;
+    return '<span class="ic-change">Δ '+(d>0?'+':'')+icFmt(d)+' '+result.unit+'</span>';
+  };
+  ui('pbOverview').innerHTML='<span>'+r.label+'</span><strong>'+icFmt(r.value)+' '+r.unit+'</strong>'+change(r,boardMetric)+'<small>'+op.warning+'</small>';
+  if(boardTask==='trace'&&s.fit==='2152') ui('pbOverview').insertAdjacentHTML('beforeend','<small>Generic Fig. 5-2 fit · 70 mil polyimide, 3 oz, still air. No board-specific corrections.</small>');
+  ui('pbMetrics').innerHTML=op.results.map((r,i)=>'<button data-bmetric="'+i+'" aria-pressed="'+(i===boardMetric)+'">'+r.label+
+    '<strong>'+icFmt(r.value)+' <small>'+r.unit+'</small></strong>'+change(r,i)+'</button>').join('');
+  v.querySelectorAll('[data-bmetric]').forEach(b=>b.onclick=()=>{
+    boardMetric=+b.dataset.bmetric; boardRefresh(); ui('pbMetrics').children[boardMetric].focus({preventScroll:true});
+  });
+  for(const [label,key,x] of op.solutions){
+    const button=document.createElement('button');
+    button.textContent=label;
+    button.disabled=!boardValid(schema[key],x);
+    button.title=button.disabled?'No solution within the geometry range':icFmt(x)+' '+s.unit;
+    button.onclick=()=>{ui('pb-'+key).value=x;boardRange();};
+    ui('pbSolve').append(button);
+  }
+  const axis=ui('pbAxis').value;
+  const target=boardMetric===0 && !['step','ripple'].includes(axis) ? op.limit :
+    boardTask==='impedance' && boardMetric===1?s.values.diff:undefined;
+  drawSweep(r,{prefix:'pb',task:boardTask,fields:schema,model:s,baseline:boardBase,index:boardMetric,
+    views:boardViews,evaluate:boardEvaluate,refresh:boardRefresh,reset:boardRange,logKey:'freq',limit:target});
+  return true;
+}
+
 function switchTab(tab){
   state.tab = tab;
   document.body.classList.remove('nav-open');
   ui('tableTools').hidden = tab !== 'table';
+  // IC setup fields have explicit fixed units, including in their JSON files.
+  document.querySelectorAll('.header .cg').forEach(group => group.hidden = tab === 'ic' || tab === 'pcb');
   document.querySelector('.table-layout').hidden = tab !== 'table';
   ui('cp').hidden = tab !== 'table';
   ui('filterMenu').open = false;
@@ -8637,6 +9882,8 @@ function switchTab(tab){
   if(tab === 'trends') renderTrends();
   if(tab === 'chem') renderChemistry();
   if(tab === 'eng') renderEngineering();
+  if(tab === 'ic') renderIC();
+  if(tab === 'pcb') renderBoard();
   if(tab === 'mats') renderMaterials();
   if(tab === 'shop') renderShop();
   if(tab === 'phys') renderPhysics();
@@ -8671,6 +9918,16 @@ function suggest(query){
     switchTab('table');
     onElementClick(elOf(text.split(' ')[0]),{});
     grid.querySelector('.cell.sel[data-z="'+state.selected+'"]').scrollIntoView({block:'nearest',inline:'center'});
+  });
+  const boards = Object.keys(boardTasks).filter(k=>matchesTool('PCB design '+boardTasks[k].label,q,boardTasks[k].title+' '+boardTasks[k].note));
+  group('PCB Design',boards.map(k=>boardTasks[k].label),title=>{
+    if(state.tab==='table'){ state.search=''; renderTable(); }
+    boardGo(boards.find(k=>boardTasks[k].label===title));
+  });
+  const icMatches = Object.keys(icTasks).filter(k => matchesTool('IC design '+icTasks[k].label,q,icTasks[k].title+' '+icTasks[k].note));
+  group('IC Design',icMatches.map(k=>icTasks[k].label),title=>{
+    if(state.tab === 'table'){ state.search = ''; renderTable(); }
+    icGoto(icMatches.find(k=>icTasks[k].label === title));
   });
   group('Calculators',toolTitles.filter(title => matchesTool(title,q)),title => {
     if(state.tab === 'table'){ state.search = ''; renderTable(); }

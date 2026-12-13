@@ -1,4 +1,80 @@
-# Making the tool useful for analog IC designers
+# IC Design workspace
+
+Open **IC Design** in `periodic-table.html` or its standalone build. The nine tools
+share VDD, temperature in °C and clock frequency in MHz where applicable.
+The separate Calculators page retains its own inputs. All computation runs locally.
+
+## Compare two routes
+
+1. Choose **Interconnect**, select **SKY130 routing** and click **M1**.
+2. Set temperature to 25 °C, length to 100 µm, width to 1 µm and current to 1 mA.
+3. Enable the via to M2 and choose two parallel cuts. The line contributes
+   12.5 Ω and the via pair adds 2.25 Ω. The predicted drop is 14.75 mV.
+4. Click **Pin baseline**, change width to 2 µm and select **IR drop**.
+   At 100 µm the new drop is 8.5 mV. Use the slider to inspect other lengths.
+5. **CSV** exports the selected sweep and any baseline. **Export setup** saves
+   the operating conditions, device inputs, routing selections, active tool,
+   last valid sweep and pinned baseline as JSON. **Import setup** accepts older
+   v1 files and supplies defaults for the added analog inputs. View links open
+   the selected tool. Use a setup file to exchange actual inputs.
+
+## Explore a two-device current mirror
+
+1. Choose **Current mirror** and **NMOS**. Use 1.8 V, 25 °C, 10 µm reference
+   width, 1 µm length, 100 µA reference current, a width ratio of 2 and a
+   1.2 V drain bias. Start with zero output threshold shift.
+2. With the example device parameters, the model predicts 203.4 µA. Pin that
+   baseline. Choose **Ratio error** under **Plot result**. Sweep the output
+   threshold shift from −20 to 20 mV.
+3. Move the cursor to +10 mV and choose **Use point**. The output drops to
+   about 190.55 µA. The Δ values compare the two operating points.
+4. Switch the sweep to drain bias to see both curves. During a sweep the
+   x-axis value replaces that input in both setups, so sweeping the only
+   changed input makes the curves coincide. Clear the baseline when done.
+
+The analog tools share device geometry and polarity. Current and bias labels
+use magnitudes for VGS/VDS on NMOS and VSG/VSD on PMOS. Node voltages and
+input common mode are measured relative to ground.
+
+## Models and limits
+
+- **MOSFET** uses a long-channel square law with channel modulation. **Sizing**
+  estimates the gm and bias for a single stage driving a capacitive load. Transfer
+  the result to MOSFET to inspect the operating point at the saturation boundary.
+  The model omits subthreshold conduction and short-channel effects.
+- **Current mirror** solves the diode-connected reference bias, then evaluates
+  the second device with the selected width ratio and threshold shift.
+  A negative compliance margin means the output device is in triode.
+- **Common source** solves the intersection of the resistor load line and the
+  device current curve. Gain uses the local gm and drain conductance. The
+  single output pole omits internal and Miller capacitances.
+- **Differential pair** assumes a matched pair at zero differential input,
+  identical drain resistors and a fixed tail current above the entered
+  headroom. Differential gain is twice the single-ended gain. Gain and pole
+  estimates are unavailable outside the saturation and tail compliance window.
+  See [MIT 6.012 on differential amplifiers](https://ocw.mit.edu/courses/6-012-microelectronic-devices-and-circuits-fall-2009/27dce54a63b9a793be542cb457d1c865_MIT6_012F09_lec20_loads.pdf).
+- **CMOS power** counts rising transitions per clock and adds user-supplied
+  leakage. The fanout estimate is separate from the total switched capacitance.
+- **Timing** checks a single register path. Enter characterized delays for the
+  intended conditions. Positive capture skew increases setup slack and reduces
+  hold slack. Setup fmax alone cannot establish timing closure.
+- **Interconnect** uses [SKY130 Table 91](https://skywater-pdk.readthedocs.io/en/main/rules/rcx.html#resistance-values)
+  for the optional M1–M5 sheet and via resistances. The layer drawing is schematic.
+  Capacitance and TCR are editable assumptions. See the
+  [distributed line delay model](https://transport.ece.illinois.edu/ECE340S16-Lectures/CMOSInverter-Notes.pdf#page=30).
+- **ADC noise** takes VDD as the reference and combines independent RMS terms in
+  quadrature, following [Analog Devices AN-1067](https://www.analog.com/en/resources/app-notes/an-1067.html).
+  Only white quantization noise receives oversampling gain in this model.
+  The effective bits estimate excludes distortion.
+
+**Model inputs** exposes editable analytical device parameters. To define a custom
+stack, copy the current stack and enter five sheet values in mΩ/□ and four via
+values in Ω per cut. Setup files use those units and retain the last valid inputs
+locally when browser storage is available. SKY130 routing does not load any MOS
+models or certify layout rules. Check estimates against the appropriate PDK,
+simulator and extracted circuit before relying on them for implementation.
+
+# Original analysis of the elemental data
 
 An IC designer is a different reader from the board-level analog engineer `ANALOG.md` serves, and
 the difference matters for what can honestly be built here. Board design needs resistors, corners

@@ -118,7 +118,7 @@ async function launch(target) {
 }
 async function closeSharedBrowser(){ if(SHARED_BROWSER){ await SHARED_BROWSER.close(); SHARED_BROWSER = null; } }
 
-const TABS = ['table', 'tools', 'trends', 'eng', 'mats', 'shop', 'data', 'chem', 'phys'];
+const TABS = ['table', 'tools', 'trends', 'eng', 'ic', 'pcb', 'mats', 'shop', 'data', 'chem', 'phys'];
 
 /* Runs a function in every tab and returns the visible text of <body>. */
 async function allTabsText(page) {
@@ -135,6 +135,272 @@ async function allTabsText(page) {
 }
 
 /* ------------------------------------------------------------------ suites --- */
+
+
+
+suite('PCB design models and workspace', async () => {
+  const {browser,page,errs}=await launch(TARGET);
+  try{
+    const v=await page.evaluate(()=>{
+      const s=boardDefaults();
+      const read=(task,p={})=>boardEvaluate(task,s,{...s.values,...p}).results.map(r=>r.value);
+      const [a,b]=boardThermal('2152',true,20);
+      const model={
+        trace:read('trace'), parallel:read('trace',{parallel:2}), hot:read('trace',{temp:120}),
+        area:a*10**b, via:read('via'), single:read('via',{count:1}), z:read('impedance'),
+        delay:read('delay'), power:read('power'), pdn:read('pdn'),
+        // At resonance with feed inductance zero, two 10 mΩ branches are in parallel.
+        resonant:read('pdn',{feedL:0,nb:0,freq:Math.sqrt(1000/33)/(2*Math.PI)})
+      };
+      s.stack=boardStack(6); s.layer=2;
+      return {...model,strip:read('impedance'),inner:read('trace')};
+    });
+    check('DC resistance, drop and heat loss',close(v.trace[2],61.428571,1e-6)&&close(v.trace[0],122.857143,1e-6)&&close(v.trace[1],0.245714,1e-6));
+    check('voltage drop governs the default required width',close(v.trace[4],0.781437,1e-6)&&close(v.trace[6],1.965714,1e-6)&&v.trace[7]<0);
+    check('parallel copper halves drop and 100 K raises resistance 39.3%',close(v.parallel[0],v.trace[0]/2)&&close(v.hot[2],v.trace[2]*1.393));
+    check('inner IPC-2221 estimate and generic 2152 fit',close(v.inner[3],v.trace[3]/2)&&close(v.area,513.094318,1e-6));
+    check('via array scales electrical and axial thermal R',close(v.via[0],0.269535,1e-6)&&close(v.single[0],4*v.via[0])&&close(v.single[6],4*v.via[6]));
+    check('annular ring and aspect ratio use pre-plating drill',close(v.via[4],0.125)&&close(v.via[5],1.6/0.35));
+    check('microstrip pair and width limits',close(v.z[0],52.325733,1e-6)&&close(v.z[1],87.363691,1e-6)&&v.z[5]<v.z[0]&&v.z[0]<v.z[6]);
+    check('centered stripline uses both gaps and copper thickness',close(v.strip[0],60/Math.sqrt(4.2)*Math.log(4*0.535/(0.67*Math.PI*0.259)))&&close(v.strip[7],Math.sqrt(4.2)/0.299792458));
+    check('flight time, skew and source termination',close(v.delay[0],544.538,1e-6)&&close(v.delay[1],2*v.z[7])&&close(v.delay[5],v.z[0]-20));
+    check('independent regulator input and output totals',close(v.power[0],6.6/0.9+1.8/0.88)&&close(v.power[2],8.4)&&close(v.power[3],v.power[0]-8.4));
+    check('complex PDN impedance, target and charge hold-up',close(v.pdn[0],9.649937,1e-6)&&v.pdn[1]===50&&v.pdn[4]===20);
+    check('parallel resonant branches and omitted local bank',close(v.resonant[0],5)&&v.resonant[6]===null);
+
+    await page.evaluate(()=>{switchTab('tools');openTool('PCB trace current capacity');});
+    await page.fill('#pcbI','0.5');
+    check('legacy trace stores requested current',await page.evaluate(()=>verdictCache.trace.inputs.startsWith('0.5 A')));
+    await page.fill('#pcbW','0');
+    check('invalid trace removes stale verdict from capture',await page.evaluate(()=>{
+      captureVerdicts();return !verdictCache.trace&&!designSheet.some(d=>d.title==='PCB trace');
+    }));
+    await page.fill('#pcbW','10');
+    await page.click('#pcbOpen');
+    check('trace handoff converts mils and sets rail load',await page.evaluate(()=>state.tab==='pcb'&&board.values.width===0.254&&board.rails[0].amps===0.5));
+    await page.selectOption('#pbThermal','2152');
+    await page.fill('#pbHigh','3');
+    await page.click('#pbFit');
+    check('resetting plot preserves thermal model',await page.evaluate(()=>board.fit==='2152'&&ui('pbHigh').valueAsNumber===0.508&&ui('pbOverview').textContent.includes('Generic')));
+    await page.click('#pbPin');
+    await page.selectOption('#pbUnits','mil');
+    check('geometry converts for both designs',await page.evaluate(()=>board.values.width===10&&boardBase.values.width===10));
+    await page.selectOption('#pbUnits','mm');
+    await page.click('#pbSolve button');
+    check('applied sizing meets both limits',await page.evaluate(()=>boardEvaluate('trace',board).results[6].value<=board.values.width));
+    const task=k=>page.click('[data-btask="'+k+'"]');
+    await task('via');
+    await page.fill('#pb-count','1.5');
+    check('noninteger count clears plot and blocks export',await page.evaluate(()=>!ui('pbGraph')&&ui('pbCSV').disabled&&ui('pbSave').disabled&&board.values.count===4));
+    await page.fill('#pb-count','2');
+    await task('impedance');
+    const solve=async i=>page.locator('#pbSolve button').nth(i).click();
+    const impedance=i=>page.evaluate(i=>boardEvaluate('impedance',board).results[i].value,i);
+    await solve(2);
+    check('pair spacing solver hits 100 Ω',close(await impedance(1),100));
+    await solve(0);
+    check('single-ended solver hits 50 Ω',close(await impedance(0),50));
+    await page.click('#pbEdit');
+    await page.selectOption('#pbLayers','6');
+    await page.click('#pbPreset');
+    const gap='[data-param=h][data-layer="1"]';
+    await page.fill(gap,'0.3');
+    check('asymmetric stripline clears results',await page.evaluate(()=>!ui('pbGraph')&&!ui('pbMetrics').children.length&&ui('pbMessage').textContent.includes('equal dielectric')));
+    await page.fill(gap,'0.25');
+    await page.click('#pbDone');
+    await solve(1);
+    check('stripline pair solver hits 100 Ω',close(await impedance(1),100));
+    await page.click('[data-route="1"]');
+    check('selecting a plane removes the stripline plot',await page.evaluate(()=>!ui('pbGraph')&&ui('pbCSV').disabled));
+    await page.click('[data-route="2"]');
+    await task('delay');
+    await page.fill('#pb-skew','1');
+    check('shared routing layer and skew warning',await page.evaluate(()=>board.layer===2&&ui('pbOverview').textContent.includes('Skew exceeds')));
+    await task('power');
+    await page.click('#pbAdd');
+    await page.fill('#pbName','Core');
+    await page.fill('#pb-volts','1.2');
+    await page.fill('#pb-amps','4');
+    await task('pdn');
+    check('selected rail follows across tools',await page.evaluate(()=>ui('pbRail').selectedOptions[0].textContent==='Core'&&board.values.amps===4&&board.values.volts===1.2));
+    check('log sweep shows target and sampled peak',await page.evaluate(()=>ui('pbPeak').textContent.includes('Sampled peak')&&ui('pbPlot').textContent.includes('target 50 mΩ')&&ui('pbCursor').max==='300'));
+    const download=async selector=>{
+      const pending=page.waitForEvent('download',{timeout:5000});
+      await page.click(selector);
+      return fs.readFileSync(await (await pending).path());
+    };
+    const csv=(await download('#pbCSV')).toString().trim().split('\n');
+    check('CSV contains log samples and baseline',csv.length===302&&csv[0].includes('Baseline')&&close(+csv[151].split(',')[0],1));
+    await page.fill('#pbHigh','500');
+    const setup=await download('#pbSave');
+    await task('power');
+    await page.click('#pbRemove');
+    const upload=buffer=>page.locator('#pbFile').setInputFiles({name:'board.json',mimeType:'application/json',buffer});
+    await upload(setup);
+    await page.waitForSelector('#pb-freq',{timeout:3000});
+    check('setup restores stack, rails, sweep and comparison',await page.evaluate(()=>board.stack.length===6&&board.rails[2].name==='Core'&&ui('pbHigh').value==='500'&&boardBase.stack.length===4));
+    const bad=JSON.parse(setup);
+    bad.board.stack[0].cu=-1;
+    await upload(Buffer.from(JSON.stringify(bad)));
+    await page.waitForFunction(()=>ui('pbMessage').textContent.includes('Import failed'),null,{timeout:3000});
+    check('invalid import leaves working board intact',await page.evaluate(()=>board.stack[0].cu===35&&board.rails.length===3));
+    await page.waitForFunction(()=>location.hash.includes('pcb=pdn'),null,{timeout:3000});
+    await page.reload();
+    await page.waitForSelector('#pb-freq',{timeout:3000});
+    check('reload remembers active board and tool',await page.evaluate(()=>boardTask==='pdn'&&board.rail===2&&board.values.count===2));
+    check('no PCB workspace errors',!errs.length,errs.join('; '));
+  }finally{await browser.close();}
+});
+
+suite('IC analog circuits and comparison', async () => {
+  const {browser,page,errs} = await launch(TARGET);
+  try{
+    const v = await page.evaluate(()=>{
+      const s = icDefaults();
+      // β=2000 µA/V², Vth=0.45 V. Use λ=0 for closed-form checks.
+      const read = (task,p={}) => icEvaluate(task,s,{...s.values,lambda:0,...p}).results.map(r=>r.value);
+      const dc = read('source',{lambda:0.04});
+      const r = {
+        mirror:read('mirror'), linear:read('mirror',{drain:0.1}), mismatch:read('mirror',{offset:10}),
+        limited:read('mirror',{iref:10000}), amp:read('source'), dc,
+        pair:read('pair'), invalid:read('pair',{cm:0.7}), impossible:read('pair',{rd:50})
+      };
+      s.polarity='p';
+      r.pm=read('source',{kp:200,vtp:0.45});
+      r.pmPair=read('pair',{kp:200,vtp:0.45});
+      return r;
+    });
+    const ov=Math.sqrt(0.1);
+    check('mirror doubles 100 µA, no modulation',close(v.mirror[0],200)&&close(v.mirror[2],0.45+ov)&&v.mirror[5]===null);
+    check('triode expression below compliance',close(v.linear[0],4000*(ov-0.05)*0.1)&&v.linear[4]<0);
+    check('10 mV threshold shift changes current by square law',close(v.mismatch[0],2000*(ov-0.01)**2));
+    check('unreachable reference bias has no predicted current',v.limited[0]===null);
+    check('4 kΩ load, 202.5 µA, 0.9 mS and 2 pF',close(v.amp[0],-3.6)&&close(v.amp[1],0.99)&&close(v.amp[3],1000/(16*Math.PI)));
+    check('finite λ solution satisfies load line and transistor current',close(v.dc[1]+v.dc[2]*0.004,1.8)&&close(v.dc[2],202.5*(1+0.04*v.dc[1])));
+    check('complementary bias reflects output about mid-supply',close(v.pm[1],0.81)&&close(v.pm[0],-3.6));
+    const cmLow=0.15+0.45+Math.sqrt(0.05);
+    check('pair gain and headroom',close(v.pair[0],-8*Math.sqrt(0.05))&&close(v.pair[1],v.pair[0]/2)&&close(v.pair[2],cmLow)&&close(v.pair[4],1.6));
+    check('PMOS input range is reflected',close(v.pmPair[2],0)&&close(v.pmPair[3],1.8-cmLow));
+    check('invalid pair bias suppresses gain',v.invalid[0]===null&&v.invalid[2]!==null&&v.impossible[0]===null&&v.impossible[2]===null);
+
+    await page.click('[data-tab=ic]');
+    const task = t => page.click('[data-ictask="'+t+'"]');
+    await task('mirror');
+    await page.selectOption('#icResult','1');
+    await page.selectOption('#icAxis','offset');
+    await page.fill('#icLow','-20');
+    await page.fill('#icHigh','20');
+    await page.click('#icPin');
+    await page.evaluate(()=>{
+      const c = document.getElementById('icCursor');
+      c.value='75'; c.dispatchEvent(new Event('input'));
+    });
+    await page.click('#icUse');
+    check('use point applies +10 mV and computes a negative delta',await page.evaluate(()=>
+      icState.values.offset===10 && document.querySelector('#icOverview .ic-change').textContent.includes('Δ -')));
+    const pending=page.waitForEvent('download',{timeout:5000});
+    await page.click('#icSave');
+    const content=fs.readFileSync(await (await pending).path());
+    await task('pair');
+    await page.click('[data-type=p]');
+    check('tail current label is the total current',await page.evaluate(()=>document.querySelector('#icCircuit svg').textContent.includes('100 µA')));
+    await page.locator('#icFile').setInputFiles({name:'analog.json',mimeType:'application/json',buffer:content});
+    await page.waitForSelector('#ic-offset',{timeout:3000});
+    check('import restores tool, metric, bounds, polarity and pinned comparison',await page.evaluate(()=>
+      icTask==='mirror' && icState.polarity==='n' && icMetric===1 && icPinned.values.offset===0 &&
+      document.getElementById('icAxis').value==='offset' && document.getElementById('icHigh').value==='20'));
+    const compatibility=await page.evaluate(()=>{
+      const s=icDefaults(); s.version=1; s.values.w=16;
+      for(const k of Object.keys(icAnalogFields)) delete s.values[k];
+      icImport(s);
+      const upgraded=icSetup();
+      let rejected=0;
+      for(const bad of [{...upgraded,view:{...upgraded.view,metric:999}},{...upgraded,values:{...upgraded.values,tail:-1}}]){
+        try{icImport(bad);}catch{rejected++;}
+      }
+      return upgraded.version===2 && upgraded.values.w===16 && upgraded.values.tail===100 && rejected===2 && icState.values.w===16;
+    });
+    check('v1 values migrate and invalid v2 setups are rejected atomically',compatibility);
+    await task('timing');
+    await page.fill('#ic-pathMin','990');
+    check('invalid timing is never persisted',await page.evaluate(()=>icState.values.pathMin===60 && JSON.parse(localStorage.getItem(icStorage)).values.pathMin===60));
+    check('no analog workspace errors',!errs.length,errs.join('; '));
+  }finally{await browser.close();}
+});
+
+suite('IC design models and workspace', async () => {
+  const {browser,page,errs} = await launch(TARGET);
+  try{
+    const model = await page.evaluate(() => {
+      const s = icDefaults();
+      const solve = (task,params={}) => icEvaluate(task,s,{...s.values,...params}).results.map(r=>r.value);
+      const result = {
+        sat:solve('mos',{lambda:0}), linear:solve('mos',{drain:0.1,lambda:0}),
+        off:solve('mos',{gate:0}), hot:solve('mos',{temp:125}),
+        size:solve('sizing',{efficiency:15}), power:solve('power',{vdd:1,freq:2000}),
+        timing:solve('timing'), skew:solve('timing',{skew:50}), adc:solve('adc',{vdd:1})
+      };
+      s.polarity = 'p'; result.pm = solve('mos',{lambda:0});
+      s.profile = 'sky'; result.m1 = solve('wire');
+      s.withVia = true; result.via = solve('wire');
+      return result;
+    });
+    check('NMOS saturation at 450 mV overdrive',close(model.sat[0],202.5)&&close(model.sat[1],900)&&model.sat[4]===null);
+    check('triode at VDS 0.1 and cutoff at zero gate bias',close(model.linear[0],80)&&close(model.linear[2],700)&&model.off[0]===0&&model.off[3]===null);
+    check('PMOS uses its own threshold and gain',close(model.pm[0],72));
+    check('temperature adjusts threshold and thermal voltage',close(model.hot[5],0.30)&&close(model.hot[7],34.31,0.001));
+    check('100 MHz 2 pF stage at gm/ID 15',close(model.size[0],1.256637,1e-6)&&close(model.size[1],83.7758,1e-6)&&close(model.size[5],150.79645,1e-6));
+    check('2 GHz dynamic, leakage and total power',close(model.power[1],400)&&close(model.power[2],0.01)&&close(model.power[0],400.01));
+    check('40 ps extra skew improves setup and violates hold',model.timing[0]===150&&model.timing[1]===30&&model.skew[0]===190&&model.skew[1]===-10);
+    check('IC and converter budget use combined noise',close(model.adc[0],12.00874,1e-6));
+    check('100 squares of SKY130 M1, 1 mA, 20 fF distributed wire and 10 fF load',
+      close(model.m1[0],12.5)&&close(model.m1[1],12.5)&&close(model.m1[3],2.25125)&&close(model.m1[4],3.25));
+    check('two parallel vias add 2.25 ohms at the receiver',close(model.via[0],14.75)&&close(model.via[4],3.2725));
+
+    const task = key => page.click('[data-ictask="'+key+'"]');
+    const read = selector => page.locator(selector).innerText();
+    const download = async selector => {
+      const pending = page.waitForEvent('download',{timeout:5000});
+      await page.click(selector);
+      return fs.readFileSync(await (await pending).path(),'utf8');
+    };
+    await page.click('[data-tab="ic"]');
+    await task('sizing');
+    await page.fill('#ic-efficiency','15');
+    await page.click('#icApply');
+    check('sizing transfers dimensions and bias to operating point',/83.776 µA/.test(await read('#icOverview')));
+    await task('wire');
+    await page.selectOption('#icProcess','sky');
+    await page.click('#icVia');
+    await page.click('#icPin');
+    await page.fill('#ic-width','2');
+    check('pinned baseline and new geometry share cursor',/8.5 Ω.*14.75 Ω/.test(await read('#icValue')));
+    const lines = (await download('#icCSV')).trim().split('\n');
+    check('CSV pairs 101 samples with baseline and units',lines.length===102&&lines[0].includes('Baseline Route resistance (Ω)')&&lines.includes('100,8.5,14.75'));
+    await page.fill('#icHigh','1');
+    check('inverted range blocks export and removes old chart',await page.evaluate(()=>document.getElementById('icCSV').disabled&&!document.getElementById('icGraph')));
+    await page.click('#icEdit'); await page.click('#icCopy');
+    await page.fill('[data-stack="sheet"][data-index="0"]','200');
+    const setup = JSON.parse(await download('#icSave'));
+    check('editable custom routing values are exported',setup.profile==='custom'&&setup.custom.sheet[0]===200);
+    await page.click('[data-metal="5"]');
+    check('top layer has no upper via',await page.evaluate(()=>!document.getElementById('icVia')&&!icState.withVia));
+    const upload = data => page.locator('#icFile').setInputFiles({name:'test.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(data))});
+    await upload(setup);
+    await page.waitForSelector('#icVia',{timeout:3000});
+    check('import restores routing selection and calculated resistance',/12.25 Ω/.test(await read('#icOverview')));
+    await upload({...setup,values:{...setup.values,width:-2}});
+    await page.waitForSelector('#icMessage:not(:empty)',{timeout:3000});
+    check('invalid import preserves current calculation',/Import failed/.test(await read('#icMessage'))&&/12.25 Ω/.test(await read('#icOverview')));
+    await page.evaluate(()=>commitHash());
+    await page.reload();
+    check('reload restores IC section and inputs',/12.25 Ω/.test(await read('#icOverview')));
+    await task('timing');
+    await page.fill('#ic-pathMin','900');
+    check('invalid delay order clears stale results',/Minimum delays/.test(await read('#icMessage'))&&!(await read('#icMetrics')));
+    check('IC workspace ran without exceptions',!errs.length,errs.join('; '));
+  }finally{await browser.close();}
+});
 
 suite('engineering workspace', async () => {
   const { browser, page, errs } = await launch(TARGET);
@@ -199,7 +465,7 @@ suite('load & render', async () => {
     check('result count reads "118 of 118 shown"', count.trim() === '118 of 118 shown', count);
 
     const tabs = await page.evaluate(() => document.querySelectorAll('.tab').length);
-    check('9 tabs present', tabs === 9, 'got ' + tabs);
+    check('all reference tabs present', tabs === TABS.length, 'got ' + tabs);
 
     for (const t of TABS) {
       await page.evaluate(x => switchTab(x), t);
@@ -836,7 +1102,7 @@ suite('sortable tables re-order', async () => {
   try {
     const r = await page.evaluate(() => {
       const out = { tables: 0, dead: [] };
-      for (const t of ['table', 'tools', 'trends', 'eng', 'mats', 'data', 'chem', 'phys']) {
+      for (const t of ['table', 'tools', 'trends', 'eng', 'ic', 'pcb', 'mats', 'data', 'chem', 'phys']) {
         switchTab(t);
         const view = document.querySelector('.view.active') || document.body;
         /* index the tables rather than holding references: some renders replace the
@@ -886,7 +1152,7 @@ suite('accessible names', async () => {
   try {
     const r = await page.evaluate(() => {
       const out = { unnamed: [], total: 0, liveRegions: 0, labelled: 0 };
-      for (const t of ['table', 'tools', 'trends', 'eng', 'mats', 'data', 'chem', 'phys']) {
+      for (const t of ['table', 'tools', 'trends', 'eng', 'ic', 'pcb', 'mats', 'data', 'chem', 'phys']) {
         switchTab(t);
         for (const el of document.querySelectorAll('input, select, textarea')) {
           if (el.type === 'hidden') continue;
@@ -924,7 +1190,7 @@ suite('responsive layout', async () => {
       await page.waitForSelector('#pt .cell', { timeout: 20000 });
       const worst = await page.evaluate(() => {
         let max = 0, who = '';
-        for (const t of ['table', 'tools', 'trends', 'eng', 'mats', 'data', 'chem', 'phys']) {
+        for (const t of ['table', 'tools', 'trends', 'eng', 'ic', 'pcb', 'mats', 'data', 'chem', 'phys']) {
           switchTab(t);
           const d = document.documentElement;
           const over = d.scrollWidth - d.clientWidth;
@@ -982,7 +1248,7 @@ suite('graceful when elements.js is missing', async () => {
       const msg = await page.evaluate(() => document.getElementById('count').textContent);
       check('the data-missing notice is shown', /data missing/i.test(msg), JSON.stringify(msg));
       const tabs = await page.evaluate(() => document.querySelectorAll('.tab').length);
-      check('the chrome is still rendered', tabs === 9, 'got ' + tabs + ' tabs');
+      check('the chrome is still rendered', tabs === TABS.length, 'got ' + tabs + ' tabs');
       check('no uncaught error while data is missing', errs.length === 0, errs.join('; '));
     } finally {
       await browser.close();
@@ -3243,7 +3509,7 @@ suite('missing data guard', async () => {
     await page.goto('file://' + target);
     await page.waitForSelector('.tab', { timeout: 20000 });
     const r = await page.evaluate(() => {
-      const tabs = ['table', 'trends', 'chem', 'eng', 'mats', 'shop', 'phys', 'tools', 'data'];
+      const tabs = ['table', 'trends', 'chem', 'eng', 'ic', 'pcb', 'mats', 'shop', 'phys', 'tools', 'data'];
       const out = { views: {} };
       tabs.forEach(t => switchTab(t));
       tabs.forEach(t => { const v = document.getElementById(t + '-view'); out.views[t] = (v ? v.textContent : '').trim().slice(0, 80); });
@@ -4878,8 +5144,8 @@ suite('ADC panel folds the Johnson floor, jitter and oversampling into effective
     check('1 V 16-bit against 10k over 1 MHz gives 88.8 dB and 14.46 ENOB',
       Math.abs(num(/SNR ([\d.]+) dB, ENOB ([\d.]+) bits/, t16) - 88.8) < 0.1 &&
       Math.abs(num(/ENOB ([\d.]+) bits/, t16) - 14.46) < 0.02, t16.slice(0, 260));
-    check('thermal noise costs 1.54 of the 16 bits',
-      Math.abs(num(/cost(?:s|ing) ([\d.]+) of the 16/, t16) - 1.54) < 0.02, t16.slice(0, 300));
+    check('quadrature sum reduces the 16-bit result to 14.36 bits',
+      Math.abs(num(/Effective ENOB ([\d.]+) bits/, t16) - 14.36) < 0.01, t16);
     check('at 1 MHz and 1 ps the binding limit is thermal noise, not jitter',
       /limited by thermal noise/.test(t16) && !/limited by aperture jitter/.test(t16), t16.slice(0, 300));
 
@@ -4905,22 +5171,20 @@ suite('ADC panel folds the Johnson floor, jitter and oversampling into effective
     check('12-bit 3.3 V gives 99.2 dB and 16.18 ENOB',
       Math.abs(num(/SNR ([\d.]+) dB, ENOB ([\d.]+) bits/, t12) - 99.2) < 0.1 &&
       Math.abs(num(/ENOB ([\d.]+) bits/, t12) - 16.18) < 0.02, t12.slice(0, 260));
-    check('when ENOB exceeds the bit count it says quantization is the limit, never a negative cost',
-      /quantization is the limit here, not noise/.test(t12) && !/cost/.test(t12), t12.slice(0, 300));
+    check('quantization dominates the 12-bit case', /limited by quantization/.test(t12), t12);
     check('the source resistance is rendered through engOhm, not as a dash',
       /10\.00 k\u03a9/.test(t12), t12.slice(0, 260));
 
     const os4 = await run(3.3, 12, 10000, 1e6, 1e6, 1, 4);
-    check('oversampling 4x adds 1.00 bit where quantization binds',
-      /adds ([\d.]+) bits/.test(os4) && Math.abs(num(/adds ([\d.]+) bits/, os4) - 1.00) < 0.02,
-      os4.slice(0, 300));
-    check('effective ENOB with 4x oversampling is 13.00 bits, not the 12-bit ideal',
-      Math.abs(num(/Effective ENOB ([\d.]+) bits/, os4) - 13.00) < 0.02, os4.slice(0, 300));
-
+    check('4x oversampling adds 0.99 bits when quantization dominates',
+      Math.abs(num(/adds ([\d.]+) bits/, os4) - 0.99) < 0.01 &&
+      Math.abs(num(/Effective ENOB ([\d.]+) bits/, os4) - 12.99) < 0.01, os4);
     const os4t = await run(1.0, 16, 10000, 1e6, 1e6, 1, 4);
-    check('oversampling 4x adds nothing where thermal noise already dominates',
-      /adds nothing/.test(os4t) && Math.abs(num(/Effective ENOB ([\d.]+) bits/, os4t) - 14.46) < 0.02,
-      os4t.slice(0, 300));
+    check('small improvement at the thermal floor', /adds 0.06 bits/.test(os4t) &&
+      /Effective ENOB 14.42 bits/.test(os4t), os4t);
+    const jitter = await run(1,12,1000,1e7,1e6,30,16);
+    check('16x oversampling stays below the 12.08-bit jitter limit',
+      /Effective ENOB 12.01 bits, limited by aperture jitter/.test(jitter), jitter);
 
     await page.evaluate(() => { tools.jnT = 100; tools.jnTUnit = 'C'; jnReport(); adcReport(); snReport(); });
     const hot = await page.evaluate(() => document.getElementById('adcOut').innerText.replace(/\n/g, ' | '));

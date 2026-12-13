@@ -52,6 +52,13 @@ generated data so the UI says "estimate" instead of presenting them as measured
 (only astatine and francium still need it - their infoboxes give no melting or
 boiling point at all).
 
+## PCB Design
+
+Open **PCB Design** in the sidebar to size traces and vias, solve for impedance,
+check skew, budget rail power and sweep a decoupling network. The six tools
+share an editable board setup. See the [PCB guide](PCB.md) for a worked
+example, model limits and instructions for saving a design.
+
 ## Engineering calculators and verdicts
 
 The tools tab carries 91 cards: 89 calculator panels that compute an answer, plus the
