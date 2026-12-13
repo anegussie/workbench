@@ -305,6 +305,17 @@ than hardcoded, the Wiedemann-Franz cross-check predicts thermal conductivity fr
 is scored against the file's own `tc` (12% median, 1% best case), and the classes where that law
 breaks are named in the panel itself rather than left to the reader.
 
+For the analog audience specifically (noise floors, drift and signal integrity rather than
+components), see `ANALOG.md`. It is the cheapest of the three documents to act on, because the
+file already tells the reader to keep resistors in the 1k-100k range "because higher values add
+Johnson noise" without ever computing it, and Johnson noise needs only `KB`, which is already a
+constant in the file. The same constant gives thermal voltage, the 59.2 mV/decade subthreshold
+slope and the 86.17 uV/K drift coefficient, the last of which cross-checks against the
+Boltzmann row already printed in the constants table. It also warns that `tc` is thermal
+conductivity rather than temperature coefficient, which is a plausible-looking wrong answer for
+exactly this audience, and lists what cannot be sourced: TCR, flicker noise, op-amp offset and
+drift, jitter, distortion and compound-semiconductor bandgaps.
+
 1. DONE. Calculator inputs persist under `ptTools` and panels chain, so a reload no
    longer resets the defaults. Mechanical chaining (torque into shaft, key and
    bearing) is the remaining half of that item.
