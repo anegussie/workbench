@@ -320,8 +320,24 @@ Items 1 and 2 of that document are now shipped. The "Johnson noise floor" panel 
 `sqrt(4 kB T R)` from `KB` and prints the 4.00 nV/sqrt(Hz) anchor at 1 k and 290 K itself, so the
 op-amp panel's unquantified advice now has a number behind it. The "Thermal voltage and
 transconductance" panel derives `VT = kB T / QE` and reports `gm`, the subthreshold slope and the
-86.17 uV/K drift coefficient. Two new regression suites cover both, bringing the suite to 591
-checks.
+86.17 uV/K drift coefficient. Two suites cover both.
+
+Shot noise and kTC noise are shipped as a panel: `i_n = sqrt(2 q I B)` and `v_n = sqrt(kB T / C)`,
+plus the crossover where the two floors are equal, `I = 2 kB T / (q R)` - 51.39 uA at 1k, 5.14 uA
+at 10k, 0.51 uA at 100k at 298.15 K over 1 MHz. That crossover is the useful output, since it says
+which floor to attack. It reads the Johnson panel's resistance, so editing that panel refreshes
+this one.
+
+The ADC panel's own warning that real converters fall short of the ideal is now backed by a number:
+the Johnson floor against a full-scale sine gives SNR and ENOB, labelled as the thermal floor only
+with jitter still named as ignored. 1 V / 16-bit / 10k / 1 MHz gives 14.46 ENOB, a cost of 1.54
+bits. Where ENOB exceeds the nominal bit count the panel says quantization is the limit rather
+than reporting a negative cost.
+
+`tc` is thermal conductivity, and the data set carries no temperature coefficient of resistance,
+so the dossier row now says so explicitly. Copper's `tc` of 401 read as a tempco would be wrong by
+orders of magnitude while looking plausible. The caveat is on the dossier row only, not yet on the
+comparison tables or summary block.
 
 1. DONE. Calculator inputs persist under `ptTools` and panels chain, so a reload no
    longer resets the defaults. Mechanical chaining (torque into shaft, key and
@@ -330,7 +346,7 @@ checks.
    mechanical panels: gear tooth bending, compression spring, hydraulic cylinder and the
    pump affinity laws.
 3. **#5/#6** finish the independent-reference and scaling coverage for rebar, welds,
-   vessel heads and psychrometrics. 570 checks run in about 40 seconds through one
+   vessel heads and psychrometrics. 620 checks run in about 50 seconds through one
    shared Chromium instance.
 4. The generator follow-ups above (live re-fetch once the network is reachable, and a
    vapour-pressure consistency warning at generation time rather than only in the UI).

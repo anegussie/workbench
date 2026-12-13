@@ -84,7 +84,7 @@ note that the familiar "60 mV/decade" is a consequence of temperature rather tha
 parameter, the drift coefficient, and `gm` whenever a positive current is given. A non-positive
 current omits the `gm` line instead of printing a negative transconductance.
 
-## R3. Shot noise and kTC noise, from `QE`
+## R3. Shot noise and kTC noise, from `QE` - SHIPPED
 
 Shot noise is the other fundamental floor an analog engineer meets, and it needs only `QE`:
 
@@ -110,7 +110,14 @@ switched-capacitor or sample-and-hold stage regardless of how quiet the amplifie
 holds 2.03 uV and 1 uF holds 0.06 uV. This is worth stating plainly, since it is the noise
 people forget: it is set by charge, not by resistance.
 
-## R4. Close the ADC panel's own claim with a number
+**Shipped** as a "Shot and kTC noise floors" panel (`snI`, `snB`, `snC`/`snCUnit`, `snT`/`snTUnit`),
+giving both floors plus the crossover. Verified at 298.15 K over 1 MHz: 17.90 nA rms at 1 mA,
+0.57 nA rms at 1 uA, 64.16 uV on 1 pF, 2.03 uV on 1 nF, and a crossover of 51.39 uA / 5.14 uA /
+0.51 uA for 1k / 10k / 100k. The crossover reads the Johnson panel's resistance, so changing that
+panel refreshes this one; that coupling is regression-tested, because a stale crossover would
+silently mislead.
+
+## R4. Close the ADC panel's own claim with a number - SHIPPED
 
 The ADC panel already computes ideal SNR as `6.02 N + 1.76` and then warns that "real converters
 fall short of the ideal - noise, jitter and reference drift eat the last few bits". That warning
@@ -130,7 +137,16 @@ that currently do not talk to each other. Jitter and reference drift are still a
 should be labelled as the thermal floor only, in the spirit of the MOSFET panel's "representative
 figures for sizing triage, not datasheet maxima".
 
-## R5. `tc` is thermal conductivity, not temperature coefficient
+**Shipped** inside the existing ADC panel via `adcRs` and `adcBw`. The temperature still comes
+from the Johnson panel's `jnT`, so changing it there refreshes this panel too. Verified:
+1 V / 16-bit / 10k / 1 MHz gives 12.83 uV rms, 88.8 dB, ENOB 14.46 bits and a stated cost of
+1.54 bits. Two branches are regression-tested:
+
+- when ENOB exceeds the nominal bit count (3.3 V / 12-bit gives ENOB 16.18) the panel says
+  quantization is the limit rather than printing a negative "cost" of bits,
+- the hint labels the figure as the thermal floor only and still says jitter is ignored.
+
+## R5. `tc` is thermal conductivity, not temperature coefficient - PARTIAL
 
 A naming trap worth a warning, because an analog engineer reaches for it first. The file's `tc`
 field is thermal conductivity in W/m K: copper's `tc` is 401. There is no temperature coefficient
@@ -139,7 +155,14 @@ gets a number that is wrong by orders of magnitude and plausible-looking, which 
 combination.
 
 Recommendation: state the absence explicitly wherever `tc` appears, and do not build any drift
-calculation on it. Resistor drift, offset drift and reference drift cannot be sourced from this
+calculation on it.
+
+**Partially shipped.** The dossier's thermal conductivity row now reads "401.0 W/m K - thermal
+conductivity, not a resistance tempco; this data set carries no TCR", and the caveat survives the
+US unit switch where the value renders as BTU/h ft F. `tc` also appears in the summary block, the
+comparison tables and the thermal/sound table, which are left bare, so the caveat currently covers
+only the dossier row. Widening it to those tables is the remaining work. Regression-tested,
+including that the unit is not printed twice. Resistor drift, offset drift and reference drift cannot be sourced from this
 data file, so those panels should not be attempted until a real TCR source exists.
 
 ## R6. Do NOT derive a compound-semiconductor bandgap, and do NOT use `ea`
@@ -184,14 +207,14 @@ figures for triage, not datasheet values.
    It quantifies advice the op-amp panel already gives, and needs no new data.
 2. DONE. **Thermal voltage from `KB` and `QE`**, with `gm`, the 59.2 mV/decade subthreshold slope and
    the 86.17 uV/K drift coefficient, the last of which cross-checks against the constants table.
-3. **Shot and kTC noise**, since both are fundamental floors and both are derivable from `QE`
-   and `KB`.
-4. **Fold the Johnson figure into the ADC panel** to answer how many bits thermal noise costs,
-   labelled as the thermal floor only.
-5. **Write down the `tc` warning and the `ea` prohibition.** These are the two places where the
-   data is plausible-looking and wrong, which is more dangerous than missing data.
+3. **Shot and kTC noise** - shipped, both floors plus the Johnson/shot crossover.
+4. **Fold the Johnson figure into the ADC panel** - shipped as a thermal-floor ENOB, labelled as
+   the thermal floor only with jitter still called out as ignored.
+5. **Write down the `tc` warning and the `ea` prohibition.** `tc` is partly done: the dossier row
+   now says it is thermal conductivity and that the data set carries no TCR. The `ea` prohibition
+   is still open, and widening the `tc` caveat beyond the dossier row remains.
 6. **Leave R7 unsourced** rather than estimating it.
 
-The reason R1 comes first is that the file already recommends behaviour its own numbers would
-justify, and a single constant (`KB`) closes the gap. That is the cheapest possible fix with the
-largest payoff.
+The remaining open items are R6 (temperature coefficient of resistance) and R7 (op-amp offset,
+drift, bias, GBW, CMRR), both of which need external data. They should stay open rather than be
+estimated, because a plausible-looking wrong number is worse than an absent one.

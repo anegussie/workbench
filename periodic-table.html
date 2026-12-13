@@ -2305,7 +2305,7 @@ function showDetail(el){
         phaseNote(el)+
         row('Critical point', el.crit_k!=null ? tempText(el.crit_k)+(el.crit_p!=null ? ', '+el.crit_p+' MPa' : '') : '-')+
         row('Enthalpy of fusion', fmtVal('hf',el.hf))+row('Enthalpy of vapourisation', fmtVal('hv',el.hv))+
-        row('Molar heat capacity', fmtVal('hc',el.hc))+row('Thermal conductivity', fmtVal('tc',el.tc))+
+        row('Molar heat capacity', fmtVal('hc',el.hc))+row('Thermal conductivity', fmtVal('tc',el.tc)+(isNum(el.tc) ? ' - thermal conductivity, not a resistance tempco; this data set carries no TCR' : ''))+
         row('Thermal expansion', fmtVal('texp',el.texp)))+
       section('Structure &amp; materials',
         row('Crystal structure', esc(el.cs||'-'))+row('Pearson symbol', esc(el.pearson||'-'))+
@@ -3149,6 +3149,7 @@ const tools = {
   galA:'Al', galB:'Fe',
   wfzEl:'Cu',
   jnR:10000, jnB:20000, jnT:25, jnTUnit:'C',
+  snI:0.001, snB:1000000, snC:1, snCUnit:'pF', snT:25, snTUnit:'C',
   tvT:25, tvTUnit:'C', tvI:0.001,
   subEl:'Re', subProp:'spec',
   partM:'304 stainless', partShape:'plate', partL:300, partW:300, partT:10,
@@ -3237,7 +3238,7 @@ const tools = {
   bcVin:12, bcVout:3.3, bcIout:1, bcFsw:500, bcL:10,
   pfcP:5, pfcPf1:0.7, pfcPf2:0.95,
   shImax:10, shVs:50,
-  adcVref:3.3, adcBits:12,
+  adcVref:3.3, adcBits:12, adcRs:10000, adcBw:1000000,
   cdI:10, cdVsys:12, cdL:5, cdLenUnit:'m', cdMetal:'Cu', cdPct:3,
   wslI:2092, wslT:0.1, wslMetal:'Cu', wslInsl:'PVC',
   coordS:6, coordFuse:32, coordType:'slow', coordMetal:'Cu', coordInsl:'PVC',
@@ -3756,6 +3757,34 @@ function jnReport(){
     'Check it against the figure worth remembering: 1 k ohm at 290 K gives '+engFmt(Math.sqrt(4*KB*290*1000)*1e9,2)+' nV per sqrt(Hz), '+
     'the textbook 4.0. Going from 1k to 100k costs 10x the density, which is what the op-amp gain panel means when it '+
     'keeps feedback resistors in the 1k-100k range.</div>';
+}
+
+/* Shot noise from QE and kTC noise from KB. Both are floors that depend on neither R nor a
+   resistor choice: shot scales as sqrt(I), kTC as 1/sqrt(C). The crossover current is where the
+   two Johnson and shot floors are equal, which tells an engineer which one to attack. */
+function snReport(){
+  const out = document.getElementById('snOut');
+  const I = num(tools.snI), B = num(tools.snB), C = num(tools.snC);
+  const T = toKelvinRaw(num(tools.snT) || 0, tools.snTUnit);
+  const mul = tools.snCUnit === 'nF' ? 1e-9 : tools.snCUnit === 'pF' ? 1e-12 : 1;
+  if(!(isNum(I) && I > 0)){ out.innerHTML = '<span class="warn-note">Current must be a positive number of amperes.</span>'; return; }
+  if(!(isNum(B) && B > 0)){ out.innerHTML = '<span class="warn-note">Bandwidth must be a positive number of hertz.</span>'; return; }
+  if(!(isNum(C) && C > 0)){ out.innerHTML = '<span class="warn-note">Capacitance must be a positive number.</span>'; return; }
+  if(!(T > 0)){ out.innerHTML = '<span class="warn-note">Temperature must be above absolute zero.</span>'; return; }
+  const inRms = Math.sqrt(2*QE*I*B);
+  const ktc = Math.sqrt(KB*T/(C*mul));
+  if(![inRms, ktc].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  const R = num(tools.jnR);
+  const xover = (isNum(R) && R > 0) ? 2*KB*T/(QE*R) : null;
+  let out2 = '<div class="out"><b>'+engFmt(inRms*1e9,2)+' nA rms</b> shot noise at '+(I < 1e-3 ? engFmt(I*1e6,2)+' \u00b5A' : engFmt(I*1e3,3)+' mA')+' over '+B.toLocaleString()+' Hz</div>'+
+    '<div class="out">'+engFmt(ktc*1e6,2)+' \u00b5V rms kTC noise on '+(C < 1 ? C.toFixed(3) : C.toLocaleString())+' '+tools.snCUnit+' at '+engFmt(T,1)+' K</div>'+
+    '<div class="hint">i_n = sqrt(2 q I B) and v_n = sqrt(kB T / C). Shot noise scales as sqrt(I) while Johnson noise does not depend on current at all.'+
+    (xover !== null && isFinite(xover)
+      ? ' The two floors are equal where R^2 x 2qIB = 4kTR, that is at I = 2 kB T / (q R) = '+engFmt(xover*1e6,2)+' uA for the '+
+        (R < 1 ? R.toFixed(3) : R.toLocaleString())+' \u03a9 of the Johnson panel: above that current shot noise dominates, below it resistance does.'
+      : ' Set a resistance in the Johnson noise panel to see where the shot and Johnson floors cross.');
+  out2 += ' kTC noise depends on neither R nor I, so it is the floor a switched-capacitor or sample-and-hold stage hits regardless of how quiet the amplifier is.</div>';
+  out.innerHTML = out2;
 }
 
 /* Thermal voltage VT = kB T / QE, plus what follows from it. The drift coefficient kB/e is the
@@ -5935,13 +5964,32 @@ function adcReport(){
   const vref = num(tools.adcVref), bits = num(tools.adcBits);
   if(!(isNum(vref) && vref >= 0.01 && vref <= 1e4)){ out.innerHTML = '<span class="warn-note">Reference voltage must be between 10 mV and 10,000 V.</span>'; return; }
   if(!(isNum(bits) && bits >= 1 && bits <= 32)){ out.innerHTML = '<span class="warn-note">Resolution must be between 1 and 32 bits.</span>'; return; }
+  const rs = num(tools.adcRs), bw = num(tools.adcBw);
+  const T = toKelvinRaw(num(tools.jnT) || 0, tools.jnTUnit);
+  if(!(isNum(rs) && rs > 0)){ out.innerHTML = '<span class="warn-note">Source resistance must be a positive number of ohms.</span>'; return; }
+  if(!(isNum(bw) && bw > 0)){ out.innerHTML = '<span class="warn-note">Noise bandwidth must be a positive number of hertz.</span>'; return; }
+  if(!(T > 0)){ out.innerHTML = '<span class="warn-note">Temperature must be above absolute zero.</span>'; return; }
   const lsb = vref/Math.pow(2, bits);
   const codes = Math.pow(2, bits);
   const snr = 6.02*bits + 1.76;
   if(![lsb, codes, snr].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
+  /* Thermal floor from the Johnson panel's density, against a full-scale sine at rms Vref/(2 sqrt 2).
+     This is the term the hint below used to wave at without computing. Jitter and reference drift
+     are still absent, so this must be labelled the thermal floor only. */
+  const vss = vref/(2*Math.sqrt(2));
+  const vnoise = Math.sqrt(4*KB*T*rs)*Math.sqrt(bw);
+  const snrT = 20*Math.log10(vss/vnoise);
+  const enob = (snrT - 1.76)/6.02;
+  if(![vnoise, snrT, enob].every(isFinite)){ out.innerHTML = '<span class="warn-note">Those inputs produce an out-of-range result.</span>'; return; }
   out.innerHTML = '<div class="out"><b>'+engFmt(lsb*1e6, 1)+' &#956;V</b> per LSB ('+engFmt(lsb, 6)+' V) on a '+bits+'-bit converter with a '+engFmt(vref, 2)+' V reference</div>'+
     '<div class="out">'+codes.toLocaleString()+' codes, ideal SNR '+engFmt(snr, 1)+' dB</div>'+
-    '<div class="hint">LSB = Vref / 2^N, and every extra bit halves the step while adding 6.02 dB of ideal SNR. Real converters fall short of the ideal - noise, jitter and reference drift eat the last few bits, so a quiet reference and clean layout matter as much as the bit count.</div>';
+    '<div class="out">Thermal floor '+engFmt(vnoise*1e6, 2)+' \u00b5V rms over '+bw.toLocaleString()+' Hz from '+engOhm(rs)+': SNR '+engFmt(snrT, 1)+' dB, ENOB '+engFmt(enob, 2)+' bits'+
+      (enob < bits ? ', so thermal noise costs '+engFmt(bits - enob, 2)+' of the '+bits+'.'
+        : ' - above the '+bits+'-bit ideal, so quantization is the limit here, not noise.')+'</div>'+
+    '<div class="hint">LSB = Vref / 2^N, and every extra bit halves the step while adding 6.02 dB of ideal SNR. '+
+    'The ENOB figure is the thermal floor only - it takes the Johnson density from sqrt(4 kB T R) against a full-scale sine at rms Vref/(2 sqrt 2), '+
+    'and still ignores jitter and reference drift, so real converters fall further short than this number says. '+
+    'A quiet reference and clean layout matter as much as the bit count.</div>';
 }
 function cdropReport(){
   const out = document.getElementById('cdropOut');
@@ -6696,13 +6744,19 @@ function renderTools(){
       '<div id="wfzOut"></div></div>'+
     '<div class="calc"><h4>Johnson noise floor</h4>'+
       '<div class="fields">R <input type="number" id="jnR" aria-label="Resistance in ohms" step="any" value="'+tools.jnR+'" style="min-width:110px"> \u03a9'+
-      'over <input type="number" id="jnB" aria-label="Bandwidth in hertz" step="any" value="'+tools.jnB+'" style="min-width:110px"> Hz'+
-      'at <input type="number" id="jnT" aria-label="Temperature" value="'+tools.jnT+'"><select id="jnTUnit" aria-label="Temperature unit"><option>K</option><option selected>C</option><option>F</option></select></div>'+
+      ' over <input type="number" id="jnB" aria-label="Bandwidth in hertz" step="any" value="'+tools.jnB+'" style="min-width:110px"> Hz'+
+      ' at <input type="number" id="jnT" aria-label="Temperature" value="'+tools.jnT+'"><select id="jnTUnit" aria-label="Temperature unit"><option>K</option><option selected>C</option><option>F</option></select></div>'+
       '<div id="jnOut"></div></div>'+
     '<div class="calc"><h4>Thermal voltage and transconductance</h4>'+
       '<div class="fields">at <input type="number" id="tvT" aria-label="Temperature" value="'+tools.tvT+'"><select id="tvTUnit" aria-label="Temperature unit"><option>K</option><option selected>C</option><option>F</option></select>'+
-      'current <input type="number" id="tvI" aria-label="Current in amperes" step="any" value="'+tools.tvI+'" style="min-width:110px"> A</div>'+
+      ' current <input type="number" id="tvI" aria-label="Current in amperes" step="any" value="'+tools.tvI+'" style="min-width:110px"> A</div>'+
       '<div id="tvOut"></div></div>'+
+    '<div class="calc"><h4>Shot and kTC noise floors</h4>'+
+      '<div class="fields">current <input type="number" id="snI" aria-label="Current in amperes" step="any" value="'+tools.snI+'" style="min-width:110px"> A'+
+      ' over <input type="number" id="snB" aria-label="Bandwidth in hertz" step="any" value="'+tools.snB+'" style="min-width:110px"> Hz'+
+      ' on capacitance <input type="number" id="snC" aria-label="Sampling capacitance" step="any" value="'+tools.snC+'"><select id="snCUnit" aria-label="Capacitance unit"><option selected>pF</option><option>nF</option><option>F</option></select>'+
+      ' at <input type="number" id="snT" aria-label="Temperature" value="'+tools.snT+'"><select id="snTUnit" aria-label="Temperature unit"><option>K</option><option selected>C</option><option>F</option></select></div>'+
+      '<div id="snOut"></div></div>'+
     '<div class="calc"><h4>Element substitutes</h4>'+
       '<div class="fields">need a stand-in for <select id="subEl" aria-label="Element to replace">'+ELEMENTS.map(e => '<option value="'+e.s+'"'+(e.s===tools.subEl?' selected':'')+'>'+e.s+' '+e.n+'</option>').join('')+'</select>'+
       'match on <select id="subProp" aria-label="Property to match">'+[['spec','specific stiffness'],['vickers','hardness'],['mp','melting point'],['cond','conductivity'],['rho','density'],['tdiff','thermal diffusivity']].map(p => '<option value="'+p[0]+'"'+(p[0]===tools.subProp?' selected':'')+'>'+p[1]+'</option>').join('')+'</select></div>'+
@@ -7024,7 +7078,9 @@ function renderTools(){
       '<div class="fields">'+chainRow([
         {from:'shVs', to:'adcVref', label:'sense V to ADC reference'}])+'</div></div>'+
     '<div class="calc"><h4>ADC resolution</h4>'+
-      '<div class="fields">reference <input type="number" id="adcVref" aria-label="ADC reference voltage, volts" step="any" value="'+tools.adcVref+'"> V, resolution <input type="number" id="adcBits" aria-label="ADC resolution, bits" step="any" value="'+tools.adcBits+'"> bits</div>'+
+      '<div class="fields">reference <input type="number" id="adcVref" aria-label="ADC reference voltage, volts" step="any" value="'+tools.adcVref+'"> V, resolution <input type="number" id="adcBits" aria-label="ADC resolution, bits" step="any" value="'+tools.adcBits+'"> bits'+
+      ' source <input type="number" id="adcRs" aria-label="Source resistance in ohms" step="any" value="'+tools.adcRs+'"> \u03a9'+
+      ' over <input type="number" id="adcBw" aria-label="Noise bandwidth in hertz" step="any" value="'+tools.adcBw+'"> Hz</div>'+
       '<div id="adcOut"></div></div>'+
     '<div class="calc"><h4>DC cable voltage drop</h4>'+
       '<div class="fields">current <input type="number" id="cdI" aria-label="Load current, amps" step="any" value="'+tools.cdI+'"> A, system <input type="number" id="cdVsys" aria-label="System voltage, volts" step="any" value="'+tools.cdVsys+'"> V, one-way length <input type="number" id="cdL" aria-label="One-way cable length" step="any" value="'+tools.cdL+'"> <select id="cdLenUnit" aria-label="Cable length unit">'+['m','ft'].map(u => '<option'+(u===tools.cdLenUnit?' selected':'')+'>'+u+'</option>').join('')+'</select></div>'+
@@ -7192,13 +7248,19 @@ function renderTools(){
   on('galA', e => { tools.galA = e.target.value; galReport(); });
   on('galB', e => { tools.galB = e.target.value; galReport(); });
   on('wfzEl', e => { tools.wfzEl = e.target.value; wfzReport(); });
-  on('jnR', e => { tools.jnR = num(e.target.value); jnReport(); });
+  on('jnR', e => { tools.jnR = num(e.target.value); jnReport(); snReport(); });
   on('jnB', e => { tools.jnB = num(e.target.value); jnReport(); });
-  on('jnT', e => { tools.jnT = num(e.target.value); jnReport(); });
+  on('jnT', e => { tools.jnT = num(e.target.value); jnReport(); adcReport(); snReport(); });
   on('tvT', e => { tools.tvT = num(e.target.value); tvReport(); });
   on('tvI', e => { tools.tvI = num(e.target.value); tvReport(); });
-  document.getElementById('jnTUnit').addEventListener('change', e => { tools.jnTUnit = e.target.value; jnReport(); });
+  document.getElementById('jnTUnit').addEventListener('change', e => { tools.jnTUnit = e.target.value; jnReport(); adcReport(); snReport(); });
   document.getElementById('tvTUnit').addEventListener('change', e => { tools.tvTUnit = e.target.value; tvReport(); });
+  on('snI', e => { tools.snI = num(e.target.value); snReport(); });
+  on('snB', e => { tools.snB = num(e.target.value); snReport(); });
+  on('snC', e => { tools.snC = num(e.target.value); snReport(); });
+  on('snT', e => { tools.snT = num(e.target.value); snReport(); });
+  document.getElementById('snCUnit').addEventListener('change', e => { tools.snCUnit = e.target.value; snReport(); });
+  document.getElementById('snTUnit').addEventListener('change', e => { tools.snTUnit = e.target.value; snReport(); });
   on('subEl', e => { tools.subEl = e.target.value; subReport(); });
   document.getElementById('subProp').addEventListener('change', e => { tools.subProp = e.target.value; subReport(); });
   on('partM', e => { tools.partM = e.target.value; partReport(); });
@@ -7457,6 +7519,7 @@ function renderTools(){
   ['pfcP','pfcPf1','pfcPf2'].forEach(id => on(id, e => { tools[id] = num(e.target.value); pfcReport(); }));
   ['shImax','shVs'].forEach(id => on(id, e => { tools[id] = num(e.target.value); shuntReport(); }));
   ['adcVref','adcBits'].forEach(id => on(id, e => { tools[id] = num(e.target.value); adcReport(); }));
+  ['adcRs','adcBw'].forEach(id => on(id, e => { tools[id] = num(e.target.value); adcReport(); }));
   ['cdI','cdL','cdVsys','cdPct'].forEach(id => on(id, e => { tools[id] = num(e.target.value); cdropReport(); }));
   document.getElementById('cdLenUnit').addEventListener('change', e => { tools.cdLenUnit = e.target.value; cdropReport(); });
   document.getElementById('cdMetal').addEventListener('change', e => { tools.cdMetal = e.target.value; cdropReport(); });
@@ -7558,7 +7621,7 @@ function renderTools(){
   formulaReport(); solutionReport(); gasReport(); phaseReport(); selectorReport();
   heatReport(); activityReport(); htReport(); phReport(); percentReport(); alloyReport(); unitReport(); cellReport(
 );
-  vpReport(); galReport(); wfzReport(); jnReport(); tvReport(); subReport(); partReport(); wireReport(); insReport();
+  vpReport(); galReport(); wfzReport(); jnReport(); snReport(); tvReport(); subReport(); partReport(); wireReport(); insReport();
   beamReport(); buckReport(); torsReport(); pcbReport(); rebarReport(); thermalStressReport(); transientReport();
   pvReport(); boltReport(); sprReport(); skinReport(); xrdReport(); rtdReport(); combReport();
   pipeReport(); cylReport(); acReport(); fltReport(); wslReport(); earthReport(); rodReport(); brgReport(); ledReport(); battReport();

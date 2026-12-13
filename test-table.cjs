@@ -4582,3 +4582,147 @@ suite('Thermal voltage yields transconductance and the 60 mV per decade figure',
       errs.slice(0, 2).join('; '));
   } finally { await page.close(); }
 });
+
+suite('Shot and kTC noise floors follow sqrt(2qIB) and sqrt(kBT/C)', async () => {
+  /* Independent reference from the constants the file defines:
+       QE = 1.602176634e-19 C, kB = 1.380649e-23 J/K
+     i_n = sqrt(2 q I B):  1 mA over 1 MHz -> 17.90 nA rms; 1 uA over 1 MHz -> 0.57 nA rms
+     v_n = sqrt(kB T / C): 1 pF at 298.15 K -> 64.16 uV rms; 1 nF -> 2.03 uV; 1 uF -> 0.064 uV
+     Crossover where the shot and Johnson floors are equal, R^2 x 2qIB = 4kTR, i.e. I = 2 kB T/(q R):
+       51.39 uA at 1k, 5.14 uA at 10k, 0.51 uA at 100k, all at 298.15 K over 1 MHz.
+     The crossover reads tools.jnR, so changing that panel must refresh this one - that coupling is
+     the thing worth testing, because a stale value here would silently mislead. */
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#snOut', { timeout: 10000 });
+    const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
+    const run = (I, B, C, unit) => page.evaluate(([i, b, c, u]) => {
+      tools.snI = i; tools.snB = b; tools.snC = c; tools.snCUnit = u; snReport();
+      return document.getElementById('snOut').innerText.replace(/\n/g, ' | ');
+    }, [I, B, C, unit]);
+
+    const t1m = await run(0.001, 1e6, 1, 'pF');
+    check('1 mA over 1 MHz gives 17.90 nA rms shot noise',
+      Math.abs(num(/([\d.]+) nA rms/, t1m) - 17.90) < 0.02, t1m.slice(0, 200));
+    check('1 pF at 298.15 K gives 64.16 uV rms kTC noise',
+      Math.abs(num(/([\d.]+) \u00b5V rms kTC/, t1m) - 64.16) < 0.02, t1m.slice(0, 220));
+
+    const t1u = await run(0.000001, 1e6, 1, 'pF');
+    check('1 uA over 1 MHz gives 0.57 nA rms, not 10 uA',
+      Math.abs(num(/([\d.]+) nA rms/, t1u) - 0.57) < 0.02, t1u.slice(0, 200));
+    check('sub-milliamp currents print in uA rather than 0.001 mA',
+      /0\.57 nA rms shot noise at 1\.00 \u00b5A/.test(t1u), t1u.slice(0, 200));
+
+    const t1n = await run(0.001, 1e6, 1000, 'pF');
+    check('1 nF holds 2.03 uV rms', Math.abs(num(/([\d.]+) \u00b5V rms kTC/, t1n) - 2.03) < 0.02, t1n.slice(0, 220));
+    check('a nanofarad-scale value prints without a spurious decimal tail', /1,000 pF/.test(t1n), t1n.slice(0, 220));
+
+    const xover = R => page.evaluate(r => {
+      tools.jnR = r; jnReport(); snReport();
+      return document.getElementById('snOut').innerText;
+    }, R);
+    for (const [R, want] of [[1000, 51.39], [10000, 5.14], [100000, 0.51]]) {
+      const t = await xover(R);
+      check(`crossover current is ${want} uA at ${R} ohm`,
+        Math.abs(num(/I = 2 kB T \/ \(q R\) = ([\d.]+) uA/, t) - want) < 0.01, t.slice(0, 300));
+    }
+    check('the crossover refreshes when the Johnson resistance changes',
+      Math.abs(num(/= ([\d.]+) uA/, await xover(100000)) - 0.51) < 0.01, 'expected 0.51 uA, not a stale value');
+
+    check('a zero current is refused', /positive number of amperes/.test(await run(0, 1e6, 1, 'pF')), 'expected a refusal');
+    check('a zero capacitance is refused', /positive number/.test(await run(0.001, 1e6, 0, 'pF')), 'expected a refusal');
+    check('a sub-absolute-zero temperature is refused',
+      /above absolute zero/.test(await run(0.001, 1e6, 1, 'pF') && await page.evaluate(() => { tools.snT = -300; snReport(); return document.getElementById('snOut').innerText; })), 'expected a refusal');
+
+    check('no page errors while probing the shot and kTC panel', errs.length === 0,
+      errs.slice(0, 2).join('; '));
+  } finally { await page.close(); }
+});
+
+suite('ADC panel folds the Johnson floor into effective bits', async () => {
+  /* Independent reference. Signal is a full-scale sine at rms Vref/(2 sqrt 2), noise is the Johnson
+     density integrated over the stated bandwidth:
+       1 V, 16-bit, 10k, 1 MHz -> noise 12.83 uV rms, SNR 88.80 dB, ENOB 14.46 bits, costs 1.54
+       3.3 V, 12-bit, 10k, 1 MHz -> SNR 99.17 dB, ENOB 16.18 bits, which exceeds 12, so quantization
+     is the limit and the panel must NOT claim thermal noise costs 4.18 bits. That branch is the
+     defect this suite exists to lock down. The panel draws its temperature from tools.jnT, so a
+     temperature change in the Johnson panel must refresh it too. */
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => switchTab('tools'));
+    await page.waitForSelector('#adcOut', { timeout: 10000 });
+    const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
+    const run = (vref, bits, rs, bw) => page.evaluate(([v, n, r, b]) => {
+      tools.adcVref = v; tools.adcBits = n; tools.adcRs = r; tools.adcBw = b; adcReport();
+      return document.getElementById('adcOut').innerText.replace(/\n/g, ' | ');
+    }, [vref, bits, rs, bw]);
+
+    const t16 = await run(1.0, 16, 10000, 1e6);
+    check('1 V 16-bit against 10k over 1 MHz gives 88.8 dB and 14.46 ENOB',
+      Math.abs(num(/SNR ([\d.]+) dB, ENOB ([\d.]+) bits/, t16) - 88.8) < 0.1 &&
+      Math.abs(num(/ENOB ([\d.]+) bits/, t16) - 14.46) < 0.02, t16.slice(0, 260));
+    check('thermal noise costs 1.54 of the 16 bits',
+      Math.abs(num(/costs ([\d.]+) of the 16/, t16) - 1.54) < 0.02, t16.slice(0, 260));
+    check('the hint labels the figure as the thermal floor only, still ignoring jitter',
+      /thermal floor only/.test(t16) && /still ignores jitter/.test(t16), t16.slice(0, 400));
+
+    const t12 = await run(3.3, 12, 10000, 1e6);
+    check('12-bit 3.3 V gives 99.2 dB and 16.18 ENOB',
+      Math.abs(num(/SNR ([\d.]+) dB, ENOB ([\d.]+) bits/, t12) - 99.2) < 0.1 &&
+      Math.abs(num(/ENOB ([\d.]+) bits/, t12) - 16.18) < 0.02, t12.slice(0, 260));
+    check('when ENOB exceeds the bit count it says quantization is the limit, never a negative cost',
+      /quantization is the limit here, not noise/.test(t12) && !/costs/.test(t12), t12.slice(0, 300));
+    check('the source resistance is rendered through engOhm, not as a dash',
+      /10\.00 k\u03a9/.test(t12), t12.slice(0, 260));
+
+    await page.evaluate(() => { tools.jnT = 100; tools.jnTUnit = 'C'; jnReport(); adcReport(); snReport(); });
+    const hot = await page.evaluate(() => document.getElementById('adcOut').innerText.replace(/\n/g, ' | '));
+    check('raising the Johnson temperature refreshes the ADC thermal floor, scaling as sqrt(T)',
+      Math.abs(num(/Thermal floor ([\d.]+) \u00b5V rms/, hot) - 14.36) < 0.02, hot.slice(0, 260));
+
+    check('a non-positive source resistance is refused', /positive number of ohms/.test(await run(1.0, 16, 0, 1e6)), 'expected a refusal');
+    check('a zero bandwidth is refused', /positive number of hertz/.test(await run(1.0, 16, 10000, 0)), 'expected a refusal');
+
+    check('no page errors while probing the ADC thermal floor', errs.length === 0,
+      errs.slice(0, 2).join('; '));
+  } finally { await page.close(); }
+});
+
+suite('The dossier says tc is thermal conductivity, not a resistance tempco', async () => {
+  /* tc is thermal conductivity in W/m K, and the data set carries no temperature coefficient of
+     resistance anywhere. An analog engineer reaching for copper's tempco and finding 401 gets a
+     number wrong by orders of magnitude that looks plausible, so the dossier row must say so.
+     The note must also survive the US unit switch, where fmtVal renders BTU/h ft F instead, and it
+     must not duplicate the unit fmtVal already appends. */
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    /* The dossier carries two "Thermal conductivity" occurrences: a summary block and the detailed
+       row. The caveat belongs to the detailed row, so slice around the caveat itself rather than
+       the first match, which would read as missing. */
+    const row = () => page.evaluate(() => {
+      const t = document.getElementById('dc').innerText;
+      const j = t.indexOf('resistance tempco');
+      return j < 0 ? '(no caveat)' : t.slice(Math.max(0, j - 80), j + 90).replace(/\n/g, ' ');
+    });
+    await page.evaluate(() => showDetail(elOf('Cu')));
+    await page.waitForTimeout(300);
+    const si = await row();
+    check('copper reports 401.0 W/m K with the tempco caveat',
+      /401\.0 W\/m K/.test(si) && /not a resistance tempco/.test(si) && /carries no TCR/.test(si), si);
+    check('the unit is not printed twice', (si.match(/W\/m K/g) || []).length === 1, si);
+
+    await page.evaluate(() => { state.units = 'US'; showDetail(elOf('Cu')); });
+    await page.waitForTimeout(300);
+    const us = await row();
+    check('the caveat survives the US unit switch without claiming W/m K',
+      /BTU\/h ft F/.test(us) && /not a resistance tempco/.test(us) && !/W\/m K/.test(us), us);
+
+    await page.evaluate(() => showDetail(elOf('H')));
+    await page.waitForTimeout(300);
+    check('an element with tc still carries the caveat', /not a resistance tempco/.test(await row()), await row());
+
+    check('no page errors while probing the tc caveat', errs.length === 0,
+      errs.slice(0, 2).join('; '));
+  } finally { await page.close(); }
+});
