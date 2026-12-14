@@ -36,7 +36,15 @@ const StudioScope=(()=>{
     const ch0=channels.find(c=>c.i===0),ch1=channels.find(c=>c.i===1);
     let math=null;
     if(!phase&&(mathMode==='diff'||mathMode==='power')&&ch0&&ch1){
-      const vals=pts.map(p=>mathMode==='diff'?p.values[0][0]-p.values[1][0]:p.values[0][0]*p.values[1][0]);
+      const vals=pts.map(p=>{
+        if(mathMode==='diff'&&ac){
+          const [m1,p1]=p.values[0],[m2,p2]=p.values[1];
+          const re=m1*Math.cos(p1*Math.PI/180)-m2*Math.cos(p2*Math.PI/180);
+          const im=m1*Math.sin(p1*Math.PI/180)-m2*Math.sin(p2*Math.PI/180);
+          return Math.hypot(re,im);
+        }
+        return mathMode==='diff'?p.values[0][0]-p.values[1][0]:p.values[0][0]*p.values[1][0];
+      });
       const mLow=Math.min(...vals),mHigh=Math.max(...vals);
       let sumSq=0,sumAvg=0;
       for(let j=1;j<pts.length;j++){

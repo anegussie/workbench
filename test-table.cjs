@@ -607,6 +607,14 @@ suite('Schematic Studio interchange and wire editing',async()=>{
       ota5.corner='FF'; const iFF=Math.abs(StudioMath.calculate(ota5,om).bias.i.M3[0]);
       ota5.corner='SS'; const iSS=Math.abs(StudioMath.calculate(ota5,om).bias.i.M3[0]);
       ota5.parts.find(p=>p.id==='M1').match='DIFF_A';
+      ota5.parts.find(p=>p.id==='M2').match='DIFF_A';
+      ota5.parts.find(p=>p.id==='M2').l=1.5;
+      ota5.parts.find(p=>p.id==='M1').gamma=0.45;
+      const om2=connect(ota5), oRun2=StudioMath.calculate(ota5,om2);
+      const mopBody=StudioBench.mosOp(om2.parts.find(p=>p.id==='M1'),oRun2.bias);
+      const ercMatch=StudioBench.review(ota5,om2,oRun,null,null).some(r=>r.check==='Match group'&&r.status==='Fail');
+      const oSpice=StudioExport.spice(ota5,om2), oImp=StudioExport.importSpice(oSpice);
+      const lamRt=oSpice.includes('LAMBDA=')&&oImp.parts.some(p=>p.t==='M'&&p.lambda>0);
       const xsch=StudioExport.xschemSch(ota5,om);
       const icBlocksOk=['cmos_inv','cmos_mirror','cmos_cascode','cmos_diff','cmos_ota5'].every(k=>!!StudioExport.blocks[k]);
       const wlLabel=StudioDrawing.value(ota5.parts.find(p=>p.id==='M1'));
@@ -614,7 +622,8 @@ suite('Schematic Studio interchange and wire editing',async()=>{
         hOk:Math.abs(hOut-2)<1e-6&&hRt.parts.some(p=>p.t==='H'&&p.v===0.01),
         pfOk:pRun.bias.v[connect(pnp).names['R1.a']][0]>1&&fRun.bias.v[connect(pmos).names['R1.a']][0]>1,
         tempOk:vHot>vCold&&Math.abs(vHot-vCold)>0.05,bridgesOk,sheetOk:baseSheet.parts.length>beforeN+3,
-        icStudioOk:!!mop&&['SAT','TRI','CUT'].includes(mop.region)&&Number.isFinite(mop.ro)&&iFF>iSS&&
+        icStudioOk:!!mop&&['SAT','TRI','CUT'].includes(mop.region)&&Number.isFinite(mop.ro)&&mop.cgs>0&&mop.cgd>0&&
+          mopBody.vthEff>mop.vthEff&&iFF>iSS&&ercMatch&&lamRt&&
           xsch.includes('xschem version')&&xsch.includes('devices/nmos4.sym')&&xsch.includes('W=')&&xsch.includes('match=DIFF_A')&&icBlocksOk&&wlLabel.includes('u/')};
     });
     check('all example netlists preserve pin nets, device values and transient waveforms',report.examples.every(r=>r[1]),report.examples);

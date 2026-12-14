@@ -779,8 +779,9 @@ const SchematicStudio=(()=>{
           input('icW','Width W · µm',p.w||0,0,1e5)+input('icL','Length L · µm',p.l||0.5,0.01,1e4)+
           input('icMult','Multiplier m',p.mult||1,1,1000)+input('icKp','µCox · µA/V²',p.kp||(p.t==='F'?95:260),1,5000)+
           input('icLam','Modulation λ · 1/V',p.lambda||0,0,5)+
+          input('icGam','Body γ · √V',p.gamma||0,0,2)+
           textField('matchGrp','Match group (layout)',p.match||'')+
-          '<small>Setting W > 0 updates K = µCox · m · (W/L). λ > 0 enables finite ro = 1/(λ·ID).</small></details>';
+          '<small>W/L updates K and auto-derives Cgs/Cgd. λ enables finite ro; γ enables body effect.</small></details>';
       }
       if(p.t==='O')number('sat','Output swing · ±V',.001);
       const dc=run?.bias;
@@ -792,6 +793,7 @@ const SchematicStudio=(()=>{
         const mosInfo=mop?'<div>Region<strong style="color:'+(mop.region==='SAT'?'#4ade80':mop.region==='TRI'?'#ffcc78':'#94a3b8')+'">'+mop.region+'</strong></div>'+
           '<div>gm / gm/ID<strong>'+schFmt(mop.gm,'S')+' · '+icFmt(mop.gmid)+' V⁻¹</strong></div>'+
           (Number.isFinite(mop.ro)?'<div>ro / gm·ro<strong>'+schFmt(mop.ro,'Ω')+' · '+icFmt(mop.gmro)+'×</strong></div>':'')+
+          (mop.cgs?'<div>Cgs / Cgd<strong>'+schFmt(mop.cgs,'F')+' · '+schFmt(mop.cgd,'F')+'</strong></div>':'')+
           '<div>Vds − Vdsat<strong>'+schFmt(mop.headroom,'V')+'</strong></div>':'';
         html+='<div class="st-readout"><small>DC operating point</small>'+[['Voltage',v,'V'],['Current',i,'A'],[p.t==='U'?'Output power':'Power',p.t==='U'?-v*i:v*i,'W']].map(([k,x,u])=>'<div>'+k+'<strong>'+schFmt(x,u)+'</strong></div>').join('')+mosInfo+badge+'</div>';
       }
@@ -884,9 +886,9 @@ const SchematicStudio=(()=>{
         edit(()=>p.samples=arr);
       };
     }
-    for(const k of ['icW','icL','icMult','icKp','icLam'])if($(k))$(k).onchange=()=>{
-      const w=+$('icW').value, l=Math.max(0.01,+$('icL').value||0.5), mlt=Math.max(1,Math.round(+$('icMult').value||1)), kp=Math.max(1,+$('icKp').value||(p.t==='F'?95:260)), lam=Math.max(0,+$('icLam').value||0);
-      edit(()=>{ p.w=w>0?w:0; p.l=l; p.mult=mlt; p.kp=kp; p.lambda=lam; if(w>0) p.v=+(kp*1e-6*mlt*(w/l)).toPrecision(5); });
+    for(const k of ['icW','icL','icMult','icKp','icLam','icGam'])if($(k))$(k).onchange=()=>{
+      const w=+$('icW').value, l=Math.max(0.01,+$('icL').value||0.5), mlt=Math.max(1,Math.round(+$('icMult').value||1)), kp=Math.max(1,+$('icKp').value||(p.t==='F'?95:260)), lam=Math.max(0,+$('icLam').value||0), gam=Math.max(0,+$('icGam').value||0);
+      edit(()=>{ p.w=w>0?w:0; p.l=l; p.mult=mlt; p.kp=kp; p.lambda=lam; p.gamma=gam; if(w>0) p.v=+(kp*1e-6*mlt*(w/l)).toPrecision(5); });
     };
     if($('matchGrp'))$('matchGrp').onchange=e=>edit(()=>p.match=e.target.value.trim().slice(0,16));
     for(const k of keys)numberChange(k,p);

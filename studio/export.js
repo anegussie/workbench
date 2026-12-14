@@ -226,10 +226,11 @@ const StudioExport=(()=>{
       else if('DZQPMF'.includes(p.t)){
         const model='mod_'+id;
         const terminals='DZ'.includes(p.t)?pair:[id,p.a,p.ctrl,p.b,...('MF'.includes(p.t)?[p.b]:[])].join(' ');
-        lines.push(terminals+' '+model);
+        const wlNote='MF'.includes(p.t)&&p.w&&p.l?' ; W='+p.w+'u L='+p.l+'u m='+(p.mult||1):'';
+        lines.push(terminals+' '+model+wlNote);
         const spec=p.t==='D'?'D(IS='+p.v+')':p.t==='Z'?'D(IS=1e-12 BV='+p.v+')':
           p.t==='Q'?'NPN(BF='+p.v+' IS=1e-15)':p.t==='P'?'PNP(BF='+p.v+' IS=1e-15)':
-          (p.t==='M'?'NMOS':'PMOS')+'(VTO='+p.vt+' KP='+p.v+')';
+          (p.t==='M'?'NMOS':'PMOS')+'(VTO='+p.vt+' KP='+p.v+(p.lambda?' LAMBDA='+p.lambda:'')+')';
         models.push('.model '+model+' '+spec);
       }else if(p.t==='E'||p.t==='O'){
         lines.push([id,p.a,0,p.ctrl,p.neg||0,p.v].join(' ')+(p.t==='O'?' ; Studio opamp':''));
@@ -548,7 +549,7 @@ const StudioExport=(()=>{
         if(models.has(name))throw Error('Duplicate model '+name);
         for(const item of model[3].trim().split(/[,\s]+/).filter(Boolean)){
           const [k,v]=item.toUpperCase().split('=');
-          if(!({D:['IS','BV'],NPN:['BF','IS'],PNP:['BF','IS'],NMOS:['KP','VTO'],PMOS:['KP','VTO']})[type].includes(k))throw Error('Unsupported model parameter '+item);
+          if(!({D:['IS','BV'],NPN:['BF','IS'],PNP:['BF','IS'],NMOS:['KP','VTO','LAMBDA'],PMOS:['KP','VTO','LAMBDA']})[type].includes(k))throw Error('Unsupported model parameter '+item);
           values[k]=num(v);
         }
         if((type==='NPN'||type==='PNP')&&values.IS!=null&&values.IS!==1e-15)throw Error('Studio BJT uses IS=1e-15');
@@ -627,7 +628,7 @@ const StudioExport=(()=>{
             if(t==='Q'||t==='P')part.v=v.BF??100;
             else{
               if(toks[3].toUpperCase()!==toks[4].toUpperCase())throw Error('MOS bulk must connect to source');
-              part.v=v.KP??2e-5;part.vt=v.VTO??0;
+              part.v=v.KP??2e-5;part.vt=v.VTO??0;if(v.LAMBDA!=null)part.lambda=v.LAMBDA;
             }
           }
         }

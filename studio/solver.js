@@ -62,11 +62,19 @@ function schSolve(m,f=0,dt=0,prev=null,level=1,ctx=null){
         if(dt)rhs(k,-p.v*prev.i[p.id][0]/dt);
       }
     }else if(ctx?.models[p.id]){
-      if(p.t==='M'&&p.cgs&&(dt||f)){
-        const c=idx(p.ctrl),g=dt?p.cgs/dt:0,y=w*p.cgs;
-        stamp(c,c,g,y);stamp(b,b,g,y);stamp(c,b,-g,-y);stamp(b,c,-g,-y);
-        if(dt){
-          const hist=g*(prev.v[p.ctrl][0]-prev.v[p.b][0]);rhs(c,hist);rhs(b,-hist);
+      if('MF'.includes(p.t)&&(dt||f)){
+        const cgs=p.cgs||(p.w&&p.l?(2/3)*8.5e-15*p.w*p.l*(p.mult||1):0);
+        const cgd=p.cgd||(p.w?0.35e-15*p.w*(p.mult||1):0);
+        const c=idx(p.ctrl);
+        if(cgs){
+          const g=dt?cgs/dt:0,y=w*cgs;
+          stamp(c,c,g,y);stamp(b,b,g,y);stamp(c,b,-g,-y);stamp(b,c,-g,-y);
+          if(dt){const hist=g*(prev.v[p.ctrl][0]-prev.v[p.b][0]);rhs(c,hist);rhs(b,-hist);}
+        }
+        if(cgd){
+          const g=dt?cgd/dt:0,y=w*cgd;
+          stamp(c,c,g,y);stamp(a,a,g,y);stamp(c,a,-g,-y);stamp(a,c,-g,-y);
+          if(dt){const hist=g*(prev.v[p.ctrl][0]-prev.v[p.a][0]);rhs(c,hist);rhs(a,-hist);}
         }
       }
       for(const law of ctx.models[p.id]){
@@ -172,7 +180,8 @@ const StudioMath=(()=>{
         const i=Math.sign(vsd)*i0*clm+vsd*1e-10;
         law(b,a,i,vsd>=0?[[a,-gd],[b,gd+gm],[c,-gm]]:[[a,-gd-gm],[b,gd],[c,gm]]);
       }else{
-        const pvt=Math.max(0.05,(p.vt||0)+dvth), pkp=p.v*muMul, lam=p.lambda||0;
+        const vsb=Math.max(0,voltage(b)), dBody=p.gamma?p.gamma*(Math.sqrt(0.7+vsb)-Math.sqrt(0.7)):0;
+        const pvt=Math.max(0.05,(p.vt||0)+dvth+dBody), pkp=p.v*muMul, lam=p.lambda||0;
         if(p.ron){
           const g=u>pvt?1/p.ron:1e-10;
           law(a,b,g*v,[[a,g],[b,-g]]);continue;

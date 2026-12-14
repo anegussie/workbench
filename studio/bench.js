@@ -28,12 +28,16 @@ const StudioBench=(()=>{
     if(!b||!'MF'.includes(p.t))return null;
     const sgn=p.t==='F'?-1:1;
     const vg=b.v[p.ctrl]?.[0]??0, vs=b.v[p.b]?.[0]??0, vd=b.v[p.a]?.[0]??0;
-    const vgs=sgn*(vg-vs), vds=sgn*(vd-vs), vov=vgs-(p.vt||0), id=Math.abs(b.i[p.id]?.[0]||0);
+    const dBody=p.t==='M'&&p.gamma?p.gamma*(Math.sqrt(0.7+Math.max(0,vs))-Math.sqrt(0.7)):0;
+    const vthEff=(p.vt||0)+dBody;
+    const vgs=sgn*(vg-vs), vds=sgn*(vd-vs), vov=vgs-vthEff, id=Math.abs(b.i[p.id]?.[0]||0);
     const region=vov<=1e-4?'CUT':vds>=vov?'SAT':'TRI';
     const gm=vov>1e-4?p.v*Math.min(vov,Math.max(0,vds))*(1+(p.lambda||0)*Math.abs(vds)):0;
     const gmid=id>1e-12?gm/id:0, headroom=vds-Math.max(0,vov);
     const ro=p.lambda&&id>1e-12?1/(p.lambda*id):Infinity, gmro=Number.isFinite(ro)?gm*ro:Infinity;
-    return {vgs,vds,vov,id,region,gm,gmid,headroom,ro,gmro};
+    const cgs=p.cgs||(p.w&&p.l?(2/3)*8.5e-15*p.w*p.l*(p.mult||1):0);
+    const cgd=p.cgd||(p.w?0.35e-15*p.w*(p.mult||1):0);
+    return {vgs,vds,vov,vthEff,id,region,gm,gmid,headroom,ro,gmro,cgs,cgd};
   }
   function overlay(svg,s,m,run){
     if(!run||!s.layer||s.layer==='off')return;
@@ -171,7 +175,7 @@ const StudioBench=(()=>{
     const row=(check,status,text,id,fix)=>rows.push({check,status,text,id,fix});
     if(m.faults.length)m.faults.forEach(f=>row('Circuit','Fail',f.text,f.id));
     else row('Connectivity','Pass',m.parts.length+' parts · '+Object.keys(m.nets).length+' nets');
-    if(!s.targets.length)row('Targets','Missing','Define bounds under Targets.');
+    if(!s.targets?.length)row('Targets','Missing','Define bounds under Targets.');
     else if(result){
       s.targets.forEach((t,i)=>row(StudioDesign.fields[t.type],result.margins[i]<0?'Fail':'Pass',
         schFmt(result.margins[i],StudioDesign.targetUnit(t,s))+' margin'+(result.margins[i]<0?' · Check Diagnostics for corrections.':''),t.id));
@@ -193,6 +197,10 @@ const StudioBench=(()=>{
         icFmt(q.temp)+' °C · '+icFmt(p.tmax-q.temp)+' °C margin. Check thermal path.',id);
       else if(q.heat>0&&!'O'.includes(t))row('Temperature','Missing','Enter thermal resistance and temperature limit.',id);
       if(t==='O'&&(!p.gbw||!p.slew||!p.rail))row('Amplifier model','Missing','Specify bandwidth, slew and supplies.',id);
+      if(t==='M'||t==='F'){
+        const mop=mosOp(p,b);
+        if(mop&&mop.region==='TRI')row('MOSFET region','Review',id+' is in triode (Vds−Vdsat = '+schFmt(mop.headroom,'V')+'). Check bias headroom.',id);
+      }
       if(t==='M'&&(!p.ron||!p.cgs))row('NMOS model','Review','Confirm on-state behavior and gate capacitance.',id);
       if(t==='L'&&s.mode==='ac'&&p.srf&&s.end>=p.srf)row('Inductor model','Review','Sweep reaches self-resonance. Verify with impedance data.',id);
       if(t==='C'&&!p.esr)row('Capacitor model','Review','Ideal ESR. Check dielectric, bias and ESR.',id);
@@ -212,6 +220,12 @@ const StudioBench=(()=>{
         row('Decoupling',!p.minC?'Missing':c<p.minC?'Fail':'Pass',schFmt(c,'F')+' to ground. '+(p.minC?'Minimum '+schFmt(p.minC,'F')+'.':'Enter required output capacitance.')+
           (c<p.minC?' Add effective capacitance and verify stability.':''),id,fix);
       }
+    }
+    const mGroups=new Map();
+    for(const p of m.parts)if('MF'.includes(p.t)&&p.match){(mGroups.get(p.match)??mGroups.set(p.match,[]).get(p.match)).push(p);}
+    for(const [grp,list] of mGroups){
+      if(list.length>=2&&list.some(p=>p.t!==list[0].t||(p.l||0)!==(list[0].l||0)))
+        row('Match group','Fail','Match group '+grp+' has mismatched device type or channel length L.',list[0].id);
     }
     if(!rows.some(r=>r.check==='Rating'||r.check.startsWith('DC ')))row('DC ratings','Missing','No component ratings checked.');
     return rows;
