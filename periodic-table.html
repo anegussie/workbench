@@ -10652,11 +10652,69 @@ function renderIcEm(box,s){
         '<div class="pb-warn-item '+(emOk?'pass':'fail')+'">'+(emOk?'M'+s.layer+' current density is within '+icFmt(ev.jLim)+' mA/µm EM limit.':'EM violation on M'+s.layer+': widen trace to ≥ '+icFmt(ev.minWidthEm)+' µm or add parallel stripes.')+'</div>'+
         '<div class="pb-warn-item '+(ev.bufPs<ev.unbufPs?'pass':'info')+'">Effective capacitance (with '+em.miller+'× Miller coupling): '+icFmt(ev.cEffPerUm)+' fF/µm.</div>'+
       '</div>'+
-    '</section></div>';
+    '</section></div>'+
+    (function(){
+      const sr=icEvaluateSram(s), es=icEvaluateEsd(s), ck=icEvaluateClockTree(s);
+      return '<div class="pb-split" style="margin-top:10px">'+
+        '<section class="ic-box"><h3>6T SRAM Bitcell Stability (Read SNM &amp; Write Margin)</h3>'+
+          '<div class="ic-fields">'+
+            '<label>Pull-Down Wpd<span class="ic-input"><input type="number" step="0.02" min="0.08" data-sr="wPd" value="'+sr.wPd+'"><small>µm</small></span></label>'+
+            '<label>Pass-Gate Wpg<span class="ic-input"><input type="number" step="0.02" min="0.08" data-sr="wPg" value="'+sr.wPg+'"><small>µm</small></span></label>'+
+            '<label>Pull-Up Wpu<span class="ic-input"><input type="number" step="0.02" min="0.08" data-sr="wPu" value="'+sr.wPu+'"><small>µm</small></span></label>'+
+          '</div><div class="pb-kpi-grid">'+
+            '<div class="pb-kpi"><small>Cell Ratio (CR ≥ 1.5)</small><strong>'+icFmt(sr.cr)+' '+boardBadge(sr.readOk?'pass':'fail',sr.readOk?'Read OK':'Disturb')+'</strong></div>'+
+            '<div class="pb-kpi"><small>Pull-Up Ratio (PR ≤ 1.2)</small><strong>'+icFmt(sr.pr)+' '+boardBadge(sr.writeOk?'pass':'fail',sr.writeOk?'Write OK':'Weak')+'</strong></div>'+
+            '<div class="pb-kpi"><small>Read SNM / Write Margin</small><strong>'+icFmt(sr.snmMv)+' / '+icFmt(sr.wmMv)+' mV</strong></div>'+
+          '</div></section>'+
+        '<section class="ic-box"><h3>ESD Pad-Ring, I/O Cap &amp; Bridged T-Coil</h3>'+
+          '<div class="ic-fields">'+
+            '<label>HBM ESD Target<span class="ic-input"><input type="number" step="0.5" min="0.5" max="8" data-es="hbmKv" value="'+es.hbmKv+'"><small>kV</small></span></label>'+
+            '<label>Pad Cap Cpad<span class="ic-input"><input type="number" step="10" min="10" data-es="cPadFf" value="'+es.cPadFf+'"><small>fF</small></span></label>'+
+            '<label>I/O Impedance<span class="ic-input"><input type="number" step="5" min="25" max="100" data-es="zIo" value="'+es.zIo+'"><small>Ω</small></span></label>'+
+          '</div><div class="pb-kpi-grid">'+
+            '<div class="pb-kpi"><small>Total Cpad + CESD</small><strong>'+icFmt(es.cTotFf)+' fF</strong></div>'+
+            '<div class="pb-kpi"><small>Raw / T-Coil −3 dB BW</small><strong>'+icFmt(es.bwRawGhz)+' → '+icFmt(es.bwTcoilGhz)+' GHz</strong></div>'+
+            '<div class="pb-kpi"><small>T-Coil L1=L2 / Cb</small><strong>'+icFmt(es.lPh)+' pH · '+icFmt(es.cbFf)+' fF</strong></div>'+
+          '</div></section></div>'+
+        '<section class="ic-box" style="margin-top:10px"><h3>H-Tree Clock Power &amp; OCV Skew Budget</h3>'+
+          '<div class="ic-fields">'+
+            '<label>Flip-Flops Nff<span class="ic-input"><input type="number" step="1000" min="100" data-ck="nFlops" value="'+ck.nFlops+'"></span></label>'+
+            '<label>Die Edge<span class="ic-input"><input type="number" step="0.5" min="0.5" data-ck="dieMm" value="'+ck.dieMm+'"><small>mm</small></span></label>'+
+            '<label>Clock fCLK<span class="ic-input"><input type="number" step="0.1" min="0.01" data-ck="fClkGhz" value="'+ck.fClkGhz+'"><small>GHz</small></span></label>'+
+          '</div><div class="pb-kpi-grid">'+
+            '<div class="pb-kpi"><small>Total Clock Cap</small><strong>'+icFmt(ck.cTotPf)+' pF</strong></div>'+
+            '<div class="pb-kpi"><small>Dynamic Clock Power</small><strong>'+icFmt(ck.pClkMw)+' mW</strong></div>'+
+            '<div class="pb-kpi"><small>Insertion Delay / OCV Skew</small><strong>'+icFmt(ck.insPs)+' ps · ±'+icFmt(ck.skewPs)+' ps</strong></div>'+
+          '</div></section>';
+    })();
   ui('icEmJmax').onchange=e=>{ const x=e.target.valueAsNumber; if(Number.isFinite(x)&&x>0){ s.em.jmax[s.layer-1]=x; icSaveStorage(); renderIcEm(box,s); } };
   box.querySelectorAll('[data-em]').forEach(el=>el.onchange=()=>{
     const x=el.valueAsNumber; if(Number.isFinite(x)&&x>=0){ s.em[el.dataset.em]=x; icSaveStorage(); renderIcEm(box,s); }
   });
+  box.querySelectorAll('[data-sr]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>0){ (s.sram||(s.sram={wPd:0.42,wPg:0.24,wPu:0.22}))[el.dataset.sr]=x; icSaveStorage(); renderIcEm(box,s); } });
+  box.querySelectorAll('[data-es]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>0){ (s.esd||(s.esd={hbmKv:2,cPadFf:80,zIo:50}))[el.dataset.es]=x; icSaveStorage(); renderIcEm(box,s); } });
+  box.querySelectorAll('[data-ck]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>0){ (s.clkTree||(s.clkTree={nFlops:10000,dieMm:4,fClkGhz:1.0}))[el.dataset.ck]=x; icSaveStorage(); renderIcEm(box,s); } });
+}
+function icEvaluateSram(s){
+  const sr=s.sram||{wPd:0.42,wPg:0.24,wPu:0.22}, vdd=s.values.vdd||1.8;
+  const cr=sr.wPd/Math.max(0.05,sr.wPg), pr=sr.wPu/Math.max(0.05,sr.wPg);
+  const snmMv=Math.max(0,vdd*1000*(0.24*(1-0.65/Math.max(0.5,cr))));
+  const wmMv=Math.max(0,vdd*1000*(0.34-0.14*pr));
+  return {...sr,cr,pr,snmMv,wmMv,readOk:cr>=1.5,writeOk:pr<=1.2};
+}
+function icEvaluateEsd(s){
+  const es=s.esd||{hbmKv:2,cPadFf:80,zIo:50};
+  const cTotFf=es.cPadFf+es.hbmKv*120, c=cTotFf*1e-15;
+  const bwRawGhz=1/(2*Math.PI*es.zIo*c)/1e9, bwTcoilGhz=bwRawGhz*2.72;
+  const lPh=(es.zIo*es.zIo*c/4)*1.5*1e12, cbFf=cTotFf/12;
+  return {...es,cTotFf,bwRawGhz,bwTcoilGhz,lPh,cbFf};
+}
+function icEvaluateClockTree(s){
+  const ck=s.clkTree||{nFlops:10000,dieMm:4,fClkGhz:1.0}, vdd=s.values.vdd||1.8;
+  const wireLenMm=ck.dieMm*6, cTotPf=(ck.nFlops*4)/1000 + wireLenMm*0.2;
+  const pClkMw=(cTotPf*1e-12)*vdd*vdd*(ck.fClkGhz*1e9)*1e3;
+  const insPs=120+ck.dieMm*55, skewPs=insPs*((s.em?.ocvPct||5)/100);
+  return {...ck,cTotPf,pClkMw,insPs,skewPs};
 }
 
 function icEvaluateLdo(s){
