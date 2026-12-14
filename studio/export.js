@@ -881,6 +881,88 @@ const StudioExport=(()=>{
     return lines.join('\n')+'\n';
   }
 
-  return {blocks,customBlocks,saveCustomBlock,insertBlock,insertSheet,pcbSummary,sendToPcb,kicadSch,xschemSch,ltspiceAsc,spice,bomCsv,fabBomCsv,touchstoneS2p,reportMd,projectJson,
+  function importLtspiceAsc(text){
+    const raw=String(text||'').split(/\r?\n/), un=v=>Math.round(v/16)*12;
+    const mapT=s=>{const l=s.toLowerCase();if(l.includes('opamp'))return 'O';if(l.includes('nmos'))return 'M';if(l.includes('pmos'))return 'F';if(l.includes('npn'))return 'Q';if(l.includes('pnp'))return 'P';if(l.includes('zener'))return 'Z';if(l.includes('diode'))return 'D';if(l.includes('volt'))return 'V';if(l.includes('curr'))return 'I';if(l.includes('cap'))return 'C';if(l.includes('ind'))return 'L';return 'R';};
+    const parts=[], segs=[], flags=[];
+    let cur=null, mode='dc', dur=1e-3, fLo=10, fHi=1e6;
+    for(const line of raw){
+      const t=line.trim();if(!t)continue;
+      const p=t.split(/\s+/);
+      if(p[0]==='WIRE'&&p.length>=5){segs.push([[un(+p[1]),un(+p[2])],[un(+p[3]),un(+p[4])]]);continue;}
+      if(p[0]==='FLAG'&&p.length>=4){flags.push({x:un(+p[1]),y:un(+p[2]),name:p[3]});continue;}
+      if(p[0]==='SYMBOL'&&p.length>=5){
+        const pt=mapT(p[1]), rot=Math.round((parseInt(p[4].replace(/\D/g,''),10)||0)/90)%4;
+        cur=create(pt,pt+(parts.length+1),un(+p[2]),un(+p[3]),types[pt][2],rot);
+        parts.push(cur);continue;
+      }
+      if(p[0]==='SYMATTR'&&cur&&p.length>=3){
+        const val=t.slice(t.indexOf(p[1])+p[1].length).trim();
+        if(p[1]==='InstName')cur.id=val.replace(/[^A-Za-z0-9_]/g,'')||cur.id;
+        else if(p[1]==='Value'){
+          const sm=/SINE\(\s*([^\s)]+)\s+([^\s)]+)\s+([^\s)]+)/i.exec(val);
+          if(sm&&'VI'.includes(cur.t)){cur.shape='Sine';cur.offset=StudioDesign.parse(sm[1])||0;cur.amp=StudioDesign.parse(sm[2])||1;cur.hz=StudioDesign.parse(sm[3])||1000;cur.v=cur.offset;}
+          else{const nv=StudioDesign.parse(val);if(Number.isFinite(nv))cur.v=nv;}
+        }
+      }
+      if(p[0]==='TEXT'&&t.includes('!')){
+        const cmd=t.slice(t.indexOf('!')+1).trim();
+        const tm=/^\.tran\s+([^\s]+)/i.exec(cmd), am=/^\.ac\s+\S+\s+\S+\s+([^\s]+)\s+([^\s]+)/i.exec(cmd);
+        if(tm){mode='time';dur=StudioDesign.parse(tm[1])||dur;}
+        else if(am){mode='ac';fLo=StudioDesign.parse(am[1])||fLo;fHi=StudioDesign.parse(am[2])||fHi;}
+      }
+    }
+    if(!parts.length)throw Error('No LTspice SYMBOL entries found in .asc text.');
+    let gi=1, ji=1;
+    for(const f of flags){
+      if(f.name==='0')parts.push(create('G','G'+(gi++),f.x,f.y,0,0));
+      else{const j=create('J','J'+(ji++),f.x,f.y,0,0);j.label=f.name;parts.push(j);}
+    }
+    const par=new Map(), key=([x,y])=>x+','+y;
+    const find=k=>{if(!par.has(k))par.set(k,k);let r=k;while(par.get(r)!==r)r=par.get(r);while(par.get(k)!==r){const n=par.get(k);par.set(k,r);k=n;}return r;};
+    const uni=(a,b)=>par.set(find(a),find(b));
+    for(const [a,b] of segs)uni(key(a),key(b));
+    const groups=new Map();
+    for(const p of parts){
+      const px=StudioParts.pins(p);
+      for(const [pk,xy] of Object.entries(px)){
+        let r=find(key(xy));
+        if(!segs.length&&!flags.length)continue;
+        if(!groups.has(r))groups.set(r,[]);
+        groups.get(r).push(p.id+'.'+pk);
+      }
+    }
+    const wires=[];
+    for(const g of groups.values())for(let i=1;i<g.length;i++)wires.push([g[0],g[i]]);
+    const drv=parts.find(p=>'VI'.includes(p.t))?.id||'';
+    return {name:'Imported LTspice',mode,duration:dur,start:fLo,end:fHi,points:61,drive:drv,tol:1e-3,trigger:'Free',active:0,threshold:0,layer:'off',probes:['','','',''],parts,wires,targets:[]};
+  }
+
+  function pythonNgspice(s,m){
+    const deck=spice(s,m).trim();
+    return `#!/usr/bin/env python3
+"""Batch ngspice verification script — ${s.name||'Schematic Studio'}"""
+import subprocess, tempfile, pathlib, sys
+
+NETLIST = r"""
+${deck}
+"""
+
+def main():
+    with tempfile.TemporaryDirectory() as td:
+        cir = pathlib.Path(td) / "circuit.cir"
+        cir.write_text(NETLIST + "\\n", encoding="utf-8")
+        res = subprocess.run(["ngspice", "-b", str(cir)], capture_output=True, text=True)
+        print(res.stdout)
+        if res.returncode != 0:
+            print(res.stderr, file=sys.stderr)
+            sys.exit(res.returncode)
+
+if __name__ == "__main__":
+    main()
+`;
+  }
+
+  return {blocks,customBlocks,saveCustomBlock,insertBlock,insertSheet,pcbSummary,sendToPcb,kicadSch,xschemSch,ltspiceAsc,importLtspiceAsc,spice,pythonNgspice,bomCsv,fabBomCsv,touchstoneS2p,reportMd,projectJson,
     buildFromAnalog,buildFromIc,buildFromPcb,buildFromDsp,buildFromDspAaf,buildFromAnt,buildFromRfFilter,importSpice,simplifiedModels};
 })();

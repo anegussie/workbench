@@ -149,7 +149,7 @@ const SchematicStudio=(()=>{
       '<div data-st="issues" aria-live="polite"></div>'+
       '<section class="st-analysis"><div class="st-tools">'+button('scope','Scope','aria-expanded="true"')+
       button('dc','DC')+button('time','Transient')+button('ac','AC sweep')+button('sweep','Parameter sweep')+button('temp','Temp')+button('fftTab','FFT')+button('advanced','Measurements')+button('bomTab','BOM')+button('icOpTab','IC Op')+
-      button('setup','Settings','aria-expanded="true"')+button('autoprobe','Auto-probe')+button('pin','Pin baseline')+button('csv','CSV ↓')+'</div>'+
+      button('setup','Settings','aria-expanded="true"')+button('autoprobe','Auto-probe')+button('pin','Pin baseline')+button('refcsv','Import Ref CSV')+button('csv','CSV ↓')+'<input data-st="reffile" aria-label="Import bench reference CSV" type="file" accept=".csv,.txt" hidden></div>'+
       '<div data-st="metrics" hidden></div><div data-st="bom" hidden></div><div data-st="icop" hidden></div><div data-st="analysis"><div data-st="plot"></div><div data-st="controls"><div data-st="channels"></div><div class="st-tools" data-st="settings"></div></div></div></section>'+
       '<div class="st-statusbar" data-st="statusbar" role="status"></div>'+
       '<details class="st-notes"><summary>Controls and model limits</summary><p>Click a terminal then another terminal to wire. Click empty grid points for bends. Finish on a wire to create a junction. Crossings connect only at dots. Name junctions alike to connect them. Drag the background or hold Space + drag to pan. Drag part labels to reposition. Esc cancels, M move, W wire, R rotates, G ground, L/J label, P probe, F fit, Delete removes. Values use SI base units. The generator uses offset ± amplitude. Step goes from offset to offset + amplitude. DC and AC bias use the DC field. AC drives one source with unit amplitude. Click the plot for cursor A or Shift-click for B.</p>'+
@@ -337,6 +337,16 @@ const SchematicStudio=(()=>{
     }
     $('run').onclick=()=>{showScope();refresh();(run?$('plot'):$('issues')).scrollIntoView({block:'nearest'});};
     $('pin').onclick=()=>{baseline=baseline?null:{mode:s.mode,probes:s.probes.slice(),points:run.points};refresh();};
+    $('refcsv').onclick=()=>$('reffile').click();
+    $('reffile').onchange=async e=>{
+      const f=e.target.files[0];if(!f)return;
+      const rows=(await f.text()).split(/\r?\n/).map(l=>l.trim().split(/[\s,;]+/).map(Number)).filter(a=>a.length>=2&&Number.isFinite(a[0])&&Number.isFinite(a[1]));
+      if(rows.length>=2){
+        baseline={external:true,mode:s.mode,probes:s.probes.slice(),points:rows.map(([x,y])=>({x,values:[[y,0],null,null,null]}))};
+        refresh();
+      }
+      e.target.value='';
+    };
     $('csv').onclick=exportData;
     for(const key of ['time','dc','ac','sweep','temp'])$(key).onclick=()=>{showScope();s.mode=key;save();refresh();};
     box.querySelectorAll('[data-add]').forEach(el=>{

@@ -169,20 +169,21 @@ const StudioTargets=(()=>{
       const simp=StudioExport.simplifiedModels(m);
       body.innerHTML='<div class="sd-row">'+
         btn('exkicad','Wired KiCad (.kicad_sch) ↓')+btn('exasc','LTspice (.asc) ↓')+btn('exxsch','xschem (.sch) ↓')+btn('exspice','SPICE Netlist (.cir) ↓')+
-        btn('exs2p','Touchstone (.s2p) ↓')+btn('exbom','BOM (.csv) ↓')+btn('exfabbom','Fab BOM (.csv) ↓')+btn('exsvg','Printable SVG ↓')+
+        btn('expy','Python/ngspice (.py) ↓')+btn('exs2p','Touchstone (.s2p) ↓')+btn('exbom','BOM (.csv) ↓')+btn('exfabbom','Fab BOM (.csv) ↓')+btn('exsvg','Printable SVG ↓')+
         btn('exmd','Design Report (.md) ↓')+btn('exjson','Export Project (.json) ↓')+
-        btn('imjson','Import Project (.json)')+btn('imspice','Import SPICE (.cir)')+
+        btn('imjson','Import Project (.json)')+btn('imspice','Import SPICE / LTspice')+
         '<input data-d="imfile" aria-label="Import Schematic Studio project JSON" type="file" accept=".json" hidden>'+
-        '<input data-d="imcir" aria-label="Import SPICE netlist file" type="file" accept=".cir,.sp,.net,.txt" hidden></div>'+
+        '<input data-d="imcir" aria-label="Import SPICE or LTspice file" type="file" accept=".cir,.sp,.net,.asc,.txt" hidden></div>'+
         (simp.length?'<div data-d="modelNote" class="sd-line" style="font-size:12px;color:#fbbf24">⚠ Simplified SPICE models: '+esc(simp.join(' · '))+'</div>':'')+
-        '<small>KiCad, LTspice (.asc), xschem, Touchstone (.s2p) and grouped Fab BOMs ready for external EDA &amp; assembly tools. Paste a SPICE netlist below to import.</small>'+
-        '<div class="sd-row" style="margin-top:6px">'+btn('excopy','Copy preview')+btn('loadspice','Load SPICE from box below →')+'</div>'+
+        '<small>KiCad, LTspice (.asc), xschem, Python/ngspice, Touchstone (.s2p) and grouped Fab BOMs ready for external tools. Paste a SPICE .cir or LTspice .asc below to import.</small>'+
+        '<div class="sd-row" style="margin-top:6px">'+btn('excopy','Copy preview')+btn('loadspice','Load SPICE / LTspice from box →')+'</div>'+
         '<textarea data-d="expre" aria-label="Export preview or SPICE import box" rows="10" style="width:100%;margin-top:6px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;background:var(--bg);color:var(--cyan);padding:8px;border:var(--edge);border-radius:6px"></textarea>';
       try{q('expre').value=StudioExport.kicadSch(s,m);}catch(err){report(err);}
       bind('exkicad',()=>{const t=StudioExport.kicadSch(s,m);q('expre').value=t;downloadText(base+'.kicad_sch',t,'text/plain');});
       bind('exasc',()=>{const t=StudioExport.ltspiceAsc(s,m);q('expre').value=t;downloadText(base+'.asc',t,'text/plain');});
       bind('exxsch',()=>{const t=StudioExport.xschemSch(s,m);q('expre').value=t;downloadText(base+'.sch',t,'text/plain');});
       bind('exspice',()=>{const t=StudioExport.spice(s,m);q('expre').value=t;downloadText(base+'.cir',t,'text/plain');});
+      bind('expy',()=>{const t=StudioExport.pythonNgspice(s,m);q('expre').value=t;downloadText(base+'_verify.py',t,'text/x-python');});
       bind('exs2p',()=>{const t=StudioExport.touchstoneS2p(s,m,api.run);q('expre').value=t;downloadText(base+'.s2p',t,'text/plain');});
       bind('exbom',()=>{const t=StudioExport.bomCsv(s,m,api.run);q('expre').value=t;downloadText(base+'-bom.csv',t,'text/csv');});
       bind('exfabbom',()=>{const t=StudioExport.fabBomCsv(s);q('expre').value=t;downloadText(base+'-fab-bom.csv',t,'text/csv');});
@@ -192,10 +193,11 @@ const StudioTargets=(()=>{
       bind('exjson',()=>{const t=StudioExport.projectJson(s);q('expre').value=t;downloadText(base+'.studio.json',t,'application/json');});
       bind('imjson',()=>q('imfile').click());
       bind('imspice',()=>q('imcir').click());
-      bind('loadspice',()=>api.activate(StudioExport.importSpice(q('expre').value)));
+      const parseNet=txt=>/^\s*Version\s+4/i.test(txt)?StudioExport.importLtspiceAsc(txt):StudioExport.importSpice(txt);
+      bind('loadspice',()=>api.activate(parseNet(q('expre').value)));
       q('imcir').onchange=async e=>{
         const file=e.target.files[0];if(!file)return;
-        try{api.activate(StudioExport.importSpice(await file.text()));}catch(err){report(err);}
+        try{api.activate(parseNet(await file.text()));}catch(err){report(err);}
       };
       q('imfile').onchange=async e=>{
         const file=e.target.files[0];if(!file)return;

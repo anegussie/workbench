@@ -42,7 +42,7 @@ const StudioScope=(()=>{
       return out;
     };
     const gdCache=ac?Object.fromEntries(channels.map(c=>[c.i,gdOf(c.i)])):{};
-    const ref=baseline&&baseline.mode===s.mode&&baseline.probes.join()===s.probes.join()&&baseline.points[0].x===pts[0].x&&baseline.points.at(-1).x===pts.at(-1).x?baseline.points:null;
+    const ref=baseline&&(baseline.external||(baseline.mode===s.mode&&baseline.probes.join()===s.probes.join()&&baseline.points[0].x===pts[0].x&&baseline.points.at(-1).x===pts.at(-1).x))?baseline.points:null;
     const mathMode=s.math||'off';
     const ch0=channels.find(c=>c.i===0),ch1=channels.find(c=>c.i===1);
     let math=null;
