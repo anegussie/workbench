@@ -55,14 +55,20 @@ note = ('<!-- elements.js inlined by build_table.sh on build; edit gen_data.py, 
 
 # Preserve line boundaries, data and literal contents. Our scripts have no
 # multiline strings. Skip punctuation compaction on lines with regexes.
-token = re.compile(r''''(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[ \t]*([,;:{}()=])[ \t]*''')
+# Slashes inside quoted HTML are safe. Keep spacing around + and - so
+# adjacent unary and binary operators never become increments or decrements.
+literal = re.compile(r''''(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"''')
+token = re.compile(literal.pattern + r'|[ \t]*([,;:{}()=?&|*<>!%])[ \t]*')
 def compact(body):
     lines = []
     for line in body.split('\n'):
+        # Drop end-of-line annotations, preserving the newline and any
+        # preceding expression. Never span multiple comments or lines.
+        line = re.sub(r'[ \t]+/\*(?:(?!\*/).)*\*/[ \t]*$', '', line)
         line = line.lstrip(' \t')
         if line.startswith('//'):
             line = ''
-        elif '/' not in line and chr(96) not in line:
+        elif chr(96) not in line and '/' not in literal.sub('', line):
             line = token.sub(lambda m: m[1] or m[0], line)
         lines.append(line)
     return '\n'.join(lines)
@@ -87,7 +93,7 @@ bundle = tag.sub(lambda _m: '<script>\n%s\n%s\n</script>' % (note, data.strip('\
 
 open(out_path, 'w', encoding='utf-8').write(bundle)
 
-print('inlined %d bytes of element data into %d bytes of markup' % (len(data), len(bundle)))
+print('inlined %d bytes of element data into %d bytes of markup' % (len(data.encode()), len(bundle.encode())))
 if header:
     print('kept generator header: %s' % header[0].strip()[:70])
 PY
@@ -102,7 +108,7 @@ python3 - "$OUT" <<'PY'
 import os, re, shutil, subprocess, sys, tempfile
 html = open(sys.argv[1], encoding='utf-8').read()
 
-print("output: %s (%d bytes, %d lines)" % (sys.argv[1], len(html), html.count('\n') + 1))
+print("output: %s (%d bytes, %d lines)" % (sys.argv[1], len(html.encode()), html.count('\n') + 1))
 
 # Syntax-check every inline script block separately. node --check only parses, it does
 # not resolve the globals the blocks share, so independence is not a problem.

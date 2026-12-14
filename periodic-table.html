@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Periodic Table · Engineering reference</title>
+<title>Engineering Workbench</title>
 <!--
   Single-file periodic table reference. Element data pipeline:
   gen_data.py -> data/*.json -> elements.js (inlined into dist/ by build_table.sh).
@@ -85,7 +85,7 @@ main{min-width:0;padding:20px clamp(12px,1.6vw,32px) 32px}
   .collapsed .tabs{padding-top:12px}
 }
 @media(max-width:1100px){
-  .brand,.header label{display:none}
+  .brand,.header .cg label{display:none}
   .table-layout{flex-direction:column}
   .table-area{width:100%;flex:auto}
   #inspector{position:fixed;inset:auto 0 0;z-index:45;max-height:54dvh;border-radius:14px 14px 0 0;box-shadow:0 -10px 35px #0008}
@@ -658,15 +658,189 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 }
 .csvbtn{margin:0 0 4px;padding:2px 9px;font-size:11px;font-weight:600;letter-spacing:.03em;background:var(--bg3);color:var(--muted);border:1px solid var(--border);border-radius:4px;cursor:pointer}
 .csvbtn:hover{color:var(--text);border-color:var(--muted)}
+
+/* Workbench navigation and task views */
+body{--rail:214px;font-size:14px;font-variant-numeric:tabular-nums}
+.tabs{padding-top:12px}
+.tab{padding:9px 10px}
+.nav-label{display:flex;justify-content:space-between;align-items:center;width:100%;border:0;background:none;
+  padding:14px 8px 9px;margin-top:5px;font-size:10.5px;letter-spacing:.95px;color:var(--muted);text-align:left}
+.nav-label::after{content:'›';font-size:17px;line-height:1}
+.nav-label[aria-expanded=true]::after{transform:rotate(90deg)}
+.nav-items.folded{display:none}
+@media(min-width:901px){
+  body.collapsed{--rail:62px}
+  .collapsed .nav-items.folded{display:block}
+  .collapsed .nav-items{border-top:1px solid var(--border);margin-top:6px;padding-top:6px}
+}
+.startup,.landing-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.search-key{position:absolute;right:10px;pointer-events:none;color:var(--muted);font-size:12px}
+#search{padding-right:48px}
+#search:focus~kbd,#search:not(:placeholder-shown)~kbd{display:none}
+#pinPage{font-size:19px;padding:3px 8px}
+#pinPage[aria-pressed=true]{color:#ffc852}
+button.primary{background:var(--cyan);color:#071917;border-color:transparent}
+:is(#home-view,#projects-view){max-width:1270px;margin:0 auto}
+:is(#home-view,#projects-view) h3{color:var(--text);font-size:16px;margin:26px 0 10px}
+.launch-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,250px),1fr));gap:10px}
+.launch-grid.projects{grid-template-columns:repeat(auto-fill,minmax(min(100%,310px),1fr))}
+.project-search{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:20px 0 12px;color:var(--muted)}
+.project-search input{flex:1;max-width:420px;background:var(--bg2)}
+.projects button{position:relative}
+.projects button[data-current=true]::after{content:'';width:6px;height:6px;background:var(--cyan);position:absolute;top:12px;right:12px;border-radius:50%}
+#shortcuts{border-top:1px solid var(--border);margin-top:14px;padding:14px 8px}
+#shortcuts small{color:var(--muted);font-weight:600}
+#shortcuts button{display:block;text-align:left;width:100%;border:none;background:transparent;color:var(--text);font-weight:450;padding:8px 0}
+#shortcuts button:before{content:'★';color:#eab95a;margin-right:9px}
+#shortcuts button:hover{color:var(--cyan)}
+@media(min-width:901px){.collapsed #shortcuts{display:none}}
+.launch-grid button{display:flex;align-items:center;gap:14px;padding:18px;text-align:left;min-height:72px;
+  font-size:14px;border-radius:10px;background:var(--bg2);overflow-wrap:anywhere;line-height:1.45}
+.launch-grid button:hover,.library #toolLinks button:hover{border-color:var(--cyan);background:#142d30}
+.launch-grid svg{width:24px;height:24px;flex:none;stroke:var(--cyan);fill:none;stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round}
+.launch-grid small,.landing-note{display:block;margin-top:5px;font-size:13px;font-weight:400;color:var(--muted)}
+.landing-note{margin-top:24px}
+#elementFilter{width:210px;background:var(--bg2)}
+@media(min-width:681px) and (max-width:1360px){
+  .controls{display:grid;grid-template-columns:minmax(130px,1.15fr) repeat(3,minmax(115px,1fr)) auto auto;gap:7px;align-items:end}
+  .controls>.cg{align-items:stretch;flex-direction:column;gap:4px}
+  #elementFilter,#colorBy,#cellValue,.controls select{width:100%;max-width:none;min-width:0}
+}
+@media(min-width:901px) and (max-width:1010px){
+  .controls{grid-template-columns:repeat(3,minmax(0,1fr)) auto auto}
+  #elementFilter{grid-column:1/-1}
+}
+#pt .cell:not(.sel,.match){border-color:var(--edge-color,#ffffff1a)}
+#pt .cell.dim{opacity:.53}
+#pt .cell:hover{z-index:2;outline:1px solid currentColor;transform:scale(1.07)}
+#pt .sym{font-size:18px}
+#pt .name{letter-spacing:-.15px}
+button.legend-item{color:var(--text);font-weight:500;border-color:transparent}
+button.legend-item:hover,button.legend-item[aria-pressed=true]{border-color:var(--cyan)}
+#mapPanel{grid-area:2/4/5/14;place-self:center;display:none;max-width:100%;color:var(--muted)}
+#mapPanel button{font-size:12px;margin:2px;padding:7px 9px;background:transparent}
+#mapPanel button[aria-pressed=true],#mapPanel button:hover{background:#173936;color:var(--cyan);border-color:#27776e}
+#elementPreview{display:flex;align-items:center;justify-content:space-between;gap:10px;height:66px;
+  font-size:12px;line-height:1.65;border-bottom:1px solid var(--border);margin:0 4px 10px}
+#elementPreview strong{color:var(--cyan);font-size:28px}
+#elementPreview b{color:var(--text);font-size:14px}
+@container(min-width:970px){
+  .table-wrap:not([data-mode=list],[data-mode=compact]) #mapPanel{display:block;width:min(96%,510px)}
+}
+@media print{#mapPanel{display:none!important}}
+#cp.docked{position:sticky;bottom:0;z-index:30;max-height:45dvh;overflow:auto;box-shadow:0 -10px 32px #0007}
+#cp.docked .section-head{position:sticky;top:-14px;background:var(--bg2);padding:10px 0;z-index:1}
+[data-mode=compact] #pt{--size:clamp(26px,calc((100cqw - 80px)/18),48px);grid-template-rows:18px repeat(7,44px) 6px repeat(2,44px)}
+[data-mode=compact] :is(.name,.grp,.val){display:none}
+[data-mode=large] #pt{--size:84px;grid-template-rows:18px repeat(7,80px) 9px repeat(2,80px)}
+[data-mode=large] #pt :is(.name,.val){display:block;font-size:12px}
+[data-mode=list] #pt{display:flex;flex-direction:column;width:100%;gap:5px}
+[data-mode=list].table-wrap:before,[data-mode=list] #pt :is(.period-header,.group-header,.dim,.grp){display:none}
+[data-mode=list] #pt .cell:not(.dim){display:grid;grid-template-columns:30px 40px 1fr auto;min-height:44px;
+  text-align:left;transform:none;padding:5px 12px}
+[data-mode=list] #pt :is(.name,.z,.val){position:static;display:block;font-size:14px}
+[data-mode=list] #pt .name{font-weight:600}
+.topics{position:sticky;top:calc(var(--bar) + 12px);max-height:calc(100dvh - var(--bar) - 28px);overflow:auto}
+.topics input,.topics button{width:100%;text-align:left}
+.topics input{margin-bottom:8px;background:var(--bg2)}
+.topics button{background:transparent;border:0;color:var(--muted);padding:9px 10px;font-size:13px}
+.topics button:hover,.topics button[aria-pressed=true],#toolLinks button.on{background:#173936;color:var(--cyan)}
+.topic-content{min-width:0}
+.topic-content>section>div[style]{grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr))!important}
+.topic-content>.qr-section{background:var(--bg2);padding:16px}
+.topic-content>.qr-section>h4{font-size:16px;margin-bottom:12px}
+.topic-content .scroll-x,#data-view .scroll-x{max-height:calc(100dvh - var(--bar) - 165px)}
+.topic-content .scroll-x th,#data-view .scroll-x th{position:sticky;top:0;z-index:1;background:var(--bg3)}
+#tools-view:not(.library) #toolIndex{flex-basis:100%}
+#tools-view:not(.library) #toolLinks{max-height:calc(100dvh - var(--bar) - 250px)}
+.library #toolLinks.grouped{display:block;flex:0 0 100%}
+.library #toolLinks.grouped>button{min-height:44px;background:#132d30;color:var(--cyan)}
+.grouped details{margin-top:9px}
+.grouped details summary{display:flex;align-items:center;gap:10px;background:var(--bg2);border-color:var(--border);padding:14px;font-weight:600;font-size:14px}
+.grouped summary:before{content:'›';color:var(--cyan);font-size:17px}
+.grouped details[open] summary:before{transform:rotate(90deg)}
+.grouped summary small{margin-left:auto;color:var(--muted)}
+.grouped details div{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(210px,100%),1fr));gap:6px;padding:8px 0}
+.library .tool-panels{display:none}
+.task-info summary{padding:7px 10px;font-weight:600;color:var(--cyan)}
+.task-info aside{position:absolute;z-index:12;top:calc(100% + 8px);right:0;width:min(320px,90vw);max-height:65dvh;overflow:auto;padding:16px;
+  background:var(--bg2);border:1px solid #425165;border-radius:10px;box-shadow:0 14px 40px #0009}
+.task-info dl{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:15px 0;overflow-wrap:anywhere}
+.task-info dd{color:var(--cyan)}
+.task-info p,.task-info dt{color:var(--muted);line-height:1.5}
+@media(max-width:760px){.task-info aside{position:fixed;inset:auto 0 0;width:100%}}
+
+.library .tool-layout{display:block}
+.library .tool-directory{position:static;display:flex;align-items:center;gap:10px}
+.library #toolIndex{max-width:280px}
+.library #toolLinks{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,228px),1fr));gap:8px;max-height:none;margin-top:8px}
+.library #toolLinks button{display:flex;align-items:center;background:var(--bg2);border:1px solid var(--border);
+  min-height:54px;color:var(--text);font-size:14px;padding:10px 14px;text-wrap:balance}
+#pairTool{width:100%}
+.split-tools .tool-panels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
+.split-tools .calc-grid{display:contents}
+.split-tools .paired{order:1}
+.split-tools .calc{min-width:0;overflow:auto}
+.setup{margin:12px 0}
+.setup summary{background:var(--bg2);padding:10px 12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.setup summary::before{content:'▸';margin-right:9px;color:var(--cyan)}
+.setup[open]>summary::before{content:'▾'}
+.bench>*{min-width:0}
+.bench .ic-box:has(> .pb-table){overflow-x:auto}
+.bench .ic-title span{font-size:12px}
+@media(min-width:1101px){
+  .bench[aria-hidden=false],.reference-view[aria-hidden=false]{display:grid!important;grid-template-columns:195px minmax(0,1fr);column-gap:16px;align-items:start}
+  .reference-view>h2,.bench>.ic-title,.bench>.setup{grid-column:1/-1}
+  .bench>:not(.ic-title,.setup,.pb-nav){grid-column:2}
+  .bench .task-picker{display:none}
+  .bench .pb-nav{grid-column:1;grid-row:3/span 8;position:sticky;top:calc(var(--bar) + 10px);display:block;
+    margin:0;padding:0 8px 8px 0;max-height:calc(100dvh - var(--bar) - 24px);overflow:auto;border:0;
+    border-right:1px solid var(--border);background:none;border-radius:0;scrollbar-width:thin}
+  .bench .pb-nav-grp{display:grid;gap:1px}
+  .pb-nav-grp button{text-align:left;padding:6px 9px;font-size:13px;white-space:normal}
+  .pb-nav-grp small{padding:12px 10px 5px}
+  .bench .pb-nav button[aria-pressed=true]{color:var(--cyan);background:#173936}
+}
+@media(max-width:1100px){
+  .bench .pb-nav{display:none}
+  .bench .task-picker{display:block;margin:8px 0 12px;font-weight:600}
+  .topics{position:static;max-height:none;margin-bottom:12px}
+  .topics div{display:flex;overflow:auto;gap:3px}
+  .topics button{width:auto;white-space:nowrap}
+  .split-tools .tool-panels{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:760px){
+  .search-key{display:none}
+  #search{padding-right:5px}
+  #elementFilter{grid-column:1/-1;width:100%}
+  #tableMode{max-width:84px;padding:7px 3px}
+  .library #toolLinks{grid-template-columns:1fr}
+  .library #toolLinks button{min-height:44px}
+  .launch-grid button{min-height:52px;padding:12px}
+  .bench .ic-title h2{flex-basis:100%}
+  .bench .ic-title button{padding:5px 9px}
+  .st-tools,.st-layout{flex-wrap:nowrap;overflow-x:auto;align-items:center}
+  .st-title{align-items:center}
+  .st-title h2{width:auto;flex:1 0 100%}
+  .st-title label{min-width:0}
+  .st-title label select{max-width:100%}
+  .st-tools>*,.st-layout>*{flex-shrink:0}
+}
+@media print{
+  .topics,.setup,.task-picker,.pb-nav,.search-key{display:none!important}
+  .bench[aria-hidden=false],.reference-view[aria-hidden=false]{display:block!important}
+  .topic-content .scroll-x,#data-view .scroll-x{max-height:none}
+}
 </style>
 </head>
 <body>
 <header class="header">
   <button id="navToggle" aria-label="Toggle navigation" aria-controls="navigation" title="Toggle navigation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M3 12h18M3 19h18"/></svg></button>
-  <strong class="brand">Engineering <span>Reference</span></strong>
+  <strong class="brand">Engineering <span>Workbench</span></strong>
   <div class="lookup">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
-    <input type="search" id="search" aria-label="Search elements, materials and calculators" autocomplete="off" spellcheck="false" placeholder="Search elements, materials, calculators…" aria-controls="suggestions">
+    <input type="search" id="search" aria-label="Search the workbench" autocomplete="off" spellcheck="false" placeholder="Search elements, materials, calculators…" aria-controls="suggestions">
+    <kbd class="search-key">⌘ K</kbd>
     <div class="flyout" id="suggestions" hidden></div>
   </div>
   <div class="cg"><label for="tempUnit">Temp</label>
@@ -675,8 +849,12 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
   <div class="cg"><label for="unitsSys">Units</label>
     <select id="unitsSys" aria-label="Unit system"><option value="SI">SI</option><option value="US">US</option></select>
   </div>
+  <button id="pinPage" aria-label="Pin current page" title="Pin current page to Home">☆</button>
   <details id="actions"><summary aria-label="Actions and help" title="Actions and help">•••</summary>
     <div class="flyout">
+      <label class="startup">Open on startup
+        <select id="startup" aria-label="Startup page"><option value="table">Periodic table</option><option value="home">Home</option><option value="resume">Last workspace</option></select>
+      </label>
       <button id="shareBtn">Copy view link</button>
       <button id="exportBtn">All elements CSV · source units</button>
       <button id="printBtn">Print view</button>
@@ -684,7 +862,7 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
   <span><kbd>Click</kbd> inspect element</span>
   <span><kbd>Shift+Click</kbd> add to comparison</span>
   <span><kbd>&larr;</kbd><kbd>&rarr;</kbd> prev/next element</span>
-  <span><kbd>/</kbd> search - queries work too: <kbd>mp&gt;1500</kbd>, <kbd>density about 8</kbd>, <kbd>Fe Ni Cu</kbd>, <kbd>ferromagnetic</kbd></span>
+  <span><kbd>/</kbd> search the workbench. Filter elements in the table with <kbd>mp&gt;1500</kbd>, <kbd>density about 8</kbd>, <kbd>Fe Ni Cu</kbd>, <kbd>ferromagnetic</kbd></span>
   <span><kbd>Esc</kbd> close</span>
   <span><kbd>Tab</kbd> focus a cell, <kbd>&larr;</kbd><kbd>&rarr;</kbd> walk the elements, <kbd>Enter</kbd> inspect</span>
   <span>data: Wikipedia infoboxes + Bowserinator JSON (built by gen_data.py)</span>
@@ -695,35 +873,50 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
   </details>
 </header>
 <div class="workspace">
-<div class="tabs" role="tablist" aria-label="Reference pages" aria-orientation="vertical" id="navigation">
-  <div class="nav-label" aria-hidden="true">Reference</div>
-  <div class="tab active" role="tab" aria-selected="true" tabindex="0" data-tab="table" title="Periodic table" aria-label="Periodic table"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h5v5H3z M16 5h5v5h-5z M3 14h5v5H3z M10 14h4v5h-4z M16 14h5v5h-5z"/></svg><span>Periodic table</span></div>
-  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="trends" title="Trends" aria-label="Trends"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v17h18 M6 14l5-6 4 3 6-7"/></svg><span>Trends</span></div>
-  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="chem" title="Chemistry" aria-label="Chemistry"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6 M10 3v7L4 19q-1 2 2 2h12q3 0 2-2l-6-9V3 M8 14h8"/></svg><span>Chemistry</span></div>
-  <div class="nav-label" aria-hidden="true">Engineering</div>
-  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="eng" title="Engineering" aria-label="Engineering"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19L17 6l2 2L6 21z M3 6l3-3 4 4-3 3z M14 17l3-3 4 4-3 3z"/></svg><span>Engineering</span></div>
-  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="ic" title="IC Design" aria-label="IC Design"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5z M9 9h6v6H9z M8 2v3m4-3v3m4-3v3M8 19v3m4-3v3m4-3v3M2 8h3m-3 4h3m-3 4h3M19 8h3m-3 4h3m-3 4h3"/></svg><span>IC Design</span></div>
-  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="pcb" title="PCB Design" aria-label="PCB Design"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M2 9h5l3 3h5M22 16h-6l-2 2H9M14 3v4"/><circle cx="16" cy="12" r="1.6"/><circle cx="14" cy="8" r="1.4"/><circle cx="7" cy="18" r="1.5"/></svg><span>PCB Design</span></div>
-  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="dsp" title="DSP Design" aria-label="DSP Design"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h3l2.5-7 4 14 3-10 2.5 5 2-2h3"/></svg><span>DSP Design</span></div>
-  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="ant" title="Antenna Design" aria-label="Antenna Design"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V8M7 20h10M12 8l-4-4M12 8l4-4M5 10a9 9 0 0 1 0-6M19 10a9 9 0 0 0 0-6"/></svg><span>Antenna</span></div>
-  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="studio" title="Schematic Studio" aria-label="Schematic Studio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h4l2-3 4 6 2-3h4v7M15 13h9m-9 4h9m-4 0v4H4V6"/><circle cx="4" cy="13" r="3"/></svg><span>Schematic Studio</span></div>
-  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="ana" title="Analog Circuit Design" aria-label="Analog Circuit Design"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5l15 7-15 7V5zM7 9.5h3M8.5 8v3M7 14.5h3M19 12h3"/></svg><span>Analog</span></div>
-  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="mats" title="Materials" aria-label="Materials"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5"/></svg><span>Materials</span></div>
-  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="shop" title="Shop" aria-label="Shop"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5a5 5 0 0 0-5 6L3 17a2.8 2.8 0 0 0 4 4l6-6a5 5 0 0 0 6-7l-4 4-3-3 4-4z"/></svg><span>Shop</span></div>
-  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="phys" title="Physics" aria-label="Physics"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12h.1 M4 4C-2 10 14 26 20 20S10-2 4 4 M20 4C14-2-2 14 4 20S26 10 20 4"/></svg><span>Physics</span></div>
-  <div class="nav-label" aria-hidden="true">Workspace</div>
+<div class="tabs" role="tablist" aria-label="Workspaces" aria-orientation="vertical" id="navigation">
+  <div class="tab" role="tab" aria-selected="false" tabindex="-1" data-tab="home" title="Home" aria-label="Home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10L12 3L21 10V21H15V14H9V21H3Z"/></svg><span>Home</span></div>
+  <div class="tab" role="tab" aria-selected="false" tabindex="-1" data-tab="projects" title="Projects" aria-label="Projects"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6H10L12 8H21V20H3ZM3 11H21"/></svg><span>Projects</span></div>
   <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="tools" title="Calculators" aria-label="Calculators"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2h14v20H5z M8 6h8v3H8z M9 13h.1 M15 13h.1 M9 17h.1 M15 17h.1"/></svg><span>Calculators</span></div>
-  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="data" title="All data" aria-label="All data"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3z M3 9h18 M3 14h18 M9 4v16"/></svg><span>All data</span></div>
+  <button class="nav-label" aria-controls="nav-science" aria-expanded="true">Scientific reference</button>
+  <div id="nav-science" class="nav-items" role="presentation">
+    <div class="tab active" role="tab" aria-selected="true" tabindex="0" data-tab="table" title="Periodic table" aria-label="Periodic table"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h5v5H3z M16 5h5v5h-5z M3 14h5v5H3z M10 14h4v5h-4z M16 14h5v5h-5z"/></svg><span>Periodic table</span></div>
+    <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="trends" title="Periodic trends" aria-label="Periodic trends"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v17h18 M6 14l5-6 4 3 6-7"/></svg><span>Periodic trends</span></div>
+    <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="chem" title="Chemistry" aria-label="Chemistry"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6 M10 3v7L4 19q-1 2 2 2h12q3 0 2-2l-6-9V3 M8 14h8"/></svg><span>Chemistry</span></div>
+    <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="phys" title="Physics" aria-label="Physics"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12h.1 M4 4C-2 10 14 26 20 20S10-2 4 4 M20 4C14-2-2 14 4 20S26 10 20 4"/></svg><span>Physics</span></div>
+    <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="data" title="Element database" aria-label="Element database"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3z M3 9h18 M3 14h18 M9 4v16"/></svg><span>Element database</span></div>
+  </div>
+  <button class="nav-label" aria-controls="nav-materials" aria-expanded="true">Materials & shop</button>
+  <div id="nav-materials" class="nav-items" role="presentation">
+    <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="mats" title="Material database" aria-label="Material database"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5"/></svg><span>Material database</span></div>
+    <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="eng" title="Material selection" aria-label="Material selection"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19L17 6l2 2L6 21z M3 6l3-3 4 4-3 3z M14 17l3-3 4 4-3 3z"/></svg><span>Material selection</span></div>
+    <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="shop" title="Shop floor" aria-label="Shop floor"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5a5 5 0 0 0-5 6L3 17a2.8 2.8 0 0 0 4 4l6-6a5 5 0 0 0 6-7l-4 4-3-3 4-4z"/></svg><span>Shop floor</span></div>
+  </div>
+  <button class="nav-label" aria-controls="nav-electronics" aria-expanded="true">Electronics</button>
+  <div id="nav-electronics" class="nav-items" role="presentation">
+    <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="studio" title="Schematic Studio" aria-label="Schematic Studio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h4l2-3 4 6 2-3h4v7M15 13h9m-9 4h9m-4 0v4H4V6"/><circle cx="4" cy="13" r="3"/></svg><span>Schematic Studio</span></div>
+    <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="ana" title="Analog design" aria-label="Analog design"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5l15 7-15 7V5zM7 9.5h3M8.5 8v3M7 14.5h3M19 12h3"/></svg><span>Analog design</span></div>
+    <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="ic" title="IC Design" aria-label="IC Design"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5z M9 9h6v6H9z M8 2v3m4-3v3m4-3v3M8 19v3m4-3v3m4-3v3M2 8h3m-3 4h3m-3 4h3M19 8h3m-3 4h3m-3 4h3"/></svg><span>IC Design</span></div>
+    <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="pcb" title="PCB Design" aria-label="PCB Design"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M2 9h5l3 3h5M22 16h-6l-2 2H9M14 3v4"/><circle cx="16" cy="12" r="1.6"/><circle cx="14" cy="8" r="1.4"/><circle cx="7" cy="18" r="1.5"/></svg><span>PCB Design</span></div>
+  </div>
+  <button class="nav-label" aria-controls="nav-signals" aria-expanded="true">Signals & RF</button>
+  <div id="nav-signals" class="nav-items" role="presentation">
+    <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="dsp" title="DSP Design" aria-label="DSP Design"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h3l2.5-7 4 14 3-10 2.5 5 2-2h3"/></svg><span>DSP Design</span></div>
+    <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="ant" title="Antenna & RF" aria-label="Antenna & RF"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V8M7 20h10M12 8l-4-4M12 8l4-4M5 10a9 9 0 0 1 0-6M19 10a9 9 0 0 0 0-6"/></svg><span>Antenna & RF</span></div>
+  </div>
 </div>
 
 <main>
+<div class="view" id="home-view" style="display:none"></div>
+<div class="view" id="projects-view" style="display:none"></div>
 <section id="tableTools">
   <div class="section-head">
     <h1>Periodic table</h1><span class="result-count" id="count" aria-live="polite"></span>
+    <select id="tableMode" aria-label="Table layout"><option value="grid">Grid</option><option value="compact">Compact</option><option value="large">Large</option><option value="list">List</option></select>
     <button id="compareBtn" aria-controls="cp">Compare</button>
     <button id="inspectBtn" aria-controls="inspector" aria-expanded="false">Properties</button>
   </div>
   <div class="controls">
+  <input type="search" id="elementFilter" aria-label="Filter elements by name, symbol or property" placeholder="Filter elements…" title="Try Fe Ni Cu, density about 8, or mp&gt;1500. Press Enter to inspect a single match.">
   <div class="cg"><label for="colorBy">Colour by</label>
     <select id="colorBy" aria-label="Colour elements by"></select>
   </div>
@@ -735,6 +928,10 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
       <option value="mp">MP</option>
       <option value="bp">BP</option>
       <option value="rho">density</option>
+      <option value="cond">electrical conductivity</option>
+      <option value="tc">thermal conductivity</option>
+      <option value="bandgap">band gap</option>
+      <option value="young">Young’s modulus</option>
       <option value="i1">IE1</option>
       <option value="ar">radius</option>
       <option value="ppm">abundance</option>
@@ -745,6 +942,8 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
     <select id="filter" aria-label="Filter the table">
       <option value="">all elements</option>
       <option value="metal">metals (all)</option>
+      <option value="alkali">alkali metals</option>
+      <option value="alkaline">alkaline earths</option>
       <option value="nonmetal">nonmetals</option>
       <option value="metalloid">metalloids</option>
       <option value="transition">transition metals</option>
@@ -769,6 +968,9 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
     <input type="text" id="saveName" aria-label="Name for this saved filter" placeholder="filter name">
     <button id="saveFilter">Save</button>
   </div>
+      <h4>Colour and label by property</h4>
+      <div class="chips" id="propertyPresets"></div>
+      <h4>Element filters</h4>
   <div class="chips" id="savedChips"></div>
   <div class="chips" id="presets"></div>
     </div>
@@ -802,7 +1004,7 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 <div id="data-view" class="view" style="display:none"></div>
 
 <section id="cp" aria-label="Element comparison">
-  <div class="section-head"><h3>Comparison</h3><button id="closeCompare">Close</button></div>
+  <div class="section-head"><h3>Comparison</h3><button id="dockCompare" aria-pressed="false">Dock</button><button id="closeCompare">Close</button></div>
   <div id="cc"></div>
 </section>
 </main>
@@ -835,7 +1037,7 @@ const BY_S = (typeof ELEMENTS !== 'undefined' && ELEMENTS.length) ? new Map(ELEM
 function ELEMENTS_SAFE(){ return (typeof ELEMENTS === 'undefined' || !ELEMENTS) ? [] : ELEMENTS; }
 function PROPS_SAFE(){ return (typeof PROPS === 'undefined' || !PROPS) ? {} : PROPS; }
 function elByZ(z){ return BY_Z.get(z); }
-const TABS = ['table','trends','chem','eng','ic','pcb','dsp','ant','ana','studio','mats','shop','phys','tools','data'];
+const TABS = ['home', 'projects', 'tools', 'table', 'trends', 'chem', 'phys', 'data', 'mats', 'eng', 'shop', 'studio', 'ana', 'ic', 'pcb', 'dsp', 'ant'];
 const CAT_COLORS = {
   'alkali':'#e74c3c','alkaline':'#f39c12','transition':'#5b6ab0','post-transition':'#4c82b4',
   'metalloid':'#5cb85c','nonmetal':'#46b4dc','halogen':'#8c64e6','noble':'#b464f0',
@@ -2157,7 +2359,18 @@ function renderLegend(){
   lg.innerHTML = '';
   const add = html => { const d=document.createElement('div'); d.className='legend-item'; d.innerHTML=html; lg.appendChild(d); };
   if(state.colorBy === 'category'){
-    Object.keys(CAT_COLORS).forEach(c => add('<span class="lc" style="background:'+CAT_COLORS[c]+'"></span>'+CAT_NAMES[c]));
+    for(const [key,color] of Object.entries(CAT_COLORS)){
+      const b = document.createElement('button');
+      b.className = 'legend-item';
+      b.innerHTML = '<span class="lc" style="background:'+color+'"></span>'+CAT_NAMES[key];
+      b.setAttribute('aria-pressed',String(state.filter===key));
+      b.onclick = ()=>{
+        state.filter = ui('filter').value = state.filter===key ? '' : key;
+        renderTable();
+        lg.children[Object.keys(CAT_COLORS).indexOf(key)].focus({preventScroll:true});
+      };
+      lg.append(b);
+    }
   } else if(state.colorBy === 'block'){
     Object.keys(BLOCK_COLORS).forEach(b => add('<span class="lc" style="background:'+BLOCK_COLORS[b]+'"></span>'+b+'-block'));
   } else if(state.colorBy === 'phase'){
@@ -2180,11 +2393,33 @@ function renderLegend(){
   if(state.filter || state.search) add('<span class="lc" style="background:'+mix('#8b949e','#21262d',0.42)+'"></span>dimmed: filtered out');
 }
 
+function previewElement(el){
+  const out = ui('elementPreview');
+  if(!out) return;
+  out.innerHTML = el
+    ? '<strong>'+el.s+'</strong><div><b>'+el.n+'</b><br>'+CAT_NAMES[el.cat]+' · '+el.z+'</div>'+
+      ['rho','tc','mp'].map((k,i)=>'<div>'+['Density','Thermal cond.','Melting point'][i]+'<br><b>'+fmtVal(k,el[k])+'</b></div>').join('')
+    : '<div><b>Explore the elements</b><br>Hover to preview · Click for properties · Shift-click to compare</div>';
+}
 function renderTable(){
   renderProperties();
   const pt = document.getElementById('pt');
   pt.innerHTML = '';
   renderLegend();
+  pt.insertAdjacentHTML('afterbegin','<div id="mapPanel"><div id="elementPreview"></div>'+
+    ['Category','Electrical cond.','Thermal cond.','Density','Melting point'].map((label,i)=>{
+      const k = ['category','cond','tc','rho','mp'][i];
+      return '<button data-map="'+k+'" aria-pressed="'+(state.colorBy===k)+'">'+label+'</button>';
+    }).join('')+'</div>');
+  previewElement(elByZ(state.selected));
+  ui('mapPanel').onclick = e=>{
+    const key = e.target.dataset.map;
+    if(!key) return;
+    state.colorBy = ui('colorBy').value = key;
+    state.cellValue = ui('cellValue').value = key==='category' ? 'en' : key;
+    renderTable();
+    ui('mapPanel').querySelector('[aria-pressed=true]').focus({preventScroll:true});
+  };
   let shown = 0;
   for(const el of ELEMENTS){
     const pos = POS[el.z];
@@ -2196,8 +2431,14 @@ function renderTable(){
     cell.style.gridRow = pos[0] + 1;
     cell.style.gridColumn = pos[1] + 1;
     const bg = colorFor(el);
-    cell.style.background = hit ? bg : mix(bg, '#21262d', 0.42);
-    cell.style.color = textOn(cell.style.background);
+    if(state.colorBy==='category'){
+      cell.style.background = mix(bg,'#0d141d',hit ? .24 : .045);
+      cell.style.color = mix(bg,'#ffffff',hit ? .42 : .67);
+      if(hit) cell.style.setProperty('--edge-color',mix(bg,'#0d141d',.7));
+    }else{
+      cell.style.background = hit ? bg : mix(bg, '#21262d', 0.42);
+      cell.style.color = textOn(cell.style.background);
+    }
     cell.dataset.z = el.z;
     cell.dataset.sym = el.s;
     if(!el.stable) cell.classList.add('unstable');
@@ -2237,6 +2478,12 @@ function renderTable(){
     pt.appendChild(h);
   });
   document.getElementById('count').textContent = shown + ' of 118 shown';
+  if(shown===1 && state.tab==='table'){
+    const match = pt.querySelector('.cell:not(.dim)');
+    previewElement(elByZ(+match.dataset.z));
+    const wrap = ui('table-view');
+    wrap.scrollLeft = match.offsetLeft + match.offsetWidth/2 - wrap.clientWidth/2;
+  }
   const note = document.getElementById('emptyNote');
   if(note) note.hidden = shown > 0;
   updateHash();
@@ -2265,6 +2512,13 @@ grid.addEventListener('keydown', e => {
   const cell = cellFromEvent(e);
   if(!cell) return;
   const z = +cell.dataset.z;
+  if(ui('tableMode').value==='list' && e.key.startsWith('Arrow')){
+    const rows = [...grid.querySelectorAll('.cell:not(.dim)')];
+    const step = ['ArrowDown','ArrowRight'].includes(e.key) ? 1 : -1;
+    e.preventDefault();
+    rows[rows.indexOf(cell)+step]?.focus();
+    return;
+  }
   if(e.key === 'Enter' || e.key === ' '){
     e.preventDefault();
     detailOrigin = cell;
@@ -2288,11 +2542,12 @@ grid.addEventListener('mouseover', e => {
   if(cell) ttForCell(cell);
 });
 grid.addEventListener('mouseout', e => { if(cellFromEvent(e)) hideTT(); });
+grid.addEventListener('mouseleave',()=>previewElement(elByZ(state.selected)));
 grid.addEventListener('focusin', e => {
   const cell = cellFromEvent(e);
   if(cell) ttForCell(cell);
 });
-grid.addEventListener('focusout', hideTT);
+grid.addEventListener('focusout',()=>{ hideTT(); previewElement(elByZ(state.selected)); });
 
 const PRESETS = [
   ['refractory','mp>1800'], ['best conductors','cond>10'], ['semiconductors','bandgap>0.2, bandgap<3'],
@@ -2305,12 +2560,23 @@ const PRESETS = [
   ['cheap and stiff','cost<3, young>60'], ['strong metals','tensile>300']
 ];
 function buildPresets(){
+  for(const key of ['cond','tc','rho','mp','young','bandgap','risk']){
+    const button = document.createElement('button');
+    button.textContent = propLabel(key);
+    button.onclick = ()=>{
+      ui('filterMenu').open = false;
+      state.colorBy = ui('colorBy').value = key;
+      state.cellValue = ui('cellValue').value = key;
+      renderTable();
+    };
+    ui('propertyPresets').append(button);
+  }
   const c = document.getElementById('presets');
   c.innerHTML = PRESETS.map(p => '<button class="chip" data-q="'+p[1]+'">'+p[0]+'</button>').join('');
   c.querySelectorAll('.chip').forEach(ch => ch.addEventListener('click', () => {
     document.getElementById('filterMenu').open = false;
     state.search = ch.dataset.q;
-    document.getElementById('search').value = ch.dataset.q;
+    document.getElementById('elementFilter').value = ch.dataset.q;
     renderTable();
   }));
 }
@@ -2343,7 +2609,7 @@ function renderSaved(){
     if(['K','C','F'].includes(f.temp)) state.tempUnit = f.temp;
     if(['SI','US'].includes(f.units)) state.units = f.units;
     if(typeof f.tab === 'string' && TABS.includes(f.tab)) state.tab = f.tab;
-    document.getElementById('search').value = f.q;
+    document.getElementById('elementFilter').value = f.q;
     document.getElementById('filter').value = f.filter;
     document.getElementById('colorBy').value = state.colorBy;
     document.getElementById('cellValue').value = state.cellValue;
@@ -2367,8 +2633,14 @@ function renderSaved(){
 /* ---------- shareable link state (URL hash) ---------- */
 function updateHash(){
   const h = {};
+  if(ui('tableMode').value!=='grid') h.mode = ui('tableMode').value;
   if(state.tab !== 'table') h.t = state.tab;
-  if(state.tab === 'tools' && focusedTool) h.tool = focusedTool;
+  if(state.tab === 'tools'){
+    if(focusedTool) h.tool = focusedTool;
+    if(secondTool) h.pair = secondTool;
+    if(allTools) h.layout = 'all';
+  }
+  if(topicNames[state.tab]) h.topic = topicKeys[state.tab] || 'all';
   if(state.tab === 'ic') h.ic = icTask;
   if(state.tab === 'pcb') h.pcb = boardTask;
   if(state.tab === 'dsp') h.dsp = dspTask;
@@ -2408,7 +2680,7 @@ window.addEventListener('pagehide', () => {
   if(hashTimer){ clearTimeout(hashTimer); hashTimer = null; commitHash(); }
 });
 function applyState(){
-  document.getElementById('search').value = state.search;
+  document.getElementById('elementFilter').value = state.search;
   document.getElementById('filter').value = state.filter;
   document.getElementById('colorBy').value = state.colorBy;
   document.getElementById('cellValue').value = state.cellValue;
@@ -2456,7 +2728,12 @@ function restoreHash(){
     ? h.cp.split(/[-,]/).map(Number).filter(z => BY_Z.has(z)).slice(0, 4)
     : [];
   state.tab = TABS.includes(h.t) ? h.t : 'table';
+  ui('table-view').dataset.mode = ui('tableMode').value = ['list','large','compact'].includes(h.mode) ? h.mode : 'grid';
   focusedTool = toolTitles.includes(h.tool) ? h.tool : '';
+  secondTool = focusedTool && h.pair !== focusedTool && toolTitles.includes(h.pair) ? h.pair : '';
+  allTools = !focusedTool && h.layout === 'all';
+  toolGroup = toolsFilterQ = '';
+  if(topicNames[state.tab]) topicKeys[state.tab] = validTopic(state.tab,h.topic);
   if(state.tab === 'pcb') boardTask = Object.keys(boardTasks).includes(h.pcb) ? h.pcb : 'dashboard';
   if(state.tab === 'dsp') dspTask = Object.keys(dspTasks).includes(h.dsp) ? h.dsp : 'dashboard';
   if(state.tab === 'ant') antTask = Object.keys(antTasks).includes(h.ant) ? h.ant : 'dashboard';
@@ -2484,9 +2761,10 @@ function showTT(el, x, y){
   t.style.top = Math.max(8, Math.min(window.innerHeight-130, y-40))+'px';
 }
 function ttForCell(cell){
-  if(!ui('inspector').hidden || window.matchMedia('(hover:none)').matches) return;
   const el = elByZ(+cell.dataset.z);
   if(!el) return;
+  if(ui('mapPanel')?.offsetWidth){ previewElement(el); return; }
+  if(!ui('inspector').hidden || window.matchMedia('(hover:none)').matches) return;
   const r = cell.getBoundingClientRect();
   showTT(el, r.left + r.width/2, r.top);
 }
@@ -3205,6 +3483,7 @@ function renderChemistry(){
   attachSort(v);
   attachRowLinks(v);
   wrapWideTables(v);
+  topicBrowser('chem',v);
 }
 
 /* ---------- engineering reference ---------- */
@@ -3310,21 +3589,12 @@ function renderEngineering(){
   attachRowLinks(v);
   wrapWideTables(v);
   restore();
-  const jumps = document.createElement('div');
-  jumps.className = 'chips';
-  const sections = [...v.querySelectorAll('h3')];
-  sections.forEach(h => {
-    const b = document.createElement('button');
-    b.textContent = h.textContent.split(' (')[0];
-    b.onclick = () => h.scrollIntoView({block:'start'});
-    jumps.appendChild(b);
-  });
-  v.prepend(jumps);
   renderScatter(v);
   renderGoal(v);
   v.querySelector('#scX').addEventListener('change', () => renderScatter(v));
   v.querySelector('#scY').addEventListener('change', () => renderScatter(v));
   v.querySelector('#goalSel').addEventListener('change', () => renderGoal(v));
+  topicBrowser('eng',v);
 }
 
 function renderGoal(v){
@@ -3653,6 +3923,7 @@ function renderPhysics(){
   attachSort(v);
   attachRowLinks(v);
   wrapWideTables(v);
+  topicBrowser('phys',v);
 }
 
 /* ---------- calculators ---------- */
@@ -4972,7 +5243,7 @@ function chainTo(id, value){
   const el = document.getElementById(id);
   if(!el || !isNum(value)) return false;
   const card = el.closest('.calc');
-  if(card && (focusedTool || card.style.display === 'none')) openTool(card.querySelector('h4').textContent);
+  if(card && (card.style.display === 'none' || (!focusedTool && !allTools))) openTool(card.querySelector('h4').textContent);
   el.value = value;
   fireField(el);
   el.scrollIntoView({block:'center', behavior:'smooth'});
@@ -7654,7 +7925,7 @@ function storedTitles(key){
 }
 const favorites = new Set(storedTitles('ptFavorites'));
 let recentTools = storedTitles('ptRecent');
-let focusedTool = '', toolGroup = '';
+let focusedTool = '', toolGroup = '', secondTool = '', allTools = false;
 function rememberTools(key,titles){
   try{ localStorage.setItem(key,JSON.stringify([...titles])); }catch{}
 }
@@ -7665,6 +7936,8 @@ function recordTool(title){
 }
 function openTool(title){
   focusedTool = title;
+  allTools = false;
+  secondTool = '';
   if(title) recordTool(title);
   toolsFilter();
   window.scrollTo(0,0);
@@ -7692,6 +7965,7 @@ function buildDirectory(){
     star.onclick = () => {
       if(favorites.has(title)) favorites.delete(title); else favorites.add(title);
       rememberTools('ptFavorites',favorites);
+      renderShortcuts();
       toolsFilter();
     };
     const h = card.querySelector('h4');
@@ -7706,14 +7980,32 @@ function buildDirectory(){
   index.innerHTML = '<option value="">All disciplines</option><option>Favorites</option><option>Recent</option>'+
     CALC_DOMAINS.map(([d]) => '<option>'+d+'</option>').join('');
   index.value = toolGroup;
-  index.onchange = () => { toolGroup = index.value; focusedTool = ''; toolsFilter(); window.scrollTo(0,0); };
+  index.onchange = () => { toolGroup = index.value; focusedTool = secondTool = ''; toolsFilter(); window.scrollTo(0,0); };
+  ui('libraryBtn').onclick = () => {
+    focusedTool = secondTool = toolsFilterQ = toolGroup = '';
+    ui('toolsSearch').value = index.value = '';
+    allTools = false;
+    toolsFilter();
+    window.scrollTo(0,0);
+  };
+  ui('pairTool').innerHTML = '<option value="">Add a second calculator…</option>'+
+    titles.slice().sort().map(t=>'<option>'+esc(t)+'</option>').join('');
+  ui('pairTool').onchange = e=>{
+    secondTool=e.target.value;
+    if(secondTool) recordTool(secondTool);
+    toolsFilter();
+  };
   ui('allPanels').onclick = () => {
-    focusedTool = toolGroup = toolsFilterQ = '';
+    allTools = true;
+    secondTool = focusedTool = toolGroup = toolsFilterQ = '';
     index.value = ui('toolsSearch').value = '';
     toolsFilter();
     window.scrollTo(0,0);
   };
   ui('toolLinks').onclick = e => { if(e.target.matches('button')) openTool(e.target.textContent); };
+  ui('toolLinks').addEventListener('toggle',e=>{
+    if(e.target.open) ui('toolLinks').querySelectorAll('details[open]').forEach(d=>{ if(d!==e.target) d.open=false; });
+  },true);
 }
 function toolsFilter(){
   const q = toolsFilterQ.trim().toLowerCase();
@@ -7731,15 +8023,39 @@ function toolsFilter(){
       toolGroup === 'Recent' ? recentTools.includes(title) : toolGroup === domain);
     const hit = inGroup && matchesTool(title,q,c.dataset.keywords);
     if(hit) links.push(title);
-    const match = focusedTool ? focusedTool === title : hit;
+    const match = focusedTool ? focusedTool === title || secondTool === title : hit;
     c.style.display = match ? '' : 'none';
-    c.classList.toggle('focused',!!focusedTool && match);
+    c.classList.toggle('focused',focusedTool === title);
+    c.classList.toggle('paired',secondTool === title);
     if(match) shown++;
   });
   if(toolGroup === 'Recent') links.sort((a,b) => recentTools.indexOf(a)-recentTools.indexOf(b));
-  ui('toolLinks').innerHTML = links.map(t => '<button'+(t === focusedTool ? ' class="on"' : '')+'>'+esc(t)+'</button>').join('') ||
+  const link = t => '<button'+(t === focusedTool ? ' class="on"' : '')+'>'+esc(t)+'</button>';
+  const grouped = !focusedTool && !allTools && !toolGroup && !q;
+  const directory = ui('toolLinks');
+  directory.classList.toggle('grouped',grouped);
+  directory.innerHTML = grouped ? link('Design sheet') + CALC_DOMAINS.map(([domain,titles])=>
+    '<details><summary>'+esc(domain)+'<small>'+titles.length+'</small></summary><div>'+
+    titles.map(link).join('')+'</div></details>').join('') : links.map(link).join('') ||
     (toolGroup === 'Favorites' ? 'Star a calculator to save it here.' : toolGroup === 'Recent' ? 'Open a calculator to see it here.' : 'No matches. Try a shorter search.');
-  ui('tools-view').classList.toggle('single-tool',!!focusedTool);
+  const v = ui('tools-view');
+  v.classList.toggle('single-tool',!!focusedTool);
+  v.classList.toggle('library',!focusedTool && !allTools);
+  v.classList.toggle('split-tools',!!secondTool);
+  ui('libraryBtn').hidden = !focusedTool && !allTools;
+  ui('allPanels').hidden = allTools;
+  ui('pairTool').hidden = !focusedTool;
+  ui('pairTool').value = secondTool;
+  for(const opt of ui('pairTool').options) opt.disabled = opt.value===focusedTool;
+  if(focusedTool){
+    const current = directory.querySelector('.on');
+    if(current) directory.scrollTop = Math.max(0,current.offsetTop-directory.offsetTop-60);
+  }
+  if(state.tab==='tools' && (preferences.tool!==focusedTool || preferences.pair!==secondTool)){
+    preferences.tool = focusedTool;
+    preferences.pair = secondTool;
+    savePreferences();
+  }
   /* Hide any heading whose cards are all filtered out, so a query does not leave orphan headings. */
   document.querySelectorAll('#tools-view .calc-section').forEach(h => {
     let vis = 0;
@@ -7750,7 +8066,7 @@ function toolsFilter(){
   });
   const info = document.getElementById('toolsFilterInfo');
   updateHash();
-  if(info) info.textContent = focusedTool ? 'Focused view' : toolGroup ? shown+' panels' : q
+  if(info) info.textContent = focusedTool ? (secondTool ? '2 calculators' : 'Focused view') : toolGroup ? shown+' panels' : q
     ? (shown + ' of ' + cards.length + ' calculators match \u201C' + toolsFilterQ.trim() + '\u201D')
     : (cards.length + ' calculators');
 }
@@ -7760,7 +8076,8 @@ function renderTools(){
   v.innerHTML = '<h2>Calculators</h2>'+
     '<div class="calc-search"><input type="search" id="toolsSearch" aria-label="Filter calculators by name" placeholder="filter calculators - try weld, capacitor, bearing, transformer" value="'+toolsFilterQ.replace(/"/g, '&quot;')+'"><span id="toolsFilterInfo" class="calc-search-info" aria-live="polite"></span></div>'+
     '<div class="tool-layout"><aside class="tool-directory" aria-label="Calculator directory">'+
-    '<select id="toolIndex" aria-label="Calculator discipline"></select><button id="allPanels">Show all</button>'+
+    '<select id="toolIndex" aria-label="Calculator discipline"></select><button id="libraryBtn">Library</button><button id="allPanels">Show all</button>'+
+    '<select id="pairTool" aria-label="Second calculator"></select>'+
     '<div id="toolLinks"></div></aside><div class="tool-panels">'+
     '<div class="calc"><h4>Design sheet</h4>'+
       '<div class="fields"><button id="sheetCapture">Capture verdicts</button><button id="sheetExport">Export CSV</button><button id="sheetClear">Clear</button><span class="hint">Verdicts from the sizing calculators land here and survive a reload, so the sheet can be handed to someone else.</span></div>'+
@@ -8774,7 +9091,7 @@ function renderTools(){
   /* restoring comes last, once every field has its handler, so a stored value drives
      the real panel rather than only landing in the markup */
   restoreToolsState();
-  document.getElementById('toolsSearch').addEventListener('input', e => { toolsFilterQ = e.target.value; focusedTool = ''; toolsFilter(); window.scrollTo(0,0); });
+  document.getElementById('toolsSearch').addEventListener('input', e => { toolsFilterQ = e.target.value; focusedTool = secondTool = ''; toolsFilter(); window.scrollTo(0,0); });
   document.getElementById('sheetCapture').addEventListener('click', () => {
     const n = captureVerdicts();
     const btn = document.getElementById('sheetCapture');
@@ -11282,6 +11599,7 @@ function renderIC(){
       icImport(JSON.parse(await file.text()));
     }catch(err){ ui('icMessage').textContent = 'Import failed. '+err.message; e.target.value = ''; }
   };
+  organizeBench(v,'ic',icTask);
   v.querySelectorAll('[data-ictask]').forEach(b=>b.onclick=()=>icGoto(b.dataset.ictask));
 
   if(task.custom){
@@ -13909,6 +14227,7 @@ function renderBoard(){
     s.layer=s.stack.length===6?2:0;
     boardSaveStorage(); renderBoard(); ui('pbEdit').click();
   };
+  organizeBench(v,'pcb',boardTask);
   v.querySelectorAll('[data-btask]').forEach(b=>b.onclick=()=>boardGo(b.dataset.btask));
   ui('pbUnits').onchange=e=>{
     boardUnits(s,e.target.value);
@@ -16175,6 +16494,7 @@ function renderDsp(){
       dspSaveStorage(); renderDsp();
     }catch(err){ ui('dspMessage').textContent='Import failed. '+err.message; e.target.value=''; }
   };
+  organizeBench(v,'dsp',dspTask);
   v.querySelectorAll('[data-dsptask]').forEach(b=>b.onclick=()=>dspGo(b.dataset.dsptask));
   const draw=()=>{
     const box = ui('dspCustom');
@@ -17178,6 +17498,7 @@ function renderAnt(){
       antState=antValidate(d.state); antTask=antTasks[d.task]?d.task:'dashboard'; antSaveStorage(); renderAnt();
     }catch(err){ ui('antMessage').textContent='Import failed. '+err.message; e.target.value=''; }
   };
+  organizeBench(v,'ant',antTask);
   v.querySelectorAll('[data-anttask]').forEach(b=>b.onclick=()=>antGo(b.dataset.anttask));
   const draw=()=>{
     const box = ui('antCustom');
@@ -18441,6 +18762,7 @@ function renderAna(){
       anaState=anaValidate(d.state); anaTask=anaTasks[d.task]?d.task:'dashboard'; anaSaveStorage(); renderAna();
     }catch{}
   };
+  organizeBench(v,'ana',anaTask);
   v.querySelectorAll('[data-anatask]').forEach(b=>b.onclick=()=>anaGoto(b.dataset.anatask));
   const box = ui('anaCustom');
   if(anaTask==='dashboard') renderAnaDashboard(box,s);
@@ -18458,6 +18780,75 @@ function renderAna(){
   else if(anaTask==='spice') renderAnaSpice(box,s);
 }
 
+/* Keep the original controls and listeners when moving setup out of the working area. */
+const expandedSetup = new Set();
+function organizeBench(view,tab,task){
+  view.classList.add('bench');
+  const nav = view.querySelector('.pb-nav');
+  const active = nav.querySelector('[aria-pressed=true]');
+  const setup = document.createElement('details');
+  setup.className = 'setup';
+  const summary = document.createElement('summary');
+  const project = view.querySelector('.pb-proj-bar');
+  const name = project.querySelector('[id$=ProjName]'), rev = project.querySelector('[id$=ProjRev]');
+  const refresh = ()=>summary.textContent = 'Project settings · '+[name?.value,rev?.value].filter(Boolean).join(' · ');
+  refresh();
+  project.addEventListener('input',refresh);
+  project.before(setup);
+  setup.append(summary,project,...view.querySelectorAll(':scope > .ic-bar,:scope > #pbStack,:scope > #icModel'));
+  setup.open = expandedSetup.has(tab);
+  setup.ontoggle = ()=>{
+    if(!setup.isConnected) return;
+    if(setup.open) expandedSetup.add(tab); else expandedSetup.delete(tab);
+  };
+  const pick = document.createElement('select');
+  pick.className = 'task-picker';
+  pick.setAttribute('aria-label','Workbench task');
+  const actions = [];
+  for(const section of nav.querySelectorAll('.pb-nav-grp')){
+    const group = document.createElement('optgroup');
+    group.label = section.querySelector('small').textContent;
+    for(const b of section.querySelectorAll('button')){
+      group.append(new Option(b.textContent,actions.length,false,b===active));
+      actions.push(b);
+    }
+    pick.append(group);
+  }
+  pick.onchange = ()=>actions[pick.value].click();
+  nav.before(pick);
+  if(active) nav.scrollTop = Math.max(0,active.offsetTop-nav.clientHeight/2);
+  nav.addEventListener('click',e=>{ if(e.target.closest('button')) window.scrollTo(0,0); });
+  const context = benches[tab].tasks[task];
+  const info = document.createElement('details');
+  info.className = 'task-info';
+  info.innerHTML = '<summary>Inspector</summary><aside><h3>'+esc(context.title || context.label)+'</h3>'+
+    (context.note ? '<p>'+esc(context.note)+'</p>' : '')+'<dl></dl><button>Project settings</button></aside>';
+  view.querySelector('.ic-title').append(info);
+  info.ontoggle = ()=>{
+    if(!info.open) return;
+    const list = info.querySelector('dl');
+    list.replaceChildren();
+    for(const el of setup.querySelectorAll('.pb-proj-bar input,.ic-bar input,.ic-bar select')){
+      if(el.type==='hidden' || el.hidden) continue;
+      const term = document.createElement('dt'), value = document.createElement('dd');
+      term.textContent = el.getAttribute('aria-label') || el.labels?.[0]?.firstChild?.textContent || el.id;
+      value.textContent = el.selectedOptions?.[0]?.textContent || el.value;
+      list.append(term,value);
+    }
+  };
+  info.querySelector('button').onclick = ()=>{
+    info.open=false;
+    setup.open=true;
+    summary.focus();
+  };
+  if(state.tab===tab){
+    preferences.task=task;
+    preferences.tasks = {...preferences.tasks,[tab]:task};
+    savePreferences();
+  }
+}
+
+
 function switchTab(tab){
   state.tab = tab;
   document.body.classList.remove('nav-open');
@@ -18468,12 +18859,13 @@ function switchTab(tab){
   ui('cp').hidden = tab !== 'table';
   ui('filterMenu').open = false;
   ui('suggestions').hidden = true;
-  ui('search').value = tab === 'table' ? state.search : '';
+  ui('search').value = '';
+  ui('elementFilter').value = state.search;
   hideTT();
   window.scrollTo(0,0);
   document.querySelectorAll('.tab').forEach(t => {
     t.classList.toggle('active', t.dataset.tab === tab);
-    t.tabIndex = t.dataset.tab === tab ? 0 : -1;
+    t.tabIndex = t.dataset.tab === tab || t.parentElement.id==='navigation' ? 0 : -1;
     t.setAttribute('aria-selected', t.dataset.tab === tab ? 'true' : 'false');
     t.setAttribute('aria-controls', t.dataset.tab + '-view');
   });
@@ -18492,6 +18884,8 @@ function switchTab(tab){
     updateHash();
     return;
   }
+  syncNavigation(tab);
+  if(tab === 'home' || tab === 'projects') renderLanding(tab);
   if(tab === 'trends') renderTrends();
   if(tab === 'chem') renderChemistry();
   if(tab === 'eng') renderEngineering();
@@ -18510,69 +18904,298 @@ function switchTab(tab){
   updateHash();
 }
 
+/* Workspace navigation uses the same task definitions as the five editors. */
+const benches = {
+  pcb:{tasks:boardTasks,go:boardGo}, ic:{tasks:icTasks,go:icGoto},
+  ana:{tasks:anaTasks,go:anaGoto}, dsp:{tasks:dspTasks,go:dspGo}, ant:{tasks:antTasks,go:antGo}
+};
+const preferences = (() => {
+  try { return {...JSON.parse(localStorage.getItem('ptWorkspace'))}; } catch { return {}; }
+})();
+function savePreferences(){
+  try { localStorage.setItem('ptWorkspace',JSON.stringify(preferences)); } catch {}
+}
+const pins = new Set((Array.isArray(preferences.pins) ? preferences.pins : []).filter(t=>TABS.includes(t)));
+const tabNode = key => document.querySelector('#navigation [data-tab="'+key+'"]');
+const tabName = key => tabNode(key).getAttribute('aria-label');
+const topicNames = {
+  chem:['Common oxidation states','Oxidation grid','Reduction potentials','Ionisation energies','Common compounds','Air and moisture','Hazard flags','Reactions','Solubility','Polyatomic ions','Ionic radii','Acids and bases','Hard and soft acids','Emission colours','Displacement series','Thermodynamics','Periodic trends'],
+  phys:['Magnetic ordering','Superconductors','Electrical resistivity','Nuclear data','Neutron cross sections','Isotopes','X-ray lines','Transport and elasticity','Band gaps','Work function','Free electrons','Scaling rules'],
+  eng:['Industrial applications','Materials shortlist','Supply and recycling','Thermal and phase window','Design objective','Property map','Rules of thumb']
+};
+function validTopic(t,key){
+  return key === 'all' || Object.keys(topicNames[t]).includes(String(key)) ? String(key) : '0';
+}
+const topicKeys = Object.fromEntries(Object.keys(topicNames).map(t=>[t,validTopic(t,preferences.topics?.[t])]));
+const topicOffsets = new Map();
+function topicBrowser(t,view){
+  const panels = [...view.querySelectorAll('.qr-section')];
+  if(t==='eng'){
+    panels.length = 0;
+    for(const el of [...view.children]){
+      if(el.matches('h2,h3')){
+        const panel = document.createElement('section');
+        panels.push(panel);
+        view.append(panel);
+        if(el.matches('h2')) continue;
+      }
+      panels.at(-1).append(el);
+    }
+    view.insertAdjacentHTML('afterbegin','<h2>Material selection</h2>');
+  }
+  const nav = document.createElement('nav');
+  nav.className = 'topics';
+  nav.ariaLabel = 'Reference topics';
+  const links = [...topicNames[t],'All topics'];
+  nav.innerHTML = '<input type="search" aria-label="Find a topic" placeholder="Find a topic">'+
+    '<div>'+links.map((name,i)=>'<button data-topic="'+(i===links.length-1?'all':i)+'">'+esc(name)+'</button>').join('')+'</div>';
+  const body = document.createElement('div');
+  body.className = 'topic-content';
+  body.append(...panels);
+  view.querySelectorAll('.qr-grid').forEach(el=>el.remove());
+  view.append(nav,body);
+  view.classList.add('reference-view');
+  const buttons = [...nav.querySelectorAll('button')];
+  panels.forEach((el,i)=>{
+    el.querySelectorAll('.scroll-x').forEach((box,j)=>{
+      const k = t+'-'+i+'-'+j;
+      box.onscroll = ()=>{ if(!el.hidden) topicOffsets.set(k,[box.scrollLeft,box.scrollTop]); };
+      box.dataset.scrollKey = k;
+    });
+  });
+  function show(key){
+    topicKeys[t] = key;
+    panels.forEach((el,i)=>el.hidden = key!=='all' && String(i)!==key);
+    buttons.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.topic===key)));
+    for(const box of body.querySelectorAll('[data-scroll-key]')){
+      const xy = topicOffsets.get(box.dataset.scrollKey);
+      if(xy && box.offsetWidth) box.scrollTo(...xy);
+    }
+    preferences.topics = topicKeys;
+    savePreferences();
+    updateHash();
+  }
+  nav.oninput = e=>{
+    buttons.forEach(b=>b.hidden=!matchesTool(b.textContent,e.target.value));
+  };
+  nav.onclick = e=>{
+    if(!e.target.matches('button')) return;
+    show(e.target.dataset.topic);
+    window.scrollTo(0,0);
+  };
+  show(topicKeys[t]);
+}
+function expandCategory(btn,open){
+  btn.setAttribute('aria-expanded',String(open));
+  ui(btn.getAttribute('aria-controls')).classList.toggle('folded',!open);
+}
+function renderShortcuts(){
+  let box = ui('shortcuts');
+  if(!box){
+    box = document.createElement('div');
+    box.id = 'shortcuts';
+    ui('navigation').append(box);
+  }
+  box.hidden = !pins.size && !favorites.size;
+  box.innerHTML = '<small>Quick access</small>';
+  function add(label,action){
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.onclick = action;
+    box.append(b);
+  }
+  pins.forEach(t=>add(tabName(t),()=>switchTab(t)));
+  favorites.forEach(title=>add(title,()=>launchCalc(title)));
+}
+function syncNavigation(t){
+  const current = tabNode(t);
+  document.querySelectorAll('.nav-label').forEach(btn=>expandCategory(btn,btn.nextElementSibling.contains(current)));
+  const pin = ui('pinPage');
+  pin.hidden = t==='home' || t==='projects';
+  pin.textContent = pins.has(t) ? '★' : '☆';
+  pin.setAttribute('aria-pressed',String(pins.has(t)));
+  pin.title = (pins.has(t)?'Unpin ':'Pin ')+tabName(t);
+  pin.setAttribute('aria-label',pin.title);
+  renderShortcuts();
+  preferences.last = t;
+  if(!benches[t]) delete preferences.task;
+  if(t!=='home'){
+    preferences.recent = [t,...(Array.isArray(preferences.recent)?preferences.recent:[]).filter(k=>k!==t && TABS.includes(k))].slice(0,4);
+  }
+  savePreferences();
+}
+function projectList(){
+  const projects = [];
+  for(const [tab,items,active,select] of [
+    ['pcb',boardProjects,boardActiveProjId,boardSwitchProject],['ic',icProjects,icActiveProjId,icSwitchProject],
+    ['dsp',dspProjects,dspActiveProjId,dspSwitchProject],['ant',antProjects,antActiveProjId,antSwitchProject]
+  ]){
+    for(const item of items){
+      const meta = (item.state || item.board).meta;
+      projects.push({tab,active:item.id===active,name:[meta.name,meta.rev].filter(Boolean).join(' · '),open:()=>{
+        switchTab(tab);
+        if(item.id!==active) select(item.id);
+      }});
+    }
+  }
+  projects.push({tab:'ana',active:true,name:anaState.meta.name+' · '+anaState.meta.rev,open:()=>switchTab('ana')});
+  SchematicStudio.projects().forEach(({name,active},i)=>projects.push({tab:'studio',name,active,
+    open:()=>active ? switchTab('studio') : SchematicStudio.openProject(i)}));
+  return projects;
+}
+function browseCalculators(){
+  focusedTool = secondTool = toolGroup = toolsFilterQ = '';
+  allTools = false;
+  switchTab('tools');
+}
+function launchCalc(title){
+  toolsFilterQ = toolGroup = '';
+  focusedTool = title;
+  secondTool = '';
+  allTools = false;
+  switchTab('tools');
+  openTool(title);
+}
+function renderLanding(tab){
+  const view = ui(tab+'-view'), home = tab==='home';
+  view.innerHTML = '<div class="landing-head"><h2>'+(home?'Home':'Projects')+'</h2>'+
+    '<button class="primary">'+(home?'Browse calculators':'Open design sheet')+' →</button></div>';
+  view.querySelector('button').onclick = home ? browseCalculators : ()=>launchCalc('Design sheet');
+  function row(title,items){
+    if(!items.length) return;
+    const heading = document.createElement('h3');
+    heading.textContent = title;
+    const grid = document.createElement('div');
+    grid.className = 'launch-grid';
+    view.append(heading,grid);
+    for(const {label,note,action,icon,current} of items){
+      const button = document.createElement('button');
+      if(current) button.dataset.current = 'true';
+      if(icon) button.append(tabNode(icon).querySelector('svg').cloneNode(true));
+      const text = document.createElement('span');
+      text.textContent = label;
+      if(note){
+        const sub = document.createElement('small');
+        sub.textContent = note;
+        text.append(sub);
+      }
+      button.append(text);
+      button.onclick = action;
+      grid.append(button);
+    }
+    return grid;
+  }
+  const page = k=>({label:tabName(k),icon:k,action:()=>switchTab(k)});
+  const calc = title=>({label:title,icon:'tools',note:CALC_DOMAIN_OF.get(title),action:()=>launchCalc(title)});
+  const projects = projectList();
+  if(home){
+    const recent = (Array.isArray(preferences.recent)?preferences.recent:[]).filter(k=>TABS.includes(k));
+    row('Continue working',recent.map(k=>{
+      const task = preferences.tasks?.[k], bench = benches[k];
+      if(bench && Object.hasOwn(bench.tasks,task)){
+        return {...page(k),label:bench.tasks[task].label,note:tabName(k)+' · '+projects.find(p=>p.active && p.tab===k)?.name,
+          action:()=>bench.go(task)};
+      }
+      return {...page(k),note:k==='tools' ? focusedTool : projects.find(p=>p.active && p.tab===k)?.name};
+    }));
+    row('Pinned pages and favorites',[...[...pins].map(page),...[...favorites].map(calc)]);
+    row('Recent calculators',recentTools.map(calc));
+    row('Design workbenches',['studio','ana','ic','pcb','dsp','ant'].map(page));
+    row('Reference and materials',['table','trends','chem','phys','data','mats','eng','shop'].map(page));
+    view.insertAdjacentHTML('beforeend','<p class="landing-note">Use ☆ to pin a page or calculator here. Choose your startup page in the ••• menu.</p>');
+  } else {
+    const list = row('Local designs',projects.map(p=>({label:p.name,note:tabName(p.tab)+(p.active?' · Current':''),
+      icon:p.tab,action:p.open,current:p.active})));
+    list.classList.add('projects');
+    list.insertAdjacentHTML('beforebegin','<div class="project-search"><input type="search" aria-label="Search projects" placeholder="Find by name, revision or workbench">'+
+      '<select aria-label="Filter projects"><option>All projects</option><option>Current only</option></select><span role="status"></span></div>');
+    const search = list.previousElementSibling;
+    search.oninput = ()=>{
+      let n = 0;
+      for(const b of list.children){
+        b.hidden = !matchesTool(b.textContent,search.firstChild.value) || (search.querySelector('select').selectedIndex && !b.dataset.current);
+        if(!b.hidden) n++;
+      }
+      search.lastChild.textContent = n ? n+' of '+projects.length : 'No matching projects';
+    };
+    search.oninput();
+    row('Reports and exports',[calc('Design sheet'),...['pcb','dsp','ant','ic','ana'].flatMap(t=>{
+      const b = benches[t];
+      return Object.entries(b.tasks).filter(([,task])=>/export|reports|spice/i.test(task.label))
+        .map(([key,task])=>({label:task.label,note:tabName(t),action:()=>b.go(key),icon:t}));
+    })]);
+  }
+}
 function suggest(query){
   const box = ui('suggestions');
   box.replaceChildren();
   const q = query.trim().toLowerCase();
-  box.hidden = !q;
-  if(!q) return;
   function group(label,items,action){
     if(!items.length) return;
     const heading = document.createElement('small');
     heading.textContent = label;
     box.append(heading);
-    items.slice(0,4).forEach(item => {
+    items.slice(0,6).forEach(item=>{
       const btn = document.createElement('button');
-      btn.textContent = item;
-      btn.onclick = () => { box.hidden = true; action(item); };
+      btn.textContent = typeof item==='string' ? item : item.label;
+      btn.onclick = ()=>{
+        box.hidden = true;
+        ui('search').value = '';
+        action(item);
+      };
       box.append(btn);
     });
   }
-  const elements = ELEMENTS.filter(e => e.s.toLowerCase() === q || e.n.toLowerCase().startsWith(q) || String(e.z) === q)
-    .sort((a,b) => Number(b.s.toLowerCase() === q) - Number(a.s.toLowerCase() === q));
-  group('Elements',elements.map(e => e.s+' · '+e.n),text => {
-    state.search = ''; state.filter = ''; ui('filter').value = '';
-    switchTab('table');
-    onElementClick(elOf(text.split(' ')[0]),{});
-    grid.querySelector('.cell.sel[data-z="'+state.selected+'"]').scrollIntoView({block:'nearest',inline:'center'});
-  });
-  const boards = Object.keys(boardTasks).filter(k=>matchesTool('PCB design '+boardTasks[k].label,q,boardTasks[k].title+' '+boardTasks[k].note));
-  group('PCB Design',boards.map(k=>boardTasks[k].label),title=>{
-    if(state.tab==='table'){ state.search=''; renderTable(); }
-    boardGo(boards.find(k=>boardTasks[k].label===title));
-  });
-  const icMatches = Object.keys(icTasks).filter(k => matchesTool('IC design '+icTasks[k].label,q,icTasks[k].title+' '+icTasks[k].note));
-  group('IC Design',icMatches.map(k=>icTasks[k].label),title=>{
-    if(state.tab === 'table'){ state.search = ''; renderTable(); }
-    icGoto(icMatches.find(k=>icTasks[k].label === title));
-  });
-  group('Calculators',toolTitles.filter(title => matchesTool(title,q)),title => {
-    if(state.tab === 'table'){ state.search = ''; renderTable(); }
-    toolsFilterQ = toolGroup = '';
-    switchTab('tools'); openTool(title);
-  });
-  if(matchesTool('Schematic Studio',q,'oscilloscope signal generator circuit editor wire simulation'))group('Workspace',['Schematic Studio'],()=>switchTab('studio'));
-  const anaMatches = Object.keys(anaTasks).filter(k => matchesTool('Analog '+anaTasks[k].label,q,anaTasks[k].title+' '+anaTasks[k].note));
-  group('Analog',anaMatches.map(k=>anaTasks[k].label),title=>{
-    if(state.tab === 'table'){ state.search = ''; renderTable(); }
-    anaGoto(anaMatches.find(k=>anaTasks[k].label === title));
-  });
-  group('Materials',MATERIALS.map(m => m[0]).filter(name => name.toLowerCase().includes(q)),name => {
-    if(state.tab === 'table'){ state.search = ''; renderTable(); }
-    switchTab('mats');
-    ui('matCat').value = '';
-    ui('matFilter').value = name;
-    ui('matFilter').dispatchEvent(new Event('input'));
-  });
-  if(state.tab !== 'table') group('Periodic table',['Filter elements by “'+query+'”'],() => {
-    state.search = query; switchTab('table'); renderTable();
-  });
-  box.hidden = !box.childElementCount;
+  const pages = ks=>ks.map(k=>({label:tabName(k),key:k}));
+  if(!q){
+    group('Quick access',pages([...new Set(['home','projects','tools',...pins,'table'])]),p=>switchTab(p.key));
+    group('Recent calculators',recentTools,launchCalc);
+  } else {
+    const elements = ELEMENTS.filter(e=>e.s.toLowerCase()===q || e.n.toLowerCase().startsWith(q) || String(e.z)===q)
+      .sort((a,b)=>Number(b.s.toLowerCase()===q)-Number(a.s.toLowerCase()===q));
+    group('Elements',elements.map(e=>({label:e.s+' · '+e.n,el:e})),({el})=>{
+      state.search = state.filter = ui('filter').value = '';
+      switchTab('table');
+      onElementClick(el,{});
+      grid.querySelector('.cell.sel[data-z="'+el.z+'"]')?.scrollIntoView({block:'nearest',inline:'center'});
+    });
+    group('Workspaces',pages(TABS).filter(p=>matchesTool(p.label,q,p.key==='studio'?'oscilloscope signal generator circuit editor wire simulation':'')),p=>switchTab(p.key));
+    for(const [t,b] of Object.entries(benches)){
+      const hits = Object.entries(b.tasks).map(([key,a])=>({key,label:a.label,extra:[a.title,a.note,key].filter(Boolean).join(' ')}))
+        .filter(a=>matchesTool(tabName(t)+' '+a.label,q,a.extra))
+        .sort((a,b)=>Number(matchesTool(b.label,q))-Number(matchesTool(a.label,q)));
+      group(tabName(t),hits,a=>b.go(a.key));
+    }
+    group('Calculators',toolTitles.filter(title=>matchesTool(title,q)),launchCalc);
+    for(const [t,topics] of Object.entries(topicNames)){
+      group(tabName(t),topics.map((label,i)=>({label,i})).filter(a=>matchesTool(a.label,q)),a=>{
+        topicKeys[t]=String(a.i);
+        switchTab(t);
+      });
+    }
+    group('Materials',MATERIALS.map(m=>m[0]).filter(name=>name.toLowerCase().includes(q)),name=>{
+      switchTab('mats');
+      ui('matCat').value = '';
+      ui('matFilter').value = name;
+      ui('matFilter').dispatchEvent(new Event('input'));
+    });
+    group('Projects',projectList().filter(p=>matchesTool(p.name,q)).map(p=>({...p,label:p.name+' · '+tabName(p.tab)})),p=>p.open());
+    const commands = ['Copy view link','Print view','Export elements CSV'];
+    group('Commands',commands.filter(cmd=>matchesTool(cmd,q)),cmd=>ui(['shareBtn','printBtn','exportBtn'][commands.indexOf(cmd)]).click());
+    group('Periodic table',['Filter elements by “'+query+'”'],()=>{
+      state.search = query;
+      switchTab('table');
+      renderTable();
+    });
+  }
+  box.hidden = false;
+  box.scrollTop = 0;
 }
+
 function bindWorkspace(){
   const narrow = window.matchMedia('(max-width:900px)');
   const phone = window.matchMedia('(max-width:680px)');
-  const searchHint = () => { ui('search').placeholder = phone.matches ? 'Search…' : 'Search elements, materials, calculators…'; };
+  const searchHint = () => { ui('search').placeholder = phone.matches ? 'Search…' : 'Search tools, projects, elements and topics'; };
   phone.addEventListener('change',searchHint);
   searchHint();
   const navState = () => ui('navToggle').setAttribute('aria-expanded',String(narrow.matches ?
@@ -18592,30 +19215,64 @@ function bindWorkspace(){
   };
   document.addEventListener('click',e => {
     if(!e.target.closest('.lookup')) ui('suggestions').hidden = true;
+    if(!e.target.closest('.task-info')) document.querySelectorAll('.task-info[open]').forEach(d=>d.open=false);
     if(!e.target.closest('#actions')) ui('actions').open = false;
     if(!e.target.closest('#filterMenu')) ui('filterMenu').open = false;
-    if(!e.target.closest('#navToggle')) document.body.classList.remove('nav-open');
+    if(!e.target.closest('#navToggle,.nav-label')) document.body.classList.remove('nav-open');
     navState();
   });
-  let timer;
-  ui('search').oninput = e => {
-    const q = e.target.value.trim();
-    suggest(q);
-    if(state.tab !== 'table') return;
-    state.search = q;
-    clearTimeout(timer);
-    timer = setTimeout(renderTable,120);
+  ui('startup').value = ['home','resume'].includes(preferences.startup) ? preferences.startup : 'table';
+  ui('startup').onchange = e=>{ preferences.startup=e.target.value; savePreferences(); };
+  ui('pinPage').onclick = ()=>{
+    if(pins.has(state.tab)) pins.delete(state.tab); else pins.add(state.tab);
+    preferences.pins = [...pins];
+    syncNavigation(state.tab);
   };
-  document.querySelector('.lookup').addEventListener('focusout',e => {
-    if(!e.currentTarget.contains(e.relatedTarget)) ui('suggestions').hidden = true;
+  document.querySelectorAll('.nav-label').forEach(btn=>{
+    btn.onclick = ()=>{
+      const open = btn.getAttribute('aria-expanded')!=='true';
+      expandCategory(btn,open);
+      if(open) btn.nextElementSibling.querySelector('.tab').focus();
+    };
   });
-  ui('search').onkeydown = e => {
-    if(e.key === 'ArrowDown') { e.preventDefault(); ui('suggestions').querySelector('button')?.focus(); }
-    if(e.key === 'Enter'){
-      if(state.tab !== 'table') ui('suggestions').querySelector('button')?.click();
-      ui('suggestions').hidden = true;
-    }
+  ui('tableMode').onchange = ()=>{
+    ui('table-view').dataset.mode=ui('tableMode').value;
+    ui('table-view').scrollLeft=0;
+    updateHash();
   };
+  ui('dockCompare').onclick = e=>{
+    const docked = ui('cp').classList.toggle('docked');
+    e.currentTarget.setAttribute('aria-pressed',String(docked));
+    e.currentTarget.textContent = docked ? 'Undock' : 'Dock';
+  };
+  let timer;
+  ui('elementFilter').oninput = e=>{
+    state.search = e.target.value.trim();
+    clearTimeout(timer);
+    timer=setTimeout(renderTable,120);
+  };
+  ui('elementFilter').onkeydown = e=>{
+    if(e.key!=='Enter') return;
+    clearTimeout(timer);
+    renderTable();
+    const hits = grid.querySelectorAll('.cell:not(.dim)');
+    if(hits.length===1) hits[0].click();
+  };
+  const search=ui('search'), results=ui('suggestions');
+  search.oninput = search.onfocus = ()=>suggest(search.value);
+  document.querySelector('.lookup').addEventListener('focusout',e=>{
+    if(!e.currentTarget.contains(e.relatedTarget)) results.hidden = true;
+  });
+  document.querySelector('.lookup').onkeydown = e=>{
+    if(e.key==='Escape'){ search.focus(); results.hidden=true; e.stopPropagation(); return; }
+    if(e.key==='Enter' && e.target===search && !results.hidden) results.querySelector('button')?.click();
+    if(!['ArrowDown','ArrowUp'].includes(e.key)) return;
+    e.preventDefault();
+    if(results.hidden) suggest(search.value);
+    const choices = [search,...results.querySelectorAll('button')];
+    choices[(choices.indexOf(e.target)+(e.key==='ArrowDown'?1:-1)+choices.length)%choices.length].focus();
+  };
+
 }
 function init(){
   computeDerived();
@@ -18653,12 +19310,24 @@ function init(){
   });
   window.addEventListener('pagehide', saveToolsState);
   renderSaved();
+  if(!location.hash){
+    if(preferences.startup === 'home') state.tab = 'home';
+    if(preferences.startup === 'resume' && TABS.includes(preferences.last)){
+      state.tab = preferences.last;
+      if(state.tab === 'tools' && toolTitles.includes(preferences.tool)){
+        focusedTool = preferences.tool;
+        if(preferences.pair!==focusedTool && toolTitles.includes(preferences.pair)) secondTool = preferences.pair;
+      }
+      const bench = benches[state.tab];
+      if(bench && Object.hasOwn(bench.tasks,preferences.task)) bench.go(preferences.task);
+    }
+  }
   restoreHash();
   applyState();
   document.querySelectorAll('.tab').forEach(t => {
-    t.addEventListener('click', () => switchTab(t.dataset.tab));
+    t.addEventListener('click', () => t.dataset.tab==='tools' ? browseCalculators() : switchTab(t.dataset.tab));
     t.addEventListener('keydown', e => {
-      if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); switchTab(t.dataset.tab); }
+      if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); t.click(); }
     });
   });
   bindWorkspace();
@@ -18712,7 +19381,7 @@ function init(){
     state.search = ''; state.filter = ''; state.colorBy = 'category'; state.cellValue = 'en';
     state.tempUnit = 'K';
     state.compare = []; state.selected = null;
-    document.getElementById('search').value = '';
+    document.getElementById('elementFilter').value = '';
     document.getElementById('filter').value = '';
     document.getElementById('colorBy').value = 'category';
     document.getElementById('cellValue').value = 'en';
@@ -18720,6 +19389,7 @@ function init(){
     state.units = 'SI';
     document.getElementById('unitsSys').value = 'SI';
     document.getElementById('cp').classList.remove('active');
+    ui('tableMode').value = 'grid'; ui('tableMode').onchange();
     document.getElementById('compareBtn').classList.remove('on');
     positionCompare();
     setInspector(false);
@@ -18738,6 +19408,7 @@ function init(){
     if(e.key === 'Escape'){
       if(ui('dp').classList.contains('active')) closeDetail();
       else if(!ui('suggestions').hidden){ e.preventDefault(); ui('suggestions').hidden = true; }
+      else if(document.querySelector('.task-info[open]')) document.querySelector('.task-info[open]').open=false;
       else if(ui('actions').open || ui('filterMenu').open) ui('actions').open = ui('filterMenu').open = false;
       else if(document.body.classList.contains('nav-open')) ui('navToggle').click();
       else if(!ui('inspector').hidden && state.tab === 'table') setInspector(false);
@@ -18745,7 +19416,7 @@ function init(){
     }
     if(!ui('dp').classList.contains('active') && ((e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey)) ||
        (e.key === '/' && !e.ctrlKey && !e.metaKey && !['INPUT','TEXTAREA'].includes(document.activeElement.tagName)))){
-      e.preventDefault(); document.getElementById('search').focus();
+      e.preventDefault(); ui('search').focus(); ui('search').select(); suggest(ui('search').value);
     }
     if(document.getElementById('dp').classList.contains('active') &&
        !['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)){

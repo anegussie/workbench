@@ -1,8 +1,23 @@
-# Periodic Table - engineering reference
+# Engineering Workbench
 
 Open `periodic-table.html` with `elements.js` and the `studio/` directory
 beside it. The app works offline. For a portable copy, run
 `bash build_table.sh` and take `dist/periodic-table-standalone.html`.
+
+The periodic table opens by default. Use the **•••** menu to start on Home
+or resume your last workspace. Use **⌘K** or **Ctrl+K** to find a tool,
+project, topic or element. The table has its own filter for property queries.
+Select a category in the legend to filter the table, then select it again
+to clear that category. Press Enter to inspect a single search match.
+On wide screens, hover over an element for a preview or use the buttons
+above the transition metals to switch property maps.
+
+**Home** collects pinned pages, favorite calculators and recent work.
+The sidebar also lists pins and favorites under **Quick access**.
+**Projects** lets you search local designs by name, revision or workbench
+and open reports or the design sheet. In
+**Calculators**, choose a discipline and a calculator, then optionally
+select a second one alongside it. **Show all** opens every calculator.
 
 ## Layout
 

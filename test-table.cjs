@@ -118,7 +118,22 @@ async function launch(target) {
 }
 async function closeSharedBrowser(){ if(SHARED_BROWSER){ await SHARED_BROWSER.close(); SHARED_BROWSER = null; } }
 
-const TABS = ['table', 'tools', 'trends', 'eng', 'ic', 'pcb', 'dsp', 'ant', 'ana', 'studio', 'mats', 'shop', 'data', 'chem', 'phys'];
+const TABS = ['home', 'projects', 'table', 'tools', 'trends', 'eng', 'ic', 'pcb', 'dsp', 'ant', 'ana', 'studio', 'mats', 'shop', 'data', 'chem', 'phys'];
+
+async function visitTab(page,key){
+  const tab = page.locator('[data-tab="'+key+'"]');
+  if(!await tab.isVisible()){
+    const group = await tab.evaluate(el=>el.parentElement.id);
+    await page.click('[aria-controls="'+group+'"]');
+  }
+  await tab.click();
+}
+
+// Numerical regression suites exercise multiple panels together.
+async function showCalculators(page){
+  await page.evaluate(()=>switchTab('tools'));
+  if(await page.locator('#allPanels').isVisible()) await page.click('#allPanels');
+}
 
 /* Runs a function in every tab and returns the visible text of <body>. */
 async function allTabsText(page) {
@@ -141,7 +156,8 @@ async function allTabsText(page) {
 suite('Analog circuit design models and workspace', async () => {
   const {browser,page,errs} = await launch(TARGET);
   try{
-    await page.click('[data-tab="ana"]');
+    await visitTab(page,'ana');
+    await page.click('#ana-view .setup summary');
     const task = k => page.click('[data-anatask="'+k+'"]');
     check('Analog dashboard renders verification checks',await page.evaluate(()=>ui('anaCustom').querySelectorAll('[data-agoto]').length>=7));
     await task('budget');
@@ -228,7 +244,8 @@ suite('Analog circuit design models and workspace', async () => {
 suite('Antenna design models and workspace', async () => {
   const {browser,page,errs} = await launch(TARGET);
   try{
-    await page.click('[data-tab="ant"]');
+    await visitTab(page,'ant');
+    await page.click('#ant-view .setup summary');
     const task = k => page.click('[data-anttask="'+k+'"]');
     check('Antenna dashboard renders verification checks',await page.evaluate(()=>ui('antCustom').querySelectorAll('tr.pb-click').length>=7));
     await page.click('#antProj5g');
@@ -305,7 +322,8 @@ suite('Antenna design models and workspace', async () => {
 suite('DSP design models and workspace', async () => {
   const {browser,page,errs} = await launch(TARGET);
   try{
-    await page.click('[data-tab="dsp"]');
+    await visitTab(page,'dsp');
+    await page.click('#dsp-view .setup summary');
     const task = k => page.click('[data-dsptask="'+k+'"]');
     check('DSP dashboard renders pipeline checks',await page.evaluate(()=>ui('dspCustom').querySelectorAll('tr.pb-click').length>=7));
     await page.click('#dspProjSdr');
@@ -508,7 +526,7 @@ suite('Schematic Studio design bench',async()=>{
     check('single-pole follower has near 90 degree phase margin and slew limit',Math.abs(parseFloat(r.phase)-90)<.1&&close(r.slow,.101,.003),[r.phase,r.slow]);
     check('coherent spectrum identifies harmonic distortion',r.bin===10&&close(r.thd,1,1e-5),r.thd);
     check('DC winding loss and saturation check',close(r.rl,1/1100)&&r.sat,[r.rl,r.sat]);
-    await page.click('[data-tab=studio]');
+    await visitTab(page,'studio');
     const st=k=>page.locator('[data-st="'+k+'"]'),d=k=>page.locator('[data-d="'+k+'"]'),m=k=>page.locator('[data-m="'+k+'"]');
     await st('example').selectOption('reg');await d('review').click();
     check('review separates effective C failure from passing DC target',(await d('body').innerText()).includes('7.5 µF')&&await d('fix0').isVisible());
@@ -669,7 +687,7 @@ suite('Schematic Studio design targets and optimization',async()=>{
     check('calculated cutoff agrees with RC formula',close(r.all.find(a=>a[0]==='rc')[2][0],1/(2*Math.PI*1e-4),1e-6));
     check('seeded studies repeat and include both temperatures',r.corners===8&&r.repeat);
     check('E24 optimization respects locks',r.lock);
-    await page.click('[data-tab=studio]');
+    await visitTab(page,'studio');
     const d=k=>page.locator('[data-d="'+k+'"]'),st=k=>page.locator('[data-st="'+k+'"]');
     await d('synth').click();await d('generate').click();
     check('step source shows amplitude on the drawing',(await st('canvas').textContent()).includes('Step · 1 V'));
@@ -756,7 +774,7 @@ suite('Schematic Studio connected projects and instruments',async()=>{
     check('custom waveform interpolates signed samples',report.arbitrary.join(',')==='2,3,-1');
     check('ERC catches source conflict and named-net short',report.conflict&&report.short);
     check('all Lab transfers preserve output bias',report.copies.length===11,report.copies);
-    await page.click('[data-tab=studio]');
+    await visitTab(page,'studio');
     const st=k=>page.locator('[data-st="'+k+'"]'),pin=k=>page.locator('[data-pin="'+k+'"]');
     await st('new').click();
     const at=(x,y)=>page.evaluate(([x,y])=>{
@@ -920,6 +938,7 @@ suite('PCB design models and workspace', async () => {
     }));
     await page.fill('#pcbW','10');
     await page.click('#pcbOpen');
+    await page.click('#pcb-view .setup summary');
     check('trace handoff converts mils and sets rail load',await page.evaluate(()=>state.tab==='pcb'&&board.values.width===0.254&&board.rails[0].amps===0.5));
     await page.selectOption('#pbThermal','2152');
     await page.fill('#pbHigh','3');
@@ -995,6 +1014,7 @@ suite('PCB design models and workspace', async () => {
     // Phases 1-6: Workbench features (Dashboard, Projects, DRC, Power Tree, High-Speed, Stackup, BGA)
     await task('dashboard');
     check('dashboard renders verification checks',await page.evaluate(()=>ui('pbCustom').querySelectorAll('tr.pb-click').length>=6));
+    await page.click('#pcb-view .setup summary');
     await page.click('#pbProjFpga');
     check('8-layer FPGA preset loads cascaded rails and stackup',await page.evaluate(()=>board.stack.length===8&&board.rails.length===4&&board.rails[1].parent===0&&board.meta.name.includes('FPGA')));
     await page.click('#pbProjClone');
@@ -1128,7 +1148,8 @@ suite('IC analog circuits and comparison', async () => {
     check('PMOS input range is reflected',close(v.pmPair[2],0)&&close(v.pmPair[3],1.8-cmLow));
     check('invalid pair bias suppresses gain',v.invalid[0]===null&&v.invalid[2]!==null&&v.impossible[0]===null&&v.impossible[2]===null);
 
-    await page.click('[data-tab=ic]');
+    await visitTab(page,'ic');
+    await page.click('#ic-view .setup summary');
     const task = t => page.click('[data-ictask="'+t+'"]');
     await task('mirror');
     await page.selectOption('#icResult','1');
@@ -1209,7 +1230,8 @@ suite('IC design models and workspace', async () => {
       await page.click(selector);
       return fs.readFileSync(await (await pending).path(),'utf8');
     };
-    await page.click('[data-tab="ic"]');
+    await visitTab(page,'ic');
+    await page.click('#ic-view .setup summary');
     await task('sizing');
     await page.fill('#ic-efficiency','15');
     await page.click('#icApply');
@@ -1247,6 +1269,7 @@ suite('IC design models and workspace', async () => {
     // IC Workbench Phases 1-6 (Dashboard, PVT Corners, EKV/LUT, Mismatch/Noise, OTA, EM/OCV, SPICE)
     await task('dashboard');
     check('IC dashboard renders PVT sign-off checks',await page.evaluate(()=>ui('icCustom').querySelectorAll('tr.pb-click').length>=8));
+    await page.click('#ic-view .setup summary');
     await page.click('#icProjOta');
     check('SKY130 OTA preset switches to EKV and SKY130 stack',await page.evaluate(()=>icState.profile==='sky'&&icState.deviceModel==='ekv'&&icState.meta.name.includes('OTA')));
     await page.click('#icProjClone');
@@ -1315,9 +1338,116 @@ suite('IC design models and workspace', async () => {
   }finally{await browser.close();}
 });
 
+suite('workbench shortcuts and filters', async () => {
+  const {browser,page,errs} = await launch(TARGET);
+  page.setDefaultTimeout(5000);
+  try{
+    await page.hover('#pt .cell[data-z="29"]');
+    check('desktop preview leaves neighbouring elements visible',await page.evaluate(()=>
+      ui('elementPreview').innerText.includes('Copper') && ui('elementPreview').innerText.includes('401.0') &&
+      !ui('tt').offsetWidth && !state.selected));
+    await page.click('#mapPanel [data-map=tc]');
+    check('thermal map changes both colour and values',await page.evaluate(()=>state.colorBy==='tc' && state.cellValue==='tc'));
+    await page.click('#mapPanel [data-map=category]');
+    await page.click('#legend button');
+    check('legend and filters stay in sync',await page.evaluate(()=>ui('filter').value==='alkali' &&
+      ui('pt').querySelectorAll('.cell:not(.dim)').length===ELEMENTS.filter(e=>e.cat==='alkali').length));
+    await page.click('#legend button');
+    await page.selectOption('#tableMode','list');
+    await page.evaluate(()=>commitHash());
+    await page.reload();
+    check('a shared list opens in list mode',await page.evaluate(()=>ui('table-view').dataset.mode==='list' && !ui('mapPanel').offsetWidth));
+    await page.selectOption('#tableMode','grid');
+    await page.setViewportSize({width:390,height:844});
+    await page.fill('#elementFilter','gold');
+    await page.waitForFunction(()=>ui('count').textContent==='1 of 118 shown');
+    check('phone reveals a matching element outside the initial columns',await page.evaluate(()=>{
+      const r=ui('pt').querySelector('[data-z="79"]').getBoundingClientRect();
+      return r.left>=0 && r.right<=innerWidth;
+    }));
+    await page.press('#elementFilter','Enter');
+    check('Enter inspects the only match',await page.evaluate(()=>state.selected===79 && !ui('inspector').hidden));
+    await page.setViewportSize({width:1440,height:900});
+    await visitTab(page,'projects');
+    await page.fill('.project-search input','pcb');
+    check('project search narrows to the board',await page.locator('.projects button:visible').count()===1 &&
+      (await page.locator('.projects button:visible').innerText()).includes('PCB Design'));
+    await page.click('.projects button:visible');
+    await page.click('#pinPage');
+    await visitTab(page,'home');
+    await page.click('#shortcuts button');
+    check('sidebar pin opens its workbench',await page.evaluate(()=>state.tab==='pcb'));
+    await page.fill('#search','heatsink');
+    await page.press('#search','Enter');
+    await visitTab(page,'home');
+    await page.click('#home-view .primary');
+    check('Browse calculators returns to the library',await page.isVisible('#toolLinks.grouped'));
+    check('no errors in shortcuts and filters',!errs.length,errs.join('; '));
+  } finally { await browser.close(); }
+});
+
+suite('workbench navigation and library', async () => {
+  const {browser,page,errs} = await launch(TARGET);
+  page.setDefaultTimeout(5000);
+  try{
+    await page.fill('#elementFilter','Fe Ni Cu');
+    await page.waitForFunction(()=>ui('count').textContent==='3 of 118 shown');
+    await page.selectOption('#tableMode','list');
+    check('element list respects the table query',await page.locator('#pt .cell:visible').count()===3);
+    await page.keyboard.press('Control+k');
+    await page.fill('#search','FFT');
+    await page.press('#search','Enter');
+    check('FFT opens the DSP workbench and preserves the element query',await page.evaluate(()=>
+      state.tab==='dsp' && dspTask==='fft' && state.search==='Fe Ni Cu'));
+    await page.click('#pinPage');
+    await visitTab(page,'home');
+    check('pinned workbench available from Home',await page.evaluate(()=>
+      ui('home-view').innerText.includes('Pinned pages') && pins.has('dsp')));
+    await visitTab(page,'projects');
+    check('projects include the schematic library and design sheet',await page.evaluate(()=>
+      ui('projects-view').innerText.includes(SchematicStudio.projects()[0].name) && ui('projects-view').innerText.includes('Design sheet')));
+    await visitTab(page,'tools');
+    check('library groups every calculator and starts with panels closed',await page.evaluate(()=>
+      ui('toolLinks').querySelectorAll('button').length===toolTitles.length &&
+      ui('toolIndex').offsetWidth>160 && ui('allPanels').offsetHeight<60 &&
+      ![...ui('tools-view').querySelectorAll('.calc')].some(el=>el.offsetWidth)));
+    await page.click('#toolLinks details summary');
+    await page.click('#toolLinks details button');
+    await page.selectOption('#pairTool','Ideal gas');
+    await page.evaluate(()=>commitHash());
+    await page.reload();
+    check('paired calculators restore alongside each other',await page.evaluate(()=>{
+      const a=document.querySelector('.calc.focused'),b=document.querySelector('.calc.paired');
+      return a.offsetWidth>0 && b.offsetLeft>a.offsetLeft && secondTool==='Ideal gas';
+    }));
+    await visitTab(page,'phys');
+    await page.click('#phys-view [data-topic="8"]');
+    await page.evaluate(()=>commitHash());
+    await page.reload();
+    check('topic link restores a single reference section',await page.evaluate(()=>
+      ui('phys-view').innerText.includes('Band gaps of the elements') &&
+      ui('phys-view').querySelectorAll('.topic-content > :not([hidden])').length===1));
+    await page.setViewportSize({width:390,height:844});
+    await page.fill('#search','antenna');
+    await page.press('#search','Enter');
+    await page.selectOption('#ant-view .task-picker',{label:'Microstrip Patch'});
+    check('mobile task picker opens the tool above the fold',await page.evaluate(()=>
+      state.tab==='ant' && antTask==='patch' && ui('antCustom').getBoundingClientRect().top<360 &&
+      document.documentElement.scrollWidth===390 && !ui('ant-view').querySelector('.setup').open));
+    await page.click('#actions summary');
+    await page.selectOption('#startup','resume');
+    await page.goto('about:blank');
+    await page.goto('file://'+TARGET);
+    check('resume opens the selected workbench task',await page.evaluate(()=>
+      state.tab==='ant' && antTask==='patch' && pins.has('dsp')));
+    check('no errors in the new navigation',!errs.length,errs.join('; '));
+  } finally { await browser.close(); }
+});
+
+
 suite('engineering workspace', async () => {
   const { browser, page, errs } = await launch(TARGET);
-  const tab = name => page.click('[data-tab="' + name + '"]');
+  const tab = name => visitTab(page,name);
   try {
     await page.click('.cell[data-z="29"]');
     check('selecting Cu shows its properties', await page.evaluate(() =>
@@ -1709,7 +1839,7 @@ suite('phrase flags', async () => {
 suite('calculator edge values', async () => {
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#formulaOut', { timeout: 10000 });
 
     const ids = await page.evaluate(() =>
@@ -1761,7 +1891,7 @@ suite('calculator edge values', async () => {
 suite('calculators against real element data', async () => {
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#formulaOut', { timeout: 10000 });
 
     const r = await page.evaluate(() => {
@@ -2455,6 +2585,9 @@ suite('phase notes', async () => {
     /* The phase calculator must not fall back to "solid" just because the room
        temperature state says solid: arsenic is a vapour well above its sublimation
        point, and caesium boils at 944 K now that the seed value of 1643 K is gone. */
+    await page.evaluate(()=>{ hideTT(); closeDetail(); });
+    await showCalculators(page);
+
     const phaseOf = (sym, T, P, PUnit) => page.evaluate(([s, t, p, u]) => {
       switchTab('tools');
       tools.pEl = s; tools.pT = t; tools.pTUnit = 'K'; tools.pP = p === undefined ? 1 : p; tools.pPUnit = u || 'atm';
@@ -2563,10 +2696,11 @@ suite('bundle guard', () => {
   check('standalone reference stays below 1.65 MB', size > 400000 && size < 1650000, size + ' bytes');
   const html = fs.readFileSync(file, 'utf8');
   const pack=body=>body.split('\n').map(line=>{
+    line=line.replace(/[ \t]+\/\*(?:(?!\*\/).)*\*\/[ \t]*$/,'');
     line=line.replace(/^[ \t]+/,'');
     if(line.startsWith('//'))return '';
-    if(line.includes('/')||line.includes(String.fromCharCode(96)))return line;
-    return line.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[ \t]*([,;:{}()=])[ \t]*/g,(m,p)=>p||m);
+    if(line.includes(String.fromCharCode(96))||line.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g,'').includes('/'))return line;
+    return line.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[ \t]*([,;:{}()=?&|*<>!%])[ \t]*/g,(m,p)=>p||m);
   }).join('\n');
   const compact = fs.readFileSync(SOURCE,'utf8').replace(/<script>([\s\S]*?)<\/script>/,
     block=>pack(block.replace(/^[ \t]*\/\*(?:(?!\*\/)[\s\S])*\*\/[ \t]*$/gm,'')))
@@ -2610,7 +2744,7 @@ suite('firefox smoke', async () => {
     }
 
     /* calculator end-to-end in US mode: formula math + unit-formatted materials */
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.evaluate(() => {
       const f = document.getElementById('formulaIn');
       f.value = 'H2O';
@@ -2645,7 +2779,7 @@ suite('firefox smoke', async () => {
 suite('engineering calculators', async () => {
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#pvOut', { timeout: 10000 });
 
     const r = await page.evaluate(() => {
@@ -3199,7 +3333,7 @@ suite('engineering calculators', async () => {
 suite('machine design calculators', async () => {
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#bdOut', { timeout: 10000 });
 
     const r = await page.evaluate(() => {
@@ -3418,7 +3552,7 @@ suite('machine design calculators', async () => {
 suite('calculator value accuracy', async () => {
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#solOut', { timeout: 10000 });
 
     const r = await page.evaluate(() => {
@@ -3787,7 +3921,7 @@ suite('thermal and flow calculators against hand calculations', async () => {
      Inputs are driven through the real DOM so this also checks the wiring of the panel. */
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     const set = (pairs) => page.evaluate(pairs => {
       for(const [id, v] of pairs){
         const el = document.getElementById(id);
@@ -3860,7 +3994,7 @@ suite('unit prefixes and temperature spellings agree', async () => {
        A litre of 1 M NaCl is 22.990 + 35.453 = 58.44 g of salt. */
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     const set = pairs => page.evaluate(p => {
       for(const [id, v] of p){
         const el = document.getElementById(id);
@@ -4016,7 +4150,7 @@ suite('US mode adds the right imperial equivalents', async () => {
      31.8 MPa shear x 145.038 = 4612 psi. */
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     const run = inputs => page.evaluate(p => {
       state.units = p.mode;
       Object.assign(tools, p);
@@ -4071,7 +4205,7 @@ suite('shop floor reference tab', async () => {
 suite('tools search filter', async () => {
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#toolsSearch', { timeout: 10000 });
 
     const r = await page.evaluate(() => {
@@ -4160,7 +4294,7 @@ suite('tools search filter', async () => {
 suite('calculator caveat typography and sentence delimiters', async () => {
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#tools-view .calc-grid', { timeout: 10000 });
     const r = await page.evaluate(() => {
       const out = { hits: [], cards: 0, hints: 0 };
@@ -4216,7 +4350,7 @@ suite('calculator caveat typography and sentence delimiters', async () => {
 suite('per-panel reset and export button survival', async () => {
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#tools-view .calc-grid', { timeout: 10000 });
     const r = await page.evaluate(() => {
       const out = { hits: [], cards: 0, reset: 0 };
@@ -4362,6 +4496,7 @@ suite('property map and material ranking', async () => {
     });
     // a real click on a scatter dot must open the dossier of the element it represents
     await page.evaluate(() => switchTab('eng'));
+    await page.click('#eng-view [data-topic="5"]');
     const dotZ = await page.evaluate(() => { const c = document.querySelector('#scOut circle'); return c ? +c.getAttribute('data-z') : null; });
     if (!dotZ) check('clicking a scatter dot opens the right element dossier', false, 'no scatter dots to click');
     else {
@@ -4432,7 +4567,7 @@ suite('missing data guard', async () => {
     await page.goto('file://' + target);
     await page.waitForSelector('.tab', { timeout: 20000 });
     const r = await page.evaluate(() => {
-      const tabs = ['table', 'trends', 'chem', 'eng', 'ic', 'pcb', 'dsp', 'ant', 'ana', 'studio', 'mats', 'shop', 'phys', 'tools', 'data'];
+      const tabs = TABS;
       const out = { views: {} };
       tabs.forEach(t => switchTab(t));
       tabs.forEach(t => { const v = document.getElementById(t + '-view'); out.views[t] = (v ? v.textContent : '').trim().slice(0, 80); });
@@ -4572,7 +4707,7 @@ suite('sizing verdicts and the design sheet', async () => {
      stress and 48*193e9*4166.7e-12/250 = 154 N on deflection. */
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#beamOut', { timeout: 10000 });
     const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
     const text = id => page.evaluate(i => document.getElementById(i).innerText.replace(/\n/g, ' | '), id);
@@ -4635,7 +4770,7 @@ suite('sizing verdicts and the design sheet', async () => {
       lines.length === rows + 1 && /^"/.test(lines[1]) && lines.join(',').includes('Beam bending'), csv.slice(0, 160));
     const before = await page.evaluate(() => designSheet.length);
     await page.reload();
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#beamOut', { timeout: 10000 });
     const after = await page.evaluate(() => designSheet.length);
     check('the sheet survives a reload', after === before && after > 0, 'was ' + before + ', now ' + after);
@@ -4670,7 +4805,7 @@ suite('electrical sizing verdicts', async () => {
      1.50 T, and holding B at 1.5 T needs 120/(4.44*60*1.5*0.003) = 101 turns. */
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#beamOut', { timeout: 10000 });
     const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
     const text = id => page.evaluate(i => document.getElementById(i).innerText.replace(/\n/g, ' | '), id);
@@ -4889,7 +5024,7 @@ suite('smoothing capacitor and battery rate verdicts', async () => {
      5 W is 0.54 C, and 20 W is 2.16 C at 20/3.7 = 5.41 A. */
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#smcapOut', { timeout: 10000 });
     await page.waitForSelector('#battOut', { timeout: 10000 });
     const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
@@ -4969,7 +5104,8 @@ suite('calculator state persists and panels chain', async () => {
      A 50 mV shunt sense voltage is 0.05 V, the ADC reference it should span. */
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => { localStorage.removeItem('ptTools'); switchTab('tools'); });
+    await page.evaluate(() => { localStorage.removeItem('ptTools'); });
+    await showCalculators(page);
     await page.waitForSelector('#wireOut', { timeout: 10000 });
     const val = id => page.evaluate(i => document.getElementById(i).value, id);
     const set = async (id, v) => page.evaluate(([i, x]) => {
@@ -5015,7 +5151,7 @@ suite('calculator state persists and panels chain', async () => {
     check('the calculator state is written to its own storage key',
       await page.evaluate(() => !!localStorage.getItem('ptTools')), 'ptTools is missing');
     await page.reload();
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#wireOut', { timeout: 10000 });
     check('the voltage divider input survives a reload', await val('vdVin') === '24',
       'vdVin is ' + await val('vdVin'));
@@ -5067,7 +5203,7 @@ suite('AWG ampacity is anchored, not a remembered rule of thumb', async () => {
      of 2.9%; the old 5.7 A/mm2 rule gave 11.86, 18.86, 29.99 and 47.68 A, 11.5%. */
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#awgOut', { timeout: 10000 });
     const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
     const text = id => page.evaluate(i => document.getElementById(i).innerText.replace(/\n/g, ' | '), id);
@@ -5175,7 +5311,7 @@ suite('bolt preload is graded against the proof load, not the torque', async () 
      at 90% - above it the scatter alone can push the bolt past yield while turning. */
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#boltOut', { timeout: 10000 });
     const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
     const text = id => page.evaluate(i => document.getElementById(i).innerText.replace(/\n/g, ' | '), id);
@@ -5253,7 +5389,7 @@ suite('cable short-circuit withstand is derived from element data, not a quoted 
      661.5/116.17 = 5.69 mm2 and the standard pick is 6 mm2. */
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#wslOut', { timeout: 10000 });
     const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
 
@@ -5325,7 +5461,7 @@ suite('fuse and cable coordination compares the two integrals that already exist
      so the standard pick is 2.5 mm2. */
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#coordOut', { timeout: 10000 });
     const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
     const text = id => page.evaluate(i => document.getElementById(i).innerText.replace(/\n/g, ' | '), id);
@@ -5392,7 +5528,7 @@ suite('conductor material trade is derived from resistivity and density', async 
      suite exists to keep fixed. */
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#tradeOut', { timeout: 10000 });
     const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
     const run = set => page.evaluate(s => {
@@ -5459,7 +5595,7 @@ suite('earth-fault loop verification checks Zs against the device operating curr
      loop ceiling is 0.72 ohms. */
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#earOut', { timeout: 10000 });
     const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
     const run = set => page.evaluate(s => {
@@ -5506,7 +5642,7 @@ suite('earth electrode resistance shows why length buys less than resistance doe
      soil resistivity as an input and offers no default that could pass for typical. */
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#rodOut', { timeout: 10000 });
     const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
     const run = set => page.evaluate(s => {
@@ -5554,7 +5690,7 @@ suite('earth electrode resistance shows why length buys less than resistance doe
 suite('bearing life (L10) against a service life requirement', async () => {
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#brgOut', { timeout: 10000 });
     /* Numbers here carry thousands separators, so strip them before parsing. */
     const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1].replace(/,/g, '')) : null; };
@@ -5664,7 +5800,7 @@ setImmediate(() => runAll().catch(e => {
 suite('fillet weld shear grades utilisation and reverse-sizes the leg', async () => {
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#weldOut', { timeout: 10000 });
     const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
     const run = set => page.evaluate(s => {
@@ -5712,7 +5848,7 @@ suite('fillet weld shear grades utilisation and reverse-sizes the leg', async ()
 suite('shaft key checks shear and bearing against their own allowables', async () => {
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#keyOut', { timeout: 10000 });
     const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
     const run = set => page.evaluate(s => {
@@ -5765,7 +5901,7 @@ suite('Wiedemann-Franz cross-check predicts thermal conductivity from resistivit
      rather than emit a plausible number, because phonons carry heat in a semiconductor. */
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#wfzOut', { timeout: 10000 });
     const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
     const run = sym => page.evaluate(s => {
@@ -5841,7 +5977,7 @@ suite('a restored select drives the real panel, not just the markup', async () =
      so the restored Cu must produce 0.78 V, not the 1.22 V of the stale Al default. */
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#galOut', { timeout: 10000 });
 
     await page.selectOption('#galA', 'Cu');
@@ -5855,7 +5991,7 @@ suite('a restored select drives the real panel, not just the markup', async () =
 
     await page.evaluate(() => window.saveToolsState());
     await page.reload();
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#galOut', { timeout: 10000 });
 
     const after = await page.evaluate(() => ({
@@ -5896,7 +6032,7 @@ suite('Johnson noise is derived from kB and reproduces the 4.0 nV/sqrt(Hz) ancho
      The 1k-to-100k claim in the hint must be a factor of sqrt(100) = 10 on density. */
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#jnOut', { timeout: 10000 });
     const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
     const run = (R, B, T, unit) => page.evaluate(([r, b, t, u]) => {
@@ -5948,7 +6084,7 @@ suite('Thermal voltage yields transconductance and the 60 mV per decade figure',
      the constants table through different units is a real consistency check. */
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#tvOut', { timeout: 10000 });
     const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
     const run = (T, unit, I) => page.evaluate(([t, u, i]) => {
@@ -5996,7 +6132,7 @@ suite('Shot and kTC noise floors follow sqrt(2qIB) and sqrt(kBT/C)', async () =>
      the thing worth testing, because a stale value here would silently mislead. */
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#snOut', { timeout: 10000 });
     const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
     const run = (I, B, C, unit) => page.evaluate(([i, b, c, u]) => {
@@ -6054,7 +6190,7 @@ suite('ADC panel folds the Johnson floor, jitter and oversampling into effective
      Oversampling buys 0.5 bit per doubling and only where quantization binds: 4x -> +1.00 bit. */
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#adcOut', { timeout: 10000 });
     const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
     const run = (vref, bits, rs, bw, fin = 1e6, tj = 1, osr = 1) => page.evaluate(([v, n, r, b, f, j, o]) => {
@@ -6135,7 +6271,7 @@ suite('Op-amp feedback noise is sqrt(4 kB T (R1||R2)) times the noise gain', asy
      and both routes give 5.7386 nV/sqrt(Hz). */
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#opaOut', { timeout: 10000 });
     const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
     const run = (mode, r1, r2, bw) => page.evaluate(([m, a, c, b]) => {
@@ -6190,7 +6326,7 @@ suite('Cascaded RC stages shift the corner by 0.6436 buffered or 0.3742 loaded',
      an engineer measuring 370 Hz from two "1 kHz" stages has not erred. */
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#rcOut', { timeout: 10000 });
     const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
     const run = (casc, type) => page.evaluate(([c, ty]) => {
@@ -6243,7 +6379,7 @@ suite('Rise time to bandwidth is 0.35/tr and the RC corner read backwards', asyn
      the bandwidth figure and the corner figure cannot drift apart. */
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#rtOut', { timeout: 10000 });
     const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
     const run = (tr, unit, r) => page.evaluate(([t, u, rr]) => {
@@ -6292,7 +6428,7 @@ suite('Bandgap reference derives the PTAT slope from kB/q and reads the gap from
      sits below the Vbe, so no positive ratio reaches it, and N = 1 gives no PTAT at all. */
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#bgOut', { timeout: 10000 });
     const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
     const run = (el, n) => page.evaluate(([e, nn]) => {
@@ -6386,7 +6522,7 @@ suite('ADC acquisition time chains the RC panel, and E12 rounding is bounded', a
      (12 to 15) puts its geometric mean 11.8% from either end, bounding the corner shift at 12%. */
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#adcOut', { timeout: 10000 });
     const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
 
@@ -6448,7 +6584,7 @@ suite('Contact potential reports the face band, not the nominal figure', async (
      band is a single value. Identical metals are special-cased to zero rather than computed. */
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#cpOut', { timeout: 10000 });
     const run = (a, b) => page.evaluate(([x, y]) => {
       tools.cpA = x; tools.cpB = y; cpReport();
@@ -6502,7 +6638,7 @@ suite('IC panels: subthreshold swing, intrinsic density, and a Si mobility cross
      against the textbook 1880, which is 3.8% low. */
   const { browser, page, errs } = await launch(TARGET);
   try {
-    await page.evaluate(() => switchTab('tools'));
+    await showCalculators(page);
     await page.waitForSelector('#ssOut', { timeout: 10000 });
     const num = (re, t) => { const m = re.exec(t); return m ? parseFloat(m[1]) : null; };
 

@@ -714,5 +714,8 @@ const SchematicStudio=(()=>{
       plot.querySelectorAll('button').forEach(el=>el.onclick=()=>{selected=el.dataset.dc;inspector();paint();});
     }else StudioScope.plot(plot,s,m,run,baseline,computeStepRuns());
   }
-  return {render,importLab,openProject};
+  function projects(){
+    return library.projects.map((p,i)=>({name:p.name,active:library.active===i}));
+  }
+  return {render,importLab,openProject,projects};
 })();
