@@ -15955,8 +15955,33 @@ function renderDspConstell(box,s){
     '</section>'+
     '<section class="ic-box"><h3>RRC baseband eye diagram (α = '+s.comms.alpha+')</h3>'+eyeSvg+
       '<p>Combines active Comms Eb/N0 ('+s.comms.ebn0Db+' dB), DFE I/Q imbalance ('+s.dfe.iqGainDb+' dB, '+s.dfe.iqPhaseDeg+'°), LO phase noise and timing offset.</p>'+
-    '</section></div>';
+    '</section></div>'+
+    (function(){
+      const eq=s.serdes||(s.serdes={lossDb:14,ctleDb:6});
+      const r=dspEvaluateSerdesEq(s);
+      return '<section class="ic-box" style="margin-top:10px"><h3>High-Speed Channel Equalization (CTLE + 3-Tap DFE)</h3>'+
+        '<div class="ic-fields">'+
+          '<label>Channel Loss @ Nyquist<span class="ic-input"><input type="number" step="1" min="2" max="30" data-eq="lossDb" value="'+eq.lossDb+'"><small>dB</small></span></label>'+
+          '<label>CTLE Peaking<span class="ic-input"><input type="number" step="1" min="0" max="15" data-eq="ctleDb" value="'+eq.ctleDb+'"><small>dB</small></span></label>'+
+        '</div><div class="pb-kpi-grid">'+
+          '<div class="pb-kpi"><small>Raw Eye Opening</small><strong>'+icFmt(r.rawEyePct)+'%</strong></div>'+
+          '<div class="pb-kpi"><small>CTLE-Only Eye</small><strong>'+icFmt(r.ctleEyePct)+'%</strong></div>'+
+          '<div class="pb-kpi"><small>CTLE + 3-Tap DFE Eye</small><strong>'+icFmt(r.dfeEyePct)+'% '+boardBadge(r.dfeEyePct>=35?'pass':'warn')+'</strong></div>'+
+          '<div class="pb-kpi"><small>DFE Taps (h1 / h2 / h3)</small><strong style="font-size:12px">'+r.taps.map(v=>v.toFixed(3)).join(' · ')+'</strong></div>'+
+        '</div></section>';
+    })();
   box.querySelectorAll('[data-co]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)){ co[el.dataset.co]=x; dspSaveStorage(); renderDspConstell(box,s); } });
+  box.querySelectorAll('[data-eq]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>=0){ (s.serdes||(s.serdes={lossDb:14,ctleDb:6}))[el.dataset.eq]=x; dspSaveStorage(); renderDspConstell(box,s); } });
+}
+function dspEvaluateSerdesEq(s){
+  const eq=s.serdes||{lossDb:14,ctleDb:6};
+  const att=Math.pow(10,-eq.lossDb/20), alpha=Math.min(0.85,Math.max(0.05,(1-att)*0.72));
+  const raw=[1-alpha*0.45]; for(let k=1;k<=6;k++) raw.push(raw[0]*Math.pow(alpha,k)*0.65);
+  const aEq=alpha*Math.max(0.15,1-(eq.ctleDb/15)*0.65);
+  const ctle=[raw[0]*(1+0.15*(eq.ctleDb/15))]; for(let k=1;k<=6;k++) ctle.push(ctle[0]*Math.pow(aEq,k)*0.65);
+  const eye=arr=>{const isi=arr.slice(1).reduce((a,b)=>a+Math.abs(b),0); return Math.max(0,100*(arr[0]-isi)/Math.max(1e-6,arr[0]+isi));};
+  const dfeRem=ctle.map((v,k)=>(k>=1&&k<=3)?0:v);
+  return {rawEyePct:eye(raw),ctleEyePct:eye(ctle),dfeEyePct:eye(dfeRem),taps:ctle.slice(1,4)};
 }
 function renderDspRtos(box,s){
   const rt = s.rtos, ev = dspEvaluateRtos(s);
@@ -17374,8 +17399,38 @@ function antEvaluatePhaseNoise(s){
   const evmPct=rmsRad*100;
   return {mask,pSsb,rmsRad,rmsDeg,jitterFs,evmPct};
 }
+function antEvaluateSpurs(s){
+  const sp=s.spur||(s.spur={fLoMhz:Math.max(10,s.fMhz-140),bwMhz:20});
+  const fRf=s.fMhz, fLo=sp.fLoMhz, fIf=Math.abs(fRf-fLo), fImg=Math.abs(2*fLo-fRf);
+  const halfIf=fLo+(fRf>=fLo?fIf/2:-fIf/2), hits=[];
+  for(let m=1;m<=4;m++)for(let n=1;n<=4;n++){
+    if(m+n>5||(m===1&&n===1))continue;
+    for(const sg of [1,-1]){
+      const f=Math.abs(m*fRf+sg*n*fLo);
+      if(Math.abs(f-fIf)<=sp.bwMhz/2) hits.push({label:m+'·RF'+(sg>0?' + ':' − ')+n+'·LO',order:m+n,fMhz:f});
+    }
+  }
+  return {fRf,fLo,fIf,fImg,halfIf,bwMhz:sp.bwMhz,hits};
+}
+function antEvaluateRfFilter(s){
+  const fl=s.rfFilt||(s.rfFilt={order:3,proto:'cheby'});
+  const order=fl.order===5?5:3, proto=fl.proto==='butter'?'butter':'cheby';
+  const gTbl={
+    butter3:[1.0,2.0,1.0], cheby3:[1.5963,1.0967,1.5963],
+    butter5:[0.6180,1.6180,2.0,1.6180,0.6180], cheby5:[1.7058,1.2296,2.5408,1.2296,1.7058]
+  }[proto+order];
+  const w=2*Math.PI*Math.max(0.1,s.fMhz)*1e6, z0=Math.max(1,s.z0||50);
+  const pEv=antEvaluatePatch(s), lamG=pEv.lam0Mm/Math.sqrt(pEv.eEff);
+  const zHi=110, zLo=25;
+  const elems=gTbl.map((g,i)=>{
+    const isC=i%2===0, val=isC?g/(w*z0):g*z0/w;
+    const lenMm=isC?(g*zLo/z0)*lamG/(2*Math.PI):(g*z0/zHi)*lamG/(2*Math.PI);
+    return {idx:i+1,kind:isC?'C':'L',val,disp:isC?icFmt(val*1e12)+' pF':icFmt(val*1e9)+' nH',zLine:isC?zLo:zHi,lenMm};
+  });
+  return {order,proto,elems};
+}
 function renderAntRfChain(box,s){
-  const ev=antEvaluateRfChain(s), pn=antEvaluatePhaseNoise(s);
+  const ev=antEvaluateRfChain(s), pn=antEvaluatePhaseNoise(s), sp=antEvaluateSpurs(s);
   box.innerHTML='<section class="ic-box"><h3>Cascaded RF Front-End Budget (Friis NF, IIP3, MDS &amp; SFDR)</h3>'+
     '<div class="pb-kpi-grid">'+
       '<div class="pb-kpi"><small>Total Gain</small><strong>'+icFmt(ev.gainDb)+' dB</strong></div>'+
@@ -17391,19 +17446,33 @@ function renderAntRfChain(box,s){
         '<td class="num">'+icFmt(r.cumG)+' dB</td><td class="num">'+icFmt(r.cumNf)+' dB</td><td class="num">'+icFmt(r.cumIip3)+' dBm</td></tr>').join('')+
     '</tbody></table></div>'+
     '<div class="ic-actions" style="margin-top:8px"><button id="antRfcPush">Push Cascaded NF ('+icFmt(ev.nfDb)+' dB) to Link Budget →</button></div></section>'+
-    '<section class="ic-box" style="margin-top:10px"><h3>PLL / LO Phase-Noise Mask → RMS Jitter &amp; EVM (@ '+icFmt(s.fMhz)+' MHz)</h3>'+
+    '<div class="pb-split" style="margin-top:10px">'+
+    '<section class="ic-box"><h3>PLL / LO Phase-Noise → RMS Jitter (@ '+icFmt(s.fMhz)+' MHz)</h3>'+
     '<div class="pb-kpi-grid">'+
       '<div class="pb-kpi"><small>Integrated RMS Phase</small><strong>'+icFmt(pn.rmsDeg)+'°</strong></div>'+
       '<div class="pb-kpi"><small>Aperture Jitter (1k–10M)</small><strong>'+icFmt(pn.jitterFs)+' fs</strong></div>'+
-      '<div class="pb-kpi"><small>LO-Limited EVM Floor</small><strong>'+icFmt(pn.evmPct)+'%</strong></div>'+
+      '<div class="pb-kpi"><small>LO-Limited EVM</small><strong>'+icFmt(pn.evmPct)+'%</strong></div>'+
     '</div>'+
     '<div class="ic-fields" style="margin-top:6px">'+
       pn.mask.map(([f,l],i)=>'<label>L('+schFmt(f,'Hz')+')<span class="ic-input"><input type="number" step="1" max="-20" min="-180" data-pn="'+i+'" value="'+l+'"><small>dBc/Hz</small></span></label>').join('')+
     '</div>'+
-    '<div class="ic-actions" style="margin-top:6px"><button id="antPnPush">Push '+icFmt(pn.rmsDeg)+'° Phase Noise to DSP Constellation →</button></div></section>';
+    '<div class="ic-actions" style="margin-top:6px"><button id="antPnPush">Push '+icFmt(pn.rmsDeg)+'° to DSP Constellation →</button></div></section>'+
+    '<section class="ic-box"><h3>Mixer Image &amp; Intermod Spur Planner</h3>'+
+    '<div class="ic-fields">'+
+      '<label>LO Freq fLO<span class="ic-input"><input type="number" step="10" min="1" data-sp="fLoMhz" value="'+sp.fLo+'"><small>MHz</small></span></label>'+
+      '<label>IF Channel BW<span class="ic-input"><input type="number" step="5" min="1" data-sp="bwMhz" value="'+sp.bwMhz+'"><small>MHz</small></span></label>'+
+    '</div>'+
+    '<div class="pb-kpi-grid">'+
+      '<div class="pb-kpi"><small>IF / Image Freq</small><strong>'+icFmt(sp.fIf)+' / '+icFmt(sp.fImg)+' MHz</strong></div>'+
+      '<div class="pb-kpi"><small>Half-IF Spur</small><strong>'+icFmt(sp.halfIf)+' MHz</strong></div>'+
+      '<div class="pb-kpi"><small>In-Band Spurs (≤5th)</small><strong>'+sp.hits.length+' '+boardBadge(sp.hits.length?'fail':'pass',sp.hits.length?'Spur':'Clean')+'</strong></div>'+
+    '</div>'+
+    (sp.hits.length?'<div class="pb-warn-list">'+sp.hits.map(h=>'<div class="pb-warn-item fail"><b>Order '+h.order+':</b> '+h.label+' = '+icFmt(h.fMhz)+' MHz (inside IF)</div>').join('')+'</div>':'<p style="margin-top:6px;font-size:12px">No m·RF ± n·LO products (m+n ≤ 5) fall within IF ± '+icFmt(sp.bwMhz/2)+' MHz.</p>')+
+    '</section></div>';
   ui('antRfcPush').onclick=()=>{ s.link.nfDb=+ev.nfDb.toFixed(2); antSaveStorage(); antGo('link'); };
   ui('antPnPush').onclick=()=>{ dspState.constell.pnDeg=+Math.max(0.05,pn.rmsDeg).toFixed(2); dspSaveStorage(); dspGo('constell'); };
   box.querySelectorAll('[data-pn]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)){ s.pnMask[+el.dataset.pn][1]=x; antSaveStorage(); renderAntRfChain(box,s); } });
+  box.querySelectorAll('[data-sp]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>0){ (s.spur||(s.spur={fLoMhz:sp.fLo,bwMhz:sp.bwMhz}))[el.dataset.sp]=x; antSaveStorage(); renderAntRfChain(box,s); } });
   box.querySelectorAll('[data-rfc]').forEach(el=>el.onchange=()=>{
     const [idx,k]=el.dataset.rfc.split(':'), x=el.valueAsNumber;
     if(Number.isFinite(x)){ s.rfchain[+idx][k]=x; antSaveStorage(); renderAntRfChain(box,s); }
@@ -17585,7 +17654,20 @@ function renderAntFeed(box,s){
       '<table class="pb-table"><thead><tr><th>Section</th><th class="num">Impedance Zk</th><th class="num">Trace Width</th><th class="num">Length (λg/4)</th></tr></thead><tbody>'+
         ev.secs.map(sc=>'<tr><td><b>Sec '+sc.idx+'</b></td><td class="num">'+icFmt(sc.z)+' Ω</td><td class="num">'+icFmt(sc.wMm)+' mm</td><td class="num">'+icFmt(sc.lenMm)+' mm</td></tr>').join('')+
       '</tbody></table>'+
-    '</section></div>';
+    '</section></div>'+
+    (function(){
+      const rf=antEvaluateRfFilter(s);
+      return '<section class="ic-box" style="margin-top:10px"><h3>RF Lumped LC Pi &amp; Stepped-Impedance Microstrip LPF (@ '+icFmt(s.fMhz)+' MHz)</h3>'+
+        '<div class="pb-presets">'+
+          '<label>Prototype<select id="antRfPro">'+icOption('cheby','Chebyshev 0.5 dB',rf.proto)+icOption('butter','Butterworth (Max-Flat)',rf.proto)+'</select></label>'+
+          '<label>Order<select id="antRfOrd">'+icOption(3,'3rd-Order (C-L-C)',rf.order)+icOption(5,'5th-Order (C-L-C-L-C)',rf.order)+'</select></label>'+
+        '</div><table class="pb-table"><thead><tr><th>Elem</th><th>Type</th><th class="num">Lumped Value</th><th class="num">Microstrip Z</th><th class="num">Section Length</th></tr></thead><tbody>'+
+          rf.elems.map(e=>'<tr><td><b>'+e.kind+e.idx+'</b></td><td>'+(e.kind==='C'?'Shunt Cap':'Series Ind')+'</td><td class="num">'+e.disp+'</td><td class="num">'+e.zLine+' Ω</td><td class="num">'+icFmt(e.lenMm)+' mm</td></tr>').join('')+
+        '</tbody></table><div class="ic-actions" style="margin-top:6px"><button id="antRfSim">Simulate LC Filter in Studio →</button></div></section>';
+    })();
+  ui('antRfPro').onchange=e=>{ (s.rfFilt||(s.rfFilt={order:3,proto:'cheby'})).proto=e.target.value; antSaveStorage(); renderAntFeed(box,s); };
+  ui('antRfOrd').onchange=e=>{ (s.rfFilt||(s.rfFilt={order:3,proto:'cheby'})).order=+e.target.value; antSaveStorage(); renderAntFeed(box,s); };
+  ui('antRfSim').onclick=()=>SchematicStudio.openProject(StudioExport.buildFromRfFilter(s));
   ui('antWilkW').onchange=e=>{ fd.wilkWays=+e.target.value; antSaveStorage(); renderAntFeed(box,s); };
   ui('antTrN').onchange=e=>{ fd.nSec=+e.target.value; antSaveStorage(); renderAntFeed(box,s); };
   ui('antTrTyp').onchange=e=>{ fd.transType=e.target.value; antSaveStorage(); renderAntFeed(box,s); };

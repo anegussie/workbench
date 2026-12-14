@@ -664,6 +664,29 @@ const StudioExport=(()=>{
     return p;
   }
 
+  function buildFromRfFilter(s){
+    const ev=antEvaluateRfFilter(s), f0=Math.max(1e5,(s?.fMhz||2450)*1e6), z0=Math.max(1,s?.z0||50);
+    const {p,add,wire,gnd,port}=mkProj('RF '+ev.order+'th '+ev.proto.toUpperCase()+' LPF ('+icFmt(s.fMhz)+' MHz)','ac',{
+      start:f0*0.1,end:f0*4,drive:'V1',probes:['v:J1.a','','','']
+    });
+    add('V','V1',72,216,1,1);gnd('G1',72,288,'V1.b');
+    add('R','R1',156,168,z0,0);wire('V1.a','R1.a');
+    let prev='R1.b', x=240, ci=1, li=1, gi=2;
+    ev.elems.forEach(el=>{
+      if(el.kind==='C'){
+        const id='C'+(ci++), gid='G'+(gi++);
+        add('C',id,x,240,el.val,1);gnd(gid,x,312,id+'.b');wire(prev,id+'.a');
+      }else{
+        const id='L'+(li++);
+        add('L',id,x+48,168,el.val,0);wire(prev,id+'.a');prev=id+'.b';x+=120;
+      }
+    });
+    const gid='G'+(gi++);
+    add('R','R2',x+60,240,z0,1);gnd(gid,x+60,312,'R2.b');wire(prev,'R2.a');
+    port('J1',x+120,168,'OUT','R2.a');
+    return p;
+  }
+
   function insertSheet(dest,src){
     const minX=Math.min(...src.parts.map(p=>p.x),0),minY=Math.min(...src.parts.map(p=>p.y),0);
     return insertBlock(dest,{
@@ -673,5 +696,5 @@ const StudioExport=(()=>{
   }
 
   return {blocks,customBlocks,saveCustomBlock,insertBlock,insertSheet,pcbSummary,sendToPcb,kicadSch,spice,bomCsv,reportMd,projectJson,
-    buildFromAnalog,buildFromIc,buildFromPcb,buildFromDsp,buildFromAnt,importSpice,simplifiedModels};
+    buildFromAnalog,buildFromIc,buildFromPcb,buildFromDsp,buildFromAnt,buildFromRfFilter,importSpice,simplifiedModels};
 })();

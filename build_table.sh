@@ -68,7 +68,7 @@ def compact(body):
         line = line.lstrip(' \t')
         if line.startswith('//'):
             continue
-        elif chr(96) not in line and '/' not in literal.sub('', line):
+        elif chr(96) not in line and literal.sub('', line).count('/') < 2:
             line = token.sub(lambda m: m[1] or m[0], line)
         if line:
             lines.append(line)
@@ -76,7 +76,9 @@ def compact(body):
 
 def compact_css(match):
     css = re.sub(r'/\*(?:(?!\*/).)*\*/', '', match.group(1), flags=re.S)
-    return '<style>' + '\n'.join(l.strip() for l in css.split('\n') if l.strip()) + '</style>'
+    css = '\n'.join(l.strip() for l in css.split('\n') if l.strip())
+    css = re.sub(r'[ \t]*([{}:;,])[ \t]*', r'\1', css)
+    return '<style>' + css + '</style>'
 
 html = re.sub(r'<style>([\s\S]*?)</style>', compact_css, html, count=1)
 prefix, script = html.split('<script>', 1)

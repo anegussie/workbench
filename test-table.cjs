@@ -310,12 +310,18 @@ suite('Antenna design models and workspace', async () => {
       return Number.isFinite(ev.afDbm) && ev.sMwCm2>0 && ev.minSepCm>0;
     }));
     await task('rfchain');
-    check('RF Front-End Chain computes cascaded Friis NF, IIP3, MDS, SFDR and PLL phase-noise jitter',await page.evaluate(()=>{
-      const ev=antEvaluateRfChain(antState), pn=antEvaluatePhaseNoise(antState);
+    check('RF Front-End Chain computes cascaded Friis NF, IIP3, MDS, SFDR, PLL jitter and mixer spurs',await page.evaluate(()=>{
+      const ev=antEvaluateRfChain(antState), pn=antEvaluatePhaseNoise(antState), sp=antEvaluateSpurs(antState);
       const ok=ev.rows.length===5 && ev.gainDb>15 && ev.nfDb>2 && ev.nfDb<6 && ev.sfdrDb>40 && ev.mdsDbm<-80 &&
-        pn.rmsDeg>0.01 && pn.rmsDeg<10 && pn.jitterFs>0.1 && pn.evmPct>0 && !!ui('antPnPush');
+        pn.rmsDeg>0.01 && pn.rmsDeg<10 && pn.jitterFs>0.1 && pn.evmPct>0 && !!ui('antPnPush') &&
+        sp.fIf>0 && sp.fImg>0 && sp.halfIf>0;
       ui('antRfcPush').click();
       return ok && Math.abs(antState.link.nfDb-ev.nfDb)<0.05;
+    }));
+    await task('feed');
+    check('RF Lumped LC Pi & Microstrip filter synthesizes and builds solvable Studio circuit',await page.evaluate(()=>{
+      const rf=antEvaluateRfFilter(antState), p=StudioExport.buildFromRfFilter(antState), m=StudioParts.connect(p);
+      return rf.elems.length===3 && !m.faults.length && !!StudioMath.calculate(p,m)?.bias && !!ui('antRfSim');
     }));
     await task('smith');
     check('Smith Chart computes Pi/T match networks and swept S11 bandwidth SVG',await page.evaluate(()=>{
@@ -504,6 +510,11 @@ suite('DSP design models and workspace', async () => {
     check('DSP Sandbox runs full CIC-FIR-IIR chain and reports IEEE-1241 SINAD and THD',await page.evaluate(()=>{
       const ev=dspRunSandbox(dspState,null);
       return Number.isFinite(ev.sinadMeas) && Number.isFinite(ev.thdMeas) && ui('dspCustom').textContent.includes('IEEE-1241');
+    }));
+    await task('constell');
+    check('High-Speed CTLE + 3-Tap DFE equalizer opens lossy channel eye',await page.evaluate(()=>{
+      const r=dspEvaluateSerdesEq(dspState);
+      return r.dfeEyePct>r.ctleEyePct && r.ctleEyePct>r.rawEyePct && r.taps.length===3;
     }));
     check('no DSP workspace errors',!errs.length,errs.join('; '));
   }finally{await browser.close();}
@@ -2895,12 +2906,12 @@ suite('bundle guard', () => {
     line=line.replace(/[ \t]+\/\*(?:(?!\*\/).)*\*\/[ \t]*$/,'');
     line=line.replace(/^[ \t]+/,'');
     if(line.startsWith('//'))return '';
-    if(line.includes(String.fromCharCode(96))||line.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g,'').includes('/'))return line;
+    if(line.includes(String.fromCharCode(96))||line.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g,'').split('/').length>2)return line;
     return line.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[ \t]*([,;:{}()=?&|*<>!%])[ \t]*/g,(m,p)=>p||m);
   }).filter(Boolean).join('\n');
   const rawSrc = fs.readFileSync(SOURCE,'utf8')
     .replace(/<style>([\s\S]*?)<\/style>/,(_,css)=>
-      '<style>'+css.replace(/\/\*[\s\S]*?\*\//g,'').split('\n').map(l=>l.trim()).filter(Boolean).join('\n')+'</style>');
+      '<style>'+css.replace(/\/\*[\s\S]*?\*\//g,'').split('\n').map(l=>l.trim()).filter(Boolean).join('\n').replace(/[ \t]*([{}:;,])[ \t]*/g,'$1')+'</style>');
   const sIdx = rawSrc.indexOf('<script>');
   const head = rawSrc.slice(0,sIdx).replace(/<!--[\s\S]*?-->/g,'').split('\n').map(l=>l.trim()).filter(Boolean).join('\n')+'\n';
   const compact = (head + rawSrc.slice(sIdx))
