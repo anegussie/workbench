@@ -21,7 +21,7 @@ OUT="${1:-$DIR/dist/periodic-table-standalone.html}"
 mkdir -p "$(dirname "$OUT")"
 
 SRC="$SRC" DATA="$DATA" OUT="$OUT" python3 - <<'PY'
-import os, re, sys
+import json, os, re, sys
 
 src_path = os.environ['SRC']
 data_path = os.environ['DATA']
@@ -67,16 +67,22 @@ def compact(body):
         line = re.sub(r'[ \t]+/\*(?:(?!\*/).)*\*/[ \t]*$', '', line)
         line = line.lstrip(' \t')
         if line.startswith('//'):
-            line = ''
+            continue
         elif chr(96) not in line and '/' not in literal.sub('', line):
             line = token.sub(lambda m: m[1] or m[0], line)
-        lines.append(line)
+        if line:
+            lines.append(line)
     return '\n'.join(lines)
 
+def compact_css(match):
+    css = re.sub(r'/\*(?:(?!\*/).)*\*/', '', match.group(1), flags=re.S)
+    return '<style>' + '\n'.join(l.strip() for l in css.split('\n') if l.strip()) + '</style>'
+
+html = re.sub(r'<style>([\s\S]*?)</style>', compact_css, html, count=1)
 prefix, script = html.split('<script>', 1)
 body, suffix = script.split('</script>', 1)
 body = re.sub(r'(?ms)^[ \t]*/\*(?:(?!\*/).)*\*/[ \t]*$', '', body)
-html = prefix + '<script>' + compact(body) + '</script>' + suffix
+html = prefix + '<script>\n' + compact(body) + '\n</script>' + suffix
 
 def inline_studio(match):
     path = os.path.join(os.path.dirname(src_path), match.group(1))
@@ -87,6 +93,26 @@ def inline_studio(match):
     return '<script>\n' + compact(source.rstrip()) + '\n</script>'
 
 html = re.sub(r'<script src="(studio/[a-z]+\.js)"></script>', inline_studio, html)
+
+# Share field lists across element rows in the offline copy. Optional fields
+# differ, so preserve each distinct key sequence and the original row order.
+prefix, rows = data.split('const ELEMENTS = [\n', 1)
+rows, suffix = rows.split('\n];', 1)
+fields, values = [], []
+for row in rows.splitlines():
+    # The generator emits JSON values and unquoted JS property names.
+    quoted = re.sub(r'"(?:\\.|[^"\\])*"|([a-zA-Z_]\w*):',
+                    lambda m: '"' + m[1] + '":' if m[1] else m[0], row.rstrip(','))
+    obj = json.loads(quoted)
+    keys = list(obj)
+    if keys not in fields:
+        fields.append(keys)
+    values.append([fields.index(keys), list(obj.values())])
+packed = json.dumps([fields, values], ensure_ascii=False, separators=(',', ':'))
+data = (prefix + 'const ELEMENTS = (([fields,rows])=>rows.map(([f,r])=>'
+        'Object.fromEntries(fields[f].map((k,i)=>[k,r[i]]))))(' + packed + ');' + suffix)
+if '</script' in data.lower():
+    sys.exit('Cannot inline packed element data')
 
 # A replacement callable, so backslashes in the data are never treated as escapes.
 bundle = tag.sub(lambda _m: '<script>\n%s\n%s\n</script>' % (note, data.strip('\n')), html, count=1)

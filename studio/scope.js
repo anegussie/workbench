@@ -4,7 +4,7 @@ const StudioScope=(()=>{
   const {colors,clamp}=StudioParts;
   const stepColors=['#60a5fa','#34d399','#fbbf24','#f472b6','#a78bfa'];
   function plot(box,s,m,run,baseline,stepRuns){
-    const ac=s.mode==='ac',time=s.mode==='time',pts=run.points;
+    const ac=s.mode==='ac',time=s.mode==='time',temp=s.mode==='temp',pts=run.points;
     const channels=s.probes.map((key,i)=>{
       const [kind,pin]=key.split(':');
       if(!pts[0].values[i])return null;
@@ -18,8 +18,8 @@ const StudioScope=(()=>{
     }).filter(Boolean);
     if(!channels.length){box.textContent='Choose a probe channel, then click a wire or select a signal.';return;}
     const active=channels.find(c=>c.i===s.active)||channels[0];
-    const axis=ac?'Hz':time?'s':StudioParts.types[m.parts.find(p=>p.id===s.sweep).t][1];
-    const fmt=x=>schFmt(x,axis);
+    const axis=ac?'Hz':time?'s':temp?'°C':StudioParts.types[m.parts.find(p=>p.id===s.sweep).t][1];
+    const fmt=x=>temp?icFmt(x)+' °C':schFmt(x,axis);
     let trig=0,warning='';
     if(time&&s.trigger!=='Free'){
       const values=pts.map(p=>p.values[active.i][0]),up=s.trigger==='Rising';
@@ -217,17 +217,31 @@ const StudioScope=(()=>{
       }
       measHtml='<div data-scope-meas style="display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:4px;font-size:11px;color:#cbd5e1">'+
         chips.map(([k,v],idx)=>idx?'<span>'+k+' <b>'+v+'</b></span>':'<span style="color:'+colors[active.i]+'"><b>'+k+':</b></span>').join(' ')+'</div>';
-    }else if(ac&&!phase){
-      const vals=pts.map(p=>p.values[active.i][0]);
-      let pkIdx=0;for(let j=1;j<vals.length;j++)if(vals[j]>vals[pkIdx])pkIdx=j;
-      const pk=vals[pkIdx],pkDb=20*Math.log10(Math.max(1e-15,pk)),cut=pk/Math.SQRT2;
-      let fLo=null,fHi=null;
-      for(let j=pkIdx;j>0;j--)if(vals[j]>=cut&&vals[j-1]<cut){fLo=pts[j-1].x+(pts[j].x-pts[j-1].x)*(cut-vals[j-1])/(vals[j]-vals[j-1]);break;}
-      for(let j=pkIdx+1;j<vals.length;j++)if(vals[j-1]>=cut&&vals[j]<cut){fHi=pts[j-1].x+(pts[j].x-pts[j-1].x)*(cut-vals[j-1])/(vals[j]-vals[j-1]);break;}
+    }else if(ac){
+      const mags=pts.map(p=>p.values[active.i][0]),phs=pts.map(p=>p.values[active.i][1]);
+      let pkIdx=0;for(let j=1;j<mags.length;j++)if(mags[j]>mags[pkIdx])pkIdx=j;
+      const pk=mags[pkIdx],pkDb=20*Math.log10(Math.max(1e-15,pk)),cut=pk/Math.SQRT2;
+      let fLo=null,fHi=null,f0db=null,pm=null,f180=null,gm=null;
+      for(let j=pkIdx;j>0;j--)if(mags[j]>=cut&&mags[j-1]<cut){fLo=pts[j-1].x+(pts[j].x-pts[j-1].x)*(cut-mags[j-1])/(mags[j]-mags[j-1]);break;}
+      for(let j=pkIdx+1;j<mags.length;j++)if(mags[j-1]>=cut&&mags[j]<cut){fHi=pts[j-1].x+(pts[j].x-pts[j-1].x)*(cut-mags[j-1])/(mags[j]-mags[j-1]);break;}
+      for(let j=1;j<mags.length;j++){
+        if(f0db==null&&mags[j-1]>=1&&mags[j]<1){
+          const frac=(1-mags[j-1])/(mags[j]-mags[j-1]);
+          f0db=pts[j-1].x+(pts[j].x-pts[j-1].x)*frac;
+          const ph=phs[j-1]+(phs[j]-phs[j-1])*frac;
+          pm=((180+ph+540)%360)-180;
+        }
+        if(f180==null&&((phs[j-1]<0&&phs[j]>0&&phs[j-1]<-90)||(phs[j-1]>0&&phs[j]<0&&phs[j-1]>90))){
+          f180=Math.sqrt(pts[j-1].x*pts[j].x);
+          gm=-20*Math.log10(Math.max(1e-15,(mags[j-1]+mags[j])/2));
+        }
+      }
       const chips=[['CH'+(active.i+1)+' AC',''],['Peak',pkDb.toFixed(1)+' dB @ '+schFmt(pts[pkIdx].x,'Hz')]];
       if(fLo)chips.push(['f_L (−3 dB)',schFmt(fLo,'Hz')]);
       if(fHi)chips.push(['f_H (−3 dB)',schFmt(fHi,'Hz')]);
       if(fLo&&fHi)chips.push(['BW',schFmt(fHi-fLo,'Hz')]);
+      if(f0db!=null)chips.push(['f_c (0 dB)',schFmt(f0db,'Hz')],['PM',pm.toFixed(1)+'°']);
+      if(f180!=null)chips.push(['GM',gm.toFixed(1)+' dB']);
       measHtml='<div data-scope-meas style="display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:4px;font-size:11px;color:#cbd5e1">'+
         chips.map(([k,v],idx)=>idx?'<span>'+k+' <b>'+v+'</b></span>':'<span style="color:'+colors[active.i]+'"><b>'+k+':</b></span>').join(' ')+'</div>';
     }
@@ -236,7 +250,7 @@ const StudioScope=(()=>{
       '<path data-a stroke="#ddefff"/><path data-b stroke="#ffce88" stroke-dasharray="4 3"/></svg>'+
       '<div class="st-cursors"><label>A <input type="range" aria-label="Cursor A"></label><label>B <input type="range" aria-label="Cursor B"></label><output></output></div>'+
       measHtml+fftHtml+xyHtml+
-      '<small>'+warning+' '+pts.length+' samples · '+(ac?'Log frequency · unit excitation':time?'Adaptive step · '+(trig?'orange line marks t = 0':'full window'):'DC parameter sweep')+(ref?' · dashed baseline':baseline?' · baseline needs matching axes and probes':'')+mathWarn+'</small>';
+      '<small>'+warning+' '+pts.length+' samples · '+(ac?'Log frequency · unit excitation':time?'Adaptive step · '+(trig?'orange line marks t = 0':'full window'):temp?'DC temperature sweep (°C)':'DC parameter sweep')+(ref?' · dashed baseline':baseline?' · baseline needs matching axes and probes':'')+mathWarn+'</small>';
     const [a,b]=box.querySelectorAll('input'),graph=box.querySelector('svg');
     a.max=b.max=pts.length-1;
     function nearest(x){

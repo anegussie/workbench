@@ -482,6 +482,175 @@ suite('DSP design models and workspace', async () => {
   }finally{await browser.close();}
 });
 
+suite('Schematic Studio interchange and wire editing',async()=>{
+  const {browser,page,errs}=await launch(TARGET);
+  try{
+    const report=await page.evaluate(()=>{
+      const {importSpice,spice,kicadSch}=StudioExport,{example,connect}=StudioParts;
+      const graph=m=>m.parts.map(p=>[p.id,p.a,p.b,p.ctrl,p.neg,p.v,p.vt]);
+      function parseSexp(src){
+        const toks=src.match(/"(?:\\.|[^"\\])*"|\(|\)|[^\s()]+/g)||[];
+        let i=0;
+        const read=()=>{
+          if(toks[i]==='('){i++;const a=[];while(i<toks.length&&toks[i]!==')')a.push(read());i++;return a;}
+          const t=toks[i++];return t.startsWith('"')?JSON.parse(t):t;
+        };
+        return read();
+      }
+      function kicadConnected(schText,m){
+        const ast=parseSexp(schText),lib=new Map(),parent=new Map(),pinNodes=new Map();
+        const key=(x,y)=>(+x).toFixed(3)+','+(+y).toFixed(3);
+        const find=k=>{if(!parent.has(k))parent.set(k,k);let r=k;while(parent.get(r)!==r)r=parent.get(r);parent.set(k,r);return r;};
+        const union=(a,b)=>parent.set(find(a),find(b));
+        for(const sym of ast.find(n=>Array.isArray(n)&&n[0]==='lib_symbols').slice(1)){
+          if(sym[0]!=='symbol')continue;
+          const pins=[];
+          for(const sub of sym.slice(2))if(Array.isArray(sub)&&sub[0]==='symbol')
+            for(const it of sub.slice(2))if(Array.isArray(it)&&it[0]==='pin'){
+              const at=it.find(c=>Array.isArray(c)&&c[0]==='at'),nm=it.find(c=>Array.isArray(c)&&c[0]==='name');
+              pins.push({name:nm[1],x:+at[1],y:+at[2]});
+            }
+          lib.set(sym[1],pins);
+        }
+        for(const it of ast.slice(1)){
+          if(!Array.isArray(it))continue;
+          if(it[0]==='symbol'){
+            const libId=it.find(c=>Array.isArray(c)&&c[0]==='lib_id')[1],at=it.find(c=>Array.isArray(c)&&c[0]==='at');
+            const ref=it.find(c=>Array.isArray(c)&&c[0]==='property'&&c[1]==='Reference')[2];
+            for(const pin of lib.get(libId)||[]){
+              const k=key(+at[1]+pin.x,+at[2]-pin.y);find(k);pinNodes.set(ref+'.'+pin.name,k);
+            }
+          }else if(it[0]==='wire'){
+            const pts=it.find(c=>Array.isArray(c)&&c[0]==='pts');
+            union(key(pts[1][1],pts[1][2]),key(pts[2][1],pts[2][2]));
+          }else if(it[0]==='label'){
+            const at=it.find(c=>Array.isArray(c)&&c[0]==='at');
+            union('LABEL:'+it[1],key(at[1],at[2]));
+          }
+        }
+        const sg={},kg={};
+        for(const [pin,k] of pinNodes){(sg[m.names[pin]]??=[]).push(pin);(kg[find(k)]??=[]).push(pin);}
+        const norm=g=>Object.values(g).map(a=>a.sort().join(',')).sort().join('|');
+        return norm(sg)===norm(kg);
+      }
+      const examples=['rc','op','reg','clip','npn','mos'].map(k=>{
+        const s=example(k),m=connect(s),copy=importSpice(spice(s,m)),n=connect(copy);
+        const sheet=kicadSch(s,m);
+        const v1=s.parts.find(p=>p.id==='V1'),v1c=copy.parts.find(p=>p.id==='V1');
+        const waveOk=!v1||v1.shape==='DC'||(v1c.shape===v1.shape&&v1c.hz===v1.hz&&Math.abs(v1c.amp-v1.amp)<1e-6&&Math.abs(v1c.offset-v1.offset)<1e-6);
+        return [k,!n.faults.length&&JSON.stringify(graph(n))===JSON.stringify(graph(m))&&waveOk,
+          sheet.includes('(lib_symbols (symbol')&&sheet.includes('(instances (project')&&kicadConnected(sheet,m)];
+      });
+      const src=importSpice('* source\nV1 IN 0 DC 0 SIN(0 2 1k)\nR1 IN 0 1k\n.tran 1u 4m\n.end').parts[0];
+      const bad=['X1 A 0 subckt','.include other.cir','.model D1 D(N=2)','R1 A 0 bogus'].map(line=>{
+        try{importSpice('V1 A 0 1\n'+line);return false;}catch(e){return e.message.startsWith('SPICE line 2:');}
+      });
+      // Phase 5-8: Zener, PNP, PMOS, VCCS, temperature scaling, DSP/Ant bridges & sheet instantiation
+      const mk=(name,parts,wires)=>{const p=StudioParts.project(name);p.mode='dc';parts.forEach(a=>p.parts.push(StudioParts.create(...a)));p.wires=wires;return p;};
+      const zener=mk('Zener',[['V','V1',0,0,10,1],['R','R1',120,0,1000,0],['Z','Z1',240,0,5.1,1],['G','G1',0,96,0,0]],[['V1.b','G1.a'],['V1.a','R1.a'],['R1.b','Z1.b'],['Z1.a','G1.a']]);
+      const zm=connect(zener),zRun=StudioMath.calculate(zener,zm),zOut=zRun.bias.v[zm.names['R1.b']][0];
+      const zRt=importSpice(spice(zener,zm));
+      const vccs=mk('VCCS',[['V','V1',0,0,2,1],['H','H1',120,0,0.01,0],['R','R1',240,0,100,1],['G','G1',0,96,0,0]],[['V1.b','G1.a'],['V1.a','H1.ctrl'],['H1.a','R1.a'],['R1.b','G1.a']]);
+      const hm=connect(vccs),hRun=StudioMath.calculate(vccs,hm),hOut=Math.abs(hRun.bias.v[hm.names['R1.a']][0]);
+      const hRt=importSpice(spice(vccs,hm));
+      const pnp=mk('PNP',[['V','V1',0,0,5,1],['V','V2',0,96,4.2,1],['P','P1',120,0,100,0],['R','R1',240,0,1000,1],['G','G1',0,192,0,0]],[['V1.b','G1.a'],['V2.b','G1.a'],['V1.a','P1.b'],['V2.a','P1.ctrl'],['P1.a','R1.a'],['R1.b','G1.a']]);
+      const pRun=StudioMath.calculate(pnp,connect(pnp));
+      const pmos=mk('PMOS',[['V','V1',0,0,5,1],['V','V2',0,96,2,1],['F','F1',120,0,0.05,0],['R','R1',240,0,1000,1],['G','G1',0,192,0,0]],[['V1.b','G1.a'],['V2.b','G1.a'],['V1.a','F1.b'],['V2.a','F1.ctrl'],['F1.a','R1.a'],['R1.b','G1.a']]);
+      const fRun=StudioMath.calculate(pmos,connect(pmos));
+      const dCold=example('clip'),dHot=example('clip');dCold.mode=dHot.mode='dc';dCold.ambient=25;dHot.ambient=100;
+      const vCold=StudioMath.calculate(dCold,connect(dCold)).bias.v[connect(dCold).names['J2.a']][0];
+      const vHot=StudioMath.calculate(dHot,connect(dHot)).bias.v[connect(dHot).names['J2.a']][0];
+      const dspP=StudioExport.buildFromDsp(dspState),antP=StudioExport.buildFromAnt(antState);
+      const bridgesOk=[dspP,antP].every(p=>{const mm=connect(p);return !mm.faults.length&&!!StudioMath.calculate(p,mm)?.bias;});
+      const baseSheet=example('rc'),beforeN=baseSheet.parts.length;
+      StudioExport.insertSheet(baseSheet,example('op'));
+      return {examples,src,bad,zOk:zOut>5.0&&zOut<5.8&&zRt.parts.some(p=>p.t==='Z'&&p.v===5.1),
+        hOk:Math.abs(hOut-2)<1e-6&&hRt.parts.some(p=>p.t==='H'&&p.v===0.01),
+        pfOk:pRun.bias.v[connect(pnp).names['R1.a']][0]>1&&fRun.bias.v[connect(pmos).names['R1.a']][0]>1,
+        tempOk:vHot>vCold&&Math.abs(vHot-vCold)>0.05,bridgesOk,sheetOk:baseSheet.parts.length>beforeN+3};
+    });
+    check('all example netlists preserve pin nets, device values and transient waveforms',report.examples.every(r=>r[1]),report.examples);
+    check('KiCad sheets embed symbols, project instances and exact electrical connectivity',report.examples.every(r=>r[2]),report.examples);
+    check('zero DC bias survives alongside transient drive',report.src.v===0&&report.src.amp===2&&report.src.hz===1000,report.src);
+    check('import identifies unsupported or malformed lines',report.bad.every(Boolean),report.bad);
+    check('Zener, VCCS, PNP and PMOS solve accurately and round-trip via SPICE',report.zOk&&report.hOk&&report.pfOk,report);
+    check('ambient temperature shifts semiconductor thermal voltage, DSP/RF bridges solve, and sheets instantiate',report.tempOk&&report.bridgesOk&&report.sheetOk,report);
+    await page.setViewportSize({width:1280,height:800});await visitTab(page,'studio');
+    const st=k=>page.locator('[data-st="'+k+'"]'),canvas=st('canvas');
+    const pt=(x,y)=>canvas.evaluate((el,[x,y])=>{
+      const p=new DOMPoint(x,y).matrixTransform(el.getScreenCTM());return [p.x,p.y];
+    },[x,y]);
+    const width=async()=>Math.round((await canvas.boundingBox()).width);
+    const before=await width();
+    check('canvas and waveform share the first screen',before>750&&(await st('plot').locator('svg').first().boundingBox()).y<650);
+    const handle=page.locator('[data-resize=left]');
+    await handle.press('ArrowRight');
+    check('panel resize changes canvas width',await width()===before-12);
+    await page.mouse.move(...await pt(120,156));await page.mouse.down();
+    await page.mouse.move(...await pt(180,156),{steps:4});
+    check('live orthogonal wire preview',await canvas.locator('.st-preview').count()===1);
+    await page.mouse.up();
+    const bends=canvas.locator('[data-bend]'),lit=canvas.locator('[data-wire].lit');
+    check('route highlights both branches of IN',await bends.count()===2&&await lit.count()===2&&
+      await lit.evaluateAll(nodes=>nodes.every(n=>n.dataset.net==='IN')));
+    await page.mouse.move(...await pt(180,204));await page.mouse.down();
+    await page.mouse.move(...await pt(204,180),{steps:3});await page.mouse.up();
+    check('corner edits leave endpoints anchored',await page.evaluate(()=>{
+      const lib=JSON.parse(localStorage.getItem('ptStudio1')),s=lib.projects[lib.active],m=StudioParts.connect(s);
+      const path=StudioDrawing.route(s,m,s.wires[0]);
+      return !m.faults.length&&path[0]===m.coords['V1.a']&&path.at(-1)===m.coords['J1.a']&&path.some(([x,y])=>x===204&&y===180);
+    }));
+    await st('undo').click();await st('wire').click();await page.mouse.click(...await pt(180,156));
+    check('branching a custom route creates a junction',await canvas.locator('[data-pin="J3.a"]').count()===1);
+    await st('undo').click();await st('undo').click();
+    check('undo restores the straight wire',await canvas.locator('[data-wire="0"] path').first().getAttribute('d')==='M120 204L120 120');
+    await st('projectMenu').click();await st('example').selectOption('rc');
+    await page.click('[data-project="0"]');
+    check('project tab switches back to original drawing',await canvas.locator('[data-part="D1"]').count()===1);
+    await st('addTab').click();
+    check('add tab creates a new sheet and close button removes it',await page.locator('[data-project]').count()===3);
+    await page.click('[data-close-project="2"]');
+    check('closing tab restores previous tab count',await page.locator('[data-project]').count()===2);
+    await st('partSearch').fill('op amp');
+    check('component library search filters categories',await page.locator('#studio-view [data-add]:not([hidden])').count()===1);
+    await st('partSearch').fill('');
+    await page.click('#studio-view [data-ov="margin"]');
+    check('canvas overlay bar activates Design margin overlay',await page.locator('[data-overlay="margin"]').count()===1);
+    await page.click('#studio-view [data-ov="off"]');
+    await st('bomTab').click();
+    check('docked BOM tab renders component table',await st('bom').isVisible()&&(await st('bom').textContent()).includes('R1'));
+    await st('fftTab').click();
+    check('docked FFT tab activates FFT spectrum and status bar shows zoom',await page.locator('[data-scope-fft]').count()===1&&(await st('statusbar').textContent()).includes('Zoom '));
+    await st('more').click();await st('theme').selectOption('print');await st('symStd').selectOption('iec');await st('frame').click();
+    check('IEC symbols, print theme and A4/A3 title block render on canvas',await page.evaluate(()=>{
+      const svg=document.querySelector('#studio-view [data-st=canvas]').innerHTML;
+      return svg.includes('#ffffff')&&svg.includes('M-22 -9H22V9H-22Z')&&svg.includes('Size A4 · Sheet 1/1 · IEC');
+    }));
+    await st('addNote').click();
+    await st('noteText').fill('Check thermal derating');await st('noteText').press('Tab');
+    check('on-canvas annotation renders and edits from Inspector',await canvas.locator('[data-note]').count()===1&&(await canvas.locator('[data-note]').textContent()).includes('Check thermal derating'));
+    await st('delNote').click();
+    await st('temp').click();
+    check('Temperature sweep plots DC curve across °C',await st('plot').locator('svg').count()===1&&(await st('plot').textContent()).includes('DC temperature sweep (°C)'));
+    await st('ac').click();
+    check('AC Bode plot reports peak and stability metrics',(await page.locator('[data-scope-meas]').textContent()).includes('Peak'));
+    check('Print sheet button and minimap container are wired in workspace',await st('printSheet').isVisible()&&await page.evaluate(()=>{
+      const el=document.querySelector('#studio-view [data-st=minimap]');
+      const big=StudioParts.example('clip');
+      StudioExport.insertBlock(big,StudioExport.blocks.bridge_sense);
+      StudioDrawing.minimap(el,big,[0,0,960,480]);
+      return !el.hidden&&el.querySelectorAll('circle').length>=10;
+    }));
+    await st('theme').selectOption('dark');await st('symStd').selectOption('ansi');await st('frame').click();
+    await page.setViewportSize({width:390,height:844});await page.reload();await st('run').waitFor();
+    const r=await st('run').boundingBox();
+    check('Run is visible on mobile without scrolling',r.x>=0&&r.x+r.width<=390&&r.y+r.height<=844);
+    await st('scope').click();await st('run').click();
+    check('Run reopens scope with a plot',await st('plot').locator('svg').first().isVisible());
+    check('no interchange or wiring errors',!errs.length,errs.join('; '));
+  }finally{await browser.close();}
+});
+
 suite('Schematic Studio design bench',async()=>{
   const {browser,page,errs}=await launch(TARGET);
   try{
@@ -528,7 +697,7 @@ suite('Schematic Studio design bench',async()=>{
     check('DC winding loss and saturation check',close(r.rl,1/1100)&&r.sat,[r.rl,r.sat]);
     await visitTab(page,'studio');
     const st=k=>page.locator('[data-st="'+k+'"]'),d=k=>page.locator('[data-d="'+k+'"]'),m=k=>page.locator('[data-m="'+k+'"]');
-    await st('example').selectOption('reg');await d('review').click();
+    await st('projectMenu').click();await st('example').selectOption('reg');await d('review').click();
     check('review separates effective C failure from passing DC target',(await d('body').innerText()).includes('7.5 µF')&&await d('fix0').isVisible());
     await d('jump0').click();
     check('review selects the referenced part',(await st('inspector').innerText()).includes('U1 · Linear regulator'));
@@ -586,7 +755,7 @@ suite('Schematic Studio design bench',async()=>{
     check('Export panel previews wired KiCad schematic',await page.evaluate(()=>
       document.querySelector('#studio-view [data-d="expre"]').value.includes('(wire (pts')));
     await st('layer').selectOption('all');
-    await st('frame').click();
+    await st('more').click();await st('frame').click();
     await page.fill('#studio-view [data-st="find"]','R1');
     await page.press('#studio-view [data-st="find"]','Enter');
     check('All (V+I+P) overlay, sheet frame and Find ref/net work on Schematic Studio canvas',await page.evaluate(()=>
@@ -714,7 +883,7 @@ suite('Schematic Studio design targets and optimization',async()=>{
     const n=await count('part'),w=await count('wire');
     await page.locator('[data-part="R1"]').click();
     await page.locator('[data-pin="J2.a"]').click({modifiers:['Shift']});
-    await st('copy').click();await st('paste').click();
+    await st('more').click();await st('copy').click();await st('paste').click();
     check('paste preserves internal wires only',await count('part')===n+2&&await count('wire')===w+1);
     await st('flip').click();
     check('mirror affects selected parts only',await page.locator('[data-part] g[transform*="scale(-1"]').count()===2);
@@ -776,7 +945,7 @@ suite('Schematic Studio connected projects and instruments',async()=>{
     check('all Lab transfers preserve output bias',report.copies.length===11,report.copies);
     await visitTab(page,'studio');
     const st=k=>page.locator('[data-st="'+k+'"]'),pin=k=>page.locator('[data-pin="'+k+'"]');
-    await st('new').click();
+    await st('projectMenu').click();await st('new').click();
     const at=(x,y)=>page.evaluate(([x,y])=>{
       const pt=new DOMPoint(x,y).matrixTransform(document.querySelector('[data-st=canvas]').getScreenCTM());return{x:pt.x,y:pt.y};
     },[x,y]);
@@ -796,12 +965,12 @@ suite('Schematic Studio connected projects and instruments',async()=>{
     await page.locator('.st-inspector [data-ratings] summary').click();
     await st('limit').fill('.001');await st('limit').press('Enter');
     check('calculated dissipation exceeds assigned rating',(await st('issues').textContent()).includes('exceeds'));
-    await st('undo').click();await st('duplicate').click();
-    await st('rename').click();await page.fill('[aria-label="Project name"]','Bench A');await page.press('[aria-label="Project name"]','Enter');
+    await st('undo').click();await st('projectMenu').click();await st('duplicate').click();
+    await st('projectMenu').click();await st('rename').click();await page.fill('[aria-label="Project name"]','Bench A');await page.press('[aria-label="Project name"]','Enter');
     await page.waitForFunction(()=>location.hash.includes('t=studio'),null,{timeout:3000});
     await page.reload();
     check('active revision and custom wires survive reload',(await st('projects').locator('option:checked').textContent())==='Bench A'&&(await st('plot').textContent()).includes('3.3 mA'));
-    await st('example').selectOption('rc');
+    await st('projectMenu').click();await st('example').selectOption('rc');
     await page.selectOption('[data-channel="2"]','i:R1');
     await page.selectOption('[data-channel="3"]','d:C1');
     await st('trigger').selectOption('Rising');
@@ -2701,16 +2870,20 @@ suite('bundle guard', () => {
     if(line.startsWith('//'))return '';
     if(line.includes(String.fromCharCode(96))||line.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g,'').includes('/'))return line;
     return line.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[ \t]*([,;:{}()=?&|*<>!%])[ \t]*/g,(m,p)=>p||m);
-  }).join('\n');
-  const compact = fs.readFileSync(SOURCE,'utf8').replace(/<script>([\s\S]*?)<\/script>/,
-    block=>pack(block.replace(/^[ \t]*\/\*(?:(?!\*\/)[\s\S])*\*\/[ \t]*$/gm,'')))
+  }).filter(Boolean).join('\n');
+  const compact = fs.readFileSync(SOURCE,'utf8')
+    .replace(/<style>([\s\S]*?)<\/style>/,(_,css)=>
+      '<style>'+css.replace(/\/\*[\s\S]*?\*\//g,'').split('\n').map(l=>l.trim()).filter(Boolean).join('\n')+'</style>')
+    .replace(/<script>([\s\S]*?)<\/script>/,
+    (_,body)=>'<script>\n'+pack(body.replace(/^[ \t]*\/\*(?:(?!\*\/)[\s\S])*\*\/[ \t]*$/gm,''))+'\n</script>')
     .replace(/<script src="(studio\/[a-z]+\.js)"><\/script>/g,(_,file)=>
       '<script>\n'+pack(fs.readFileSync(path.join(ROOT,file),'utf8').trimEnd())+'\n</script>');
   const [before,after] = compact.split('<script src="elements.js"></script>');
   const data = fs.readFileSync(path.join(ROOT,'elements.js'),'utf8').trim();
-  check('bundle matches the current reference and element data',
-    html.startsWith(before) && html.endsWith(after) && html.includes(data));
-  check('element data is inlined', /const ELEMENTS = \[/.test(html));
+  check('bundle matches the current reference',html.startsWith(before) && html.endsWith(after));
+  const readData=src=>require('node:vm').runInNewContext(src+'\nJSON.stringify({ELEMENTS,PROPS,POS})');
+  const inlined=html.slice(before.length,-after.length).match(/^<script>([\s\S]+)<\/script>$/);
+  check('inlined data preserves every element, property and position',inlined && readData(inlined[1])===readData(data));
   check('no external script reference left', !/<script src=/.test(html));
   check('inlining note present', html.includes('inlined by build_table.sh'));
 });

@@ -119,10 +119,12 @@ const StudioTargets=(()=>{
       if(q('try'))bind('try',()=>{active='opt';render(box,s,m,api);});return;
     }
     if(active==='blocks'){
+      const sheets=(api.sheets?api.sheets():[]).filter(sh=>sh.proj!==s);
       const all=[...Object.entries(StudioExport.blocks).map(([id,b])=>({id,...b})),...StudioExport.customBlocks().map((b,i)=>({id:'custom_'+i,...b}))];
       body.innerHTML='<div class="sd-row">'+
         '<label>Save current circuit as block<input data-d="blkname" aria-label="Custom building block name" type="text" placeholder="e.g. Sensor Preamp"></label>'+
-        btn('blksave','Save custom block')+'</div>'+
+        btn('blksave','Save custom block')+
+        (sheets.length?pick('subsheet','Instantiate open sheet',sheets.map((sh,i)=>[i,sh.name+' ('+sh.proj.parts.length+' parts)']),0)+btn('inssheet','Insert sheet as subcircuit'):'')+'</div>'+
         table(['Category','Building Block','Description',''],all.map((b,i)=>[
           '<b>'+esc(b.cat)+'</b>',esc(b.name),esc(b.desc),btn('ins'+i,'Insert into schematic')
         ]));
@@ -130,6 +132,10 @@ const StudioTargets=(()=>{
         const nm=q('blkname').value.trim();
         if(!nm)throw Error('Enter a name for the custom block.');
         StudioExport.saveCustomBlock(nm,s);render(box,s,m,api);
+      });
+      if(sheets.length)bind('inssheet',()=>{
+        const src=sheets[+q('subsheet').value]?.proj;if(!src||!src.parts.length)throw Error('Selected sheet is empty.');
+        api.edit(()=>{const ids=StudioExport.insertSheet(s,src);if(ids.length)api.focus(ids[0]);});
       });
       all.forEach((b,i)=>bind('ins'+i,()=>api.edit(()=>{
         const ids=StudioExport.insertBlock(s,b);
@@ -156,6 +162,7 @@ const StudioTargets=(()=>{
     }
     if(active==='export'){
       const base=(s.name||'schematic').toLowerCase().replace(/[^a-z0-9]+/g,'-');
+      const simp=StudioExport.simplifiedModels(m);
       body.innerHTML='<div class="sd-row">'+
         btn('exkicad','Wired KiCad (.kicad_sch) ↓')+btn('exspice','SPICE Netlist (.cir) ↓')+
         btn('exbom','BOM (.csv) ↓')+btn('exsvg','Printable SVG ↓')+
@@ -163,9 +170,11 @@ const StudioTargets=(()=>{
         btn('imjson','Import Project (.json)')+btn('imspice','Import SPICE (.cir)')+
         '<input data-d="imfile" aria-label="Import Schematic Studio project JSON" type="file" accept=".json" hidden>'+
         '<input data-d="imcir" aria-label="Import SPICE netlist file" type="file" accept=".cir,.sp,.net,.txt" hidden></div>'+
-        '<small>Wired KiCad export preserves all symbols, orthogonal routed wires and net labels. Or paste/edit SPICE below and click Load pasted SPICE:</small>'+
+        (simp.length?'<div data-d="modelNote" class="sd-line" style="font-size:12px;color:#fbbf24">⚠ Simplified SPICE models: '+esc(simp.join(' · '))+'</div>':'')+
+        '<small>KiCad uses embedded logical symbols. Check footprints and pin assignments before layout. SPICE uses simplified device models, linear op amps and ideal regulator outputs. Save JSON for a complete Studio project. Paste a netlist below to import.</small>'+
         '<div class="sd-row" style="margin-top:6px">'+btn('loadspice','Load SPICE from box below →')+'</div>'+
-        '<textarea data-d="expre" aria-label="Export preview or SPICE import box" rows="10" style="width:100%;margin-top:6px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;background:var(--bg);color:var(--cyan);padding:8px;border:var(--edge);border-radius:6px">'+esc(StudioExport.kicadSch(s,m))+'</textarea>';
+        '<textarea data-d="expre" aria-label="Export preview or SPICE import box" rows="10" style="width:100%;margin-top:6px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;background:var(--bg);color:var(--cyan);padding:8px;border:var(--edge);border-radius:6px"></textarea>';
+      try{q('expre').value=StudioExport.kicadSch(s,m);}catch(err){report(err);}
       bind('exkicad',()=>{const t=StudioExport.kicadSch(s,m);q('expre').value=t;downloadText(base+'.kicad_sch',t,'text/plain');});
       bind('exspice',()=>{const t=StudioExport.spice(s,m);q('expre').value=t;downloadText(base+'.cir',t,'text/plain');});
       bind('exbom',()=>{const t=StudioExport.bomCsv(s,m,api.run);q('expre').value=t;downloadText(base+'-bom.csv',t,'text/csv');});

@@ -76,6 +76,8 @@ function schSolve(m,f=0,dt=0,prev=null,level=1,ctx=null){
         }
         if(!f){rhs(from,-law.offset);rhs(to,law.offset);}
       }
+    }else if(p.t==='H'){
+      const c=idx(p.ctrl);stamp(a,c,p.v);stamp(b,c,-p.v);
     }else if(p.t==='I'){
       rhs(a,-excite(p));rhs(b,excite(p));
     }else{
@@ -104,7 +106,7 @@ function schSolve(m,f=0,dt=0,prev=null,level=1,ctx=null){
     const u=result.v[p.a].map((v,i)=>v-result.v[p.b][i]);
     const j=extra.indexOf(p);
     const branch=ctx?.models[p.id]?.[0];
-    const current=branch?[0,1].map(h=>branch.slopes.reduce((sum,[key,g])=>sum+result.v[key][h]*g,!h&&!f?branch.offset:0)):j>=0?read(nets.length+j):p.t==='I'?[excite(p),0]:p.t==='R'?u.map(v=>v/p.v):
+    const current=branch?[0,1].map(h=>branch.slopes.reduce((sum,[key,g])=>sum+result.v[key][h]*g,!h&&!f?branch.offset:0)):j>=0?read(nets.length+j):p.t==='H'?result.v[p.ctrl].map(v=>v*p.v):p.t==='I'?[excite(p),0]:p.t==='R'?u.map(v=>v/p.v):
       dt?[cap(p)*(u[0]-prev.d[p.id][0])/dt,0]:[-w*cap(p)*u[1],w*cap(p)*u[0]];
     if(!u.concat(current).every(x=>Number.isFinite(x)&&Math.abs(x)<1e60)) throw Error('Unbounded response. Check gain, feedback and component values.');
     if(dt&&p.t==='C'&&j>=0)result.cap[p.id]=(prev.cap?.[p.id]??prev.d[p.id][0])+current[0]*dt/cap(p);
@@ -114,12 +116,13 @@ function schSolve(m,f=0,dt=0,prev=null,level=1,ctx=null){
 }
 
 const StudioMath=(()=>{
-  function models(m,prev){
+  function models(m,prev,ambient=25){
     const out={};
+    const vt=0.02585*((ambient+273.15)/298.15);
     const voltage=k=>prev?.v[k]?.[0]??0;
     for(const p of m.parts){
       if(p.t==='U')out[p.id]={vin:voltage(p.ctrl)};
-      if(!['D','M','Q','O'].includes(p.t))continue;
+      if(!['D','Z','M','F','Q','P','O'].includes(p.t))continue;
       const {a,b,ctrl:c}=p;
       const v=voltage(a)-voltage(b),u=voltage(c)-voltage(b);
       if(p.t==='O'){
@@ -135,17 +138,34 @@ const StudioMath=(()=>{
       }
       // Forward junction with linear continuation beyond exponent 40.
       function junction(x,is){
-        const w=x/.02585,ex=is*Math.exp(Math.min(40,w));
-        return [ex*(1+Math.max(0,w-40))-is+1e-12*x,ex/.02585+1e-12];
+        const w=x/vt,ex=is*Math.exp(Math.min(40,w));
+        return [ex*(1+Math.max(0,w-40))-is+1e-12*x,ex/vt+1e-12];
       }
       if(p.t==='D'){
         const [i,g]=junction(v,p.v);
         law(a,b,i,[[a,g],[b,-g]]);
+      }else if(p.t==='Z'){
+        const [ifw,gfw]=junction(v,1e-12),[irv,grv]=junction(-v-p.v,1e-9);
+        law(a,b,ifw-irv,[[a,gfw+grv],[b,-gfw-grv]]);
       }else if(p.t==='Q'){
         const [ib,gb]=junction(u,1e-15),[ir,gr]=junction(u-v,1e-15);
         const alpha=p.v/(p.v+1),reverse=.5;
         law(a,b,alpha*ib-ir,[[a,gr],[b,-alpha*gb],[c,alpha*gb-gr]]);
         law(c,b,(1-alpha)*ib+(1-reverse)*ir,[[a,-(1-reverse)*gr],[b,-(1-alpha)*gb],[c,(1-alpha)*gb+(1-reverse)*gr]]);
+      }else if(p.t==='P'){
+        const [ib,gb]=junction(-u,1e-15),[ir,gr]=junction(v-u,1e-15);
+        const alpha=p.v/(p.v+1),reverse=.5;
+        law(b,a,alpha*ib-ir,[[a,-gr],[b,alpha*gb],[c,gr-alpha*gb]]);
+        law(b,c,(1-alpha)*ib+(1-reverse)*ir,[[a,(1-reverse)*gr],[b,(1-alpha)*gb],[c,-(1-alpha)*gb-(1-reverse)*gr]]);
+      }else if(p.t==='F'){
+        if(p.ron){
+          const g=-u>p.vt?1/p.ron:1e-10;
+          law(a,b,g*v,[[a,g],[b,-g]]);continue;
+        }
+        const vsg=-u,vsd=-v,d=Math.abs(vsd),over=Math.max(0,vsg-Math.min(0,vsd)-p.vt),x=Math.min(over,d);
+        const gm=p.v*x,gd=p.v*(over-x)+1e-10;
+        const i=Math.sign(vsd)*gm*(over-.5*x)+vsd*1e-10;
+        law(b,a,i,vsd>=0?[[a,-gd],[b,gd+gm],[c,-gm]]:[[a,-gd-gm],[b,gd],[c,gm]]);
       }else{
         if(p.ron){
           const g=u>p.vt?1/p.ron:1e-10;
@@ -189,11 +209,11 @@ const StudioMath=(()=>{
       p.shape==='Step'?(t>0?1:0):f<p.duty/100?1:-1;
     return p.offset+p.amp*q;
   }
-  function solve(m,source,dt=0,prev=null){
+  function solve(m,source,dt=0,prev=null,ambient=25){
     let last=prev;
-    const devices=m.parts.filter(p=>'DQMOU'.includes(p.t));
+    const devices=m.parts.filter(p=>'DZQPMFOU'.includes(p.t));
     for(let iter=0;iter<100;iter++){
-      const op=schSolve(m,0,dt,prev,1,{models:models(m,last),source,last});
+      const op=schSolve(m,0,dt,prev,1,{models:models(m,last,ambient),source,last});
       if(!devices.length)return op;
       let diff=0;
       for(const k of Object.keys(op.v))diff=Math.max(diff,Math.abs(op.v[k][0]-(last?.v[k][0]??0)));
@@ -202,8 +222,8 @@ const StudioMath=(()=>{
       let factor=1;
       for(const p of devices){
         const change=k=>op.v[k][0]-(last?.v[k][0]??0);
-        const diff=p.t==='D'?Math.abs(change(p.a)-change(p.b)):
-          p.t==='Q'?Math.max(Math.abs(change(p.ctrl)-change(p.b)),Math.abs(change(p.ctrl)-change(p.a))):
+        const diff='DZ'.includes(p.t)?Math.abs(change(p.a)-change(p.b)):
+          'QP'.includes(p.t)?Math.max(Math.abs(change(p.ctrl)-change(p.b)),Math.abs(change(p.ctrl)-change(p.a))):
           !dt&&p.t==='O'?Math.abs(change(p.ctrl)-change(p.neg))*p.v/(Math.min(p.sat,p.rail||Infinity)*10):0;
         if(diff>.18)factor=Math.min(factor,.18/diff);
       }
@@ -213,7 +233,8 @@ const StudioMath=(()=>{
     throw Error('DC iteration did not converge. Check device bias, feedback and supply values.');
   }
   function transient(m,s,emit){
-    let t=0,prev=solve(m,p=>wave(p,0)),dt=s.duration/200,attempts=0;
+    const amb=s.ambient??25;
+    let t=0,prev=solve(m,p=>wave(p,0),0,null,amb),dt=s.duration/200,attempts=0;
     emit(0,prev);
     const signals=m.parts.filter(p=>['V','I'].includes(p.t)&&!['DC','Step'].includes(p.shape));
     const ceiling=Math.min(s.duration/120,...signals.map(p=>1/(p.hz*Math.max(48,2*(p.samples?.length||0)))));
@@ -230,9 +251,9 @@ const StudioMath=(()=>{
       const src=p=>wave(p,p.shape==='Pulse'?next-dt*1e-8:next);
       let coarse,fine;
       try{
-        coarse=solve(m,src,dt,prev);
-        const half=solve(m,p=>wave(p,t+dt/2),dt/2,prev);
-        fine=solve(m,src,dt/2,half);
+        coarse=solve(m,src,dt,prev,amb);
+        const half=solve(m,p=>wave(p,t+dt/2),dt/2,prev,amb);
+        fine=solve(m,src,dt/2,half,amb);
       }catch(err){if(dt<tiny*10)throw err;dt/=4;continue;}
       let err=0;
       for(const k of Object.keys(fine.v)){
@@ -246,7 +267,8 @@ const StudioMath=(()=>{
   }
   function calculate(s,m){
     const points=[],issues=[],peaks=new Map(),ripple={};let lastTime=0;
-    const bias=solve(m,p=>p.v);
+    const amb=s.ambient??25;
+    const bias=solve(m,p=>p.v,0,null,amb);
     function emit(x,op){
       const values=s.probes.map(probe=>{
         const [type,id]=probe.split(':');
@@ -285,7 +307,7 @@ const StudioMath=(()=>{
     if(s.mode==='ac'){
       if(!(s.end>s.start))throw Error('End frequency must exceed start frequency.');
       if(!m.parts.some(p=>p.id===s.drive&&['V','I'].includes(p.t)))throw Error('Select an independent source for AC excitation.');
-      const ctx={models:models(m,bias)};
+      const ctx={models:models(m,bias,amb)};
       for(let i=0;i<s.points;i++){
         const f=s.start*(s.end/s.start)**(i/(s.points-1));
         emit(f,schSolve(m,f,0,null,1,ctx));
@@ -298,9 +320,21 @@ const StudioMath=(()=>{
       try{
         for(let j=0;j<s.points;j++){
           part.v=s.lo+(s.hi-s.lo)*j/(s.points-1);
-          emit(part.v,solve(m,p=>p.v));
+          emit(part.v,solve(m,p=>p.v,0,null,amb));
         }
       }finally{part.v=initial;}
+    }
+    if(s.mode==='temp'){
+      const lo=s.tLo??-40,hi=s.tHi??125,pts=Math.max(3,Math.min(201,Math.round(s.points||34)));
+      if(!(hi>lo)||lo<-273.14)throw Error('Enter an increasing temperature range above −273.14 °C.');
+      const saved=m.parts.map(p=>[p,p.v]);
+      try{
+        for(let j=0;j<pts;j++){
+          const T=lo+(hi-lo)*j/(pts-1);
+          for(const [p,v0] of saved)if(p.ppm)p.v=v0*(1+p.ppm*1e-6*(T-25));
+          emit(T,solve(m,p=>p.v,0,null,T));
+        }
+      }finally{for(const [p,v0] of saved)p.v=v0;}
     }
     for(const [id,r] of Object.entries(ripple)){
       const rms=Math.sqrt(Math.max(0,r.sq/lastTime-(r.sum/lastTime)**2));

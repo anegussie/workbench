@@ -111,60 +111,119 @@ const StudioExport=(()=>{
     return false;
   }
 
-  // Phase 8: Connectivity-Preserving Wired KiCad 7/8 (.kicad_sch) Export
+  // Embedded logical symbols use the editor's exact pin coordinates. KiCad's
+  // library y axis points up; schematic coordinates, like Studio's, point down.
   function kicadSch(s,m){
-    const libOf={R:'Device:R',C:'Device:C',L:'Device:L',D:'Device:D',Q:'Device:Q_NPN_BCE',M:'Device:Q_NMOS_GDS',
-      V:'Simulation_SPICE:VDC',I:'Simulation_SPICE:IDC',U:'Regulator_Linear:L7805',O:'Amplifier_Operational:OPAMP',E:'Simulation_SPICE:VCVS',G:'power:GND'};
-    const toMm=v=>+(v*0.254).toFixed(2);
-    const syms=[],wires=[],labels=[];
+    const id=()=>crypto.randomUUID(),root=id(),lib=new Map(),items=[];
+    const quote=x=>JSON.stringify(String(x));
+    const scale=v=>Math.round(v*1.27/12*1e5)/1e5;
+    const pos=([x,y])=>scale(x)+' '+scale(y);
+    const font='(effects (font (size 1.27 1.27)))';
+    const prop=(key,value,x,y)=>'(property "'+key+'" '+quote(value)+' (at '+x+' '+y+' 0) '+font+')';
+    const stroke='(stroke (width 0) (type default))';
     for(const p of s.parts){
-      if(p.t==='J')continue;
-      const x=toMm(p.x),y=toMm(p.y),rot=(p.rot*90)%360;
-      syms.push('  (symbol (lib_id "'+(libOf[p.t]||'Device:R')+'") (at '+x+' '+y+' '+rot+') (unit 1)\n'+
-        '    (property "Reference" "'+p.id+'" (at '+x+' '+(y-4)+' 0))\n'+
-        '    (property "Value" "'+StudioDrawing.value(p).replace(/"/g,"'")+'" (at '+x+' '+(y+4)+' 0)))');
+      if('GJ'.includes(p.t))continue;
+      const suffix=p.t+p.rot+(p.flip?'M':'');
+      const name='Studio:'+suffix;
+      const pins=Object.entries(StudioParts.pins({...p,x:0,y:0}));
+      const pinNumbers=pins.map((_,i)=>i+1);
+      if(!lib.has(name)){
+        const pinText=pins.map(([key,[x,y]],i)=>{
+          const angle=x===48?180:x===-48?0:y===-48?270:90;
+          return '(pin passive line (at '+pos([x,-y])+' '+angle+') (length 2.54) (name "'+key+'" '+font+') (number "'+(i+1)+'" '+font+'))';
+        });
+        lib.set(name,'(symbol "'+name+'" (pin_numbers hide) (pin_names hide) (in_bom yes) (on_board yes) '+
+          prop('Reference',p.t,0,5)+prop('Value',types[p.t][0],0,-5)+
+          '(symbol "'+suffix+'_0_1" (rectangle (start -2.54 2.54) (end 2.54 -2.54) '+stroke+' (fill (type none))) '+
+          '(text "'+p.t+'" (at 0 0 0) '+font+')) (symbol "'+suffix+'_1_1" '+pinText.join(' ')+'))');
+      }
+      const uuid=id(),x=scale(p.x),y=scale(p.y);
+      items.push('(symbol (lib_id "'+name+'") (at '+x+' '+y+' 0) (unit 1) (in_bom yes) (on_board yes) (uuid '+uuid+') '+
+        prop('Reference',p.id,x,y-4)+prop('Value',StudioDrawing.value(p),x,y+4)+
+        pinNumbers.map(i=>'(pin "'+i+'" (uuid '+id()+'))').join(' ')+
+        '(instances (project "Studio" (path "/'+root+'" (reference '+quote(p.id)+') (unit 1)))))');
     }
+    const endpoints=new Map(),labels=new Set(),degree=new Map(),junctions=new Set();
+    function endpoint(xy,net){
+      const key=pos(xy),old=endpoints.get(key);
+      if(old&&old!==net)throw Error('Separate overlapping pins or wire bends on '+net+' and '+old+' before KiCad export.');
+      endpoints.set(key,net);
+      return key;
+    }
+    for(const [pin,xy] of Object.entries(m.coords))endpoint(xy,m.names[pin]);
     for(const w of s.wires){
-      const pts=StudioDrawing.route(s,m,w);
-      for(let i=1;i<pts.length;i++){
-        const [x1,y1]=pts[i-1],[x2,y2]=pts[i];
-        wires.push('  (wire (pts (xy '+toMm(x1)+' '+toMm(y1)+') (xy '+toMm(x2)+' '+toMm(y2)+')))');
+      const points=StudioDrawing.route(s,m,w).map(xy=>endpoint(xy,m.names[w[0]]));
+      for(let i=1;i<points.length;i++)if(points[i-1]!==points[i]){
+        items.push('(wire (pts (xy '+points[i-1]+') (xy '+points[i]+')) '+stroke+' (uuid '+id()+'))');
+        degree.set(points[i-1],(degree.get(points[i-1])||0)+1);
+        degree.set(points[i],(degree.get(points[i])||0)+1);
       }
     }
-    const doneNet=new Set(['0']);
-    for(const [k,net] of Object.entries(m.names)){
-      if(doneNet.has(net)||!m.coords[k])continue;
-      doneNet.add(net);
-      const [x,y]=m.coords[k];
-      labels.push('  (label "'+net.replace(/"/g,"'")+'" (at '+toMm(x)+' '+toMm(y)+' 0))');
+    for(const [xy,deg] of degree){
+      if(deg>=3&&!junctions.has(xy)){
+        junctions.add(xy);
+        items.push('(junction (at '+xy+') (diameter 0) (color 0 0 0 0) (uuid '+id()+'))');
+      }
     }
-    return '(kicad_sch (version 20231120) (generator "schematic-studio")\n'+
-      '  (paper "A4")\n'+
-      '  (title_block (title "'+(s.name||'Schematic').replace(/"/g,"'")+'"))\n'+
-      syms.join('\n')+'\n'+wires.join('\n')+'\n'+labels.join('\n')+'\n)\n';
+    for(const [pin,net] of Object.entries(m.names)){
+      const xy=pos(m.coords[pin]),part=s.parts.find(p=>p.id===pin.split('.')[0]);
+      if(labels.has(net)&&part.t!=='G'&&!part.label)continue;
+      labels.add(net);
+      items.push('(label '+quote(net)+' (at '+xy+' 0) '+font+' (uuid '+id()+'))');
+    }
+    return '(kicad_sch (version 20231120) (generator "schematic-studio") (uuid '+root+')\n'+
+      '(paper "A4") (title_block (title '+quote(s.name)+'))\n(lib_symbols '+[...lib.values()].join('\n')+')\n'+
+      items.join('\n')+'\n(sheet_instances (path "/" (page "1"))))\n';
   }
 
-  // SPICE Netlist (.cir) Export
-  function spice(s,m){
-    const lines=['* Schematic Studio SPICE Netlist — '+s.name];
-    for(const p of m.parts){
-      if(p.t==='R')lines.push(p.id+' '+p.a+' '+p.b+' '+p.v);
-      else if(p.t==='C')lines.push(p.id+' '+p.a+' '+p.b+' '+p.v);
-      else if(p.t==='L')lines.push(p.id+' '+p.a+' '+p.b+' '+p.v);
-      else if(p.t==='V')lines.push(p.id+' '+p.a+' '+p.b+' DC '+p.v+(p.id===s.drive?' AC 1':''));
-      else if(p.t==='I')lines.push(p.id+' '+p.a+' '+p.b+' DC '+p.v);
-      else if(p.t==='D')lines.push(p.id+' '+p.a+' '+p.b+' DMOD');
-      else if(p.t==='Q')lines.push(p.id+' '+p.a+' '+p.ctrl+' '+p.b+' QMOD');
-      else if(p.t==='M')lines.push(p.id+' '+p.a+' '+p.ctrl+' '+p.b+' '+p.b+' MMOD');
-      else if(p.t==='E')lines.push(p.id+' '+p.a+' 0 '+p.ctrl+' 0 '+p.v);
-      else if(p.t==='O')lines.push('E'+p.id+' '+p.a+' 0 '+p.ctrl+' '+p.neg+' '+p.v);
-      else if(p.t==='U')lines.push('V'+p.id+' '+p.a+' 0 DC '+p.v+' ; LDO from '+p.ctrl);
+  // Use finite edges for SPICE, which interprets zero rise time as the print interval.
+  function stimulus(p,duration){
+    const base=' DC '+p.v, a=p.amp, o=p.offset, t=1/p.hz;
+    if(p.shape==='DC'||!p.shape)return base;
+    if(p.shape==='Sine')return base+' SIN('+[o,a,p.hz].join(' ')+')';
+    if(p.shape==='Pulse'){
+      const edge=t*1e-7;
+      return base+' PULSE('+[o-a,o+a,0,edge,edge,t*p.duty/100-edge,t].join(' ')+')';
     }
-    if(m.parts.some(p=>p.t==='D'))lines.push('.model DMOD D(Is=1e-12)');
-    if(m.parts.some(p=>p.t==='Q'))lines.push('.model QMOD NPN(Bf=100)');
-    if(m.parts.some(p=>p.t==='M'))lines.push('.model MMOD NMOS(Vto=1.2 Kp=0.05)');
-    lines.push(s.mode==='ac'?'.ac dec 40 '+s.start+' '+s.end:s.mode==='time'?'.tran '+(s.duration/200).toExponential(2)+' '+s.duration:'.op');
-    lines.push('.end');
+    let pts;
+    if(p.shape==='PWL')pts=p.pwlPts||[[0,0],[.001,a||3.3]];
+    else if(p.shape==='Step'||p.shape==='Ramp')pts=[[0,o],[p.shape==='Step'?duration*1e-8:t,o+a]];
+    else if(['Arbitrary','Triangle'].includes(p.shape)){
+      const samples=p.shape==='Triangle'?[-1,1]:p.samples||[0,1,0,-1];
+      const n=Math.ceil(duration*p.hz*samples.length);
+      if(n>10000)throw Error('Shorten the simulation to export at most 10,000 PWL segments.');
+      pts=Array.from({length:n+1},(_,i)=>[i*t/samples.length,o+a*samples[i%samples.length]]);
+    }else throw Error(p.id+': '+p.shape+' is not supported by SPICE export. Save the Studio project instead.');
+    return base+' PWL('+pts.flat().join(' ')+')';
+  }
+  function spice(s,m){
+    if(s.mode==='sweep'||s.mode==='temp')throw Error('Choose DC, transient or AC for SPICE export. Sweeps are Studio-only.');
+    const lines=['* Schematic Studio — '+s.name.replace(/[\r\n]/g,' '),
+      '* Simplified models. Ratings, tolerances, parasitics and device limits are not included.'];
+    const models=[],refs=new Set();
+    for(const p of m.parts){
+      const id=(p.t==='O'?'E':p.t==='U'?'V':p.t==='Z'?'D':p.t==='P'?'Q':p.t==='F'?'M':p.t==='H'?'G':'')+p.id;
+      if(!/^[a-z][\w+-]*$/i.test(id)||refs.has(id.toUpperCase()))throw Error('Invalid or duplicate SPICE reference: '+id);
+      refs.add(id.toUpperCase());
+      const pair=id+' '+p.a+' '+p.b;
+      if('RCL'.includes(p.t))lines.push(pair+' '+p.v);
+      else if('VI'.includes(p.t))lines.push(pair+stimulus(p,s.duration)+(p.id===s.drive?' AC 1':''));
+      else if('DZQPMF'.includes(p.t)){
+        const model='mod_'+id;
+        const terminals='DZ'.includes(p.t)?pair:[id,p.a,p.ctrl,p.b,...('MF'.includes(p.t)?[p.b]:[])].join(' ');
+        lines.push(terminals+' '+model);
+        const spec=p.t==='D'?'D(IS='+p.v+')':p.t==='Z'?'D(IS=1e-12 BV='+p.v+')':
+          p.t==='Q'?'NPN(BF='+p.v+' IS=1e-15)':p.t==='P'?'PNP(BF='+p.v+' IS=1e-15)':
+          (p.t==='M'?'NMOS':'PMOS')+'(VTO='+p.vt+' KP='+p.v+')';
+        models.push('.model '+model+' '+spec);
+      }else if(p.t==='E'||p.t==='O'){
+        lines.push([id,p.a,0,p.ctrl,p.neg||0,p.v].join(' ')+(p.t==='O'?' ; Studio opamp':''));
+      }else if(p.t==='H'){
+        lines.push([id,p.a,p.b,p.ctrl,0,p.v].join(' ')+' ; Studio vccs');
+      }else if(p.t==='U')lines.push(pair+' DC '+p.v+' ; Studio ideal regulator input '+p.ctrl);
+      else throw Error('Unsupported SPICE part: '+id);
+    }
+    lines.push(...models,s.mode==='ac'?'.ac dec 40 '+s.start+' '+s.end:s.mode==='time'?'.tran '+s.duration/200+' '+s.duration:'.op','.end');
     return lines.join('\n')+'\n';
   }
 
@@ -384,54 +443,157 @@ const StudioExport=(()=>{
   }
 
   function parseSpiceVal(tok){
-    if(!tok)return NaN;
-    const m=String(tok).trim().match(/^([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*(meg|[tgkmunpf])?/i);
-    if(!m)return NaN;
+    const m=String(tok).match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(meg|[tgkmunpf])?(?:ohms?|hz|[avs])?$/i);
     const mult={t:1e12,g:1e9,meg:1e6,k:1e3,m:1e-3,u:1e-6,n:1e-9,p:1e-12,f:1e-15};
-    return +m[1]*(m[2]?mult[m[2].toLowerCase()]||1:1);
+    const v=m?Number(m[1])*(mult[m[2]?.toLowerCase()]||1):NaN;
+    if(!Number.isFinite(v))throw Error('Invalid value '+tok);
+    return v;
   }
-
+  function readSource(part,args){
+    const wave=args.match(/\b(sin|pulse|pwl)\s*\(([^)]*)\)/i);
+    args=args.replace(/\b(sin|pulse|pwl)\s*\([^)]*\)/i,'').trim();
+    const ac=args.match(/(?:^|\s)ac\s+(\S+)$/i);
+    if(ac){
+      if(parseSpiceVal(ac[1])!==1)throw Error('Only AC 1 drive is supported');
+      args=args.slice(0,ac.index).trim();
+    }
+    if(!args&&!wave&&!ac)throw Error('Missing source value');
+    part.v=args?parseSpiceVal(args.replace(/^dc\s+/i,'')):0;
+    if(wave){
+      const vals=wave[2].trim().split(/[,\s]+/).map(parseSpiceVal);
+      const [x,y,z,tr,tf,w,t]=vals;
+      part.shape=({sin:'Sine',pulse:'Pulse',pwl:'PWL'})[wave[1].toLowerCase()];
+      if(part.shape==='Sine'){
+        if(vals.length!==3||z<=0)throw Error('Expected SIN(offset amplitude frequency)');
+        Object.assign(part,{offset:x,amp:y,hz:z});
+      }else if(part.shape==='Pulse'){
+        if(vals.length!==7||z!==0||!(t>0&&w>0&&w<t)||Math.max(tr,tf)>t*1e-5||Math.min(tr,tf)<0)
+          throw Error('Only periodic pulses with zero delay and negligible edges are supported');
+        Object.assign(part,{offset:(x+y)/2,amp:(y-x)/2,hz:1/t,duty:100*(w+tr)/t});
+      }else{
+        if(vals.length<4||vals.length%2)throw Error('Expected time/value pairs');
+        part.pwlPts=[];
+        for(let i=0;i<vals.length;i+=2){
+          if(vals[i]<0||(i&&vals[i]<=vals[i-2]))throw Error('PWL times must increase');
+          part.pwlPts.push(vals.slice(i,i+2));
+        }
+        part.pwl=vals.join(', ');
+      }
+      if(!args)part.v=StudioMath.wave(part,0);
+    }
+    return !!ac;
+  }
   function importSpice(text){
-    const lines=String(text||'').split(/\r?\n/).map(l=>l.replace(/;.*$/,'').trim()).filter(l=>l&&!l.startsWith('*'));
     const p=StudioParts.project('Imported SPICE');
-    p.mode='dc';p.layer='all';
-    const netPins=new Map();
+    p.mode='dc';p.layer='all';p.drive='';
+    const lines=String(text).split(/\r?\n/).map(l=>l.trim());
+    const netPins=new Map(),models=new Map(),ids=new Set();
     const regPin=(net,pin)=>{
-      const k=net.toLowerCase()==='gnd'?'0':net;
+      if(!/^[\w+-]{1,24}$/.test(net)||Object.hasOwn(Object.prototype,net))throw Error('Unsupported node '+net);
+      const k=net.toLowerCase()==='gnd'?'0':net.toUpperCase();
       if(!netPins.has(k))netPins.set(k,[]);
       netPins.get(k).push(pin);
     };
-    let idx=0;
-    for(const line of lines){
-      const toks=line.split(/\s+/);
-      const head=toks[0].toLowerCase();
-      if(head==='.ac'){p.mode='ac';const s=parseSpiceVal(toks[3]),e=parseSpiceVal(toks[4]);if(s>0)p.start=s;if(e>s)p.end=e;continue;}
-      if(head==='.tran'){p.mode='time';const d=parseSpiceVal(toks[2]||toks[1]);if(d>0)p.duration=d;continue;}
-      if(head.startsWith('.'))continue;
-      const t=toks[0][0].toUpperCase();
-      if(!'RCLVIDQM'.includes(t)||toks.length<3)continue;
-      const id=toks[0].toUpperCase();
-      const col=idx%4,row=Math.floor(idx/4);
-      const x=120+col*168,y=168+row*156;
-      const isGnd=n=>n==='0'||n.toLowerCase()==='gnd';
-      if('RCLVID'.includes(t)){
-        const n1=toks[1],n2=toks[2];
-        let valTok=toks[3];
-        if('VI'.includes(t)&&valTok&&valTok.toUpperCase()==='DC')valTok=toks[4];
-        const v=t==='D'?1e-12:parseSpiceVal(valTok);
-        const rot=(isGnd(n2)||isGnd(n1))?1:0;
-        const part=create(t,id,x,y,Number.isFinite(v)&&v!==0?v:types[t][2],rot);
-        p.parts.push(part);
-        regPin(n1,id+'.a');regPin(n2,id+'.b');
-        if(t==='V'&&!p.drive)p.drive=id;
-      }else if(t==='Q'||t==='M'){
-        const part=create(t,id,x,y,types[t][2],0);
-        p.parts.push(part);
-        regPin(toks[1],id+'.a');regPin(toks[2],id+'.ctrl');regPin(toks[3],id+'.b');
-      }
-      idx++;
+    const num=parseSpiceVal;
+    let idx=0,acDrive='';
+    for(const [i,raw] of lines.entries()){
+      if(/^\.end(?:\s|;|$)/i.test(raw))break;
+      const model=raw.split(';')[0].trim().match(/^\.model\s+(\S+)\s+(D|NPN|PNP|NMOS|PMOS)\s*\(([^)]*)\)$/i);
+      if(!model)continue;
+      try{
+        const name=model[1].toUpperCase(),type=model[2].toUpperCase(),values={};
+        if(models.has(name))throw Error('Duplicate model '+name);
+        for(const item of model[3].trim().split(/[,\s]+/).filter(Boolean)){
+          const [k,v]=item.toUpperCase().split('=');
+          if(!({D:['IS','BV'],NPN:['BF','IS'],PNP:['BF','IS'],NMOS:['KP','VTO'],PMOS:['KP','VTO']})[type].includes(k))throw Error('Unsupported model parameter '+item);
+          values[k]=num(v);
+        }
+        if((type==='NPN'||type==='PNP')&&values.IS!=null&&values.IS!==1e-15)throw Error('Studio BJT uses IS=1e-15');
+        models.set(name,{type,values});
+      }catch(e){throw Error('SPICE line '+(i+1)+': '+e.message);}
     }
-    if(!p.parts.length)throw Error('No supported SPICE elements (R, C, L, V, I, D, Q, M) found.');
+    for(const [i,raw] of lines.entries()){
+      const line=raw.split(';')[0].trim();
+      if(!line||line.startsWith('*'))continue;
+      try{
+        const toks=line.split(/\s+/),head=toks[0].toLowerCase();
+        const ground=n=>/^(0|gnd)$/i.test(n);
+        if(head==='.end')break;
+        if(head==='.model'&&models.has(toks[1]?.toUpperCase()))continue;
+        if(head==='.op'){p.mode='dc';continue;}
+        if(head==='.ac'&&toks.length===5&&toks[1].toLowerCase()==='dec'){
+          p.mode='ac';p.start=num(toks[3]);p.end=num(toks[4]);
+          if(!(num(toks[2])>0&&p.start>0&&p.end>p.start))throw Error('Invalid AC range');
+          p.points=Math.max(2,Math.min(1001,1+Math.round(num(toks[2])*Math.log10(p.end/p.start))));
+          continue;
+        }
+        if(head==='.tran'&&toks.length===3){
+          p.mode='time';p.duration=num(toks[2]);
+          if(!(num(toks[1])>0&&p.duration>0))throw Error('Invalid transient interval');
+          continue;
+        }
+        let id=head.toUpperCase(),t=id[0];
+        const ldo=raw.match(/;\s*Studio ideal regulator input (\S+)$/i);
+        const op=/;\s*Studio opamp$/i.test(raw);
+        const vccs=/;\s*Studio vccs$/i.test(raw);
+        if(!/^[A-Z][\w+-]*$/.test(id)||!'RCLVIDQMEG'.includes(t)||toks.length<4)throw Error('Unsupported or incomplete statement '+id);
+        if(ldo&&t==='V'){id=id.slice(1);t='U';}
+        if(op&&t==='E'){id=id.slice(1);t='O';}
+        if(vccs&&t==='G'){id=id.slice(1);t='H';}
+        if(t==='G'&&!vccs)t='H';
+        const modSpec='DQM'.includes(t)?models.get(toks.at(-1).toUpperCase()):null;
+        if(t==='D'&&modSpec?.values?.BV!=null){if(id.startsWith('DZ'))id=id.slice(1);t='Z';}
+        if(t==='Q'&&modSpec?.type==='PNP'){if(id.startsWith('QP'))id=id.slice(1);t='P';}
+        if(t==='M'&&modSpec?.type==='PMOS'){if(id.startsWith('MF'))id=id.slice(1);t='F';}
+        if(!id.startsWith(t)||ids.has(id))throw Error('Invalid or duplicate reference '+id);
+        ids.add(id);
+        const part=create(t,id,120+idx%4*168,168+Math.floor(idx/4)*156);
+        const pin=(k,n)=>regPin(toks[n],id+'.'+k);
+        pin('a',1);
+        if('RCLVI'.includes(t)){
+          pin('b',2);
+          part.rot=ground(toks[2])||ground(toks[1])?1:0;
+          if('VI'.includes(t)){
+            if(readSource(part,toks.slice(3).join(' '))){
+              if(acDrive)throw Error('Multiple AC drives');
+              acDrive=id;
+            }
+            if(!p.drive)p.drive=id;
+          }else{
+            part.v=num(toks[3]);
+            if(toks.length!==4||part.v<=0)throw Error('Expected one positive value for '+id);
+          }
+        }else if(t==='U'){
+          if(toks.length!==5||!ground(toks[2])||toks[3].toUpperCase()!=='DC')throw Error('Invalid regulator');
+          part.v=num(toks[4]);regPin(ldo[1],id+'.ctrl');
+        }else if(t==='E'||t==='O'){
+          if(toks.length!==6||!ground(toks[2])||(t==='E'&&!ground(toks[4])))throw Error('Unsupported gain stage');
+          pin('ctrl',3);if(t==='O')pin('neg',4);
+          part.v=num(toks[5]);
+        }else if(t==='H'){
+          if(toks.length!==6||!ground(toks[2])||!ground(toks[4]))throw Error('Unsupported VCCS');
+          pin('ctrl',3);part.v=num(toks[5]);
+        }else{
+          const spec=models.get(toks.at(-1).toUpperCase());
+          if(!spec||spec.type!==({D:'D',Z:'D',Q:'NPN',P:'PNP',M:'NMOS',F:'PMOS'})[t]||toks.length!==({D:4,Z:4,Q:5,P:5,M:6,F:6})[t])throw Error('Missing or unsupported model for '+id);
+          const v=spec.values;
+          if(t==='D'){pin('b',2);part.v=v.IS??1e-14;}
+          else if(t==='Z'){pin('b',2);part.v=v.BV??5.1;}
+          else{
+            pin('ctrl',2);pin('b',3);
+            if(t==='Q'||t==='P')part.v=v.BF??100;
+            else{
+              if(toks[3].toUpperCase()!==toks[4].toUpperCase())throw Error('MOS bulk must connect to source');
+              part.v=v.KP??2e-5;part.vt=v.VTO??0;
+            }
+          }
+        }
+        p.parts.push(part);idx++;
+      }catch(e){throw Error('SPICE line '+(i+1)+': '+e.message);}
+    }
+    p.drive=acDrive||p.drive;
+    if(!p.parts.length)throw Error('No supported SPICE components found.');
+
     // Attach ground symbols to every '0' pin
     let gi=1,ji=1;
     for(const pin of (netPins.get('0')||[])){
@@ -445,7 +607,7 @@ const StudioExport=(()=>{
     for(const [net,pins] of netPins){
       if(net==='0')continue;
       for(let i=1;i<pins.length;i++)p.wires.push([pins[i-1],pins[i]]);
-      if(/^[A-Za-z]/.test(net)&&pins.length){
+      if(pins.length){
         const pid=pins[0].split('.')[0],part=p.parts.find(o=>o.id===pid);
         const jid='J'+(ji++);
         const j=create('J',jid,part.x+48,part.y-48,0,0);j.label=net.slice(0,24);
@@ -458,6 +620,58 @@ const StudioExport=(()=>{
     return p;
   }
 
-  return {blocks,customBlocks,saveCustomBlock,insertBlock,pcbSummary,sendToPcb,kicadSch,spice,bomCsv,reportMd,projectJson,
-    buildFromAnalog,buildFromIc,buildFromPcb,importSpice};
+  function simplifiedModels(m){
+    const notes={
+      O:'ideal single-pole op amp',U:'ideal linear regulator',E:'ideal voltage-controlled source',
+      H:'ideal transconductance (VCCS)',Q:'simplified Ebers–Moll NPN',P:'simplified Ebers–Moll PNP',
+      M:'square-law NMOS',F:'square-law PMOS',D:'Shockley diode',Z:'ideal Zener breakdown diode'
+    };
+    return (m?.parts||[]).filter(p=>notes[p.t]).map(p=>p.id+' ('+notes[p.t]+')');
+  }
+
+  function buildFromDsp(s){
+    const fc=Math.max(10,s?.iir?.fc||s?.fir?.fp||6000),fs=Math.max(fc*2,s?.fs||48000),R=1000;
+    const c1=Math.SQRT2/(2*Math.PI*fc*R),c2=1/(Math.SQRT2*2*Math.PI*fc*R);
+    const {p,add,wire,gnd,port}=mkProj('DSP Anti-Aliasing ('+icFmt(fc)+' Hz)','ac',{
+      start:Math.max(1,fc*0.05),end:fs*2,drive:'V1',probes:['v:J1.a','','','']
+    });
+    add('V','V1',96,216,1,1);
+    add('R','R1',192,168,R,0);add('R','R2',300,168,R,0);
+    add('C','C1',300,84,c1,0);add('C','C2',372,240,c2,1);
+    add('O','O1',456,192,1e5,0,{gbw:Math.max(1e6,fc*200),sat:5});
+    gnd('G1',96,288,'V1.b');gnd('G2',372,312,'C2.b');
+    wire('V1.a','R1.a');wire('R1.b','R2.a');wire('R1.b','C1.a');wire('R2.b','C2.a');
+    wire('R2.b','O1.ctrl');wire('C1.b','O1.a');wire('O1.a','O1.neg');
+    port('J1',540,192,'OUT','O1.a');
+    return p;
+  }
+
+  function buildFromAnt(s){
+    const f0=Math.max(1e5,(s?.fMhz||2450)*1e6),z0=Math.max(1,s?.z0||50),rl=Math.max(1,s?.smith?.rl||25);
+    const hi=Math.max(z0,rl),lo=Math.min(z0,rl),Q=Math.sqrt(Math.max(0.05,hi/lo-1)),w=2*Math.PI*f0;
+    const L=Q*lo/w,C=Q/(w*hi);
+    const {p,add,wire,gnd,port}=mkProj('RF Match ('+icFmt(f0/1e6)+' MHz)','ac',{
+      start:f0*0.25,end:f0*2.5,drive:'V1',probes:['v:J1.a','','','']
+    });
+    add('V','V1',96,216,1,1);
+    add('R','R1',192,168,z0,0);
+    add('L','L1',288,168,L,0);
+    add('C','C1',372,240,C,1);
+    add('R','R2',468,240,rl,1);
+    gnd('G1',96,288,'V1.b');gnd('G2',372,312,'C1.b');gnd('G3',468,312,'R2.b');
+    wire('V1.a','R1.a');wire('R1.b','L1.a');wire('L1.b','C1.a');wire('L1.b','R2.a');
+    port('J1',540,168,'LOAD','L1.b');
+    return p;
+  }
+
+  function insertSheet(dest,src){
+    const minX=Math.min(...src.parts.map(p=>p.x),0),minY=Math.min(...src.parts.map(p=>p.y),0);
+    return insertBlock(dest,{
+      parts:src.parts.map(p=>[p.t,p.id,p.x-minX,p.y-minY,p.v,p.rot,p.label||'']),
+      wires:clone(src.wires)
+    });
+  }
+
+  return {blocks,customBlocks,saveCustomBlock,insertBlock,insertSheet,pcbSummary,sendToPcb,kicadSch,spice,bomCsv,reportMd,projectJson,
+    buildFromAnalog,buildFromIc,buildFromPcb,buildFromDsp,buildFromAnt,importSpice,simplifiedModels};
 })();

@@ -3,8 +3,10 @@ const StudioParts=(()=>{
   const types={
     V:['Voltage source','V',3.3],I:['Current sink','A',.001],G:['Ground','',0],
     R:['Resistor','Ω',1000],C:['Capacitor','F',1e-7],L:['Inductor','H',.001],
-    D:['Diode','Is (A)',1e-12],Q:['NPN','β',100],M:['NMOS','K (A/V²)',.05],
-    U:['Linear regulator','V',3.3],E:['Voltage gain','V/V',1],O:['Op amp','Gain',10000],J:['Junction','',0]
+    D:['Diode','Is (A)',1e-12],Z:['Zener diode','Vz (V)',5.1],
+    Q:['NPN','β',100],P:['PNP','β',100],M:['NMOS','K (A/V²)',.05],F:['PMOS','K (A/V²)',.05],
+    U:['Linear regulator','V',3.3],E:['Voltage gain','V/V',1],H:['VCCS (gm)','S',.01],
+    O:['Op amp','Gain',10000],J:['Junction','',0]
   };
   const colors=['#48dfcc','#ffbb65','#ad9cff','#70beff'];
   const clone=o=>JSON.parse(JSON.stringify(o));
@@ -12,9 +14,10 @@ const StudioParts=(()=>{
   function pins(p){
     const layout={
       J:{a:[0,0]},G:{a:[0,0]},
-      M:{a:[0,-48],b:[0,48],ctrl:[-48,0]},Q:{a:[0,-48],b:[0,48],ctrl:[-48,0]},
+      M:{a:[0,-48],b:[0,48],ctrl:[-48,0]},F:{a:[0,-48],b:[0,48],ctrl:[-48,0]},
+      Q:{a:[0,-48],b:[0,48],ctrl:[-48,0]},P:{a:[0,-48],b:[0,48],ctrl:[-48,0]},
       O:{a:[48,0],ctrl:[-48,-24],neg:[-48,24]},
-      U:{a:[48,0],ctrl:[-48,0]},E:{a:[48,0],ctrl:[-48,0]}
+      U:{a:[48,0],ctrl:[-48,0]},E:{a:[48,0],ctrl:[-48,0]},H:{a:[48,0],ctrl:[-48,0]}
     }[p.t]||{a:[-48,0],b:[48,0]};
     return Object.fromEntries(Object.entries(layout).map(([k,[x,y]])=>{
       if(p.flip)x=-x;
@@ -91,7 +94,7 @@ const StudioParts=(()=>{
       if(['I','C'].includes(p.t))continue;
       if(seen.has(p.a))seen.add(p.b);
       if(seen.has(p.b))seen.add(p.a);
-      if(p.t==='Q'&&seen.has(p.b))seen.add(p.ctrl);
+      if((p.t==='Q'||p.t==='P')&&seen.has(p.b))seen.add(p.ctrl);
     }
     for(const [n,keys] of groups){
       const active=keys.filter(k=>!k.startsWith('J'));

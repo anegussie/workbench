@@ -29,27 +29,29 @@ const StudioBench=(()=>{
     const b=run.bias;
     let html='';
     function badge(x,y,label,col='#85ebdc'){
-      const w=label.length*8+14;
-      html+='<g transform="translate('+x+' '+y+')"><rect x="'+(-w/2)+'" y="-12" width="'+w+'" height="23" rx="5" fill="#0c1a26" stroke="'+col+'"/><text y="5" font-size="14" text-anchor="middle" fill="'+col+'">'+esc(label)+'</text></g>';
+      const w=label.length*7.4+14;
+      html+='<g transform="translate('+x+' '+y+')"><rect x="'+(-w/2)+'" y="-11" width="'+w+'" height="21" rx="5" fill="#0b1824eb" stroke="'+col+'" stroke-width="1.2"/><text y="4" font-size="12.5" font-weight="600" text-anchor="middle" fill="'+col+'">'+esc(label)+'</text></g>';
     }
     const failed=s.layer==='alerts'?review(s,m,run,null,null).filter(r=>r.status==='Fail').map(r=>r.id):[];
     if(s.layer==='volts'||s.layer==='all'){
       for(const [name,keys] of m.groups){
         const k=keys.find(k=>k.startsWith(name==='0'?'G':'J'))||keys[0];
         const [x,y]=m.coords[k];
-        badge(x,y+(name==='0'?44:-51),schFmt(b.v[name][0],'V'));
+        badge(x,y+(name==='0'?42:-48),schFmt(b.v[name][0],'V'));
       }
     }
     if(s.layer!=='volts')for(const p of m.parts){
       const q=stress(s,p,b),obj=s.parts.find(o=>o.id===p.id);
       const {a,b:end}=pins(obj),side=end?a[0]===end[0]:a[1]!==p.y;
       const arrow=end?(side?(a[1]<end[1]?'↓↑':'↑↓'):(a[0]<end[0]?'→←':'←→')):'';
+      const marginTxt=q.ratio==null?'Unrated':q.ratio>1?'−'+icFmt(100*(q.ratio-1))+'% over':'+'+icFmt(100*(1-q.ratio))+'% margin';
       const shown={all:(q.i?(end?arrow[+(q.i<0)]:'')+' ':'')+schFmt(Math.abs(q.i),'A')+' · '+schFmt(p.t==='U'?q.heat:q.power,'W'),
         amps:(q.i?(end?arrow[+(q.i<0)]:q.i<0?'out':'in')+' ':'')+schFmt(Math.abs(q.i),'A'),
         watts:schFmt(p.t==='U'?q.heat:q.power,'W'),thermal:q.temp==null?'No θ':icFmt(q.temp)+' °C',
         limits:q.ratio==null?'Unrated':icFmt(100*q.ratio)+'% used',
+        margin:marginTxt,
         alerts:q.danger?'Over limit':failed.includes(p.id)?'Review':''}[s.layer];
-      if(shown)badge(p.x+(side?73:0),p.y+(side?39:60),shown,q.danger||s.layer==='alerts'?'#ff8e73':
+      if(shown)badge(p.x+(side?74:0),p.y+(side?38:58),shown,q.danger||s.layer==='alerts'?'#ff8e73':
         q.ratio>=.8?'#ffcc78':q.ratio==null?'#a6bfd7':'#85ebdc');
     }
     svg.insertAdjacentHTML('beforeend','<g pointer-events="none" data-overlay="'+s.layer+'">'+html+'</g>');
