@@ -1658,8 +1658,27 @@ suite('IC design models and workspace', async () => {
     check('Semiconductors panel computes silicon physics, periodic-table wires and wafer yield',await page.evaluate(()=>{
       const txt=ui('icCustom').textContent;
       const si=icSilicon(icState,icState.fab);
-      return si.eg>1.0 && si.eg<1.2 && si.ni>1e9 && si.cox>0 &&
+      const siHi=icSilicon(icState,{...icState.fab,nd:1e19});
+      const cuThin=icThinFilmRes('Cu',1.68e-8,0.02,0.02,10,3), ruThin=icThinFilmRes('Ru',7.1e-8,0.02,0.02,10,3);
+      return si.eg>1.0 && si.eg<1.2 && si.ni>1e9 && si.cox>0 && si.muN>siHi.muN && si.muP>0 &&
+        cuThin.resEff>cuThin.resBulk && ruThin.resEff>ruThin.resBulk &&
         txt.includes('Copper') && txt.includes('Ruthenium') && txt.includes('4H-SiC') && txt.includes('Wafer economics');
+    }));
+    check('Phases A-D: folded OTA, LUT OTA, noise/op parsers, PVT deck, PDK xschem, MOS library, aging',await page.evaluate(()=>{
+      const s=icSkyOtaPreset(), sf={...s,ota:{...s.ota,topo:'folded'}};
+      const fDeck=icSpiceNetlist(sf,'ota'), pvtDeck=icPvtSpiceTb(s,'ota'), pdkSch=icXschemExport(s,'ota',true);
+      const otaSq=icEvaluateOta({...s,deviceModel:'sq'}), otaLut=icEvaluateOta({...s,deviceModel:'lut'});
+      const otaL1=icEvaluateOta({...s,ota:{...s.ota,l1:1.0}}), otaPar=icEvaluateOta({...s,ota:{...s.ota,parasitics:true}});
+      const noise=icParseTrace('frequency inoise_spectrum onoise_spectrum\n10 1e-7 1e-4\n1e6 1e-8 1e-5\n');
+      const op=icParseOp('@m1[id] = 4.0e-5\n@m1[gm] = 2.5e-4\n@m1[gds] = 1.0e-6\n@m1[vdsat] = 0.15\n@m1[vds] = 0.65\n');
+      const aged=icApplyCorner({...s,corners:{...s.corners,ageVth:40,ageMu:10}},icLegacyCorners(s)[0]);
+      const mosOk=['folded','telescope','mirror','cmos','ldo'].every(k=>icStudyDeck(k,icStudies[k][4],icStudies[k][7],s,'mos').includes('.model nch'));
+      return fDeck.includes('Folded-cascode OTA') && fDeck.includes('ic-noise.txt') && fDeck.includes('OP_BEGIN') &&
+        pvtDeck.includes('45-Corner PVT Sweep') && pvtDeck.includes('altermod nch') &&
+        pdkSch.includes('sky130_fd_pr/nfet_01v8.sym') && pdkSch.includes('nf=') &&
+        otaLut.gm1!==otaSq.gm1 && otaL1.ro1>otaSq.ro1 && otaPar.pmDeg<otaSq.pmDeg &&
+        noise.noiseVrms>0 && op.length===1 && op[0].name==='M1' && op[0].id>0 &&
+        aged.values.vtn>s.values.vtn && aged.values.kn<s.values.kn && mosOk;
     }));
     check('IC workspace ran without exceptions',!errs.length,errs.join('; '));
   }finally{await browser.close();}

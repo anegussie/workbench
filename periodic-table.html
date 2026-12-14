@@ -9743,8 +9743,8 @@ const icDefaultLut = [
   [5,120,18,45],[8,45,28,32],[10,24,38,24],[12,12,48,17],[15,4.2,62,10.5],[18,1.2,74,5.2],[20,0.45,82,2.6],[24,0.06,90,0.55]
 ];
 function icDefaultEkv(){ return {n:1.35,ecrit:6.0,avt:4.0,abeta:1.5,gamma:0.67,kf:10,cox:8.5,fmin:10,fmax:1e7}; }
-function icDefaultCorners(){ return {active:'TT',vddTol:10,tMin:-40,tMax:125,dvth:0.06,muScale:0.15,trials:200,seed:4242,goal:95,variation:'both'}; }
-function icDefaultOta(){ return {topo:'miller',itail:100,i2:120,w1:20,l1:0.5,w2:40,l2:0.5,cl:2.0,cc:0.8,rz:1.2,targetGbw:50,targetPm:60,targetGain:60,targetPower:500}; }
+function icDefaultCorners(){ return {active:'TT',vddTol:10,tMin:-40,tMax:125,dvth:0.06,muScale:0.15,trials:200,seed:4242,goal:95,variation:'both',ageVth:0,ageMu:0}; }
+function icDefaultOta(){ return {topo:'miller',itail:100,i2:120,w1:20,l1:0.5,w2:40,l2:0.5,cl:2.0,cc:0.8,rz:1.2,targetGbw:50,targetPm:60,targetGain:60,targetPower:500,parasitics:false}; }
 function icDefaultEm(){ return {jmax:[1.0,1.0,1.5,1.5,3.0],ccFactor:0.15,miller:1.5,repR:250,repCin:8,ocvPct:5}; }
 function icDefaultLdo(){ return {vin:1.8,vout:1.2,iload:50,iq:40,cout:2.2,esr:150,rpass:2.0,eaGainDb:55,eaPoleKhz:200,vbe0:680,vbeTc:-2.0,nRatio:8,r2r1:11.1,eaVosMv:1.5}; }
 function icDefaultPll(){ return {fref:25,ndiv:80,icp:100,kvco:120,fbw:500,pmTgt:55,vcoPn:-115,bits:12,csamp:2.0,ron:150,tsampNs:15,capMatchPct:0.1}; }
@@ -9910,60 +9910,67 @@ function icCornerList(s){
 }
 function icApplyCorner(s,corner){
   const copy = {...s,values:{...s.values}};
+  const c = s.corners || icDefaultCorners(), ageV = (c.ageVth||0)/1000, ageM = Math.max(0.5, 1-(c.ageMu||0)/100);
   copy.values.vdd = Math.max(0.1, corner.vdd);
   copy.values.temp = corner.temp;
-  copy.values.vtn = Math.max(0.05, copy.values.vtn + corner.dvtn);
-  copy.values.vtp = Math.max(0.05, copy.values.vtp + corner.dvtp);
-  copy.values.kn = Math.max(1, copy.values.kn * corner.mkn);
-  copy.values.kp = Math.max(1, copy.values.kp * corner.mkp);
+  copy.values.vtn = Math.max(0.05, copy.values.vtn + corner.dvtn + ageV);
+  copy.values.vtp = Math.max(0.05, copy.values.vtp + corner.dvtp + ageV);
+  copy.values.kn = Math.max(1, copy.values.kn * corner.mkn * ageM);
+  copy.values.kp = Math.max(1, copy.values.kp * corner.mkp * ageM);
   return copy;
 }
 function icEvaluateOta(s){
   const o = s.ota, p = s.values, ek = s.ekv;
-  const K = 273.15 + p.temp, dt = p.temp - 25, vt = KB*K/QE;
+  const K = 273.15 + p.temp, vt = KB*K/QE;
   const kn = p.kn*(K/298.15)**(-p.exponent), kp = p.kp*(K/298.15)**(-p.exponent);
   const id1 = o.itail/2; // µA per input branch
   const beta1 = kn * o.w1 / o.l1;
   const ov1 = Math.sqrt(2*id1/beta1);
-  const gm1 = s.deviceModel==='ekv'
+  const lam1 = p.lambda * (p.l / Math.max(0.05, o.l1)), lam2 = p.lambda * (p.l / Math.max(0.05, o.l2));
+  const lut1 = s.deviceModel==='lut' && typeof icLutDevice==='function' ? icLutDevice(s,'n',id1,o.w1,o.l1) : null;
+  const gm1 = lut1 ? lut1.gm : s.deviceModel==='ekv'
     ? id1 / Math.sqrt((ek.n*vt)**2 + (ov1/2)**2)
     : Math.sqrt(2*beta1*id1); // µS
-  const ro1 = 1000 / Math.max(1e-6, p.lambda * id1 * 2); // kΩ (NMOS || PMOS active load)
+  const ro1 = lut1 ? lut1.ro/2 : 1000 / Math.max(1e-6, lam1 * id1 * 2); // kΩ (NMOS || PMOS active load)
   const av1 = (gm1 * ro1) / 1000;
+  const cParOut = o.parasitics ? (0.0015*(o.w1+o.w2) + (ek.cox*1e-3)*o.w2*o.l2*0.25) : 0; // pF estimated drain+wire
+  const clEff = o.cl + cParOut;
   let av0, gbwMhz, fp1Khz, fp2Mhz, fzMhz, pmDeg, srVus, powerUw, routK;
   if(o.topo === 'folded'){
+    const lut2 = s.deviceModel==='lut' && typeof icLutDevice==='function' ? icLutDevice(s,'p',o.i2,o.w2,o.l2) : null;
     const roCasc = ro1 * (1 + gm1*ro1/2000) * 0.6;
     av0 = (gm1 * roCasc) / 1000;
-    gbwMhz = gm1 / (2*Math.PI * o.cl);
+    gbwMhz = gm1 / (2*Math.PI * clEff);
     fp1Khz = (gbwMhz * 1000) / Math.max(1, av0);
-    // Folding node non-dominant pole (approx C_p ~ 0.15 pF + 2 fF/µm)
-    const cp = 0.12 + 0.002*(o.w1 + o.w2);
-    const gmCasc = Math.sqrt(2 * kp * (o.w2/o.l2) * o.i2);
+    // Folding node non-dominant pole (approx C_p ~ 0.12 pF + 2 fF/µm + optional layout cap)
+    const cp = 0.12 + 0.002*(o.w1 + o.w2) + (o.parasitics ? 0.003*(o.w1+o.w2) : 0);
+    const gmCasc = lut2 ? lut2.gm : Math.sqrt(2 * kp * (o.w2/o.l2) * o.i2);
     fp2Mhz = gmCasc / (2*Math.PI * cp);
     fzMhz = Infinity;
     pmDeg = 90 - Math.atan(gbwMhz/fp2Mhz)*180/Math.PI;
-    srVus = o.itail / o.cl;
+    srVus = o.itail / clEff;
     powerUw = p.vdd * (o.itail + 2*o.i2);
     routK = roCasc;
   }else{
     // Two-stage Miller OTA
     const beta2 = kp * o.w2 / o.l2;
     const ov2 = Math.sqrt(2*o.i2/beta2);
-    const gm2 = s.deviceModel==='ekv'
+    const lut2 = s.deviceModel==='lut' && typeof icLutDevice==='function' ? icLutDevice(s,'p',o.i2,o.w2,o.l2) : null;
+    const gm2 = lut2 ? lut2.gm : s.deviceModel==='ekv'
       ? o.i2 / Math.sqrt((ek.n*vt)**2 + (ov2/2)**2)
       : Math.sqrt(2*beta2*o.i2); // µS
-    const ro2 = 1000 / Math.max(1e-6, p.lambda * o.i2 * 2); // kΩ
+    const ro2 = lut2 ? lut2.ro/2 : 1000 / Math.max(1e-6, lam2 * o.i2 * 2); // kΩ
     const av2 = (gm2 * ro2) / 1000;
     av0 = av1 * av2;
     gbwMhz = gm1 / (2*Math.PI * o.cc);
     fp1Khz = (gbwMhz * 1000) / Math.max(1, av0);
-    fp2Mhz = gm2 / (2*Math.PI * o.cl);
+    fp2Mhz = gm2 / (2*Math.PI * clEff);
     const rzEff = o.rz - 1000/gm2; // kΩ (rz > 1/gm2 -> LHP zero, +MHz)
     fzMhz = Math.abs(rzEff) < 1e-6 ? Infinity : 1000 / (2*Math.PI * o.cc * rzEff); // +MHz = LHP, -MHz = RHP
     const phaseP2 = Math.atan(gbwMhz / fp2Mhz) * 180 / Math.PI;
     const phaseZ = Number.isFinite(fzMhz) ? Math.atan(gbwMhz / fzMhz) * 180 / Math.PI : 0;
     pmDeg = 90 - phaseP2 + phaseZ;
-    srVus = Math.min(o.itail / o.cc, o.i2 / o.cl);
+    srVus = Math.min(o.itail / o.cc, o.i2 / clEff);
     powerUw = p.vdd * (o.itail + o.i2);
     routK = ro2;
   }
@@ -10063,10 +10070,27 @@ function icReferenceDeck(s,circuit){
   const hdr = '* Generated by Periodic Table IC Design Workbench ('+String(s.meta.name+' '+s.meta.rev).replace(/[\r\n]/g,' ')+')\n'+
     '* Level 1 estimate | Profile: '+st.name.replace(/[\r\n]/g,' ')+' | Temp: '+p.temp+' C\n'+
     '.param VDD='+p.vdd+'\n'+
-    '.model nch nmos (level=1 vto='+p.vtn+' kp='+(p.kn*1e-6).toExponential(3)+' lambda='+p.lambda+')\n'+
-    '.model pch pmos (level=1 vto=-'+p.vtp+' kp='+(p.kp*1e-6).toExponential(3)+' lambda='+p.lambda+')\n'+
+    '.model nch nmos (level=1 vto='+p.vtn+' kp='+(p.kn*1e-6).toExponential(3)+' lambda='+p.lambda+' cgso=2e-10 cgdo=2e-10)\n'+
+    '.model pch pmos (level=1 vto=-'+p.vtp+' kp='+(p.kp*1e-6).toExponential(3)+' lambda='+p.lambda+' cgso=2e-10 cgdo=2e-10)\n'+
     'Vdd vdd 0 {VDD}\n.temp '+p.temp+'\n\n';
   if(circuit==='ota'){
+    if(o.topo==='folded'){
+      const vbp = (p.vdd - p.vtp - 0.25).toFixed(3), vbc = (p.vdd*0.45).toFixed(3);
+      return hdr+'* Folded-cascode OTA testbench\n'+
+        'Vcm vcm 0 '+(p.vdd/2).toFixed(3)+'\nVin inp vcm dc 0 ac 1\nVref inn vcm dc 0\n'+
+        'Vbp vbp 0 '+vbp+'\nVbc vbc 0 '+vbc+'\n'+
+        'Itail ntail 0 '+(o.itail)+'u\n'+
+        'M1 fn1 inp ntail 0 nch w='+o.w1+'u l='+o.l1+'u\n'+
+        'M2 fn2 inn ntail 0 nch w='+o.w1+'u l='+o.l1+'u\n'+
+        'M3 fn1 vbp vdd vdd pch w='+o.w2+'u l='+o.l2+'u\n'+
+        'M4 fn2 vbp vdd vdd pch w='+o.w2+'u l='+o.l2+'u\n'+
+        'M5 d1 vbc fn1 vdd pch w='+o.w2+'u l='+o.l2+'u\n'+
+        'M6 out vbc fn2 vdd pch w='+o.w2+'u l='+o.l2+'u\n'+
+        'M7 d1 d1 0 0 nch w='+o.w1+'u l='+o.l1+'u\n'+
+        'M8 out d1 0 0 nch w='+o.w1+'u l='+o.l1+'u\n'+
+        'Cl out 0 '+o.cl+'p\n\n'+
+        '.op\n.ac dec 20 10 1g\n.noise v(out) Vin dec 20 10 100meg\n.end\n';
+    }
     return hdr+'* Two-stage Miller OTA testbench\n'+
       'Vcm vcm 0 '+(p.vdd/2).toFixed(3)+'\nVin inn vcm dc 0 ac 1\nVref inp vcm dc 0\n'+
       'Itail ntail 0 '+(o.itail)+'u\n'+
@@ -10839,6 +10863,7 @@ function renderIcOta(box,s){
     '<section class="ic-box"><h3>OTA topology &amp; compensation</h3>'+
       '<div class="pb-presets"><label for="icOtaTopo">Topology<select id="icOtaTopo" aria-label="OTA topology">'+
         icOption('miller','Two-Stage Miller OTA',o.topo)+icOption('folded','Folded-Cascode OTA',o.topo)+'</select></label>'+
+        '<label style="display:inline-flex;align-items:center;gap:6px"><input id="icOtaPar" type="checkbox"'+(o.parasitics?' checked':'')+'>Include layout parasitics</label>'+
         '<button id="icOtaAuto">Estimate CC &amp; RZ</button></div>'+
       '<div class="ic-fields">'+
         '<label>Tail current Itail<span class="ic-input"><input type="number" step="any" min="1" aria-label="OTA tail current uA" data-ota="itail" value="'+o.itail+'"><small>µA</small></span></label>'+
@@ -10868,6 +10893,7 @@ function renderIcOta(box,s){
     '</section></div>';
   icOptimizer(box,s);
   ui('icOtaTopo').onchange=e=>{ s.ota.topo=e.target.value; icSaveStorage(); renderIcOta(box,s); };
+  ui('icOtaPar').onchange=e=>{ s.ota.parasitics=e.target.checked; icSaveStorage(); renderIcOta(box,s); };
   ui('icOtaAuto').onclick=()=>{
     // Size CC ~ 0.35 * CL for 60 deg PM, and RZ = (1/gm2)*(1 + CL/CC) to cancel non-dominant pole
     s.ota.cc = +(Math.max(0.2, s.ota.cl * 0.35)).toPrecision(3);
@@ -12126,12 +12152,14 @@ function renderIcSchematics(box,s){
   ui('icSchSim').onclick=()=>SchematicStudio.openProject(StudioExport.buildFromIc(sc,topo));
   ui('icSchOta5').onclick=()=>SchematicStudio.openProject(StudioExport.buildFromIc(sc,'ota_5t'));
   ui('icSchEdit').onclick=()=>icGoto(srcTask);
-  if(!['ota_miller','mirror','pair'].includes(topo)){
+  if(!['ota_miller','ota_folded','mirror','pair'].includes(topo)){
     ui('icSchXsch').disabled=ui('icSchCir').disabled=true;
     ui('icSchCir').insertAdjacentHTML('afterend','<small>Diagram only · no equivalent device deck</small>');
   }
-  ui('icSchXsch').onclick=()=>downloadText('ic-'+topo+'.sch', icXschemExport(sc,xschKey), 'text/plain');
-  ui('icSchCir').onclick=()=>downloadText('ic-'+topo+'.cir', icSpiceNetlist(sc,xschKey), 'text/plain');
+  const scExp = topo==='ota_folded' ? {...sc,ota:{...sc.ota,topo:'folded'}} : topo==='ota_miller' ? {...sc,ota:{...sc.ota,topo:'miller'}} : sc;
+  ui('icSchXsch').onclick=()=>downloadText('ic-'+topo+'.sch', icXschemExport(scExp,xschKey), 'text/plain');
+  ui('icSchCir').onclick=()=>downloadText('ic-'+topo+'.cir', icSpiceNetlist(scExp,xschKey), 'text/plain');
+  if(typeof icAttachSimOp==='function') icAttachSimOp(box,s);
   box.querySelectorAll('[data-icsch-g]').forEach(el=>el.onchange=()=>{
     const val = el.valueAsNumber; if(!Number.isFinite(val)||val<0||(!val && el.dataset.icschG==='ota' && el.dataset.icschK!=='rz')) return;
     s[el.dataset.icschG][el.dataset.icschK] = val; icSaveStorage(); renderIcSchematics(box,s);
@@ -12142,14 +12170,14 @@ function renderIcSchematics(box,s){
 function renderIcSpice(box,s){
   const cur = box.dataset.circuit || 'ota';
   const fmt = box.dataset.fmt || 'cir';
-  const net = fmt==='xschem' ? icXschemExport(s,cur) : fmt==='pdk'?icPdkSpiceTb(s,cur):icSpiceNetlist(s,cur);
-  const ext = fmt==='xschem' ? '.sch' : '.cir';
+  const net = fmt==='xschem' ? icXschemExport(s,cur,false) : fmt==='xschem_pdk' ? icXschemExport(s,cur,true) : fmt==='pvt' ? icPvtSpiceTb(s,cur) : fmt==='pdk'?icPdkSpiceTb(s,cur):icSpiceNetlist(s,cur);
+  const ext = fmt.startsWith('xschem') ? '.sch' : '.cir';
   box.innerHTML = '<div class="ic-box pb-wide">'+
     '<div class="ic-title"><h3>SPICE (.cir) &amp; xschem (.sch) exporter</h3>'+
       '<select id="icSpiceFmt" aria-label="IC export format" style="width:auto">'+
-        icOption('cir','Level 1 / ngspice (.cir)',fmt)+icOption('pdk','Process testbench (.cir)',fmt)+icOption('xschem','xschem Schematic (.sch)',fmt)+'</select>'+
+        icOption('cir','Level 1 / ngspice (.cir)',fmt)+icOption('pdk','Process testbench (.cir)',fmt)+icOption('pvt','Multi-corner PVT (.cir)',fmt)+icOption('xschem','xschem Schematic (.sch)',fmt)+icOption('xschem_pdk','xschem PDK symbols (.sch)',fmt)+'</select>'+
       '<select id="icSpiceSel" aria-label="SPICE circuit template" style="width:auto">'+
-        icOption('ota','Two-Stage Miller OTA',cur)+icOption('mirror','Current Mirror',cur)+
+        icOption('ota',s.ota.topo==='folded'?'Folded-Cascode OTA':'Two-Stage Miller OTA',cur)+icOption('mirror','Current Mirror',cur)+
         icOption('pair','Differential Pair',cur)+icOption('mos','Single MOSFET',cur)+
         icOption('wire','RC Interconnect',cur)+'</select>'+
       '<button id="icSpiceCopy">Copy</button><button id="icSpiceDl">Download '+ext+' ↓</button></div>'+
