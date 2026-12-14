@@ -492,7 +492,10 @@ suite('DSP design models and workspace', async () => {
       dspExportCode(dspState,'mif').includes('CONTENT BEGIN') &&
       dspExportCode(dspState,'hex').includes('$readmemh') &&
       dspExportCode(dspState,'sv_iir').includes('module iir_biquad_df2t') &&
+      dspExportCode(dspState,'sv_cic').includes('module cic_decimator') &&
+      dspExportCode(dspState,'c_iir').includes('iir_sos_f32') &&
       dspExportCode(dspState,'matlab').includes('freqz(b_fir') &&
+      Number.isFinite(dspRunSandbox(dspState,null).imd3Meas) &&
       dspImpulseStepSvg([0.25,0.5,0.25],null).includes('Impulse h[n]') &&
       !!document.getElementById('dspSimAaf')));
     await task('schematics');

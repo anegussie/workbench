@@ -15372,7 +15372,15 @@ function dspRunSandbox(s,customIn){
   const thdMeas = 10*Math.log10(Math.max(1e-12, harmP)/Math.max(1e-12, sigP));
   const sfdrMeas = 20*Math.log10(Math.max(1e-9, peakMag)/Math.max(1e-9, secondMag));
   const enobMeas = (sinadMeas - 1.76) / 6.0206;
-  return {x,yFloat,yFixed,spec,clips,maxErrLsb,snrMeas,sinadMeas,thdMeas,sfdrMeas,enobMeas};
+  let imd3Meas = null;
+  if(sb.stim==='dualtone'){
+    const fold = f => { const a = Math.abs(f) % fs; return a > fs/2 ? fs - a : a; };
+    const binAt = f => Math.min(N/2, Math.max(1, Math.round(fold(f) * N / fs)));
+    const imdPeak = k => Math.max(spec[Math.max(1,k-1)].mag, spec[k].mag, spec[Math.min(N/2,k+1)].mag);
+    const mImd = Math.max(imdPeak(binAt(2*sb.f1-sb.f2)), imdPeak(binAt(2*sb.f2-sb.f1)));
+    imd3Meas = 20*Math.log10(Math.max(1e-9, peakMag)/Math.max(1e-9, mImd));
+  }
+  return {x,yFloat,yFixed,spec,clips,maxErrLsb,snrMeas,sinadMeas,thdMeas,sfdrMeas,enobMeas,imd3Meas};
 }
 function dspEvaluateChain(s){
   const ch = s.chain, fir = dspEvaluateFir(s), iir = dspEvaluateIir(s), mul = dspEvaluateMulti(s);
@@ -15845,6 +15853,54 @@ function dspExportCode(s,lang){
     const mask = (1 << b) - 1, u = (v < 0 ? (1 << b) + v : v) & mask;
     return u.toString(16).toUpperCase().padStart(Math.ceil(b/4),'0');
   };
+  if(lang==='sv_cic'){
+    const R=s.multi.r, M=s.multi.mDelay, N=s.multi.nStages;
+    const wGrowth=Math.ceil(N*Math.log2(Math.max(2,R*M))), wAcc=s.bitsIn+wGrowth;
+    return `// Synthesizable CIC Decimator RTL — ${s.meta.name}
+// R=${R}, M=${M}, N=${N} stages · Hogenauer bit growth = +${wGrowth}b (W_ACC=${wAcc})
+module cic_decimator #(
+  parameter int R=${R}, M=${M}, N=${N}, W_IN=${s.bitsIn}, W_ACC=${wAcc}, W_OUT=${s.bitsIn}
+)(
+  input  logic clk, rst_n, valid_in,
+  input  logic signed [W_IN-1:0]  x_in,
+  output logic valid_out,
+  output logic signed [W_OUT-1:0] y_out
+);
+  logic signed [W_ACC-1:0] integ [0:N-1];
+  logic signed [W_ACC-1:0] comb  [0:N-1];
+  logic signed [W_ACC-1:0] comb_d [0:N-1][0:M-1];
+  logic [$clog2(R+1)-1:0]  dec_cnt;
+  logic dec_en;
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      dec_cnt <= '0; valid_out <= 1'b0; y_out <= '0;
+      for (int i=0; i<N; i++) begin integ[i]<='0; comb[i]<='0; for (int m=0; m<M; m++) comb_d[i][m]<='0; end
+    end else if (valid_in) begin
+      integ[0] <= integ[0] + W_ACC'(x_in);
+      for (int i=1; i<N; i++) integ[i] <= integ[i] + integ[i-1];
+      dec_en = (dec_cnt == R-1);
+      dec_cnt <= dec_en ? '0 : dec_cnt + 1'b1;
+      valid_out <= dec_en;
+      if (dec_en) begin
+        comb[0] <= integ[N-1] - comb_d[0][M-1];
+        comb_d[0][0] <= integ[N-1];
+        for (int i=1; i<N; i++) begin
+          comb[i] <= comb[i-1] - comb_d[i][M-1];
+          comb_d[i][0] <= comb[i-1];
+        end
+        for (int i=0; i<N; i++) for (int m=1; m<M; m++) comb_d[i][m] <= comb_d[i][m-1];
+        y_out <= comb[N-1][W_ACC-1 -: W_OUT];
+      end
+    end else valid_out <= 1'b0;
+  end
+endmodule\n`;
+  }
+  if(lang==='c_iir'){
+    const q=s.bitsCoef-2, sc=1<<q;
+    const f32=iir.sections.map((sec,i)=>`  /* S${i+1} */ ${sec.b[0].toFixed(7)}f, ${sec.b[1].toFixed(7)}f, ${sec.b[2].toFixed(7)}f, ${(-sec.a[1]).toFixed(7)}f, ${(-sec.a[2]).toFixed(7)}f`).join(',\n');
+    const qint=iir.sections.map((sec,i)=>`  /* S${i+1} Q${q} */ ${Math.round(sec.b[0]*sc)}, ${Math.round(sec.b[1]*sc)}, ${Math.round(sec.b[2]*sc)}, ${Math.round(-sec.a[1]*sc)}, ${Math.round(-sec.a[2]*sc)}`).join(',\n');
+    return `/* CMSIS-DSP IIR Biquad Cascade (DF-II Transposed) — ${s.meta.name} */\n/* Note: CMSIS-DSP negates feedback a1, a2: y[n] = b0*x[n] + b1*x[n-1] + b2*x[n-2] + a1*y[n-1] + a2*y[n-2] */\n#define IIR_NUM_STAGES ${iir.sections.length}\nstatic const float iir_sos_f32[5 * IIR_NUM_STAGES] = {\n${f32}\n};\nstatic const int32_t iir_sos_q${q}[5 * IIR_NUM_STAGES] = {\n${qint}\n};\n`;
+  }
   if(lang==='sv_iir'){
     const q=s.bitsCoef-2, sc=1<<q;
     const qi=v=>Math.round(v*sc);
@@ -16231,8 +16287,18 @@ function renderDspIir(box,s){
     '</section>'+
     '<section class="ic-box"><h3>Frequency response, Group Delay &amp; SOS</h3>'+
       dspMagSvg(ev.resp,null,s.fs,null)+dspGroupDelaySvg(s.fs,null,ev.sections)+dspImpulseStepSvg(null,ev.sections)+
-      '<div class="scroll-x"><table class="pb-table"><thead><tr><th>SOS</th><th class="num">b0</th><th class="num">b1</th><th class="num">b2</th><th class="num">a1</th><th class="num">a2</th></tr></thead><tbody>'+
-        ev.sections.map((sec,i)=>'<tr><td><b>S'+(i+1)+'</b></td>'+[sec.b[0],sec.b[1],sec.b[2],sec.a[1],sec.a[2]].map(v=>'<td class="num">'+icFmt(v)+'</td>').join('')+'</tr>').join('')+
+      '<div class="scroll-x"><table class="pb-table"><thead><tr><th>SOS</th><th class="num">b0</th><th class="num">b1</th><th class="num">b2</th><th class="num">a1</th><th class="num">a2</th><th class="num">H∞</th><th class="num">Guard</th></tr></thead><tbody>'+
+        ev.sections.map((sec,i)=>{
+          let hInf=0;
+          for(let k=0;k<=128;k++){
+            const w=Math.PI*k/128, c1=Math.cos(w), s1=-Math.sin(w), c2=Math.cos(2*w), s2=-Math.sin(2*w);
+            const nr=sec.b[0]+sec.b[1]*c1+sec.b[2]*c2, ni=sec.b[1]*s1+sec.b[2]*s2;
+            const dr=1+sec.a[1]*c1+sec.a[2]*c2, di=sec.a[1]*s1+sec.a[2]*s2;
+            hInf=Math.max(hInf, Math.hypot(nr,ni)/Math.max(1e-9,Math.hypot(dr,di)));
+          }
+          const gb=Math.max(0,Math.ceil(Math.log2(Math.max(1,hInf))));
+          return '<tr><td><b>S'+(i+1)+'</b></td>'+[sec.b[0],sec.b[1],sec.b[2],sec.a[1],sec.a[2]].map(v=>'<td class="num">'+icFmt(v)+'</td>').join('')+'<td class="num">'+icFmt(hInf)+'×</td><td class="num">+'+gb+'b</td></tr>';
+        }).join('')+
       '</tbody></table></div>'+
     '</section></div>';
   ui('dspIirFam').onchange=e=>{ ir.family=e.target.value; dspSaveStorage(); renderDspIir(box,s); };
@@ -16514,7 +16580,7 @@ function renderDspSandbox(box,s){
     '<section class="ic-box"><h3>Measured output, FFT &amp; 2D STFT spectrogram</h3>'+
       '<div class="pb-kpi-grid">'+
         '<div class="pb-kpi"><small>SINAD / ENOB (IEEE-1241)</small><strong>'+icFmt(ev.sinadMeas)+' dB · '+icFmt(ev.enobMeas)+'b</strong></div>'+
-        '<div class="pb-kpi"><small>SFDR / THD</small><strong>'+icFmt(ev.sfdrMeas)+' / '+icFmt(ev.thdMeas)+' dB</strong></div>'+
+        '<div class="pb-kpi"><small>SFDR / THD'+(ev.imd3Meas!=null?' / IMD3':'')+'</small><strong>'+icFmt(ev.sfdrMeas)+' / '+icFmt(ev.thdMeas)+(ev.imd3Meas!=null?' / '+icFmt(ev.imd3Meas):'')+' dB</strong></div>'+
         '<div class="pb-kpi"><small>Max Float-vs-Fixed Err</small><strong>'+icFmt(ev.maxErrLsb)+' LSB</strong></div>'+
         '<div class="pb-kpi"><small>Clipped Samples</small><strong>'+ev.clips+' '+boardBadge(ev.clips===0?'pass':'fail')+'</strong></div>'+
       '</div>'+waveSvg+dspMagSvg(ev.spec,null,s.fs,null)+
@@ -17055,13 +17121,13 @@ function renderDspSchematics(box,s){
 function renderDspExport(box,s){
   const lang = box.dataset.lang || 'c';
   const code = dspExportCode(s,lang);
-  const ext = {python:'py',matlab:'m',verilog:'sv',sv_rtl:'sv',sv_iir:'sv',sv_csd:'sv',sv_tb:'sv',c_test:'c',coe:'coe',mif:'mif',hex:'hex'}[lang] || 'h';
+  const ext = {python:'py',matlab:'m',verilog:'sv',sv_rtl:'sv',sv_iir:'sv',sv_cic:'sv',sv_csd:'sv',sv_tb:'sv',c_iir:'h',c_test:'c',coe:'coe',mif:'mif',hex:'hex'}[lang] || 'h';
   box.innerHTML = '<div class="ic-box pb-wide">'+
     '<div class="ic-title"><h3>Filter coefficient, RTL, memory &amp; testbench exporter</h3>'+
       '<select id="dspLangSel" aria-label="Export language" style="width:auto">'+
-        icOption('c','C / CMSIS-DSP (.h)',lang)+icOption('python','Python / SciPy (.py)',lang)+icOption('matlab','MATLAB / Octave (.m)',lang)+
+        icOption('c','C / CMSIS-DSP FIR (.h)',lang)+icOption('c_iir','C / CMSIS-DSP IIR Biquad (.h)',lang)+icOption('python','Python / SciPy (.py)',lang)+icOption('matlab','MATLAB / Octave (.m)',lang)+
         icOption('verilog','SystemVerilog ROM (.sv)',lang)+icOption('sv_rtl','Synthesizable AXI-Stream FIR RTL (.sv)',lang)+
-        icOption('sv_iir','Synthesizable IIR Biquad RTL (.sv)',lang)+
+        icOption('sv_iir','Synthesizable IIR Biquad RTL (.sv)',lang)+icOption('sv_cic','Synthesizable CIC Decimator RTL (.sv)',lang)+
         icOption('sv_csd','Multiplierless CSD Shift-Add RTL (.sv)',lang)+
         icOption('sv_tb','SystemVerilog Self-Checking TB (_tb.sv)',lang)+
         icOption('c_test','C99 Bit-Exact Regression Test (.c)',lang)+
