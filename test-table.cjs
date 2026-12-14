@@ -622,7 +622,7 @@ suite('Schematic Studio interchange and wire editing',async()=>{
         hOk:Math.abs(hOut-2)<1e-6&&hRt.parts.some(p=>p.t==='H'&&p.v===0.01),
         pfOk:pRun.bias.v[connect(pnp).names['R1.a']][0]>1&&fRun.bias.v[connect(pmos).names['R1.a']][0]>1,
         tempOk:vHot>vCold&&Math.abs(vHot-vCold)>0.05,bridgesOk,sheetOk:baseSheet.parts.length>beforeN+3,
-        icStudioOk:!!mop&&['SAT','TRI','CUT'].includes(mop.region)&&Number.isFinite(mop.ro)&&mop.cgs>0&&mop.cgd>0&&
+        icStudioOk:!!mop&&['SAT','TRI','CUT'].includes(mop.region)&&Number.isFinite(mop.ro)&&mop.cgs>0&&mop.cgd>0&&mop.ftHz>1e6&&mop.vnNv>0&&
           mopBody.vthEff>mop.vthEff&&iFF>iSS&&ercMatch&&lamRt&&
           xsch.includes('xschem version')&&xsch.includes('devices/nmos4.sym')&&xsch.includes('W=')&&xsch.includes('match=DIFF_A')&&icBlocksOk&&wlLabel.includes('u/')};
     });

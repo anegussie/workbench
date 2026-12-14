@@ -24,7 +24,7 @@ const StudioBench=(()=>{
     const danger=ratio>1+1e-9||temp!=null&&p.tmax&&temp>p.tmax;
     return {v,i,power,heat,temp,ratio,danger,limits};
   }
-  function mosOp(p,b){
+  function mosOp(p,b,ambient=25){
     if(!b||!'MF'.includes(p.t))return null;
     const sgn=p.t==='F'?-1:1;
     const vg=b.v[p.ctrl]?.[0]??0, vs=b.v[p.b]?.[0]??0, vd=b.v[p.a]?.[0]??0;
@@ -37,7 +37,9 @@ const StudioBench=(()=>{
     const ro=p.lambda&&id>1e-12?1/(p.lambda*id):Infinity, gmro=Number.isFinite(ro)?gm*ro:Infinity;
     const cgs=p.cgs||(p.w&&p.l?(2/3)*8.5e-15*p.w*p.l*(p.mult||1):0);
     const cgd=p.cgd||(p.w?0.35e-15*p.w*(p.mult||1):0);
-    return {vgs,vds,vov,vthEff,id,region,gm,gmid,headroom,ro,gmro,cgs,cgd};
+    const ftHz=(cgs+cgd)>0&&gm>0?gm/(2*Math.PI*(cgs+cgd)):0;
+    const vnNv=gm>1e-12?Math.sqrt(4*1.380649e-23*(ambient+273.15)*(2/3)/gm)*1e9:0;
+    return {vgs,vds,vov,vthEff,id,region,gm,gmid,headroom,ro,gmro,cgs,cgd,ftHz,vnNv};
   }
   function overlay(svg,s,m,run){
     if(!run||!s.layer||s.layer==='off')return;
