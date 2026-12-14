@@ -17,14 +17,14 @@ const EVAL_SPECS = [
   '28 nm Miller OTA 50 dB 100 MHz 60 deg 1 pF 250 uW -40 to 125 C'
 ];
 
-async function queryModel(url, model, prompt, apiKey) {
+async function queryModel(url, model, prompt, apiKey, effort = 'low') {
   const isOllama = /\/api\/chat/i.test(url);
   const headers = { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: 'Bearer ' + apiKey } : {}) };
   const messages = [
     { role: 'system', content: 'Return ONLY a fenced ```json {"ota":{"w1":...,"l1":...,"w2":...,"l2":...,"itail":...,"i2":...,"cc":...,"rz":...}} ``` block with numeric values.' },
     { role: 'user', content: `Size an OTA for: ${prompt}` }
   ];
-  const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(isOllama ? { model, messages, stream: false } : { model, messages }) });
+  const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(isOllama ? { model, messages, stream: false } : { model, messages, reasoning_effort: effort, max_tokens: 1536, temperature: 0.1 }) });
   if (!res.ok) throw new Error('HTTP ' + res.status);
   const data = await res.json();
   return data.message?.content || data.choices?.[0]?.message?.content || '';
