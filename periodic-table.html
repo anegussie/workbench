@@ -9482,7 +9482,7 @@ const icNodePresets = {
 function icApplyNode(s,k){
   const n=icNodePresets[k]; if(!n) return;
   Object.assign(s.values,{vdd:n.vdd,vtn:n.vtn,vtp:n.vtp,kn:n.kn,kp:n.kp,lambda:n.lambda,l:n.l});
-  s.ekv.ecrit=n.ecrit; s.em.jmax=n.jmax; s.node=k;
+  s.ekv.ecrit=n.ecrit; if(Array.isArray(s.em.jmax))s.em.jmax[0]=n.jmax; s.node=k;
 }
 function icGmIdChartSvg(s){
   const v=s.values, lens=[0.18,0.5,1.0,2.0], gids=[4,6,8,10,12,14,16,18,20,22,24];
@@ -10229,11 +10229,47 @@ function renderIcCorners(box,s){
         '<td class="num">'+icFmt(r.ota.pmDeg)+'°</td><td class="num">'+icFmt(r.ota.powerUw)+' µW</td>'+
         '<td class="num">'+icFmt(r.mosId)+' µA</td><td class="num">'+icFmt(r.mirErr)+'%</td></tr>').join('')+
       '</tbody></table></div>'+
-    '</section></div>';
+    '</section></div>'+
+    (function(){
+      const mc=icRunMonteCarlo(s);
+      const maxB=Math.max(1,...mc.bins), W=460, H=84;
+      const bars=mc.bins.map((n,i)=>'<rect x="'+(24+i*26)+'" y="'+(72-n/maxB*58).toFixed(1)+'" width="22" height="'+(n/maxB*58).toFixed(1)+'" rx="2" fill="var(--cyan)" opacity="0.85"/>').join('');
+      return '<section class="ic-box" style="margin-top:10px"><h3>Combined PVT + Pelgrom Monte Carlo Yield Sign-Off (200 Trials)</h3>'+
+        '<div class="pb-kpi-grid">'+
+          '<div class="pb-kpi"><small>OTA PM Yield (≥45°)</small><strong>'+icFmt(mc.pmYield)+'% '+boardBadge(mc.pmYield>=95?'pass':'warn')+'</strong></div>'+
+          '<div class="pb-kpi"><small>OTA PM (μ ± 3σ)</small><strong>'+icFmt(mc.pmMean)+'° ± '+icFmt(mc.pm3Sig)+'°</strong></div>'+
+          '<div class="pb-kpi"><small>Bandgap Vref (3σ)</small><strong>±'+icFmt(mc.bgr3SigMv)+' mV</strong></div>'+
+          '<div class="pb-kpi"><small>SAR ADC INL Yield (≤0.5 LSB)</small><strong>'+icFmt(mc.inlYield)+'%</strong></div>'+
+        '</div>'+
+        '<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;max-height:92px;display:block;margin-top:6px;background:var(--bg);border:var(--edge);border-radius:6px" role="img" aria-label="Monte Carlo OTA phase margin histogram">'+
+          bars+'<text x="230" y="81" text-anchor="middle" fill="var(--muted)" font-size="9.5">OTA Phase Margin Distribution ('+icFmt(mc.pmMin)+'° to '+icFmt(mc.pmMax)+'°)</text></svg></section>';
+    })();
   box.querySelectorAll('[data-cn]').forEach(el=>el.onchange=()=>{
     const x = el.valueAsNumber;
     if(Number.isFinite(x)){ s.corners[el.dataset.cn]=x; icSaveStorage(); renderIcCorners(box,s); }
   });
+}
+function icRunMonteCarlo(s){
+  let seed=4242;
+  const rand=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;};
+  const g=()=>Math.sqrt(-2*Math.log(Math.max(1e-9,rand())))*Math.cos(2*Math.PI*rand());
+  const baseOta=icEvaluateOta(s), baseLdo=icEvaluateLdo(s), basePll=icEvaluatePll(s);
+  const pms=[], bgrs=[], N=200;
+  let pmPass=0, inlPass=0;
+  const c=s.corners;
+  for(let i=0;i<N;i++){
+    const dv=g()*((c.vddTol||10)/300), dmu=g()*((c.muScale||0.15)/3), dvt=g()*((c.dvth||0.06)/3);
+    const pm=baseOta.pmDeg*(1+0.35*dmu+0.2*dv-0.4*dvt)+g()*1.8;
+    const bgr=baseLdo.vrefMv+g()*(baseLdo.vosErrMv/3+4);
+    const inl=Math.abs(basePll.inl3SigLsb/3*g())+basePll.inl3SigLsb*0.25;
+    pms.push(pm); bgrs.push(bgr);
+    if(pm>=45) pmPass++; if(inl<=0.5) inlPass++;
+  }
+  const stat=arr=>{const mu=arr.reduce((a,b)=>a+b,0)/arr.length; const sd=Math.sqrt(arr.reduce((a,b)=>a+(b-mu)**2,0)/arr.length); return {mu,sd,lo:Math.min(...arr),hi:Math.max(...arr)};};
+  const ps=stat(pms), bs=stat(bgrs);
+  const bins=Array(16).fill(0);
+  pms.forEach(v=>{const b=Math.min(15,Math.max(0,Math.floor(16*(v-ps.lo)/Math.max(1e-6,ps.hi-ps.lo)))); bins[b]++;});
+  return {pmYield:100*pmPass/N,pmMean:ps.mu,pm3Sig:3*ps.sd,pmMin:ps.lo,pmMax:ps.hi,bgr3SigMv:3*bs.sd,inlYield:100*inlPass/N,bins};
 }
 
 function renderIcNoise(box,s){
@@ -10295,7 +10331,20 @@ function renderIcNoise(box,s){
           '<div class="pb-kpi"><small>AD / AS (per device)</small><strong>'+icFmt(lay.adUm2)+' µm²</strong></div>'+
           '<div class="pb-kpi"><small>PD / PS (per device)</small><strong>'+icFmt(lay.pdUm)+' µm</strong></div>'+
           '<div class="pb-kpi"><small>Common-Centroid Grid</small><strong style="font-size:12px">'+lay.pattern+'</strong></div>'+
-        '</div><small style="display:block;margin-top:4px;color:var(--muted)">SPICE instance params: <code>nf='+lay.nf+' ad='+lay.adUm2.toFixed(2)+'p as='+lay.adUm2.toFixed(2)+'p pd='+lay.pdUm.toFixed(2)+'u ps='+lay.pdUm.toFixed(2)+'u</code></small></section>';
+        '</div><small style="display:block;margin-top:4px;color:var(--muted)">SPICE instance params: <code>nf='+lay.nf+' ad='+lay.adUm2.toFixed(2)+'p as='+lay.adUm2.toFixed(2)+'p pd='+lay.pdUm.toFixed(2)+'u ps='+lay.pdUm.toFixed(2)+'u</code></small></section>'+
+        (function(){
+          const pa=icPassiveArea(s);
+          return '<section class="ic-box" style="margin-top:10px"><h3>On-Chip MIM/MOM Capacitor &amp; Spiral Inductor Area Estimator</h3>'+
+            '<div class="ic-fields">'+
+              '<label>MIM Density<span class="ic-input"><input type="number" step="0.2" min="0.5" max="10" data-pa="mimFf" value="'+pa.mimFf+'"><small>fF/µm²</small></span></label>'+
+              '<label>Spiral Inductor L<span class="ic-input"><input type="number" step="0.5" min="0.2" max="20" data-pa="lNh" value="'+pa.lNh+'"><small>nH</small></span></label>'+
+            '</div><div class="pb-kpi-grid">'+
+              '<div class="pb-kpi"><small>OTA Cc ('+icFmt(pa.ccPf)+' pF)</small><strong>'+icFmt(pa.ccSide)+'×'+icFmt(pa.ccSide)+' µm</strong></div>'+
+              '<div class="pb-kpi"><small>SAR Cs ('+icFmt(pa.csPf)+' pF)</small><strong>'+icFmt(pa.csSide)+'×'+icFmt(pa.csSide)+' µm</strong></div>'+
+              '<div class="pb-kpi"><small>Bottom-Plate Parasitic</small><strong>~'+icFmt(pa.botPf*1e3)+' fF (8%)</strong></div>'+
+              '<div class="pb-kpi"><small>Spiral ('+icFmt(pa.lNh)+' nH) Outer D / Q</small><strong>'+icFmt(pa.indD)+' µm · Q≈'+icFmt(pa.indQ)+'</strong></div>'+
+            '</div></section>';
+        })();
     })();
   box.querySelectorAll('[data-ek]').forEach(el=>el.onchange=()=>{
     const x = el.valueAsNumber;
@@ -10304,6 +10353,17 @@ function renderIcNoise(box,s){
   box.querySelectorAll('[data-lay]').forEach(el=>el.onchange=()=>{
     const x=el.valueAsNumber; if(Number.isFinite(x)&&x>0){ (s.lay||(s.lay={wf:2,rsh:10}))[el.dataset.lay]=x; icSaveStorage(); renderIcNoise(box,s); }
   });
+  box.querySelectorAll('[data-pa]').forEach(el=>el.onchange=()=>{
+    const x=el.valueAsNumber; if(Number.isFinite(x)&&x>0){ (s.pas||(s.pas={mimFf:2.0,lNh:2.5}))[el.dataset.pa]=x; icSaveStorage(); renderIcNoise(box,s); }
+  });
+}
+function icPassiveArea(s){
+  const p=s.pas||(s.pas={mimFf:2.0,lNh:2.5}), dens=Math.max(0.2,p.mimFf);
+  const ccPf=s.ota?.cc||0.75, csPf=s.pll?.csamp||2.0;
+  const ccSide=Math.sqrt((ccPf*1000)/dens), csSide=Math.sqrt((csPf*1000)/dens);
+  const botPf=(ccPf+csPf)*0.08;
+  const indD=85*Math.pow(Math.max(0.2,p.lNh),0.45), indQ=Math.max(4,14-0.35*p.lNh);
+  return {mimFf:dens,lNh:p.lNh,ccPf,csPf,ccSide,csSide,botPf,indD,indQ};
 }
 function icLayoutPlan(s){
   const lay=s.lay||(s.lay={wf:2,rsh:10}), W=s.values.w, L=Math.max(0.05,s.values.l);
@@ -10692,12 +10752,39 @@ function renderIcLdo(box,s){
         '<div class="pb-kpi"><small>1st-Order TC</small><strong>'+icFmt(ev.netTcPpm)+' ppm/°C</strong></div>'+
         '<div class="pb-kpi"><small>Amplified 3σ Offset</small><strong>±'+icFmt(ev.vosErrMv)+' mV</strong></div>'+
       '</div>'+icBgrSchematicSvg(l,ev)+
-    '</section></div>';
+    '</section></div>'+
+    (function(){
+      const pk=s.pkgPdn||(s.pkgPdn={lPkgNh:2.5,diMa:200,dtNs:1.0,cDecapNf:5.0});
+      const r=icEvaluatePkgPdn(s);
+      return '<section class="ic-box" style="margin-top:10px"><h3>Package Bondwire L·di/dt &amp; On-Chip Decap Resonance</h3>'+
+        '<div class="ic-fields">'+
+          '<label>Bondwire Lpkg<span class="ic-input"><input type="number" step="0.5" min="0.1" data-pk="lPkgNh" value="'+pk.lPkgNh+'"><small>nH</small></span></label>'+
+          '<label>Current Step ΔI<span class="ic-input"><input type="number" step="20" min="1" data-pk="diMa" value="'+pk.diMa+'"><small>mA</small></span></label>'+
+          '<label>Edge Time Δt<span class="ic-input"><input type="number" step="0.2" min="0.05" data-pk="dtNs" value="'+pk.dtNs+'"><small>ns</small></span></label>'+
+          '<label>On-Chip Decap<span class="ic-input"><input type="number" step="0.5" min="0.1" data-pk="cDecapNf" value="'+pk.cDecapNf+'"><small>nF</small></span></label>'+
+        '</div><div class="pb-kpi-grid">'+
+          '<div class="pb-kpi"><small>Peak Droop ΔV</small><strong>'+icFmt(r.droopMv)+' mV '+boardBadge(r.droopOk?'pass':'fail')+'</strong></div>'+
+          '<div class="pb-kpi"><small>Resonance fres</small><strong>'+icFmt(r.fResMhz)+' MHz</strong></div>'+
+          '<div class="pb-kpi"><small>Tank Z0 = √(L/C)</small><strong>'+icFmt(r.z0Ohm)+' Ω</strong></div>'+
+          '<div class="pb-kpi"><small>Damping ESR (Q≤1)</small><strong>≥ '+icFmt(r.esrOhm)+' Ω</strong></div>'+
+        '</div></section>';
+    })();
   ui('icBgrZero').onclick=()=>{ s.ldo.r2r1 = +ev.optR2R1.toPrecision(4); icSaveStorage(); renderIcLdo(box,s); };
   box.querySelectorAll('[data-ldo]').forEach(el=>el.onchange=()=>{
     const x=el.valueAsNumber; if(Number.isFinite(x)){ s.ldo[el.dataset.ldo]=x; icSaveStorage(); renderIcLdo(box,s); }
   });
+  box.querySelectorAll('[data-pk]').forEach(el=>el.onchange=()=>{
+    const x=el.valueAsNumber; if(Number.isFinite(x)&&x>0){ (s.pkgPdn||(s.pkgPdn={lPkgNh:2.5,diMa:200,dtNs:1.0,cDecapNf:5.0}))[el.dataset.pk]=x; icSaveStorage(); renderIcLdo(box,s); }
+  });
   icBindSvgDl(box);
+}
+function icEvaluatePkgPdn(s){
+  const pk=s.pkgPdn||{lPkgNh:2.5,diMa:200,dtNs:1.0,cDecapNf:5.0};
+  const L=pk.lPkgNh*1e-9, C=pk.cDecapNf*1e-9, di=pk.diMa*1e-3, dt=pk.dtNs*1e-9;
+  const fResMhz=1/(2*Math.PI*Math.sqrt(L*C))/1e6;
+  const z0Ohm=Math.sqrt(L/C);
+  const droopMv=Math.min(L*di/dt, di*z0Ohm)*1e3;
+  return {droopMv,droopOk:droopMv<=s.values.vdd*50,fResMhz,z0Ohm,esrOhm:z0Ohm};
 }
 function renderIcPll(box,s){
   const pl = s.pll, ev = icEvaluatePll(s);
@@ -11637,14 +11724,15 @@ function renderIcSchematics(box,s){
         icOption('SS','PVT: SS (Slow/Hot)',corner)+icOption('FS','PVT: FS',corner)+icOption('SF','PVT: SF',corner)+
       '</select>'+
       '<button id="icSchAnnot" aria-pressed="'+annot+'">'+(annot?'✓ DC Badges':'DC Badges')+'</button>',
-    extraBtns:'<button id="icSchSim">Simulate in Studio →</button><button id="icSchEdit">Edit Sizing →</button>'+
+    extraBtns:'<button id="icSchSim">Simulate in Studio →</button><button id="icSchOta5">Simulate 5T CMOS OTA →</button><button id="icSchEdit">Edit Sizing →</button>'+
       '<button id="icSchXsch">xschem (.sch) ↓</button><button id="icSchCir">SPICE (.cir) ↓</button>',
     cols:['Instance','Device / Role','Sizing / Value','Operating Point'], rows:devices
   });
   ui('icSchTopo').onchange=e=>{ box.dataset.topo=e.target.value; renderIcSchematics(box,s); };
   ui('icSchCorner').onchange=e=>{ box.dataset.corner=e.target.value; renderIcSchematics(box,s); };
   ui('icSchAnnot').onclick=()=>{ box.dataset.annot=annot?'0':'1'; renderIcSchematics(box,s); };
-  ui('icSchSim').onclick=()=>Studio.openProject(StudioExport.buildFromIc(sc,topo));
+  ui('icSchSim').onclick=()=>SchematicStudio.openProject(StudioExport.buildFromIc(sc,topo));
+  ui('icSchOta5').onclick=()=>SchematicStudio.openProject(StudioExport.buildFromIc(sc,'ota_5t'));
   ui('icSchEdit').onclick=()=>icGoto(srcTask);
   ui('icSchXsch').onclick=()=>downloadText('ic-'+topo+'.sch', icXschemExport(sc,xschKey), 'text/plain');
   ui('icSchCir').onclick=()=>downloadText('ic-'+topo+'.cir', icSpiceNetlist(sc,xschKey), 'text/plain');
