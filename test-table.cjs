@@ -116,6 +116,12 @@ async function launch(target) {
   }
   return { browser: { close: () => page.close(), newPage: opts => SHARED_BROWSER.newPage(opts) }, page, errs };
 }
+// A standalone document can fire load before its compressed data and CSS
+// are ready. The table is built even for deep links to another workspace.
+async function reloadWorkbench(page){
+  await page.reload();
+  await page.waitForSelector('#pt .cell',{state:'attached',timeout:20000});
+}
 async function closeSharedBrowser(){ if(SHARED_BROWSER){ await SHARED_BROWSER.close(); SHARED_BROWSER = null; } }
 
 const TABS = ['home', 'projects', 'table', 'tools', 'learn', 'trends', 'eng', 'ic', 'pcb', 'dsp', 'ant', 'ana', 'studio', 'mats', 'shop', 'data', 'chem', 'phys'];
@@ -729,7 +735,7 @@ suite('Schematic Studio interchange and wire editing',async()=>{
       return !el.hidden&&el.querySelectorAll('circle').length>=10;
     }));
     await st('theme').selectOption('dark');await st('symStd').selectOption('ansi');await st('frame').click();
-    await page.setViewportSize({width:390,height:844});await page.reload();await st('run').waitFor();
+    await page.setViewportSize({width:390,height:844});await reloadWorkbench(page);await st('run').waitFor();
     const r=await st('run').boundingBox();
     check('Run is visible on mobile without scrolling',r.x>=0&&r.x+r.width<=390&&r.y+r.height<=844);
     await st('scope').click();await st('run').click();
@@ -975,7 +981,7 @@ suite('Schematic Studio design targets and optimization',async()=>{
     await st('flip').click();
     check('mirror affects selected parts only',await page.locator('[data-part] g[transform*="scale(-1"]').count()===2);
     await st('undo').click();await st('undo').click();
-    await page.reload();await page.setViewportSize({width:390,height:844});
+    await reloadWorkbench(page);await page.setViewportSize({width:390,height:844});
     check('mobile target table survives reload and fits screen',await d('body').locator('.sd-ok').count()===1&&await d('body').locator('.scroll-x').evaluate(el=>el.scrollWidth<=el.clientWidth));
     check('no design workspace page errors',!errs.length,errs.join('; '));
   }finally{await browser.close();}
@@ -1055,7 +1061,7 @@ suite('Schematic Studio connected projects and instruments',async()=>{
     await st('undo').click();await st('projectMenu').click();await st('duplicate').click();
     await st('projectMenu').click();await st('rename').click();await page.fill('[aria-label="Project name"]','Bench A');await page.press('[aria-label="Project name"]','Enter');
     await page.waitForFunction(()=>location.hash.includes('t=studio'),null,{timeout:3000});
-    await page.reload();
+    await reloadWorkbench(page);
     check('active revision and custom wires survive reload',(await st('projects').locator('option:checked').textContent())==='Bench A'&&(await st('plot').textContent()).includes('3.3 mA'));
     await st('projectMenu').click();await st('example').selectOption('rc');
     await page.selectOption('[data-channel="2"]','i:R1');
@@ -1263,7 +1269,7 @@ suite('PCB design models and workspace', async () => {
     await page.waitForFunction(()=>ui('pbMessage').textContent.includes('Import failed'),null,{timeout:3000});
     check('invalid import leaves working board intact',await page.evaluate(()=>board.stack[0].cu===35&&board.rails.length===3));
     await page.waitForFunction(()=>location.hash.includes('pcb=pdn'),null,{timeout:3000});
-    await page.reload();
+    await reloadWorkbench(page);
     await page.waitForSelector('#pb-freq',{timeout:3000});
     check('reload remembers active board and tool',await page.evaluate(()=>boardTask==='pdn'&&board.rail===2&&board.values.count===2));
 
@@ -1536,7 +1542,7 @@ suite('IC design models and workspace', async () => {
     await page.waitForSelector('#icMessage:not(:empty)',{timeout:3000});
     check('invalid import preserves current calculation',/Import failed/.test(await read('#icMessage'))&&/12.25 Ω/.test(await read('#icOverview')));
     await page.evaluate(()=>commitHash());
-    await page.reload();
+    await reloadWorkbench(page);
     check('reload restores IC section and inputs',/12.25 Ω/.test(await read('#icOverview')));
     await task('timing');
     await page.fill('#ic-pathMin','900');
@@ -1673,7 +1679,7 @@ suite('Academy lessons, labs and progress',async()=>{
     check('return from lab restores lesson, controls and page position',await page.evaluate(y=>
       ui('learnReader').dataset.lesson==='dsp-fft' && ui('learnExample').querySelector('input').value==='10' &&
       y>0 && Math.abs(scrollY-y)<3,y));
-    await page.reload();
+    await reloadWorkbench(page);
     await visitTab(page,'learn');
     check('mastery and current lesson persist across reload',await page.evaluate(()=>
       ui('learnProgress').innerText.includes('1 / 80') && ui('learnReader').dataset.lesson==='dsp-fft'));
@@ -1796,7 +1802,7 @@ suite('workbench shortcuts and filters', async () => {
     await page.click('#legend button');
     await page.selectOption('#tableMode','list');
     await page.evaluate(()=>commitHash());
-    await page.reload();
+    await reloadWorkbench(page);
     check('a shared list opens in list mode',await page.evaluate(()=>ui('table-view').dataset.mode==='list' && !ui('mapPanel').offsetWidth));
     await page.selectOption('#tableMode','grid');
     await page.setViewportSize({width:390,height:844});
@@ -1856,7 +1862,7 @@ suite('workbench navigation and library', async () => {
     await page.click('#toolLinks details button');
     await page.selectOption('#pairTool','Ideal gas');
     await page.evaluate(()=>commitHash());
-    await page.reload();
+    await reloadWorkbench(page);
     check('paired calculators restore alongside each other',await page.evaluate(()=>{
       const a=document.querySelector('.calc.focused'),b=document.querySelector('.calc.paired');
       return a.offsetWidth>0 && b.offsetLeft>a.offsetLeft && secondTool==='Ideal gas';
@@ -1864,7 +1870,7 @@ suite('workbench navigation and library', async () => {
     await visitTab(page,'phys');
     await page.click('#phys-view [data-topic="8"]');
     await page.evaluate(()=>commitHash());
-    await page.reload();
+    await reloadWorkbench(page);
     check('topic link restores a single reference section',await page.evaluate(()=>
       ui('phys-view').innerText.includes('Band gaps of the elements') &&
       ui('phys-view').querySelectorAll('.topic-content > :not([hidden])').length===1));
@@ -1879,6 +1885,7 @@ suite('workbench navigation and library', async () => {
     await page.selectOption('#startup','resume');
     await page.goto('about:blank');
     await page.goto('file://'+TARGET);
+    await page.waitForSelector('#pt .cell',{state:'attached'});
     check('resume opens the selected workbench task',await page.evaluate(()=>
       state.tab==='ant' && antTask==='patch' && pins.has('dsp')));
     check('no errors in the new navigation',!errs.length,errs.join('; '));
@@ -1929,7 +1936,7 @@ suite('engineering workspace', async () => {
     check('global search opens the heat sink calculator', await page.evaluate(() =>
       document.querySelector('.focused h4').textContent === 'Heat sink thermal resistance'));
     await page.evaluate(() => commitHash());
-    await page.reload();
+    await reloadWorkbench(page);
     check('focused calculator link restores after reload', await page.evaluate(() =>
       document.querySelector('.focused h4')?.textContent === 'Heat sink thermal resistance'));
     await page.selectOption('#toolIndex','Favorites');
@@ -1937,6 +1944,86 @@ suite('engineering workspace', async () => {
       document.getElementById('toolLinks').innerText === 'PCB trace current capacity'));
     check('workspace runs without browser errors', errs.length === 0, errs.join(', '));
   } finally { await browser.close(); }
+});
+
+suite('engineering workflow and material studies', async () => {
+  const {browser,page:p,errs}=await launch(TARGET);
+  p.setDefaultTimeout(5000);
+  const csv=async selector=>{
+    const pending=p.waitForEvent('download');
+    await p.click(selector);
+    return fs.readFileSync(await (await pending).path(),'utf8');
+  };
+  try{
+    await p.setViewportSize({width:1280,height:800});
+    await p.click('#pt [data-z="29"]');
+    check('properties fit a laptop without horizontal scrolling',await p.evaluate(()=>
+      ui('table-view').scrollWidth<=ui('table-view').clientWidth && document.body.classList.contains('collapsed')));
+    await p.click('#closeInspector');
+    await p.selectOption('#cellValue','tc');
+    await p.fill('#elementFilter','Fe Ni Cu');
+    await p.waitForSelector('#matchedElements .primary');
+    await p.click('#compareBtn');
+    check('active thermal property leads the comparison',await p.evaluate(()=>ui('cc').querySelector('tbody td').textContent==='Thermal conductivity'));
+    await p.selectOption('#cmpMode','Thermal');
+    await p.selectOption('#cmpBase','29');
+    await p.selectOption('#cmpGoal','max');
+    await p.click('#cmpSave');
+    check('baseline, objective and project references',await p.evaluate(()=>
+      ui('cc').querySelector('.wb-best').parentNode.innerText.includes('401') &&
+      ui('cc').textContent.includes('Δ -80') && designSheet[0].notes.includes('Thermal conductivity')));
+    await visitTab(p,'data');
+    await p.evaluate(()=>{ui('dbResult').querySelector('.scroll-x').scrollLeft=2400;ui('dataTable').querySelector('[data-col="sound"]').click()});
+    check('data sorting retains horizontal position and sticky identity',await p.evaluate(()=>
+      ui('dbResult').querySelector('.scroll-x').scrollLeft===2400 && ui('dataTable').rows[1].cells[2].getBoundingClientRect().x>0));
+    await p.selectOption('#dbPreset','Thermal');
+    await p.click('#dbAdd');await p.fill('#dbRules input','85');
+    await p.click('#dbAdd');await p.selectOption('#dbRules > div:last-child select:first-child','rho');
+    await p.fill('#dbRules > div:last-child input','8.92');
+    check('conditions intersect the active element filter',await p.evaluate(()=>
+      ui('dataTable').rows.length===2 && ui('dataTable').rows[1].dataset.z==='29'));
+    await p.click('#dataTable input');
+    const selected=await csv('#dbExport');
+    check('selected CSV contains only the displayed properties and picked rows',
+      selected.includes('Copper') && selected.includes('Thermal conductivity') && !selected.includes('Nickel') && !selected.includes('Oxidation'));
+    await visitTab(p,'mats');
+    await p.fill('#matFilter','6061');
+    await p.selectOption('#matRank','3');
+    await p.selectOption('#tempUnit','F');
+    const data=await csv('#matOut .csvbtn');
+    check('grade melting point never becomes service temperature in CSV',data.includes('Melting (°F)') && data.includes('1141,-,-') && !data.includes('616.00'));
+    await p.fill('#matFilter','PEEK');
+    check('converted polymer rating agrees with the ranking',await p.evaluate(()=>{
+      const cells=ui('matsTable').rows[1].cells;
+      return cells[7].innerText==='-' && cells[8].innerText==='482' && cells[cells.length-2].innerText==='482';
+    }));
+    await p.click('#materialStudy summary');
+    await p.selectOption('#studyPick','e29');
+    await p.selectOption('#studyAxis','temperature');
+    await p.fill('[data-study="alpha"]','0.004');
+    await p.click('#studySave');
+    await p.fill('[data-study="length"]','150');
+    await p.click('#studySave');
+    check('sweep and revision use SI geometry',await p.evaluate(()=>ui('studyResult').querySelectorAll('circle').length===21 &&
+      Math.abs(designSheet[0].study.result-elByZ(29).res*15000)<1e-12 && designSheet[0].title.includes('100 → 150')));
+    await p.click('#studyWire');
+    check('wire transfer converts millimetres to metres',await p.evaluate(()=>tools.wireM==='Cu' && +tools.wireL===0.15));
+    await visitTab(p,'mats');
+    await p.click('#gradeLibrary summary');
+    for(const [i,val] of ['Trial 71','Supplier A',3,120,200,19].entries()) await p.locator('#gradeLibrary input').nth(i).fill(String(val));
+    await p.click('#gradeLibrary button');
+    await p.click('#studyHeat');
+    check('custom grade reaches the heat calculator',await p.evaluate(()=>tools.insM==='Trial 71' && +tools.insD===150 && +tools.insA===0.00001));
+    await p.reload();
+    await p.waitForSelector('#pt .cell',{state:'attached'});
+    check('custom grade and study persist locally',await p.evaluate(()=>MATERIALS.at(-1)[0]==='Trial 71' && readStudyInputs().length===150));
+    await p.setViewportSize({width:390,height:844});
+    await p.evaluate(()=>{switchTab('table');showDetail(elByZ(29))});
+    check('copper dossier fits a phone',await p.evaluate(()=>ui('dc').clientWidth>=ui('dc').scrollWidth));
+    await p.evaluate(()=>{closeDetail();boardGo('dashboard')});
+    check('phone PCB actions fit the viewport',await p.evaluate(()=>ui('pcb-view').querySelector('.wb-checks td:last-child').getBoundingClientRect().right<=innerWidth));
+    check('engineering workflows have no page errors',!errs.length,errs.join(' | '));
+  }finally{await browser.close()}
 });
 
 suite('load & render', async () => {
@@ -2924,8 +3011,8 @@ suite('data integrity', () => {
     byZ[3].reactivity === 'Fastest of the alkali metals in air; stored under oil.',
     JSON.stringify(byZ[3].reactivity));
 
-  /* materials table structure, parsed straight from the source markup */
-  const html = fs.readFileSync(SOURCE, 'utf8');
+  /* Read the original rows before the browser adds locally saved grades. */
+  const html = fs.readFileSync(path.join(ROOT,'workbench/materials.js'), 'utf8');
   const mm = html.match(/const MATERIALS = \[([\s\S]*?)\n\];/);
   check('MATERIALS array found in source', !!mm);
   if (mm) {
@@ -3135,7 +3222,9 @@ suite('bundle guard', async () => {
   }
   const size = fs.statSync(file).size;
   check('standalone reference stays below 1.80 MB', size > 400000 && size < 1800000, size + ' bytes');
-  const html = fs.readFileSync(file, 'utf8');
+  // Inflate the shipped stylesheet independently and compare it with the compact source.
+  const html = fs.readFileSync(file, 'utf8').replace(/<style data-gzip="([^"]+)">body\{visibility:hidden\}<\/style>/,
+    (_,b64)=>'<style>'+require('node:zlib').gunzipSync(Buffer.from(b64,'base64')).toString('utf8')+'</style>');
   const pack=body=>body.split('\n').map(line=>{
     line=line.replace(/[ \t]+\/\*(?:(?!\*\/).)*\*\/[ \t]*$/,'');
     line=line.replace(/^[ \t]+/,'');
@@ -3151,7 +3240,7 @@ suite('bundle guard', async () => {
   const compact = (head + rawSrc.slice(sIdx))
     .replace(/<script>([\s\S]*?)<\/script>/,
     (_,body)=>'<script>\n'+pack(body.replace(/^[ \t]*\/\*(?:(?!\*\/)[\s\S])*\*\/[ \t]*$/gm,''))+'\n</script>')
-    .replace(/<script src="(studio\/[a-z]+\.js)"><\/script>/g,(_,file)=>
+    .replace(/<script src="((?:studio|workbench)\/[a-z]+\.js)"><\/script>/g,(_,file)=>
       '<script>\n'+pack(fs.readFileSync(path.join(ROOT,file),'utf8').trimEnd())+'\n</script>');
   const [before,after] = compact.split('<script src="elements.js"></script>');
   const data = fs.readFileSync(path.join(ROOT,'elements.js'),'utf8').trim();
@@ -5219,7 +5308,7 @@ suite('sizing verdicts and the design sheet', async () => {
     check('the CSV has a header plus one row per logged verdict, quoted',
       lines.length === rows + 1 && /^"/.test(lines[1]) && lines.join(',').includes('Beam bending'), csv.slice(0, 160));
     const before = await page.evaluate(() => designSheet.length);
-    await page.reload();
+    await reloadWorkbench(page);
     await showCalculators(page);
     await page.waitForSelector('#beamOut', { timeout: 10000 });
     const after = await page.evaluate(() => designSheet.length);
@@ -5600,7 +5689,7 @@ suite('calculator state persists and panels chain', async () => {
     await page.waitForTimeout(500);
     check('the calculator state is written to its own storage key',
       await page.evaluate(() => !!localStorage.getItem('ptTools')), 'ptTools is missing');
-    await page.reload();
+    await reloadWorkbench(page);
     await showCalculators(page);
     await page.waitForSelector('#wireOut', { timeout: 10000 });
     check('the voltage divider input survives a reload', await val('vdVin') === '24',
@@ -6440,7 +6529,7 @@ suite('a restored select drives the real panel, not just the markup', async () =
       JSON.stringify(before));
 
     await page.evaluate(() => window.saveToolsState());
-    await page.reload();
+    await reloadWorkbench(page);
     await showCalculators(page);
     await page.waitForSelector('#galOut', { timeout: 10000 });
 

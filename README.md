@@ -1,10 +1,10 @@
 # Engineering Workbench
 
-Open `periodic-table.html` with `elements.js` and the `studio/` directory
+Open `periodic-table.html` with `elements.js`, `studio/` and `workbench/`
 beside it. The app works offline. For a portable copy, run
 `bash build_table.sh` and take `dist/periodic-table-standalone.html`.
 The portable file uses the browser's gzip `DecompressionStream` support
-to unpack the element data locally. The source version reads it directly.
+to unpack the element data and stylesheet locally.
 
 The periodic table opens by default. Use the **•••** menu to start on Home
 or resume your last workspace. Use **⌘K** or **Ctrl+K** to find a tool,
@@ -20,6 +20,44 @@ The sidebar also lists pins and favorites under **Quick access**.
 and open reports or the design sheet. In
 **Calculators**, choose a discipline and a calculator, then optionally
 select a second one alongside it. **Show all** opens every calculator.
+
+## Engineering workflows
+
+- **Compare elements.** Select Thermal conductivity from the property map,
+  filter for `Fe Ni Cu`, then choose **Compare**. Pick a baseline and set
+  **First property** to **Maximize**. The bars compare magnitudes. Percentage
+  changes use the absolute baseline as the denominator and kelvin for
+  temperatures. Missing and zero baselines have no percentage.
+- **Screen candidates.** In **Element database**, choose a discipline or
+  search the column list. Add conditions such as conductivity above a
+  threshold and density below a limit. Conditions apply together with
+  any periodic table filter. Select rows by atomic number and use **Export
+  selected** for the visible columns. The table uses source units except
+  for temperature. The header menu still exports all original data.
+- **Inspect a grade.** Open **Material database**. Select a grade by name
+  or from the property map to calculate thermal resistance. Melting and
+  continuous service temperatures have separate columns and rankings.
+  Values with an unknown temperature basis are excluded from both rankings.
+  Strength classifications follow the dataset conventions. Confirm the
+  property, test conditions and grade against a supplier datasheet.
+- **Explore a conductor.** Select copper, open **Resistance & sweeps**,
+  and select an electrical sweep. The default temperature coefficient
+  is zero. Enter a coefficient for the selected material to model linear
+  change around 20 °C. The interval reflects length tolerance alone.
+  The wire calculator receives the conductor and length and uses its own
+  AWG and reference resistivity. Heat loss receives the grade, thickness
+  and area. The Academy heat conduction lesson transfers its example.
+- **Save work.** Choose a project before saving an element, comparison or
+  study. **Save revision** stores the current study inputs for that project
+  and records changes from the previous result for the same material and
+  quantity. Open **Projects** to review saved references, or **Design sheet**
+  to download a text report or CSV. The sheet keeps up to 200 entries.
+  Custom grades, layout preferences and project records stay in browser
+  storage. Copying the portable file does not transfer these records.
+
+Phones default to List on first use. Choose Grid, Large, Compact or List
+to change the layout. On desktops, drag the left edge of Properties or
+focus the divider and use the arrow keys. The **•••** menu includes full screen.
 
 ## Engineering Academy
 
@@ -39,11 +77,12 @@ and successful quick checks are saved in local browser storage when available.
 | Path | Role |
 |---|---|
 | `periodic-table.html` | Main app, navigation, styles and engineering workspaces. |
+| `workbench/` | Material studies and library, comparisons and column selection. |
 | `studio/` | Circuit topology, shared solver, interactive drawing, scope and editor. |
 | `elements.js` | Element data (generated - do not hand-edit). |
 | `gen_data.py` | Data generator: `data/*.json` -> `elements.js`. |
 | `data/` | Source JSON (Wikipedia infoboxes, Bowserinator table, curated notes). |
-| `build_table.sh` | Bundles the element data and Studio scripts into the standalone HTML. |
+| `build_table.sh` | Bundles the element data, styles and all local scripts into the standalone HTML. |
 | `test-table.cjs` | Regression suite (Playwright + Chrome). |
 | `test_gen_data.py` | Offline tests for the data pipeline: redirect stubs, thermal rules. |
 | `check.sh` | Build + test in one command. |

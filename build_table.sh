@@ -79,7 +79,8 @@ def compact_css(match):
     css = ''.join(l.strip() for l in css.split('\n') if l.strip())
     # A space before a pseudo-class is a descendant combinator (#pt :is(...)).
     css = re.sub(r'[ \t]*([{};,])[ \t]*', r'\1', css)
-    return '<style>' + css + '</style>'
+    packed = base64.b64encode(gzip.compress(css.encode(), mtime=0)).decode()
+    return '<style data-gzip="' + packed + '">body{visibility:hidden}</style>'
 
 html = re.sub(r'<style>([\s\S]*?)</style>', compact_css, html, count=1)
 prefix, script = html.split('<script>', 1)
@@ -89,7 +90,7 @@ body, suffix = script.split('</script>', 1)
 body = re.sub(r'(?ms)^[ \t]*/\*(?:(?!\*/).)*\*/[ \t]*$', '', body)
 html = prefix + '<script>\n' + compact(body) + '\n</script>' + suffix
 
-def inline_studio(match):
+def inline_module(match):
     path = os.path.join(os.path.dirname(src_path), match.group(1))
     with open(path, encoding='utf-8') as fh:
         source = fh.read()
@@ -97,9 +98,9 @@ def inline_studio(match):
         sys.exit('Cannot inline script: ' + path)
     return '<script>\n' + compact(source.rstrip()) + '\n</script>'
 
-html = re.sub(r'<script src="(studio/[a-z]+\.js)"></script>', inline_studio, html)
+html = re.sub(r'<script src="((?:studio|workbench)/[a-z]+\.js)"></script>', inline_module, html)
 
-# Compress only JSON, keeping all executable code in plain script tags.
+# Only data and styles are compressed. All executable code stays in plain script tags.
 prefix, rows = data.split('const ELEMENTS = [\n', 1)
 rows, suffix = rows.split('\n];', 1)
 values = []
@@ -111,9 +112,14 @@ raw = json.dumps(values, ensure_ascii=False, separators=(',', ':')).encode()
 encoded = base64.b64encode(gzip.compress(raw, mtime=0)).decode()
 data = (prefix + 'const ELEMENTS = [];\n'
         'const elementReady = (async()=>{'
-        'const bytes=Uint8Array.from(atob("' + encoded + '"),c=>c.charCodeAt(0));'
-        'const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));'
-        'ELEMENTS.push(...await new Response(stream).json());})();' + suffix)
+        'const unpack=s=>new Response(new Blob([Uint8Array.from(atob(s),c=>c.charCodeAt(0))])'
+        '.stream().pipeThrough(new DecompressionStream("gzip")));'
+        'const css=typeof document!=="undefined"&&document.querySelector("style[data-gzip]");'
+        'try{const [styles,rows]=await Promise.all([css?unpack(css.dataset.gzip).text():null,'
+        'unpack("' + encoded + '").json()]);'
+        'ELEMENTS.push(...rows);'
+        'if(css){css.textContent=styles;delete css.dataset.gzip}}'
+        'catch(e){if(css)css.remove();throw e}})();' + suffix)
 if '</script' in data.lower():
     sys.exit('Cannot inline packed element data')
 

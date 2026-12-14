@@ -1105,6 +1105,68 @@ body.studio-compact .main{padding:8px 12px 18px}
   .academy .filters,.academy .syllabus,.academy .sections,#lessonPick,.academy .lab{display:none}
   .academy .course{display:block}
 }
+/* Shared engineering controls */
+.study-plot{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:18px;align-items:center;padding:14px;background:var(--bg);border-radius:10px;font-size:13px;overflow-wrap:anywhere}
+.study-plot h3{color:var(--cyan);font-size:21px}
+.study-plot small{color:var(--muted)}
+#studyInputs label{display:grid;gap:6px}
+#studyInputs input{width:100%}
+#studyInputs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));align-items:end}
+#materialStudy,#gradeLibrary,#gradePlot{margin:10px 0;font-size:14px}
+#gradePlot svg{max-width:800px}
+#gradePlot circle{cursor:pointer}
+#gradePlot circle:hover,#gradePlot circle:focus{stroke:white;stroke-width:3}
+#matOut .scroll-x{max-height:57dvh}
+#matOut th{position:sticky;top:0;background:var(--bg2);z-index:1}
+#matOut :is(th,td):first-child{position:sticky;left:0;background:var(--bg2);min-width:105px;max-width:135px}
+#matOut th:first-child{z-index:2}
+@media(max-width:760px){.study-plot{grid-template-columns:minmax(0,1fr)}}
+.wb-row,.wb-options{display:flex;flex-wrap:wrap;align-items:center;gap:9px;margin:10px 0}
+.wb-row label,.wb-options label,.db-controls summary{font-size:13px;color:var(--muted);cursor:pointer}
+.wb-row :is(select,input),.db-controls input,.wb-options input{max-width:100%;margin:0;accent-color:var(--cyan)}
+.wb-row label{min-width:0}
+.wb-row input[type=number]{width:110px}
+.wb-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,188px),1fr));max-height:200px;overflow:auto}
+.wb-note{color:var(--muted);font-size:13px;margin:10px 0;line-height:1.5}
+.wb-best{color:var(--cyan)}.wb-worst{color:var(--orange)}
+#cc td.cmp-value{background:linear-gradient(90deg,var(--cyan) var(--score),transparent 0) bottom left/100% 2px no-repeat;font-variant-numeric:tabular-nums}
+.cmp-value small{display:block;color:var(--muted)}
+#dbResult .scroll-x{max-height:60dvh}
+#dataTable{border-collapse:separate;border-spacing:0}
+#dataTable :is(th,td){min-width:100px;max-width:260px;overflow-wrap:anywhere}
+#dataTable :is(th,td):nth-child(-n+3){position:sticky;background:var(--bg2);left:0;min-width:84px;max-width:84px}
+#dataTable :is(th,td):nth-child(2){left:84px;min-width:74px;max-width:74px}
+#dataTable :is(th,td):nth-child(3){left:158px;min-width:122px;max-width:122px;border-right:1px solid var(--border)}
+#dataTable th:nth-child(-n+3){z-index:3;background:var(--bg3)}
+#dataTable tr:has(input:checked) td{background:#153b3a}
+#dc .ds,#dc .dg,#dc .di{min-width:0;overflow-wrap:anywhere}
+#dc .ds{overflow-x:auto}
+#dc .ds svg{max-width:100%}
+#dc .dg{grid-template-columns:repeat(2,minmax(0,1fr))}
+#dc .navbtns{flex-wrap:wrap}
+#resizeInspector{position:absolute;top:0;bottom:0;left:0;width:9px;cursor:ew-resize;touch-action:none}
+#resizeInspector:hover,#resizeInspector:focus-visible{background:var(--cyan)}
+#inspector{flex-basis:var(--panel,272px)}
+@media(max-width:1100px){#resizeInspector{display:none}}
+@media(max-width:700px){
+  #dc .dg{grid-template-columns:minmax(0,1fr)}
+  #dc{padding:12px}
+  #dc .navbtns button{flex:auto}
+  #dc .cb{position:sticky;top:0;float:right;background:var(--bg2);z-index:2}
+  #dataTable :is(th,td):nth-child(3){position:static}
+  #dataTable th:nth-child(3){position:sticky;left:auto;z-index:1}
+  #pcb-view .wb-checks,#pcb-view .wb-checks tbody{display:block;min-width:0;width:100%}
+  #pcb-view .wb-checks thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  #pcb-view .wb-checks tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:10px;margin:10px 0;background:var(--bg);border:1px solid var(--border);border-radius:8px}
+  #pcb-view .wb-checks td{padding:5px;border:0;text-align:left;white-space:normal;overflow-wrap:anywhere}
+  .wb-checks td:first-child{grid-column:1/3}
+  .wb-checks td:nth-child(5){grid-area:1/3}
+  .wb-checks td:last-child{grid-column:1/-1}
+  .wb-checks .num:before{display:block;color:var(--muted);font-size:11px;margin-bottom:3px}
+  .wb-checks td:nth-child(2):before{content:'Calculated'}
+  .wb-checks td:nth-child(3):before{content:'Target'}
+  .wb-checks td:nth-child(4):before{content:'Margin'}
+}
 </style>
 </head>
 <body>
@@ -1133,6 +1195,7 @@ body.studio-compact .main{padding:8px 12px 18px}
       <label class="startup">Open on startup
         <select id="startup" aria-label="Startup page"><option value="table">Periodic table</option><option value="home">Home</option><option value="resume">Last workspace</option></select>
       </label>
+      <button id="tableFull">Toggle full screen</button>
       <button id="shareBtn">Copy view link</button>
       <button id="exportBtn">All elements CSV · source units</button>
       <button id="printBtn">Print view</button>
@@ -1267,6 +1330,7 @@ body.studio-compact .main{padding:8px 12px 18px}
 <div class="legend" id="legend"></div>
 </div>
 <aside id="inspector" aria-label="Element properties" hidden>
+  <div id="resizeInspector" role="separator" aria-label="Properties width" aria-orientation="vertical" tabindex="0"></div>
   <button id="closeInspector" aria-label="Close properties">×</button>
   <div id="properties"></div>
 </aside>
@@ -1306,6 +1370,10 @@ body.studio-compact .main{padding:8px 12px 18px}
 <script src="studio/metrics.js"></script>
 <script src="studio/export.js"></script>
 <script src="studio/studio.js"></script>
+<script src="workbench/study.js"></script>
+<script src="workbench/materials.js"></script>
+<script src="workbench/comparison.js"></script>
+<script src="workbench/database.js"></script>
 <script>
 /* ============================================================
    Reference periodic table
@@ -2804,6 +2872,7 @@ function renderTable(){
     if(!key) return;
     state.colorBy = ui('colorBy').value = key;
     state.cellValue = ui('cellValue').value = key==='category' ? 'en' : key;
+    rememberTable();
     renderTable();
     ui('mapPanel').querySelector('[aria-pressed=true]').focus({preventScroll:true});
   };
@@ -2871,6 +2940,8 @@ function renderTable(){
     (state.search || state.filter ? hits[0] : elByZ(29));
   previewElement(restingPreview);
   renderMatches(hits);
+  const priority=state.cellValue+'|'+state.colorBy;
+  if(state.compare.length>=2 && ui('cc').dataset.priority!==priority) renderCompare();
   document.getElementById('count').textContent = shown + ' of 118 shown';
   if(shown===1 && state.tab==='table'){
     const match = pt.querySelector('.cell:not(.dim)');
@@ -2957,6 +3028,7 @@ function buildPresets(){
       ui('filterMenu').open = false;
       state.colorBy = ui('colorBy').value = key;
       state.cellValue = ui('cellValue').value = key;
+      rememberTable();
       renderTable();
     };
     ui('propertyPresets').append(button);
@@ -3082,6 +3154,20 @@ function applyState(){
   positionCompare();
 }
 
+function rememberTable(){
+  const prefs={mode:ui('tableMode').value,color:state.colorBy,value:state.cellValue,width:ui('inspector').dataset.width};
+  try{localStorage.setItem('pt.table.layout',JSON.stringify(prefs))}catch{}
+}
+function restoreTablePrefs(){
+  let p;
+  try{p=JSON.parse(localStorage.getItem('pt.table.layout'))}catch{}
+  if(!p || typeof p!=='object') p={};
+  const mode=['grid','large','compact','list'].includes(p.mode)?p.mode:innerWidth<=540?'list':'grid';
+  ui('tableMode').value=ui('table-view').dataset.mode=mode;
+  if(typeof p.color==='string') state.colorBy=safeColorBy(p.color);
+  if(typeof p.value==='string') state.cellValue=safeCellValue(p.value);
+  if(Number.isFinite(+p.width)) ui('inspector').dataset.width=+p.width;
+}
 function restoreHash(){
   const raw = location.hash.slice(1);
   if(!raw) return;
@@ -3176,7 +3262,8 @@ function renderProperties(){
   ui('properties').innerHTML = '<h2>'+el.s+' · '+esc(el.n)+'</h2><p>No. '+el.z+' · '+CAT_NAMES[el.cat]+'</p>'+
     '<button id="fullDetail">Full dossier</button><button id="pickCompare">'+
     (state.compare.includes(el.z) ? 'Remove' : '+ Compare')+'</button>'+
-    groups.map(([label,keys]) => '<h3>'+label+'</h3>'+keys.map(k => row(propLabel(k),fmtVal(k,el[k]))).join('')).join('');
+    groups.map(([label,keys]) => '<h3>'+label+'</h3>'+keys.map(k => row(propLabel(k),prettyMeasurement(fmtVal(k,el[k])))).join('')).join('');
+  inspectorActions(el);
   ui('fullDetail').onclick = () => { detailOrigin = ui('fullDetail'); showDetail(el); };
   ui('pickCompare').onclick = () => {
     changeComparison(el);
@@ -3184,8 +3271,23 @@ function renderProperties(){
     ui('cp').scrollIntoView({block:'nearest'});
   };
 }
+function adaptInspector(){
+  const body=document.body;
+  const active=state.tab==='table' && !ui('inspector').hidden && innerWidth>1100;
+  const width=Math.max(256,Math.min(parseInt(ui('inspector').dataset.width)||272,480,innerWidth-890));
+  const grip=ui('resizeInspector');
+  grip.setAttribute('aria-valuenow',width);
+  grip.setAttribute('aria-valuemin',256);
+  grip.setAttribute('aria-valuemax',Math.max(256,Math.min(480,innerWidth-890)));
+  ui('inspector').style.setProperty('--panel',Math.max(256,width)+'px');
+  const auto=active && innerWidth-width<1110;
+  if(auto && !body.classList.contains('collapsed')) body.classList.add('collapsed','auto-panel');
+  if(!auto && body.classList.contains('auto-panel')) body.classList.remove('collapsed','auto-panel');
+  if(innerWidth>900) ui('navToggle').setAttribute('aria-expanded',String(!body.classList.contains('collapsed')));
+}
 function setInspector(open){
   ui('inspector').hidden = !open;
+  adaptInspector();
   ui('inspectBtn').classList.toggle('on',open);
   ui('inspectBtn').setAttribute('aria-expanded',String(open));
   if(open){ hideTT(); renderProperties(); }
@@ -3226,6 +3328,11 @@ function positionCompare(){
   ui('compareBtn').textContent = 'Compare'+(state.compare.length ? ' ('+state.compare.length+')' : '');
 }
 function toggleCompare(){
+  const matchesButton=ui('matchedElements').querySelector('.primary');
+  if(!state.compare.length && !ui('cp').classList.contains('active') && matchesButton){
+    matchesButton.click();
+    return;
+  }
   ui('cp').classList.toggle('active');
   positionCompare();
   renderCompare();
@@ -3233,56 +3340,6 @@ function toggleCompare(){
     setInspector(false);
     ui('cp').scrollIntoView({block:'nearest'});
   }
-}
-
-function renderCompare(){
-  updateHash();
-  const cc = document.getElementById('cc');
-  const els = state.compare.map(z => elByZ(z)).filter(Boolean);
-  const picks = els.map(e => '<button data-remove="'+e.z+'" aria-label="Remove '+e.n+'">'+e.s+' ×</button>').join('');
-  const picker = '<select id="addComparison" aria-label="Add element to comparison"'+(els.length === 4 ? ' disabled' : '')+'>'+
-    '<option value="">'+(els.length === 4 ? 'Four selected' : '+ Add element')+'</option>'+
-    ELEMENTS.filter(e => !state.compare.includes(e.z)).map(e => '<option value="'+e.z+'">'+e.s+' · '+e.n+'</option>').join('')+'</select>';
-  cc.innerHTML = picks + picker;
-  cc.querySelectorAll('[data-remove]').forEach(b => b.onclick = () => changeComparison(elByZ(+b.dataset.remove)));
-  ui('addComparison').onchange = e => { if(e.target.value) changeComparison(elByZ(+e.target.value)); };
-  if(els.length < 2){
-    cc.insertAdjacentHTML('beforeend','<p>Select two to four elements here or Shift-click cells in the table.</p>');
-    return;
-  }
-  const keys = ['m','en','i1','i2','mp','bp','rho','ar','cov','rion','epot','tc','hc','hv','young','mohs','bandgap','res','ppm','prod','wf','susceptibility',
-                'mvol','cp_g','tdiff','spec','cond','ve','unpaired','mu_eff','mu_chi','fermi','kalpha','effus','skin1k','nneu'];
-  const head = '<tr><th>Property</th>'+els.map(e => '<th style="color:var(--blue)">'+e.s+'</th>').join('')+'</tr>';
-  let rows = '<tr><td>Category</td>'+els.map(e => '<td>'+CAT_NAMES[e.cat]+'</td>').join('')+'</tr>'+
-             '<tr><td>Oxidation states</td>'+els.map(e => '<td>'+fmtOv(e.ov)+'</td>').join('')+'</tr>'+
-             '<tr><td>Electron config</td>'+els.map(e => '<td class="mono">'+e.ec+'</td>').join('')+'</tr>'+
-             '<tr><td>Crystal structure</td>'+els.map(e => '<td>'+ (e.cs||'-') +'</td>').join('')+'</tr>'+
-             '<tr><td>Magnetism</td>'+els.map(e => '<td>'+ (e.mag||'-') +'</td>').join('')+'</tr>';
-  for(const k of keys){
-    const vals = els.map(e => e[k]);
-    if(vals.every(v => !isNum(v))) continue;
-    rows += '<tr><td>'+propLabel(k)+'</td>'+vals.map(v => '<td>'+fmtVal(k,v)+'</td>').join('')+'</tr>';
-  }
-  cc.insertAdjacentHTML('beforeend','<div class="scroll-x"><table class="ct"><thead>'+head+'</thead><tbody>'+rows+'</tbody></table></div>'+
-    '<button id="cmpExport">Export comparison CSV</button>');
-  document.getElementById('cmpExport').addEventListener('click', () => {
-    const rows = [['Property', ...els.flatMap(e => [e.s,e.s+' unit'])]];
-    for(const [label,read] of [
-      ['Category',e => CAT_NAMES[e.cat]], ['Oxidation states',e => fmtOv(e.ov)],
-      ['Electron config',e => e.ec], ['Crystal structure',e => e.cs], ['Magnetism',e => e.mag]
-    ]) rows.push([label, ...els.flatMap(e => [read(e) || '', ''])]);
-    for(const k of keys){
-      if(!els.some(e => isNum(e[k]))) continue;
-      rows.push([propLabel(k), ...els.flatMap(e => {
-        const {number,unit} = measurement(k,e[k]);
-        // Group separators vary by locale. Only abundance and production use them.
-        const grouped = (k === 'ppm' || k === 'prod') && e[k] >= 1000 && e[k] < 1e7;
-        return [grouped ? String(Math.round(e[k])) : number,unit];
-      })]);
-    }
-    downloadText('compare-'+els.map(e => e.s).join('-')+'.csv',
-      rows.map(row => row.map(csvField).join(',')).join('\n'));
-  });
 }
 
 /* ---------- element dossier ---------- */
@@ -3878,14 +3935,14 @@ function renderChemistry(){
 
 /* ---------- engineering reference ---------- */
 const GOALS = [
-    ['Light tension member (strength per weight)', e => (e.phase !== 'gas' && isNum(e.vickers) && isNum(e.rho) && e.rho > 0) ? e.vickers / e.rho : null, ['vickers','rho'], 'Vickers / density'],
+    ['Hardness per mass (Vickers proxy)', e => (e.phase !== 'gas' && isNum(e.vickers) && isNum(e.rho) && e.rho > 0) ? e.vickers / e.rho : null, ['vickers','rho'], 'Vickers / density'],
     ['Light stiff beam (E^1/3 / rho)', e => (e.phase !== 'gas' && isNum(e.young) && isNum(e.rho) && e.rho > 0) ? Math.cbrt(e.young) / e.rho : null, ['young','rho'], 'E^(1/3) / density'],
     ['Light stiff column (E^1/2 / rho)', e => (e.phase !== 'gas' && isNum(e.young) && isNum(e.rho) && e.rho > 0) ? Math.sqrt(e.young) / e.rho : null, ['young','rho'], 'E^(1/2) / density'],
     ['Specific stiffness (E / rho)', e => (e.phase !== 'gas' && isNum(e.young) && isNum(e.rho) && e.rho > 0) ? e.young / e.rho : null, ['young','rho'], 'E / density'],
     ['Heat sink per unit mass', e => (e.phase !== 'gas' && isNum(e.tc) && isNum(e.rho) && e.rho > 0) ? e.tc / e.rho : null, ['tc','rho'], 'k / density'],
     ['Fast thermal responder', e => (e.phase !== 'gas' && isNum(e.tdiff)) ? e.tdiff : null, ['tdiff','rho'], 'thermal diffusivity'],
     ['Thermal shock resistance', e => (e.phase !== 'gas' && isNum(e.tc) && isNum(e.vickers) && isNum(e.young) && isNum(e.texp) && e.young > 0 && e.texp > 0) ? e.tc * e.vickers / (e.young * e.texp) : null, ['tc','vickers','young','texp'], 'k x H / (E x alpha)'],
-    ['Highest service temperature', e => isNum(e.mp) ? e.mp : null, ['mp','rho'], 'melting point'],
+    ['Highest melting point', e => isNum(e.mp) ? e.mp : null, ['mp','rho'], 'melting point'],
     ['Best electrical conductor', e => isNum(e.cond) ? e.cond : null, ['cond','rho'], 'conductivity'],
     ['Wear resistant', e => isNum(e.vickers) ? e.vickers : null, ['vickers','rho'], 'Vickers hardness'],
     ['Low thermal expansion', e => isNum(e.texp) ? -e.texp : null, ['texp','young'], 'negative alpha']
@@ -4007,141 +4064,6 @@ function renderGoal(v){
     v.querySelector('#scY').value = g[2][0];
     renderScatter(v);
   });
-}
-
-/* Curated engineering materials - typical rounded design values for
-   screening. Strength = yield for ductile, tensile for brittle; max T =
-   melting point for metals, continuous service temperature for polymers. */
-const MATERIALS = [
-  ['AISI 1020 steel','steel','Fe, 0.2 C',7.87,200,350,1530,'weldable workhorse',0.7,50],
-  ['AISI 1080 steel','steel','Fe, 0.8 C',7.87,200,515,1490,'hardenable spring and tool steel',0.9,45],
-  ['A36 structural steel','steel','Fe, 0.2 C',7.85,200,250,1530,'standard beams and plate',0.6,50],
-  ['304 stainless','steel','Fe, 18 Cr, 8 Ni',7.90,193,215,1400,'passivates; work hardens',3,15],
-  ['316 stainless','steel','Fe, 17 Cr, 10 Ni, 2 Mo',8.00,193,228,1400,'Mo fights chloride pitting',4.5,14],
-  ['Gray cast iron','cast iron','Fe, 3.5 C',7.20,100,140,1200,'compressive strength 4x tensile; good damping',0.4,43],
-  ['Ductile cast iron','cast iron','Fe, 3.5 C, Si',7.10,169,280,1200,'spheroidal graphite gives ductility',0.6,42],
-  ['Al 6061-T6','aluminum','Al, 1 Mg, 0.7 Si',2.70,69,276,616,'general purpose; weldable',3,167],
-  ['Al 7075-T6','aluminum','Al, 2.5 Zn, 1.6 Cu',2.81,73,434,560,'strongest common Al; hates welding',4,130],
-  ['Al 2024-T3','aluminum','Al, 4.5 Cu',2.78,73,340,530,'airframe sheet; needs protective cladding',3.5,170],
-  ['Mg AZ31','magnesium','Mg, 3 Al, 1 Zn',1.77,70,220,620,'lightest structural alloy; watch corrosion',2.5,90],
-  ['Ti-6Al-4V','titanium','Ti, 6 Al, 4 V',4.43,114,880,1650,'the titanium alloy; strength-to-weight champion',15,7],
-  ['CP titanium','titanium','Ti, impurities',4.51,101,340,1660,'corrosion and bio compatible',12,12],
-  ['Inconel 718','superalloy','Ni, 18 Cr, 5 Nb',8.10,200,644,1260,'turbine discs; still strong at 700 C',25,11],
-  ['Inconel 625','superalloy','Ni, 22 Cr, 9 Mo',8.40,206,540,1350,'high temperature plus corrosion resistance',28,11],
-  ['Monel 400','nickel alloy','Ni, 30 Cu',8.30,187,350,1350,'seawater and acid service',20,16],
-  ['Brass C260','copper alloy','Cu, 35 Zn',8.50,100,340,900,'machines beautifully; decorative',5,110],
-  ['Phosphor bronze','copper alloy','Cu, 3 Sn',8.80,103,330,940,'bearings, springs, marine fittings',6,60],
-  ['Beryllium copper','copper alloy','Cu, 2 Be',8.20,200,620,930,'high-strength spring alloy',12,130],
-  ['PEEK','polymer','C16H12O3 repeat',1.30,3.6,120,250,'top engineering polymer',55,0.25],
-  ['Nylon 6,6','polymer','C6H10NO repeat',1.14,2.8,75,120,'tough; absorbs moisture',4,0.25],
-  ['HDPE','polymer','C2H4 repeat',0.95,1.1,26,80,'cheap, tough, chemical resistant',1.5,0.35],
-  ['PTFE','polymer','C2F4 repeat',2.15,0.5,22,260,'lowest friction; low strength',25,0.25],
-  ['PVC','polymer','C2H3Cl repeat',1.40,3.2,50,60,'pipe and framing',1.5,0.17],
-  ['Cured epoxy','polymer','cross-linked resin',1.20,3.5,70,150,'matrix for composites and adhesives',8,0.2],
-  ['CFRP, unidirectional','composite','carbon fiber, epoxy',1.60,140,800,150,'best axial specific strength here',30,5],
-  ['GFRP','composite','glass fiber, epoxy',1.90,45,400,150,'cheap composite',5,0.3],
-  ['Alumina','ceramic','Al2O3',3.97,370,null,2072,'hard, insulating, brittle',3,23],
-  ['Silicon carbide','ceramic','SiC',3.21,410,null,2700,'abrasive; refractory',15,110],
-  ['Borosilicate glass','glass','SiO2, B2O3',2.50,64,null,800,'Pyrex; thermal-shock tolerant',2,1.2],
-  ['Fused silica','glass','SiO2',2.20,73,null,1580,'low expansion; optical',8,1.4],
-  ['Structural concrete','concrete','cement, aggregate',2.40,30,null,null,'compression only; tensile about 3 MPa',0.1,1.4],
-  ['Polyurethane foam','insulator','closed-cell foam',0.05,null,null,80,'cheap insulation; k about 0.025',3,0.025],
-  ['Mineral wool','insulator','glass fiber batt',0.04,null,null,250,'building insulation, fire resistant',1,0.04],
-  ['Aerogel','insulator','silica aerogel',0.15,null,null,250,'best solid insulation known; fragile and pricey',100,0.013],
-  ['Wood (softwood)','natural','cellulose, lignin',0.50,10,40,100,'natural, anisotropic, hygroscopic',0.8,0.12]
-];
-const MAT_RANKS = [
-  ['Specific strength','yield / rho', m => isNum(m[5]) ? m[5] / m[3] : null],
-  ['Specific stiffness','E^(1/3) / rho', m => isNum(m[4]) ? Math.cbrt(m[4]) / m[3] : null],
-  ['Specific modulus','E / rho', m => isNum(m[4]) ? m[4] / m[3] : null],
-  ['Service temperature','max T', m => isNum(m[6]) ? m[6] : null],
-  ['Low density','1 / rho', m => 1 / m[3]],
-  ['Low cost','$/kg', m => isNum(m[8]) ? -m[8] : null]
-];
-function renderMaterials(){
-  const v = document.getElementById('mats-view');
-  const restore = retainSelections(v);
-  const cats = [...new Set(MATERIALS.map(m => m[1]))].sort();
-  v.innerHTML = '<h2>Engineering materials</h2>'+
-    '<div class="qr-section"><div class="fields">'+
-    '<input type="text" id="matFilter" aria-label="Filter materials" placeholder="filter by name, class or composition">'+
-    '<select id="matCat" aria-label="Material class"><option value="">all classes</option>'+cats.map(c => '<option value="'+c+'">'+c+'</option>').join('')+'</select>'+
-    '<select id="matRank" aria-label="Rank materials by">'+MAT_RANKS.map((r, i) => '<option value="'+i+'"'+(i===0?' selected':'')+'>'+r[0]+'</option>').join('')+'</select>'+
-    '</div><div id="matOut"></div>'+
-    '<div class="hint">Typical rounded design values for screening. Strength is yield for ductile materials and tensile for brittle ones; max T is the melting point for metals and the continuous service temperature for polymers and composites. Costs are rough 2024-era bulk prices. Click a composition element to open its dossier. Verify against real datasheets before design.</div></div>'+
-    '<div class="qr-section"><h3>Head-to-head</h3><div class="fields">'+
-    ['A36 structural steel','Al 6061-T6','Ti-6Al-4V'].map((def, i) => '<select id="matCmp'+i+'" aria-label="Material to compare, slot '+(i+1)+'"><option value="">- pick a material -</option>'+MATERIALS.map(m => '<option value="'+esc(m[0])+'"'+(m[0]===def?' selected':'')+'>'+esc(m[0])+'</option>').join('')+'</select>').join('')+
-    '</div><div id="matCmpOut"></div>'+
-    '<div class="hint">Side-by-side screening of two or three materials, with the derived numbers engineers argue about: specific strength, specific stiffness, cost per unit of stiffness, and the classic Ashby tie-rod selection indices (lightest, stiffest, cheapest - lower is better). Best value in each row is bolded and the winner tally counts them up. Same rounded-value caveats as the table above.</div></div>';
-  const draw = () => {
-    const q = (document.getElementById('matFilter').value || '').toLowerCase().trim();
-    const cat = document.getElementById('matCat').value;
-    const rank = MAT_RANKS[+document.getElementById('matRank').value];
-    let rows = MATERIALS.filter(m => !cat || m[1] === cat);
-    if(q) rows = rows.filter(m => (m[0]+' '+m[1]+' '+m[2]+' '+m[7]).toLowerCase().includes(q));
-    rows = rows.map(m => ({m, idx: rank[2](m)}));
-    rows.sort((a, b) => (b.idx === null ? -1e9 : b.idx) - (a.idx === null ? -1e9 : a.idx));
-    const us = state.units === 'US';
-    const fR = v => us ? (v*62.4305).toFixed(2) : v.toFixed(2);            /* g/cm3 -> lb/ft3 */
-    const fE = v => us ? Math.round(v*145.038).toLocaleString() : String(Math.round(v)); /* GPa -> ksi */
-    const fS = v => us ? (v*0.145038).toFixed(1) : String(Math.round(v));  /* MPa -> ksi */
-    const fK = v => us ? (v*0.57779).toFixed(2) : v.toFixed(1);            /* W/m K -> BTU/h ft F */
-    const fT = v => toTemp(v+273.15).toFixed(0);
-    document.getElementById('matOut').innerHTML = '<table class="qr-table sortable" id="matsTable"><thead><tr><th>Material</th><th>Class</th><th>Composition</th><th>rho ('+(us?'lb/ft3':'g/cm3')+')</th><th>E ('+(us?'ksi':'GPa')+')</th><th>Strength ('+(us?'ksi':'MPa')+')</th><th>Max T ('+state.tempUnit+')</th><th>k ('+(us?'BTU/h ft F':'W/m K')+')</th><th>Cost ($/kg)</th><th>'+rank[0]+'</th><th>Notes</th></tr></thead><tbody>'+
-      rows.map(r => '<tr><td>'+r.m[0]+'</td><td>'+r.m[1]+'</td><td>'+r.m[2].split(',').map(tok => {
-        const mm = tok.trim().match(/[A-Za-z]+$/);
-        const el = mm ? elOf(mm[0]) : null;
-        return el ? '<a data-z="'+el.z+'" style="color:var(--cyan);cursor:pointer">'+tok.trim()+'</a>' : tok.trim();
-      }).join(', ')+'</td><td>'+(isNum(r.m[3]) ? fR(r.m[3]) : '-')+'</td><td>'+(isNum(r.m[4]) ? fE(r.m[4]) : '-')+'</td><td>'+(isNum(r.m[5]) ? fS(r.m[5]) : '-')+'</td><td>'+(isNum(r.m[6]) ? fT(r.m[6]) : '-')+'</td><td>'+(isNum(r.m[9]) ? fK(r.m[9]) : '-')+'</td><td>'+(isNum(r.m[8]) ? '$'+r.m[8] : '-')+'</td><td><b>'+(isNum(r.idx) ? (rank[0] === 'Low cost' ? '$'+(-r.idx) : r.idx.toFixed(2)) : '-')+'</b></td><td>'+r.m[7]+'</td></tr>').join('')+'</tbody></table>';
-    attachSort(document.getElementById('matOut'));
-    wrapWideTables(document.getElementById('matOut'));
-    document.getElementById('matOut').querySelectorAll('a[data-z]').forEach(a => a.addEventListener('click', () => showDetail(elByZ(+a.dataset.z))));
-  };
-  document.getElementById('matFilter').addEventListener('input', draw);
-  document.getElementById('matCat').addEventListener('change', draw);
-  document.getElementById('matRank').addEventListener('change', draw);
-  const drawCmp = () => {
-    const out = document.getElementById('matCmpOut');
-    const mats = [0,1,2].map(i => MATERIALS.find(m => m[0] === document.getElementById('matCmp'+i).value)).filter(Boolean);
-    if(mats.length < 2){ out.innerHTML = '<span class="warn-note">Pick at least two materials to compare.</span>'; return; }
-    const us = state.units === 'US';
-    const rows = [
-      ['Class', m => m[1], () => null, ''],
-      ['Composition', m => m[2], () => null, ''],
-      ['Density '+(us?'(lb/ft3)':'(g/cm3)'), m => isNum(m[3]) ? (us ? (m[3]*62.4305).toFixed(2) : m[3].toFixed(2)) : null, m => isNum(m[3]) ? m[3] : null, 'min'],
-      ['Young '+(us?'(ksi)':'(GPa)'), m => isNum(m[4]) ? (us ? Math.round(m[4]*145.038).toLocaleString() : String(m[4])) : null, m => isNum(m[4]) ? m[4] : null, 'max'],
-      ['Strength '+(us?'(ksi)':'(MPa)'), m => isNum(m[5]) ? (us ? (m[5]*0.145038).toFixed(1) : String(m[5])) : null, m => isNum(m[5]) ? m[5] : null, 'max'],
-      ['Max T ('+state.tempUnit+')', m => isNum(m[6]) ? toTemp(m[6]+273.15).toFixed(0) : null, m => isNum(m[6]) ? m[6] : null, 'max'],
-      ['k '+(us?'(BTU/h ft F)':'(W/m K)'), m => isNum(m[9]) ? (us ? (m[9]*0.57779).toFixed(2) : String(m[9])) : null, m => isNum(m[9]) ? m[9] : null, 'max'],
-      ['Cost ($/kg)', m => isNum(m[8]) ? String(m[8]) : null, m => isNum(m[8]) ? m[8] : null, 'min'],
-      ['Specific strength (kJ/kg)', m => isNum(m[5]) && isNum(m[3]) ? (m[5]/m[3]).toFixed(1) : null, m => isNum(m[5]) && isNum(m[3]) ? m[5]/m[3] : null, 'max'],
-      ['Specific stiffness (E^1/3 / rho)', m => isNum(m[4]) && isNum(m[3]) ? (Math.cbrt(m[4])/m[3]).toFixed(2) : null, m => isNum(m[4]) && isNum(m[3]) ? Math.cbrt(m[4])/m[3] : null, 'max'],
-      ['Stiffness per dollar (GPa/$)', m => isNum(m[4]) && isNum(m[8]) && m[8] > 0 ? (m[4]/m[8]).toFixed(1) : null, m => isNum(m[4]) && isNum(m[8]) && m[8] > 0 ? m[4]/m[8] : null, 'max'],
-      ['Lightest tie rod (rho / strength)', m => isNum(m[3]) && isNum(m[5]) ? (m[3]/m[5]).toFixed(3) : null, m => isNum(m[3]) && isNum(m[5]) ? m[3]/m[5] : null, 'min'],
-      ['Stiffest tie rod (rho / E)', m => isNum(m[3]) && isNum(m[4]) ? (m[3]/m[4]).toFixed(3) : null, m => isNum(m[3]) && isNum(m[4]) ? m[3]/m[4] : null, 'min'],
-      ['Cheapest tie rod (cost x rho / strength)', m => isNum(m[8]) && isNum(m[3]) && isNum(m[5]) ? (m[8]*m[3]/m[5]).toFixed(3) : null, m => isNum(m[8]) && isNum(m[3]) && isNum(m[5]) ? m[8]*m[3]/m[5] : null, 'min'],
-      ['Notes', m => m[7], () => null, '']
-    ];
-    const wins = mats.map(() => 0);
-    let dirRows = 0;
-    const body = rows.map(r => {
-      const raws = mats.map(r[2]);
-      const vals = raws.filter(v => v !== null);
-      let best = -1;
-      if(r[3] && vals.length > 1){
-        const bi = vals.indexOf(r[3] === 'max' ? Math.max(...vals) : Math.min(...vals));
-        best = raws.indexOf(vals[bi]);
-      }
-      if(best >= 0){ wins[best]++; dirRows++; }
-      return '<tr><td>'+r[0]+'</td>'+mats.map((m, i) => '<td>'+(r[1](m) === null ? '-' : (i === best ? '<b>'+r[1](m)+'</b>' : r[1](m)))+'</td>').join('')+'</tr>';
-    }).join('');
-    const winRow = dirRows > 1 ? '<tr><td>Wins</td>'+mats.map((m, i) => '<td>'+(wins[i] === Math.max(...wins) ? '<b>'+wins[i]+'</b> of '+dirRows : String(wins[i])+' of '+dirRows)+'</td>').join('')+'</tr>' : '';
-    out.innerHTML = '<div class="scroll-x"><table class="qr-table"><thead><tr><th>Property</th>'+mats.map(m => '<th>'+esc(m[0])+'</th>').join('')+'</tr></thead><tbody>'+body+winRow+'</tbody></table></div>';
-  };
-  [0,1,2].forEach(i => document.getElementById('matCmp'+i).addEventListener('change', drawCmp));
-  restore();
-  draw();
-  drawCmp();
 }
 
 /* Ashby-style scatter plot drawn as inline SVG, log axes for wide ranges */
@@ -8469,7 +8391,7 @@ function renderTools(){
     '<select id="pairTool" aria-label="Second calculator"></select>'+
     '<div id="toolLinks"></div></aside><div class="tool-panels">'+
     '<div class="calc"><h4>Design sheet</h4>'+
-      '<div class="fields"><button id="sheetCapture">Capture verdicts</button><button id="sheetExport">Export CSV</button><button id="sheetClear">Clear</button><span class="hint">Verdicts from the sizing calculators land here and survive a reload, so the sheet can be handed to someone else.</span></div>'+
+      '<div class="fields"><button id="sheetCapture">Capture verdicts</button><button id="sheetExport">Export CSV</button><button id="sheetReport">Download report</button><button id="sheetClear">Clear</button><span class="hint">Verdicts from the sizing calculators land here and survive a reload, so the sheet can be handed to someone else.</span></div>'+
       '<div id="sheetList"></div></div>'+
     '<div class="calc-grid">'+
     '<div class="calc"><h4>Molar mass & composition</h4>'+
@@ -9495,70 +9417,13 @@ function renderTools(){
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   });
+  ui('sheetReport').onclick=()=>{
+    const sections=designSheet.map(e=>[e.title,e.at,e.verdict,e.inputs,e.notes].join('\n'));
+    downloadText('engineering-report.txt',['Engineering design sheet',new Date().toLocaleString(),...sections].join('\n\n'),'text/plain');
+  };
   document.getElementById('sheetClear').addEventListener('click', clearSheet);
   if(toolsFilterQ.trim()) toolsFilter();
   bdRowToggle();
-}
-
-/* ---------- full data table ---------- */
-const DATA_COLS = ['z','s','n','cat','grp','per','blk','m','phase','natural','stable','ec','en','ea','i1','i2','i3','i4','epot','ov','ov_rare',
-  'mp','bp','sub','triple_k','crit_k','crit_p','hf','hv','hc','tc','texp','vp25','rho','rho_gas','res','ar','cov','vdw',
-  'cs','pearson','lat','young','shear','bulk','poisson','mohs','vickers','brinell','tensile','sound','mag','curie','neel',
-  'superconducting','bandgap','spin','half_y','iso_abundance','ppm','prod','gold','supply','recycle','risk','cost','cas','disc',
-  'wf','wf_lo','wf_hi','susceptibility',
-  've','unpaired','nneu','mu_eff','mu_chi','kalpha','kalpha_a','rion','effus','tdiff','dt','mvol','cp_g','cond','wfk',
-  'fermi','plasma','skin1k','rws','edens','spec','accimp','specact','meltfrac','vhc',
-  'half','disc_by','uses','processes','compounds','reactivity','safety','material','app'];
-
-let sortCol = 'z', sortDir = 1;
-function colLabel(c){
-  const p = PROPS[c];
-  if(!p || !p.unit) return c;
-  return c + ' (' + (TEMP_KEYS.includes(c) ? state.tempUnit : p.unit) + ')';
-}
-function renderData(){
-  const v = document.getElementById('data-view');
-  const shown = ELEMENTS.filter(e => matches(e));
-  const rows = shown.slice().sort((a,b) => {
-    /* a cell counts as blank if it is null, undefined, an empty list or an empty string:
-       ov_rare is [] for a dozen elements and several text columns are "", and those used
-       to sort to the top ascending instead of sinking with the rest of the missing data */
-    const isBlank = v => v === null || v === undefined ||
-      (Array.isArray(v) && !v.length) ||
-      (typeof v === 'string' && !v.trim());
-    const x = a[sortCol], y = b[sortCol];
-    const xn = isBlank(x), yn = isBlank(y);
-    /* blanks always sink to the bottom, in both directions, and the comparator stays
-       antisymmetric so the sort is well defined when a column is mostly missing */
-    if(xn && yn) return 0;
-    if(xn) return 1;
-    if(yn) return -1;
-    if(typeof x === 'number' && typeof y === 'number') return (x-y)*sortDir;
-    return String(x).localeCompare(String(y))*sortDir;
-  });
-  const head = DATA_COLS.map(c => '<th data-col="'+c+'" aria-sort="'+(c === sortCol ? (sortDir > 0 ? 'ascending' : 'descending') : 'none')+'" class="'+(c===sortCol?'sorted':'')+'">'+colLabel(c)+(c===sortCol ? (sortDir > 0 ? ' \u25b2' : ' \u25bc') : '')+'</th>').join('');
-  const body = rows.map(e => '<tr data-z="'+e.z+'">'+DATA_COLS.map(c => {
-    let val = e[c];
-    if(val === null || val === undefined) return '<td></td>';
-    if(Array.isArray(val)) return '<td>'+val.join(', ')+'</td>';
-    if(['z','grp','per'].includes(c)) return '<td>'+val+'</td>';
-    if(TEMP_KEYS.includes(c) && state.tempUnit !== 'K') val = toTemp(val);
-    if(isNum(val)){
-      const a = Math.abs(val);
-      val = (a !== 0 && (a < 1e-4 || a >= 1e7)) ? val.toExponential(4) : val.toFixed(dec(c));
-    }
-    return '<td>'+val+'</td>';
-  }).join('')+'</tr>').join('');
-  v.innerHTML = '<h2>All data ('+DATA_COLS.length+' columns)</h2>'+
-    '<div class="result-count">'+(shown.length === ELEMENTS.length ? 'Click a header to sort. Rows open the element dossier. Export CSV saves every field.' : 'Filtered view: '+shown.length+' of '+ELEMENTS.length+' elements match the current search. Click a header to sort.')+'</div>'+
-    '<div class="scroll-x"><table class="qr-table sortable" id="dataTable"><thead><tr>'+head+'</tr></thead><tbody>'+body+'</tbody></table></div>';
-  v.querySelectorAll('th[data-col]').forEach(th => th.addEventListener('click', () => {
-    const c = th.dataset.col;
-    if(sortCol === c) sortDir = -sortDir; else { sortCol = c; sortDir = 1; }
-    renderData();
-  }));
-  attachRowLinks(v);
-  wrapWideTables(v);
 }
 
 function downloadText(name, text, mime){
@@ -13697,7 +13562,7 @@ function renderBoardDashboard(v,s){
       '<div class="pb-kpi"><small>Active Fab Profile</small><strong style="font-size:14px">'+esc(s.fabRules.name)+'</strong></div>'+
       '<div class="pb-kpi"><small>Active Rails</small><strong>'+s.rails.length+' rails</strong></div>'+
     '</div>'+
-    '<div class="scroll-x"><table class="pb-table"><thead><tr><th>Design check</th><th class="num">Calculated</th><th class="num">Target</th><th class="num">Margin</th><th>Status</th><th>Corrective action</th></tr></thead><tbody>'+
+    '<div class="scroll-x"><table class="pb-table wb-checks"><thead><tr><th>Design check</th><th class="num">Calculated</th><th class="num">Target</th><th class="num">Margin</th><th>Status</th><th>Corrective action</th></tr></thead><tbody>'+
     checks.map(c=>'<tr class="pb-click" data-jump="'+c.task+'" tabindex="0">'+
       '<td><b>'+esc(c.name)+'</b></td><td class="num">'+esc(c.calcText)+'</td><td class="num">'+esc(c.targetText)+'</td>'+
       '<td class="num">'+esc(c.marginText)+'</td><td>'+boardBadge(c.status)+'</td><td style="color:var(--muted)">'+esc(c.hint)+' →</td></tr>').join('')+
@@ -20308,6 +20173,7 @@ function organizeBench(view,tab,task){
 function switchTab(tab){
   if(state.tab==='learn' && tab!=='learn') learnState.scroll=window.scrollY;
   const body=document.body;
+  if(tab!=='table' && body.classList.contains('auto-panel')) body.classList.remove('auto-panel','collapsed');
   if(tab==='studio'&&ui('studio-view').style.display==='none'&&!body.classList.contains('collapsed')){
     body.classList.add('collapsed','studio-compact');
   }else if(tab!=='studio'&&body.classList.contains('studio-compact')){
@@ -20315,6 +20181,7 @@ function switchTab(tab){
   }
   if(innerWidth>900)ui('navToggle').setAttribute('aria-expanded',String(!body.classList.contains('collapsed')));
   state.tab = tab;
+  adaptInspector();
   document.body.classList.remove('nav-open');
   ui('tableTools').hidden = tab !== 'table';
   // IC setup fields have explicit fixed units, including in their JSON files.
@@ -20497,7 +20364,7 @@ function projectList(){
   ]){
     for(const item of items){
       const meta = (item.state || item.board).meta;
-      projects.push({tab,active:item.id===active,name:[meta.name,meta.rev].filter(Boolean).join(' · '),open:()=>{
+      projects.push({tab,id:item.id,active:item.id===active,name:[meta.name,meta.rev].filter(Boolean).join(' · '),open:()=>{
         switchTab(tab);
         if(item.id!==active) select(item.id);
       }});
@@ -20553,6 +20420,15 @@ function renderLanding(tab){
   const page = k=>({label:tabName(k),icon:k,action:()=>switchTab(k)});
   const calc = title=>({label:title,icon:'tools',note:CALC_DOMAIN_OF.get(title),action:()=>launchCalc(title)});
   const projects = projectList();
+  if(!home){
+    const refs=designSheet.filter(e=>e.project);
+    if(refs.length){
+      const section=document.createElement('details');
+      section.innerHTML='<summary>Saved references & revisions ('+refs.length+')</summary>'+
+        refs.map(e=>'<p class="wb-note"><b>'+esc(e.title)+'</b><br>'+esc(e.at)+' · '+esc(e.inputs)+'<br>'+esc(e.notes)+'</p>').join('');
+      view.append(section);
+    }
+  }
   if(home){
     const recent = (Array.isArray(preferences.recent)?preferences.recent:[]).filter(k=>TABS.includes(k));
     row('Continue working',recent.map(k=>{
@@ -20658,6 +20534,31 @@ function suggest(query){
 }
 
 function bindWorkspace(){
+  const grip=ui('resizeInspector');
+  const resize=w=>{
+    ui('inspector').dataset.width=Math.max(256,Math.min(w,480,innerWidth-890));
+    adaptInspector();
+  };
+  grip.onpointerdown=e=>{
+    const start=e.clientX, width=ui('inspector').offsetWidth;
+    grip.setPointerCapture(e.pointerId);
+    grip.onpointermove=ev=>resize(width+start-ev.clientX);
+  };
+  grip.onlostpointercapture=()=>{grip.onpointermove=null;rememberTable()};
+  grip.onkeydown=e=>{
+    if(!['ArrowLeft','ArrowRight'].includes(e.key)) return;
+    e.preventDefault();e.stopPropagation();
+    resize(ui('inspector').offsetWidth+(e.key==='ArrowLeft'?16:-16));
+    rememberTable();
+  };
+  window.addEventListener('resize',adaptInspector);
+  ui('tableFull').onclick=async()=>{
+    ui('actions').open=false;
+    try{
+      if(document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    }catch{ui('tableFull').textContent='Full screen unavailable'}
+  };
   const narrow = window.matchMedia('(max-width:900px)');
   const phone = window.matchMedia('(max-width:680px)');
   const searchHint = () => {
@@ -20672,6 +20573,7 @@ function bindWorkspace(){
   const navState = () => ui('navToggle').setAttribute('aria-expanded',String(narrow.matches ?
     document.body.classList.contains('nav-open') : !document.body.classList.contains('collapsed')));
   ui('navToggle').onclick = () => {
+    document.body.classList.remove('auto-panel');
     document.body.classList.toggle(narrow.matches ? 'nav-open' : 'collapsed');
     navState();
   };
@@ -20709,6 +20611,7 @@ function bindWorkspace(){
   ui('tableMode').onchange = ()=>{
     ui('table-view').dataset.mode=ui('tableMode').value;
     ui('table-view').scrollLeft=0;
+    rememberTable();
     renderTable();
   };
   ui('dockCompare').onclick = e=>{
@@ -20806,6 +20709,7 @@ function init(){
       if(bench && Object.hasOwn(bench.tasks,preferences.task)) bench.go(preferences.task);
     }
   }
+  restoreTablePrefs();
   restoreHash();
   applyState();
   document.querySelectorAll('.tab').forEach(t => {
@@ -20815,6 +20719,9 @@ function init(){
     });
   });
   bindWorkspace();
+  ui('tableTools').addEventListener('change',e=>{
+    if(['tableMode','colorBy','cellValue'].includes(e.target.id)) rememberTable();
+  });
   document.getElementById('colorBy').addEventListener('change', e => { state.colorBy = e.target.value; renderTable(); });
   document.getElementById('cellValue').addEventListener('change', e => { state.cellValue = e.target.value; renderTable(); });
   document.getElementById('filter').addEventListener('change', e => { state.filter = e.target.value; renderTable(); });
@@ -21935,6 +21842,9 @@ function renderLearn(){
       const l=learnLessons.find(x=>x.id===(d.lgo||d.lq));
       preferences.lesson=s.id=l.id;
       savePreferences();
+      if(d.lgo && l.id==='materials-wall'){
+        return applyCalculator('Insulation and heat loss',{insM:'Mineral wool',insD:s.inputs[l.id][0],insA:2,insDT:20});
+      }
       if(d.lgo)return l.go();
       s.answers[l.id]=+d.lo;
       if(+d.lo===l.ans){
