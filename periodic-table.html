@@ -14616,15 +14616,6 @@ function renderBoardKicad(v,s){
   ui('pbReviewDl').onclick=()=>downloadText('pcb-design-review.md',boardReviewMarkdown(s),'text/markdown');
 }
 
-function boardKicadDru(s){
-  const v=s.values||{}, wMin=Math.max(0.1,+(v.traceWidth||0.15)), clr=Math.max(0.1,+(v.clearance||0.15));
-  const gap=Math.max(0.1,+(v.diffGap||0.15)), drill=Math.max(0.15,+(v.viaDrill||0.25));
-  return `(version 1)\n# KiCad 8 Custom Design Rules — ${s.meta?.name||'PCB'} (${s.meta?.rev||'Rev A'})\n`+
-    `(rule "min_track_width"\n  (constraint track_width (min ${wMin.toFixed(3)}mm)))\n`+
-    `(rule "ipc_clearance"\n  (constraint clearance (min ${clr.toFixed(3)}mm)))\n`+
-    `(rule "diff_pair_gap"\n  (constraint diff_pair_gap (opt ${gap.toFixed(3)}mm)))\n`+
-    `(rule "min_via_drill"\n  (constraint hole_size (min ${drill.toFixed(3)}mm)))\n`;
-}
 function renderBoard(){
   const s=board, task=boardTasks[boardTask], v=ui('pcb-view'), saved=boardViews.get(boardTask);
   boardMetric=saved?.metric??0;
@@ -20611,6 +20602,7 @@ function init(){
 
   /* typing a link straight into the address bar should behave exactly like
      clicking one, so re-read the hash whenever it changes by hand */
+  initCommandPalette();
   window.addEventListener('hashchange', () => {
     restoreHash();
     applyState();
@@ -20620,6 +20612,52 @@ function init(){
   });
 }
 
+function openCommandPalette(initial){
+  const dlg=ui('cmdPal'), inp=ui('cmdPalIn'), list=ui('cmdPalList');
+  if(!dlg||!inp||!list)return;
+  const cmds=[
+    ['Workspace','Schematic Studio','Universal circuit editor & simulator',()=>switchTab('studio')],
+    ['Workspace','IC Design Workbench','Transistor gm/ID, PVT, SRAM, PDK SPICE',()=>switchTab('ic')],
+    ['Workspace','Analog Design Workbench','Filters, TIA, In-Amp, SMPS, E96 divider',()=>switchTab('ana')],
+    ['Workspace','DSP Design Workbench','FIR/IIR/CIC, RTL, Sandbox, FFT',()=>switchTab('dsp')],
+    ['Workspace','PCB Design Workbench','Stackup, traces, PDN, KiCad .kicad_dru',()=>switchTab('pcb')],
+    ['Workspace','Antenna & RF Workbench','Smith chart, VNA, Friis, RF filters',()=>switchTab('ant')],
+    ['Action','Sync Anti-Aliasing Filter from DSP','Build Butterworth AAF in Studio from DSP fs/fp',()=>SchematicStudio.openProject(StudioExport.buildFromDspAaf(dspState))],
+    ['Export','Archive All Workbenches (WORKBENCH-1 .json)','Export all 6 engineering workbenches together',()=>downloadText('engineering-workbench-archive.json',exportWorkbenchArchive(),'application/json')],
+    ['Export','IC Open-Source PDK SPICE (.cir)','Export SKY130 / GF180MCU ngspice testbench',()=>downloadText('ic-pdk.cir',icPdkSpiceTb(icState),'text/plain')],
+    ['Export','PCB KiCad 8 Design Rules (.kicad_dru)','Export trace/clearance/via rules for KiCad',()=>downloadText('board.kicad_dru',boardKicadDru(board),'text/plain')],
+    ['Export','DSP Architecture Sign-Off Report (.md)','Download Markdown DSP design review',()=>downloadText('dsp-signoff-report.md',dspSignoffReportMd(dspState),'text/markdown')],
+    ['Export','Analog Circuit Sign-Off Report (.md)','Download Markdown Analog design review',()=>downloadText('analog-signoff-report.md',anaSignoffReportMd(anaState),'text/markdown')]
+  ];
+  for(const [k,v] of Object.entries(icTasks)) cmds.push(['IC Design',v.label,v.title||'',()=>{icTask=k;switchTab('ic');}]);
+  for(const [k,v] of Object.entries(boardTasks)) cmds.push(['PCB Design',v.label,v.title||'',()=>{boardTask=k;switchTab('pcb');}]);
+  for(const [k,v] of Object.entries(dspTasks)) cmds.push(['DSP Design',v.label,'DSP tab',()=>dspGo(k)]);
+  for(const [k,v] of Object.entries(antTasks)) cmds.push(['Antenna & RF',v.label,'RF tab',()=>antGo(k)]);
+  for(const [k,v] of Object.entries(anaTasks)) cmds.push(['Analog Design',v.label,'Analog tab',()=>anaGoto(k)]);
+  if(typeof StudioExport!=='undefined'&&StudioExport.blocks){
+    for(const [id,b] of Object.entries(StudioExport.blocks)) cmds.push(['Studio Block · '+b.cat,b.name,b.desc,()=>{switchTab('studio');}]);
+  }
+  let shown=[];
+  const draw=q=>{
+    const toks=q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    shown=cmds.filter(c=>toks.every(t=>(c[0]+' '+c[1]+' '+c[2]).toLowerCase().includes(t))).slice(0,18);
+    list.innerHTML=shown.length?shown.map((c,i)=>'<button type="button" data-ci="'+i+'" style="display:flex;justify-content:space-between;gap:12px;width:100%;text-align:left;padding:7px 10px;border:0;border-bottom:1px solid var(--border);background:transparent;color:var(--text);cursor:pointer"><span><b>'+esc(c[1])+'</b> <small style="color:var(--muted)">'+esc(c[2])+'</small></span><small style="color:var(--cyan);white-space:nowrap">'+esc(c[0])+'</small></button>').join(''):'<div style="padding:12px;color:var(--muted)">No matching tools or exports.</div>';
+    list.querySelectorAll('[data-ci]').forEach(btn=>btn.onclick=()=>{dlg.close();shown[+btn.dataset.ci][3]();});
+  };
+  inp.value=initial||'';
+  inp.oninput=()=>draw(inp.value);
+  inp.onkeydown=e=>{if(e.key==='Enter'&&shown.length){e.preventDefault();dlg.close();shown[0][3]();}};
+  draw(inp.value);
+  if(!dlg.open)dlg.showModal();
+  inp.focus();
+}
+function initCommandPalette(){
+  window.addEventListener('keydown',e=>{
+    if((e.metaKey||e.ctrlKey)&&e.shiftKey&&e.key.toLowerCase()==='k'){e.preventDefault();openCommandPalette('');}
+  });
+  const dlg=ui('cmdPal');
+  if(dlg)dlg.onclick=e=>{if(e.target===dlg)dlg.close();};
+}
 if(typeof ELEMENTS === 'undefined' || ELEMENTS.length === 0){
   document.getElementById('count').textContent = 'data missing - elements.js not loaded';
 } else {
@@ -20627,5 +20665,12 @@ if(typeof ELEMENTS === 'undefined' || ELEMENTS.length === 0){
   console.log('Loaded '+ELEMENTS.length+' elements, '+numProps().length+' numeric properties');
 }
 </script>
+<dialog id="cmdPal" aria-label="Quick command palette" style="width:min(580px,92vw);padding:0;border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--text);box-shadow:0 18px 48px rgba(0,0,0,.55)">
+  <div style="display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--border)">
+    <input id="cmdPalIn" type="search" placeholder="Jump to any workbench, calculator, Studio block, or export (⌘K)…" aria-label="Command palette search" style="flex:1;background:transparent;border:0;color:var(--text);font:inherit;font-size:14px;outline:none">
+    <kbd style="font-size:11px;color:var(--muted)">Esc</kbd>
+  </div>
+  <div id="cmdPalList" style="max-height:55vh;overflow:auto"></div>
+</dialog>
 </body>
 </html>
