@@ -384,6 +384,20 @@ const StudioExport=(()=>{
       wire('V1.a','O1.ctrl'); wire('O1.a','O1.neg'); wire('O1.a','C1.a'); port('J1',456,192,'OUT','O1.a');
       return p;
     }
+    if(topo==='ota_5t'){
+      const v=s.values, o=s.ota, kn=Math.max(1e-4,v.kn*1e-6*(o.w1/Math.max(0.05,o.l1))), kp=Math.max(1e-4,(v.kp||90)*1e-6*(o.w2/Math.max(0.05,o.l2)));
+      const {p,add,wire,gnd,port}=mkProj('IC 5T CMOS OTA ('+v.vdd+' V)','dc',{probes:['v:J1.a','i:M3','','']});
+      add('V','V1',72,216,v.vdd,1); add('V','V2',72,336,v.vdd*0.55,1); add('V','V3',72,444,v.vtn+0.25,1);
+      add('F','F1',252,132,kp,0,{vt:v.vtp||0.48}); add('F','F2',408,132,kp,0,{vt:v.vtp||0.48});
+      add('M','M1',252,276,kn,0,{vt:v.vtn}); add('M','M2',408,276,kn,0,{vt:v.vtn});
+      add('M','M3',336,408,kn,0,{vt:v.vtn});
+      gnd('G1',72,276,'V1.b'); gnd('G2',72,396,'V2.b'); gnd('G3',72,504,'V3.b'); gnd('G4',336,480,'M3.b');
+      wire('V1.a','F1.b'); wire('V1.a','F2.b'); wire('F1.a','F1.ctrl'); wire('F1.ctrl','F2.ctrl');
+      wire('F1.a','M1.a'); wire('F2.a','M2.a'); wire('M1.b','M3.a'); wire('M2.b','M3.a');
+      wire('V2.a','M1.ctrl'); wire('V2.a','M2.ctrl'); wire('V3.a','M3.ctrl');
+      port('J1',492,204,'OUT','M2.a');
+      return p;
+    }
     if(topo==='mirror'){
       const v = s.values, kp = Math.max(1e-4,v.kn*1e-6*(v.w/Math.max(0.05,v.l)));
       const {p,add,wire,gnd,port} = mkProj('IC NMOS Current Mirror ('+v.w+'/'+v.l+' µm)', 'dc', {probes:['v:J1.a','i:R1','','']});

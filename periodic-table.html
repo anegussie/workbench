@@ -10282,11 +10282,36 @@ function renderIcNoise(box,s){
         '<div class="pb-kpi"><small>1/f Corner (fc)</small><strong>'+icFmt(ev.fcHz/1e3)+' kHz</strong></div>'+
         '<div class="pb-kpi"><small>Total RMS Noise</small><strong>'+icFmt(ev.vrmsTotUv)+' µVrms</strong></div>'+
       '</div>'+svg+
-    '</section></div>';
+    '</section></div>'+
+    (function(){
+      const lay=icLayoutPlan(s);
+      return '<section class="ic-box" style="margin-top:10px"><h3>Finger / Multiplier &amp; Common-Centroid Layout Planner</h3>'+
+        '<div class="ic-fields">'+
+          '<label>Target finger Wf<span class="ic-input"><input type="number" step="0.5" min="0.2" max="50" data-lay="wf" value="'+lay.wfTgt+'"><small>µm</small></span></label>'+
+          '<label>Poly Rsh<span class="ic-input"><input type="number" step="1" min="1" max="200" data-lay="rsh" value="'+lay.rsh+'"><small>Ω/□</small></span></label>'+
+        '</div><div class="pb-kpi-grid">'+
+          '<div class="pb-kpi"><small>Fingers (nf × Wf)</small><strong>'+lay.nf+' × '+icFmt(lay.wf)+' µm</strong></div>'+
+          '<div class="pb-kpi"><small>Gate Resistance Rg</small><strong>'+icFmt(lay.rgOhm)+' Ω</strong></div>'+
+          '<div class="pb-kpi"><small>AD / AS (per device)</small><strong>'+icFmt(lay.adUm2)+' µm²</strong></div>'+
+          '<div class="pb-kpi"><small>PD / PS (per device)</small><strong>'+icFmt(lay.pdUm)+' µm</strong></div>'+
+          '<div class="pb-kpi"><small>Common-Centroid Grid</small><strong style="font-size:12px">'+lay.pattern+'</strong></div>'+
+        '</div><small style="display:block;margin-top:4px;color:var(--muted)">SPICE instance params: <code>nf='+lay.nf+' ad='+lay.adUm2.toFixed(2)+'p as='+lay.adUm2.toFixed(2)+'p pd='+lay.pdUm.toFixed(2)+'u ps='+lay.pdUm.toFixed(2)+'u</code></small></section>';
+    })();
   box.querySelectorAll('[data-ek]').forEach(el=>el.onchange=()=>{
     const x = el.valueAsNumber;
     if(Number.isFinite(x)&&x>=0){ s.ekv[el.dataset.ek]=x; icSaveStorage(); renderIcNoise(box,s); }
   });
+  box.querySelectorAll('[data-lay]').forEach(el=>el.onchange=()=>{
+    const x=el.valueAsNumber; if(Number.isFinite(x)&&x>0){ (s.lay||(s.lay={wf:2,rsh:10}))[el.dataset.lay]=x; icSaveStorage(); renderIcNoise(box,s); }
+  });
+}
+function icLayoutPlan(s){
+  const lay=s.lay||(s.lay={wf:2,rsh:10}), W=s.values.w, L=Math.max(0.05,s.values.l);
+  const nf=Math.max(1,Math.round(W/Math.max(0.2,lay.wf))), wf=W/nf;
+  const rgOhm=lay.rsh*wf/(12*nf*L);
+  const diffLen=0.45, adUm2=wf*diffLen*Math.ceil(nf/2), pdUm=(2*wf+2*diffLen)*Math.ceil(nf/2);
+  const pattern=nf>=4?'D A B B A D / D B A A B D':'D A B B A D';
+  return {wfTgt:lay.wf,rsh:lay.rsh,nf,wf,rgOhm,adUm2,pdUm,pattern};
 }
 
 // ─── CMOS Transistor-Level IC Schematic Engine & xschem (.sch) Exporter ───
@@ -10710,11 +10735,42 @@ function renderIcPll(box,s){
         '<div class="pb-kpi"><small>Settling Error</small><strong>'+icFmt(ev.settleErrLsb)+' LSB</strong></div>'+
         '<div class="pb-kpi"><small>DAC 3σ DNL / INL</small><strong>'+icFmt(ev.dnl3SigLsb)+' / '+icFmt(ev.inl3SigLsb)+' LSB</strong></div>'+
       '</div>'+icSarSchematicSvg(pl,ev)+
-    '</section></div>';
+    '</section></div>'+
+    (function(){
+      const cm=s.comp||(s.comp={clFf:15,gmMs:0.4,vinMv:1.0,fclkMhz:100,wIn:4,lIn:0.18});
+      const r=icEvaluateComp(s);
+      return '<section class="ic-box" style="margin-top:10px"><h3>Dynamic / StrongARM Comparator Designer</h3>'+
+        '<div class="ic-fields">'+
+          '<label>Latch Cap CL<span class="ic-input"><input type="number" step="1" min="1" data-cmp="clFf" value="'+cm.clFf+'"><small>fF</small></span></label>'+
+          '<label>Regen gm<span class="ic-input"><input type="number" step="0.05" min="0.02" data-cmp="gmMs" value="'+cm.gmMs+'"><small>mS</small></span></label>'+
+          '<label>Overdrive ΔVin<span class="ic-input"><input type="number" step="0.2" min="0.05" data-cmp="vinMv" value="'+cm.vinMv+'"><small>mV</small></span></label>'+
+          '<label>Clock fCLK<span class="ic-input"><input type="number" step="10" min="1" data-cmp="fclkMhz" value="'+cm.fclkMhz+'"><small>MHz</small></span></label>'+
+        '</div><div class="pb-kpi-grid">'+
+          '<div class="pb-kpi"><small>Regen τ = CL/gm</small><strong>'+icFmt(r.tauPs)+' ps</strong></div>'+
+          '<div class="pb-kpi"><small>Decision Time (vs T/2)</small><strong>'+icFmt(r.tDecPs)+' ps '+boardBadge(r.metaOk?'pass':'fail',r.metaOk?'OK':'Metastable')+'</strong></div>'+
+          '<div class="pb-kpi"><small>kT/C Input Noise</small><strong>'+icFmt(r.noiseUv)+' µVrms</strong></div>'+
+          '<div class="pb-kpi"><small>Pelgrom 3σ Offset</small><strong>'+icFmt(r.vos3Mv)+' mV</strong></div>'+
+          '<div class="pb-kpi"><small>Kickback on Cs</small><strong>'+icFmt(r.kbMv)+' mV ('+icFmt(r.qKbFc)+' fC)</strong></div>'+
+        '</div></section>';
+    })();
   box.querySelectorAll('[data-pll]').forEach(el=>el.onchange=()=>{
     const x=el.valueAsNumber; if(Number.isFinite(x)){ s.pll[el.dataset.pll]=x; icSaveStorage(); renderIcPll(box,s); }
   });
+  box.querySelectorAll('[data-cmp]').forEach(el=>el.onchange=()=>{
+    const x=el.valueAsNumber; if(Number.isFinite(x)&&x>0){ (s.comp||(s.comp={clFf:15,gmMs:0.4,vinMv:1.0,fclkMhz:100,wIn:4,lIn:0.18}))[el.dataset.cmp]=x; icSaveStorage(); renderIcPll(box,s); }
+  });
   icBindSvgDl(box);
+}
+function icEvaluateComp(s){
+  const cm=s.comp||{clFf:15,gmMs:0.4,vinMv:1.0,fclkMhz:100,wIn:4,lIn:0.18};
+  const vdd=s.values.vdd||1.8, cl=cm.clFf*1e-15, gm=cm.gmMs*1e-3, vin=Math.max(1e-5,cm.vinMv*1e-3);
+  const tauPs=(cl/gm)*1e12;
+  const tDecPs=tauPs*Math.log(Math.max(1.1,(vdd/2)/vin));
+  const halfClkPs=500e3/Math.max(1,cm.fclkMhz);
+  const kT=1.380649e-23*(s.values.temp+273.15), noiseUv=Math.sqrt(2*kT/cl)*1e6;
+  const avt=s.ekv?.avt||3.5, vos3Mv=3*Math.SQRT2*avt/Math.sqrt(Math.max(0.05,cm.wIn*cm.lIn));
+  const cgd=cm.wIn*0.35e-15, qKbFc=cgd*vdd*1e15, kbMv=(cgd*vdd/Math.max(1e-15,(s.pll?.csamp||2)*1e-12))*1e3;
+  return {tauPs,tDecPs,halfClkPs,metaOk:tDecPs<halfClkPs*0.8,noiseUv,vos3Mv,qKbFc,kbMv};
 }
 // ─── Shared Interactive Schematic Canvas Engine (Pan, Wheel-Zoom, Print-Light, 3x PNG, Row Highlight) ───
 function schDownloadPng(svgEl, filename, light){
