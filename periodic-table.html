@@ -15853,6 +15853,54 @@ function dspExportCode(s,lang){
     const mask = (1 << b) - 1, u = (v < 0 ? (1 << b) + v : v) & mask;
     return u.toString(16).toUpperCase().padStart(Math.ceil(b/4),'0');
   };
+  if(lang==='sv_dds'){
+    const phBits=s.comms?.ddsBits||32, fOut=s.comms?.ddsFreq||Math.round(s.fs/16);
+    const ftw=Math.round(fOut*Math.pow(2,phBits)/Math.max(1,s.fs));
+    const amp=(1<<(s.bitsIn-1))-1;
+    const lut=Array.from({length:16},(_,i)=>`    4'd${i}: sin_out = ${s.bitsIn}'sd${Math.round(amp*Math.sin(2*Math.PI*i/16))};`).join('\n');
+    return `// Synthesizable NCO / DDS Phase Accumulator & Sine LUT — ${s.meta.name}
+// Fs = ${s.fs} Hz, Fout = ${fOut} Hz, Phase Width = ${phBits}b, FTW = ${ftw}
+module nco_dds #(
+  parameter int PH_W=${phBits}, OUT_W=${s.bitsIn},
+  parameter logic [PH_W-1:0] FTW=${phBits}'d${ftw}
+)(
+  input  logic clk, rst_n, en,
+  output logic signed [OUT_W-1:0] sin_out
+);
+  logic [PH_W-1:0] phase_acc;
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) phase_acc <= '0;
+    else if (en) phase_acc <= phase_acc + FTW;
+  end
+  always_comb case (phase_acc[PH_W-1 -: 4])
+${lut}
+    default: sin_out = '0;
+  endcase
+endmodule\n`;
+  }
+  if(lang==='rust'){
+    const q=s.bitsCoef-1;
+    return `// Embedded Rust (#![no_std]) Fixed-Point Q${q} FIR Filter — ${s.meta.name}
+#![no_std]
+pub const FIR_TAPS: usize = ${fir.N};
+pub const FIR_Q: u32 = ${q};
+pub const FIR_COEFFS: [i32; FIR_TAPS] = [${fir.hInt.join(', ')}];
+pub struct FirFilter { pub buf: [i32; FIR_TAPS], pub idx: usize }
+impl FirFilter {
+    pub const fn new() -> Self { Self { buf: [0; FIR_TAPS], idx: 0 } }
+    pub fn process(&mut self, x: i32) -> i32 {
+        self.buf[self.idx] = x;
+        let mut acc: i64 = 0;
+        let mut p = self.idx;
+        for &c in FIR_COEFFS.iter() {
+            acc += (self.buf[p] as i64) * (c as i64);
+            p = if p == 0 { FIR_TAPS - 1 } else { p - 1 };
+        }
+        self.idx = (self.idx + 1) % FIR_TAPS;
+        (acc >> FIR_Q) as i32
+    }
+}\n`;
+  }
   if(lang==='sv_cic'){
     const R=s.multi.r, M=s.multi.mDelay, N=s.multi.nStages;
     const wGrowth=Math.ceil(N*Math.log2(Math.max(2,R*M))), wAcc=s.bitsIn+wGrowth;
@@ -16372,8 +16420,39 @@ function renderDspMulti(box,s){
   ui('dspTotDecim').onchange=e=>{ const x=e.target.valueAsNumber; if(x>=4){ s.sync.totDecim=Math.round(x); dspSaveStorage(); renderDspMulti(box,s); } };
   box.querySelectorAll('[data-mu]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>0){ m[el.dataset.mu]=x; dspSaveStorage(); renderDspMulti(box,s); } });
 }
+function dspNearestCoherentBin(fTarget,fs,N){
+  const isPrime=n=>{ if(n<2||n%2===0) return n===2; for(let d=3;d*d<=n;d+=2) if(n%d===0) return false; return true; };
+  const half=Math.floor(N/2)-1, m0=Math.max(3,Math.min(half,Math.round(fTarget*N/Math.max(1,fs))));
+  let best=3;
+  for(let off=0;off<half;off++){
+    if(m0+off<=half&&isPrime(m0+off)){ best=m0+off; break; }
+    if(m0-off>=3&&isPrime(m0-off)){ best=m0-off; break; }
+  }
+  const fCoh=best*fs/N;
+  return {m:best, fCoh, errHz:fCoh-fTarget};
+}
+function dspSignoffReportMd(s){
+  const fir=dspEvaluateFir(s), iir=dspEvaluateIir(s), sb=dspRunSandbox(s,null);
+  const wGrowth=Math.ceil(s.multi.nStages*Math.log2(Math.max(2,s.multi.r*s.multi.mDelay)));
+  return `# DSP Architecture Sign-Off Report — ${s.meta.name} (${s.meta.rev})\n\n`+
+    `## 1. System & Word-Length Budget\n`+
+    `- **Sample Rate (fs):** ${s.fs} Hz · **DSP Clock:** ${s.clkMhz} MHz\n`+
+    `- **Word Lengths:** Input ${s.bitsIn}b · Coeff ${s.bitsCoef}b (Q${s.bitsCoef-1}) · Accumulator ${s.bitsAcc}b\n\n`+
+    `## 2. FIR Filter (${s.fir.type.toUpperCase()}, ${fir.N} taps)\n`+
+    `- **Edges:** fp = ${s.fir.fp} Hz, fsb = ${s.fir.fsb} Hz\n`+
+    `- **Stopband Attenuation:** ${icFmt(fir.minStopDb)} dB (float) / ${icFmt(fir.minStopQDb)} dB (quantized)\n`+
+    `- **Passband Ripple:** ±${icFmt(fir.maxPassRip)} dB · **Group Delay:** ${icFmt(fir.groupDelayMs)} ms (${(fir.N-1)/2} samples)\n\n`+
+    `## 3. IIR Biquad Cascade (${s.iir.family.toUpperCase()}, Order ${s.iir.order}, fc = ${s.iir.fc} Hz)\n`+
+    `- **Max Pole Radius:** ${icFmt(iir.maxPoleR)} (float) / ${icFmt(iir.maxPoleRQ)} (quantized) — **${iir.stableQ?'PASS (Stable)':'FAIL (Unstable)'}**\n\n`+
+    `## 4. Multirate CIC Decimator\n`+
+    `- **Config:** R = ${s.multi.r}, M = ${s.multi.mDelay}, N = ${s.multi.nStages} · **Hogenauer Bit Growth:** +${wGrowth}b (W_ACC = ${s.bitsIn+wGrowth}b)\n\n`+
+    `## 5. Live Fixed-Point Sandbox Verification (IEEE-1241)\n`+
+    `- **SINAD / ENOB:** ${icFmt(sb.sinadMeas)} dB / ${icFmt(sb.enobMeas)} bits\n`+
+    `- **SFDR / THD${sb.imd3Meas!=null?' / IMD3':''}:** ${icFmt(sb.sfdrMeas)} dB / ${icFmt(sb.thdMeas)} dB${sb.imd3Meas!=null?' / '+icFmt(sb.imd3Meas)+' dB':''}\n`+
+    `- **Max Float-vs-Fixed Error:** ${icFmt(sb.maxErrLsb)} LSB · **Clipped Samples:** ${sb.clips}\n`;
+}
 function renderDspFft(box,s){
-  const f = s.fft, ev = dspEvaluateFft(s);
+  const f = s.fft, ev = dspEvaluateFft(s), coh = dspNearestCoherentBin(s.sandbox.f1, s.fs, f.n);
   box.innerHTML = '<div class="pb-split">'+
     '<section class="ic-box"><h3>FFT &amp; framing parameters</h3>'+
       '<div class="ic-fields">'+
@@ -16390,6 +16469,7 @@ function renderDspFft(box,s){
         '<div class="pb-kpi"><small>Complex Multiplies</small><strong>'+icFmt(ev.cmul)+'</strong></div>'+
         '<div class="pb-kpi"><small>Buffer RAM (cf32)</small><strong>'+icFmt(ev.ramKb)+' KB</strong></div>'+
       '</div>'+
+      '<div class="ic-actions" style="margin-top:8px"><span>Coherent prime bin <b>M='+coh.m+'</b> · f_in = <b>'+icFmt(coh.fCoh)+' Hz</b> (Δ '+icFmt(coh.errHz)+' Hz)</span><button id="dspApplyCoh">Apply to Sandbox →</button></div>'+
     '</section>'+
     '<section class="ic-box"><h3>Window function comparison</h3>'+
       '<table class="pb-table"><thead><tr><th>Window</th><th class="num">CG</th><th class="num">ENBW (bins)</th><th class="num">Scallop</th><th class="num">Sidelobe</th></tr></thead><tbody>'+
@@ -16398,6 +16478,7 @@ function renderDspFft(box,s){
     '</section></div>';
   ui('dspFftN').onchange=e=>{ f.n=+e.target.value; dspSaveStorage(); renderDspFft(box,s); };
   ui('dspFftWin').onchange=e=>{ f.win=e.target.value; dspSaveStorage(); renderDspFft(box,s); };
+  ui('dspApplyCoh').onclick=()=>{ s.sandbox.f1=+coh.fCoh.toPrecision(7); dspSaveStorage(); dspGo('sandbox'); };
   box.querySelectorAll('[data-fft]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>=0){ f[el.dataset.fft]=x; dspSaveStorage(); renderDspFft(box,s); } });
 }
 function renderDspFixed(box,s){
@@ -17121,13 +17202,14 @@ function renderDspSchematics(box,s){
 function renderDspExport(box,s){
   const lang = box.dataset.lang || 'c';
   const code = dspExportCode(s,lang);
-  const ext = {python:'py',matlab:'m',verilog:'sv',sv_rtl:'sv',sv_iir:'sv',sv_cic:'sv',sv_csd:'sv',sv_tb:'sv',c_iir:'h',c_test:'c',coe:'coe',mif:'mif',hex:'hex'}[lang] || 'h';
+  const ext = {python:'py',matlab:'m',rust:'rs',verilog:'sv',sv_rtl:'sv',sv_iir:'sv',sv_cic:'sv',sv_dds:'sv',sv_csd:'sv',sv_tb:'sv',c_iir:'h',c_test:'c',coe:'coe',mif:'mif',hex:'hex'}[lang] || 'h';
   box.innerHTML = '<div class="ic-box pb-wide">'+
     '<div class="ic-title"><h3>Filter coefficient, RTL, memory &amp; testbench exporter</h3>'+
       '<select id="dspLangSel" aria-label="Export language" style="width:auto">'+
-        icOption('c','C / CMSIS-DSP FIR (.h)',lang)+icOption('c_iir','C / CMSIS-DSP IIR Biquad (.h)',lang)+icOption('python','Python / SciPy (.py)',lang)+icOption('matlab','MATLAB / Octave (.m)',lang)+
+        icOption('c','C / CMSIS-DSP FIR (.h)',lang)+icOption('c_iir','C / CMSIS-DSP IIR Biquad (.h)',lang)+icOption('rust','Embedded Rust no_std FIR (.rs)',lang)+icOption('python','Python / SciPy (.py)',lang)+icOption('matlab','MATLAB / Octave (.m)',lang)+
         icOption('verilog','SystemVerilog ROM (.sv)',lang)+icOption('sv_rtl','Synthesizable AXI-Stream FIR RTL (.sv)',lang)+
         icOption('sv_iir','Synthesizable IIR Biquad RTL (.sv)',lang)+icOption('sv_cic','Synthesizable CIC Decimator RTL (.sv)',lang)+
+        icOption('sv_dds','Synthesizable NCO / DDS RTL (.sv)',lang)+
         icOption('sv_csd','Multiplierless CSD Shift-Add RTL (.sv)',lang)+
         icOption('sv_tb','SystemVerilog Self-Checking TB (_tb.sv)',lang)+
         icOption('c_test','C99 Bit-Exact Regression Test (.c)',lang)+
@@ -17144,6 +17226,7 @@ function renderDsp(){
   const projOpts = dspProjects.map(pr=>icOption(pr.id,(pr.state.meta?.name||'Pipeline')+' ('+(pr.state.meta?.rev||'Rev A')+')',dspActiveProjId)).join('');
   v.innerHTML = '<div class="ic-title"><h2>DSP Design Workbench</h2><span>Filters, fixed-point, FFT &amp; multirate</span>'+
     '<button id="dspSimAaf">Simulate AAF in Studio →</button>'+
+    '<button id="dspReport">Sign-Off Report ↓</button>'+
     '<button id="dspSave">Export setup</button><button id="dspRead">Import setup</button>'+
     '<input id="dspFile" aria-label="Import DSP setup JSON" type="file" accept=".json" hidden></div>'+
     '<div class="pb-proj-bar">'+
@@ -17172,6 +17255,7 @@ function renderDsp(){
   ui('dspProjSdr').onclick=()=>dspCreateProject(dspSdrPreset);
   ui('dspProjDel').onclick=()=>{ if(dspProjects.length<=1) return; dspProjects=dspProjects.filter(p=>p.id!==dspActiveProjId); dspSwitchProject(dspProjects[0].id); };
   ui('dspSimAaf').onclick=()=>SchematicStudio.openProject(StudioExport.buildFromDspAaf(s));
+  ui('dspReport').onclick=()=>downloadText('dsp-signoff-report.md',dspSignoffReportMd(s),'text/markdown');
   ui('dspSave').onclick=()=>downloadText('dsp-setup.json',JSON.stringify({format:'DSP-1',task:dspTask,state:s},null,2),'application/json');
   ui('dspRead').onclick=()=>ui('dspFile').click();
   ui('dspFile').onchange=async e=>{

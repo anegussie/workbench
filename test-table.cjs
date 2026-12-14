@@ -493,11 +493,15 @@ suite('DSP design models and workspace', async () => {
       dspExportCode(dspState,'hex').includes('$readmemh') &&
       dspExportCode(dspState,'sv_iir').includes('module iir_biquad_df2t') &&
       dspExportCode(dspState,'sv_cic').includes('module cic_decimator') &&
+      dspExportCode(dspState,'sv_dds').includes('module nco_dds') &&
       dspExportCode(dspState,'c_iir').includes('iir_sos_f32') &&
+      dspExportCode(dspState,'rust').includes('#![no_std]') &&
       dspExportCode(dspState,'matlab').includes('freqz(b_fir') &&
+      dspSignoffReportMd(dspState).includes('DSP Architecture Sign-Off Report') &&
+      dspNearestCoherentBin(1000,48000,1024).m%2===1 &&
       Number.isFinite(dspRunSandbox(dspState,null).imd3Meas) &&
       dspImpulseStepSvg([0.25,0.5,0.25],null).includes('Impulse h[n]') &&
-      !!document.getElementById('dspSimAaf')));
+      !!document.getElementById('dspSimAaf') && !!document.getElementById('dspReport')));
     await task('schematics');
     check('DSP Schematics view switches architectures including Digital AXI-Stream Skid Buffer',await page.evaluate(()=>{
       const ok1 = !!ui('dspSchTopo') && !!ui('dspSvgSch') && !!ui('dspCustom').querySelector('.sch-plot-wrap svg') && ui('dspCustom').querySelectorAll('.pb-kpi').length===4;
