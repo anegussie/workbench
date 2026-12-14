@@ -146,14 +146,16 @@ const StudioScope=(()=>{
         const spurTxt=maxSpurBin?schFmt(maxSpurBin/spec.t,'Hz'):'n/a';
         fftInfo={f0,fs:spec.bins.length*2/spec.t,enob};
         const maxBin=Math.min(spec.bins.length-1,Math.max(spec.k*12,32));
-        const dbFloor=-80;
+        const dbFloor=-120;
         const fX=b=>80+824*(b/Math.max(1,maxBin));
         const fY=db=>16+92*(0-Math.max(dbFloor,Math.min(0,db)))/(0-dbFloor);
         let fSvg='';
         for(let i=0;i<=4;i++){
-          const db=-i*20,y=fY(db);
+          const db=-i*30,y=fY(db);
           fSvg+='<path d="M80 '+y+'H904" stroke="#253849"/><text x="69" y="'+(y+4)+'" text-anchor="end">'+db+' dB</text>';
         }
+        const y12=fY(-74);
+        fSvg+='<path d="M80 '+y12.toFixed(1)+'H904" stroke="#4ade80" stroke-dasharray="4 3" opacity=".55"/><text x="908" y="'+(y12+3).toFixed(1)+'" font-size="9" fill="#4ade80">12b</text>';
         for(let i=0;i<=4;i++){
           const b=Math.round(maxBin*i/4),x=fX(b);
           fSvg+='<path d="M'+x+' 16V108" stroke="#253849"/><text x="'+x+'" y="124" text-anchor="middle">'+schFmt(b/spec.t,'Hz')+'</text>';

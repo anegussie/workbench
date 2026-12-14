@@ -805,7 +805,11 @@ const SchematicStudio=(()=>{
           const snr=20*Math.log10((0.5/Math.SQRT2)/vn);
           const clk=s.parts.find(q=>'VI'.includes(q.t)&&q.hz>0)?.hz||1e6;
           return '<div>kT/C noise<strong>'+schFmt(vn,'Vrms')+'</strong></div><div>kT/C DR (1Vpp)<strong>'+snr.toFixed(1)+' dB · '+((snr-1.76)/6.02).toFixed(1)+' bit</strong></div><div>SC Req @ '+schFmt(clk,'Hz')+'<strong>'+schFmt(1/(clk*p.v),'Ω')+'</strong></div>';
-        })():p.t==='R'&&p.v>0?'<div>Thermal vn (√4kTR)<strong>'+icFmt(Math.sqrt(4*1.380649e-23*((s.ambient??25)+273.15)*p.v)*1e9)+' nV/√Hz</strong></div>':'';
+        })():p.t==='R'&&p.v>0?'<div>Thermal vn (√4kTR)<strong>'+icFmt(Math.sqrt(4*1.380649e-23*((s.ambient??25)+273.15)*p.v)*1e9)+' nV/√Hz</strong></div>':
+        p.t==='L'&&p.v>0?(()=>{
+          const f=s.parts.find(q=>'VI'.includes(q.t)&&q.hz>0)?.hz||1e6,xl=2*Math.PI*f*p.v;
+          return '<div>XL @ '+schFmt(f,'Hz')+'<strong>'+schFmt(xl,'Ω')+(p.dcr>0?' · Q '+icFmt(xl/p.dcr):'')+'</strong></div>';
+        })():p.t==='O'&&(p.gbw||p.slew)?(p.gbw?'<div>GBW<strong>'+schFmt(p.gbw,'Hz')+'</strong></div>':'')+(p.slew?'<div>FPBW (1Vpk)<strong>'+schFmt(p.slew/(2*Math.PI),'Hz')+'</strong></div>':''):'';
         html+='<div class="st-readout"><small>DC operating point</small>'+[['Voltage',v,'V'],['Current',i,'A'],[p.t==='U'?'Output power':'Power',p.t==='U'?-v*i:v*i,'W']].map(([k,x,u])=>'<div>'+k+'<strong>'+schFmt(x,u)+'</strong></div>').join('')+mosInfo+capInfo+badge+'</div>';
       }
       html+=StudioBench.details(p,s,m,dc);

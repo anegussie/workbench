@@ -90,7 +90,13 @@ const StudioExport=(()=>{
       wires:[['J1.a','O1.neg'],['O1.ctrl','G1.a'],['O1.neg','R1.a'],['R1.b','O1.a'],['O1.neg','C1.a'],['C1.b','O1.a'],['O1.a','J2.a']]},
     diff_amp:{cat:'DSP / Mixed-Signal',name:'Diff-to-SE ADC Driver',desc:'Matched 10 kΩ 4-resistor difference amplifier with VREF offset',
       parts:[['R','R1',72,24,1e4,0],['R','R2',192,-48,1e4,0],['R','R3',72,96,1e4,0],['R','R4',192,168,1e4,0],['O','O1',192,48,1e5,0],['J','J1',0,24,0,0,'INN'],['J','J2',0,96,0,0,'INP'],['J','J3',276,168,0,0,'VREF'],['J','J4',276,48,0,0,'OUT']],
-      wires:[['J1.a','R1.a'],['R1.b','O1.neg'],['O1.neg','R2.a'],['R2.b','O1.a'],['J2.a','R3.a'],['R3.b','O1.ctrl'],['O1.ctrl','R4.a'],['R4.b','J3.a'],['O1.a','J4.a']]}
+      wires:[['J1.a','R1.a'],['R1.b','O1.neg'],['O1.neg','R2.a'],['R2.b','O1.a'],['J2.a','R3.a'],['R3.b','O1.ctrl'],['O1.ctrl','R4.a'],['R4.b','J3.a'],['O1.a','J4.a']]},
+    idac_cell:{cat:'DSP / Mixed-Signal',name:'Current-Steering DAC Cell',desc:'NMOS tail current source + differential steering pair for Nyquist DACs',
+      parts:[['M','M1',96,96,0.01,0],['M','M2',240,96,0.01,0],['M','M3',168,216,0.02,0],['G','G1',168,288,0,0],['J','J1',0,96,0,0,'D_P'],['J','J2',336,96,0,0,'D_N'],['J','J3',72,216,0,0,'VBIAS'],['J','J4',96,0,0,0,'IOUTP'],['J','J5',240,0,0,0,'IOUTN']],
+      wires:[['J1.a','M1.ctrl'],['J2.a','M2.ctrl'],['J3.a','M3.ctrl'],['M1.a','J4.a'],['M2.a','J5.a'],['M1.b','M3.a'],['M2.b','M3.a'],['M3.b','G1.a']]},
+    lc_vco:{cat:'DSP / Mixed-Signal',name:'Cross-Coupled LC VCO Core',desc:'2 nH + 2 pF LC tank with cross-coupled NMOS negative-gm pair',
+      parts:[['L','L1',96,48,2e-9,1],['L','L2',240,48,2e-9,1],['C','C1',168,120,2e-12,0],['M','M1',96,216,0.01,0],['M','M2',240,216,0.01,0],['M','M3',168,336,0.02,0],['G','G1',168,408,0,0],['J','J1',168,-24,0,0,'VDD'],['J','J2',24,120,0,0,'VOUTP'],['J','J3',312,120,0,0,'VOUTN'],['J','J4',72,336,0,0,'VBIAS']],
+      wires:[['J1.a','L1.a'],['J1.a','L2.a'],['L1.b','C1.a'],['L2.b','C1.b'],['L1.b','M1.a'],['L2.b','M2.a'],['L1.b','M2.ctrl'],['L2.b','M1.ctrl'],['L1.b','J2.a'],['L2.b','J3.a'],['M1.b','M3.a'],['M2.b','M3.a'],['M3.b','G1.a'],['J4.a','M3.ctrl']]}
   };
 
   function customBlocks(){
