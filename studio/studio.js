@@ -804,7 +804,7 @@ const SchematicStudio=(()=>{
           const vn=Math.sqrt(1.380649e-23*((s.ambient??25)+273.15)/p.v);
           const snr=20*Math.log10((0.5/Math.SQRT2)/vn);
           return '<div>kT/C noise<strong>'+schFmt(vn,'Vrms')+'</strong></div><div>kT/C DR (1Vpp)<strong>'+snr.toFixed(1)+' dB · '+((snr-1.76)/6.02).toFixed(1)+' bit</strong></div>';
-        })():'';
+        })():p.t==='R'&&p.v>0?'<div>Thermal vn (√4kTR)<strong>'+icFmt(Math.sqrt(4*1.380649e-23*((s.ambient??25)+273.15)*p.v)*1e9)+' nV/√Hz</strong></div>':'';
         html+='<div class="st-readout"><small>DC operating point</small>'+[['Voltage',v,'V'],['Current',i,'A'],[p.t==='U'?'Output power':'Power',p.t==='U'?-v*i:v*i,'W']].map(([k,x,u])=>'<div>'+k+'<strong>'+schFmt(x,u)+'</strong></div>').join('')+mosInfo+capInfo+badge+'</div>';
       }
       html+=StudioBench.details(p,s,m,dc);

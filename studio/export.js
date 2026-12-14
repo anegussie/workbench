@@ -78,7 +78,13 @@ const StudioExport=(()=>{
       wires:[['J1.a','F1.b'],['J1.a','F2.b'],['F1.a','M1.a'],['F2.a','M2.a'],['F1.a','F2.ctrl'],['F2.a','F1.ctrl'],['M1.b','M3.a'],['M2.b','M3.a'],['M3.b','G1.a'],['J2.a','M1.ctrl'],['J3.a','M2.ctrl'],['J4.a','M3.ctrl'],['F1.a','J5.a'],['F2.a','J6.a']]},
     sk_aaf:{cat:'DSP / Mixed-Signal',name:'2nd-Order Sallen-Key AAF',desc:'Unity-gain Butterworth 2nd-order anti-aliasing LPF (~10 kHz)',
       parts:[['R','R1',72,48,1000,0],['R','R2',192,48,1000,0],['C','C1',132,-24,2.2e-8,0],['C','C2',264,120,1.1e-8,1],['O','O1',348,48,1e5,0],['G','G1',264,192,0,0],['J','J1',0,48,0,0,'IN'],['J','J2',432,48,0,0,'OUT']],
-      wires:[['J1.a','R1.a'],['R1.b','R2.a'],['R1.b','C1.a'],['C1.b','O1.a'],['R2.b','C2.a'],['C2.b','G1.a'],['R2.b','O1.ctrl'],['O1.a','O1.neg'],['O1.a','J2.a']]}
+      wires:[['J1.a','R1.a'],['R1.b','R2.a'],['R1.b','C1.a'],['C1.b','O1.a'],['R2.b','C2.a'],['C2.b','G1.a'],['R2.b','O1.ctrl'],['O1.a','O1.neg'],['O1.a','J2.a']]},
+    cap_dac4:{cat:'DSP / Mixed-Signal',name:'4-Bit Cap SAR DAC Array',desc:'Binary-weighted 1C/2C/4C/8C + 1C dummy charge-redistribution array',
+      parts:[['C','C1',72,96,1e-13,1],['C','C2',168,96,2e-13,1],['C','C3',264,96,4e-13,1],['C','C4',360,96,8e-13,1],['C','C5',0,96,1e-13,1],['G','G1',0,168,0,0],['J','J1',72,168,0,0,'B0'],['J','J2',168,168,0,0,'B1'],['J','J3',264,168,0,0,'B2'],['J','J4',360,168,0,0,'B3'],['J','J5',432,24,0,0,'VTOP']],
+      wires:[['C5.b','G1.a'],['C5.a','C1.a'],['C1.a','C2.a'],['C2.a','C3.a'],['C3.a','C4.a'],['C4.a','J5.a'],['C1.b','J1.a'],['C2.b','J2.a'],['C3.b','J3.a'],['C4.b','J4.a']]},
+    pll_lpf:{cat:'DSP / Mixed-Signal',name:'PLL 2nd-Order Loop Filter',desc:'Charge-pump stabilizing zero (4.7 kΩ + 100 pF) + 10 pF ripple cap',
+      parts:[['R','R1',96,72,4700,1],['C','C1',96,168,1e-10,1],['C','C2',216,120,1e-11,1],['G','G1',96,240,0,0],['G','G2',216,240,0,0],['J','J1',0,24,0,0,'CP_IN'],['J','J2',288,24,0,0,'VCTRL']],
+      wires:[['J1.a','R1.a'],['R1.a','C2.a'],['C2.a','J2.a'],['R1.b','C1.a'],['C1.b','G1.a'],['C2.b','G2.a']]}
   };
 
   function customBlocks(){

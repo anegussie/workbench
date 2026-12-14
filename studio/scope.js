@@ -263,6 +263,13 @@ const StudioScope=(()=>{
       if(fLo&&fHi)chips.push(['BW',schFmt(fHi-fLo,'Hz')]);
       if(f0db!=null)chips.push(['f_c (0 dB)',schFmt(f0db,'Hz')],['PM',pm.toFixed(1)+'°']);
       if(f180!=null)chips.push(['GM',gm.toFixed(1)+' dB']);
+      if(math?.mode==='diff'&&ch0&&ch1){
+        let dPk=0;for(let j=1;j<math.vals.length;j++)if(math.vals[j]>math.vals[dPk])dPk=j;
+        const [m1,p1]=pts[dPk].values[0],[m2,p2]=pts[dPk].values[1];
+        const cm=0.5*Math.hypot(m1*Math.cos(p1*Math.PI/180)+m2*Math.cos(p2*Math.PI/180),m1*Math.sin(p1*Math.PI/180)+m2*Math.sin(p2*Math.PI/180));
+        const dMag=Math.max(1e-15,math.vals[dPk]);
+        chips.push(['Diff Peak',(20*Math.log10(dMag)).toFixed(1)+' dB'],['CMRR',Math.min(140,20*Math.log10(dMag/Math.max(1e-15,cm))).toFixed(1)+' dB']);
+      }
       measHtml='<div data-scope-meas style="display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:4px;font-size:11px;color:#cbd5e1">'+
         chips.map(([k,v],idx)=>idx?'<span>'+k+' <b>'+v+'</b></span>':'<span style="color:'+colors[active.i]+'"><b>'+k+':</b></span>').join(' ')+'</div>';
     }
