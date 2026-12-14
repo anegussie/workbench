@@ -1,0 +1,16 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "instructions": [
+    "AGENTS.md"
+  ],
+  "mcp": {
+    "ic-design-workbench": {
+      "type": "local",
+      "command": [
+        "node",
+        "scripts/ic-mcp.cjs"
+      ],
+      "enabled": true
+    }
+  }
+}
