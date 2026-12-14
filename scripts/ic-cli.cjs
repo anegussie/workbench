@@ -35,17 +35,40 @@ function loadIcRuntime() {
   const fStart = script.indexOf('const icFields = {');
   const fEnd = script.indexOf('};', fStart) + 2;
   if (fStart >= 0) vm.runInContext(script.slice(fStart, fEnd).replace('const icFields =', 'globalThis.icFields ='), ctx);
-  vm.runInContext(icCore, ctx);
+  vm.runInContext(icCore + '\n;globalThis.icNodePresets=icNodePresets;', ctx);
   vm.runInContext(icExt + '\n;globalThis.icFabFields=icFabFields;globalThis.icStudies=icStudies;', ctx);
   return ctx;
 }
 
+function normalizeNode(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return '';
+  if (/sky130|130/.test(s)) return 'sky130';
+  if (/gf180|180/.test(s)) return 'gf180';
+  if (/65/.test(s)) return 'n65';
+  if (/28/.test(s)) return 'n28';
+  return s;
+}
+
 function buildState(ctx, opts = {}) {
-  let s = opts.node === 'sky130' ? ctx.icSkyOtaPreset() : ctx.icDefaults();
-  if (opts.node && opts.node !== 'sky130' && ctx.icNodePresets[opts.node]) ctx.icApplyNode(s, opts.node);
+  const node = normalizeNode(opts.node);
+  let s = node === 'sky130' ? ctx.icSkyOtaPreset() : ctx.icDefaults();
+  if (node && node !== 'sky130' && ctx.icNodePresets[node]) ctx.icApplyNode(s, node);
   if (opts.spec) s = ctx.icParseSpecPrompt(opts.spec, s).state;
-  if (opts.ota && typeof opts.ota === 'object') Object.assign(s.ota, opts.ota);
-  if (opts.corners && typeof opts.corners === 'object') Object.assign(s.corners, opts.corners);
+  if (opts.ota && typeof opts.ota === 'object') {
+    const allowed = ctx.icDefaultOta();
+    for (const k of Object.keys(allowed)) {
+      const v = opts.ota[k];
+      if (v === undefined) continue;
+      if (k === 'topo' && (v === 'miller' || v === 'folded')) s.ota.topo = v;
+      else if (k === 'parasitics' && typeof v === 'boolean') s.ota.parasitics = v;
+      else if (typeof v === 'number' && Number.isFinite(v) && v >= 0) s.ota[k] = v;
+    }
+  }
+  if (opts.corners && typeof opts.corners === 'object') {
+    const allowed = ctx.icDefaultCorners();
+    for (const k of Object.keys(allowed)) if (opts.corners[k] !== undefined) s.corners[k] = opts.corners[k];
+  }
   return ctx.icValidate(s);
 }
 

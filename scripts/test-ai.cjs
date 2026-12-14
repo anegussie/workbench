@@ -35,8 +35,8 @@ function check(name, cond, detail = '') {
   const pvt = runCommand('pvt', { spec: 'SKY130 Miller OTA 65 dB 40 MHz 60 deg 3 pF 350 uW' });
   check('ic-cli runs 45-corner PVT and Sensitivity Fix Advisor', pvt.margins.length === 5 && pvt.fixes.length >= 1);
 
-  const opt = runCommand('optimize', { spec: 'GF180 Folded OTA 60 dB 35 MHz 60 deg 2 pF 900 uW' });
-  check('ic-opt optimizes 8 continuous variables across 45 corners', opt.gap === 0 && opt.pareto.length >= 2);
+  const opt = runCommand('optimize', { node: 'GF180', spec: 'GF180 Folded OTA 60 dB 35 MHz 60 deg 2 pF 900 uW', ota: { extra_llm_field: 'ignored' } });
+  check('ic-opt optimizes 8 continuous variables across 45 corners (with node normalization)', opt.gap === 0 && opt.pareto.length >= 2);
 
   const cu = runCommand('element', { symbol: 'Cu' });
   const si = runCommand('silicon', { node: 'sky130' });
