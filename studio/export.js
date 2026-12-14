@@ -963,6 +963,23 @@ if __name__ == "__main__":
 `;
   }
 
-  return {blocks,customBlocks,saveCustomBlock,insertBlock,insertSheet,pcbSummary,sendToPcb,kicadSch,xschemSch,ltspiceAsc,importLtspiceAsc,spice,pythonNgspice,bomCsv,fabBomCsv,touchstoneS2p,reportMd,projectJson,
+  function kicadNetlist(s,m){
+    const defPkg={R:'0603',C:'0603',L:'1210',D:'SOD-123',Z:'SOD-123',Q:'SOT-23',P:'SOT-23',M:'SOT-23',F:'SOT-23',U:'SOT-223',O:'SOIC-8'};
+    const comps=s.parts.filter(p=>!'GJ'.includes(p.t)).map(p=>'    (comp (ref "'+p.id+'") (value '+JSON.stringify(StudioDrawing.value(p))+') (footprint '+JSON.stringify(p.pkg||defPkg[p.t]||'SMD')+'))');
+    let code=1;
+    const nets=[];
+    for(const [net,pins] of m.groups){
+      const nodes=pins.map(pin=>{
+        const [ref,pk]=pin.split('.'), part=s.parts.find(o=>o.id===ref);
+        if(!part||'GJ'.includes(part.t))return null;
+        const pnum=Object.keys(StudioParts.pins(part)).indexOf(pk)+1;
+        return '      (node (ref "'+ref+'") (pin "'+(pnum||1)+'"))';
+      }).filter(Boolean);
+      if(nodes.length)nets.push('    (net (code "'+(code++)+'") (name '+JSON.stringify(net)+')\n'+nodes.join('\n')+')');
+    }
+    return '(export (version "E")\n  (design (source '+JSON.stringify(s.name||'Schematic Studio')+') (tool "Schematic Studio"))\n  (components\n'+comps.join('\n')+'\n  )\n  (nets\n'+nets.join('\n')+'\n  )\n)\n';
+  }
+
+  return {blocks,customBlocks,saveCustomBlock,insertBlock,insertSheet,pcbSummary,sendToPcb,kicadSch,kicadNetlist,xschemSch,ltspiceAsc,importLtspiceAsc,spice,pythonNgspice,bomCsv,fabBomCsv,touchstoneS2p,reportMd,projectJson,
     buildFromAnalog,buildFromIc,buildFromPcb,buildFromDsp,buildFromDspAaf,buildFromAnt,buildFromRfFilter,importSpice,simplifiedModels};
 })();

@@ -636,7 +636,7 @@ suite('Schematic Studio interchange and wire editing',async()=>{
       const aafConn=StudioParts.connect(aafProj);
       const ascTxt=StudioExport.ltspiceAsc(aafProj,aafConn);
       const ascRe=StudioExport.importLtspiceAsc(ascTxt);
-      const extOk=ascTxt.includes('Version 4')&&ascRe.parts.length>=6&&StudioExport.pythonNgspice(aafProj,aafConn).includes('ngspice')&&StudioExport.fabBomCsv(aafProj).includes('Designator,Footprint,Quantity')&&StudioExport.touchstoneS2p(aafProj,aafConn,null).includes('# Hz S DB R 50');
+      const extOk=ascTxt.includes('Version 4')&&ascRe.parts.length>=6&&StudioExport.kicadNetlist(aafProj,aafConn).includes('(export (version "E")')&&StudioExport.pythonNgspice(aafProj,aafConn).includes('ngspice')&&StudioExport.fabBomCsv(aafProj).includes('Designator,Footprint,Quantity')&&StudioExport.touchstoneS2p(aafProj,aafConn,null).includes('# Hz S DB R 50')&&boardKicadDru(board).includes('(version 1)')&&Math.abs(antTouchstoneToZl('# MHz S RI R 50\n2450 0.3333 0.0\n',2450,50).rl-100)<1;
       const icBlocksOk=['cmos_inv','cmos_mirror','cmos_cascode','cmos_diff','cmos_ota5','cmos_miller','ac_loop_break','sc_sh','sc_integ','r2r_dac4','cmos_tgate','cmos_comp','sk_aaf','cap_dac4','pll_lpf','tia_stage','diff_amp','idac_cell','lc_vco'].every(k=>!!StudioExport.blocks[k])&&!aafConn.faults.length&&aafProj.mode==='ac'&&extOk;
       const wlLabel=StudioDrawing.value(ota5.parts.find(p=>p.id==='M1'));
       return {examples,src,bad,zOk:zOut>5.0&&zOut<5.8&&zRt.parts.some(p=>p.t==='Z'&&p.v===5.1),

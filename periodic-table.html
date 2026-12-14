@@ -14585,6 +14585,15 @@ function renderBoardKicad(v,s){
   ui('pbReviewDl').onclick=()=>downloadText('pcb-design-review.md',boardReviewMarkdown(s),'text/markdown');
 }
 
+function boardKicadDru(s){
+  const v=s.values||{}, wMin=Math.max(0.1,+(v.traceWidth||0.15)), clr=Math.max(0.1,+(v.clearance||0.15));
+  const gap=Math.max(0.1,+(v.diffGap||0.15)), drill=Math.max(0.15,+(v.viaDrill||0.25));
+  return `(version 1)\n# KiCad 8 Custom Design Rules — ${s.meta?.name||'PCB'} (${s.meta?.rev||'Rev A'})\n`+
+    `(rule "min_track_width"\n  (constraint track_width (min ${wMin.toFixed(3)}mm)))\n`+
+    `(rule "ipc_clearance"\n  (constraint clearance (min ${clr.toFixed(3)}mm)))\n`+
+    `(rule "diff_pair_gap"\n  (constraint diff_pair_gap (opt ${gap.toFixed(3)}mm)))\n`+
+    `(rule "min_via_drill"\n  (constraint hole_size (min ${drill.toFixed(3)}mm)))\n`;
+}
 function renderBoard(){
   const s=board, task=boardTasks[boardTask], v=ui('pcb-view'), saved=boardViews.get(boardTask);
   boardMetric=saved?.metric??0;
@@ -14592,6 +14601,7 @@ function renderBoard(){
   const railOptions=s.rails.map((r,i)=>icOption(i,r.name,s.rail)).join('');
   const projOptions=boardProjects.map(pr=>icOption(pr.id,(pr.board.meta?.name||'Board')+' ('+(pr.board.meta?.rev||'Rev A')+')',boardActiveProjId)).join('');
   v.innerHTML='<div class="ic-title"><h2>PCB Design Workbench</h2><span>Verification &amp; calculators</span>'+
+    '<button id="pbDru">KiCad Rules (.kicad_dru) ↓</button>'+
     '<button id="pbSave">Export setup</button><button id="pbRead">Import setup</button>'+
     '<input id="pbFile" aria-label="Import PCB setup JSON" type="file" accept=".json" hidden></div>'+
     '<div class="pb-proj-bar">'+
@@ -14678,6 +14688,7 @@ function renderBoard(){
     if(boardBase) boardUnits(boardBase,e.target.value);
     boardViews.clear(); boardSaveStorage(); renderBoard();
   };
+  ui('pbDru').onclick=()=>downloadText((s.meta?.name||'board').replace(/[^A-Za-z0-9_-]+/g,'-')+'.kicad_dru',boardKicadDru(s),'text/plain');
   ui('pbSave').onclick=()=>downloadText('pcb-setup.json',JSON.stringify(boardSetup(),null,2),'application/json');
   ui('pbRead').onclick=()=>ui('pbFile').click();
   ui('pbFile').onchange=async e=>{
@@ -17992,6 +18003,36 @@ function renderAntPatch(box,s){
   ui('antSub').onchange=e=>{ p.sub=e.target.value; if(antSubstrates[p.sub]){ p.er=antSubstrates[p.sub].er; p.tand=antSubstrates[p.sub].tand; } antSaveStorage(); renderAntPatch(box,s); };
   box.querySelectorAll('[data-ap]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>=0){ p[el.dataset.ap]=x; if(el.dataset.ap==='er'||el.dataset.ap==='tand') p.sub='custom'; antSaveStorage(); renderAntPatch(box,s); } });
 }
+function antTouchstoneToZl(text,fTargetMhz,z0Def){
+  let fMul=1e6, fmt='MA', z0=z0Def||50;
+  const pts=[];
+  for(const raw of String(text||'').split(/\r?\n/)){
+    const line=raw.replace(/!.*$/,'').trim();if(!line)continue;
+    if(line.startsWith('#')){
+      const t=line.slice(1).trim().toUpperCase().split(/\s+/);
+      if(t.includes('HZ'))fMul=1e-6; else if(t.includes('KHZ'))fMul=1e-3; else if(t.includes('GHZ'))fMul=1e3; else fMul=1;
+      if(t.includes('RI'))fmt='RI'; else if(t.includes('DB'))fmt='DB'; else fmt='MA';
+      const ri=t.indexOf('R'); if(ri>=0&&Number.isFinite(+t[ri+1])) z0=+t[ri+1];
+      continue;
+    }
+    const a=line.split(/\s+/).map(Number);
+    if(a.length>=3&&a.slice(0,3).every(Number.isFinite)){
+      let gr, gi;
+      if(fmt==='RI'){ gr=a[1]; gi=a[2]; }
+      else{
+        const mag=fmt==='DB'?Math.pow(10,a[1]/20):a[1], rad=a[2]*Math.PI/180;
+        gr=mag*Math.cos(rad); gi=mag*Math.sin(rad);
+      }
+      pts.push({fMhz:a[0]*fMul, gr, gi});
+    }
+  }
+  if(!pts.length) throw Error('No Touchstone S11 points found.');
+  let best=pts[0];
+  for(const p of pts) if(Math.abs(p.fMhz-fTargetMhz)<Math.abs(best.fMhz-fTargetMhz)) best=p;
+  const dr=1-best.gr, di=-best.gi, den=Math.max(1e-9,dr*dr+di*di);
+  const rl=z0*((1+best.gr)*dr+best.gi*di)/den, xl=z0*(best.gi*dr-(1+best.gr)*di)/den;
+  return {fMhz:best.fMhz, rl:Math.max(0.5,+rl.toFixed(2)), xl:+xl.toFixed(2), count:pts.length};
+}
 function renderAntSmith(box,s){
   const sm = s.smith, ev = antEvaluateSmith(s);
   const swW=460, swH=124, fMin=ev.sweep[0].fMhz, fMax=ev.sweep.at(-1).fMhz;
@@ -18027,9 +18068,18 @@ function renderAntSmith(box,s){
         '<div class="pb-warn-item info"><b>T-Network (Q='+icFmt(ev.qUse)+'):</b> Series L1 '+icFmt(ev.tL1Nh)+' nH · Shunt C '+icFmt(ev.tCPf)+' pF · Series L2 '+icFmt(ev.tL2Nh)+' nH</div>'+
         '<div class="pb-warn-item info"><b>Single Shunt Open Stub:</b> Distance d = '+icFmt(ev.dLam)+'λ ('+icFmt(ev.dMm)+' mm) · Stub length l = '+icFmt(ev.lStubLam)+'λ ('+icFmt(ev.lStubMm)+' mm)</div>'+
       '</div>'+swSvg+
-      '<div class="ic-actions" style="margin-top:6px"><button id="antSmSim">Simulate Match in Studio →</button></div>'+
+      '<div class="ic-actions" style="margin-top:6px"><button id="antSmSim">Simulate Match in Studio →</button><button id="antSmVna">Load VNA .s1p/.s2p</button><input id="antSmVnaFile" aria-label="Import Touchstone VNA file" type="file" accept=".s1p,.s2p,.txt" hidden></div>'+
     '</section></div>';
   ui('antSmSim').onclick=()=>SchematicStudio.openProject(StudioExport.buildFromAnt(s));
+  ui('antSmVna').onclick=()=>ui('antSmVnaFile').click();
+  ui('antSmVnaFile').onchange=async e=>{
+    const f=e.target.files[0]; if(!f) return;
+    try{
+      const r=antTouchstoneToZl(await f.text(),s.fMhz,s.z0);
+      sm.rl=r.rl; sm.xl=r.xl; antSaveStorage(); renderAntSmith(box,s);
+    }catch{}
+    e.target.value='';
+  };
   box.querySelectorAll('[data-sm]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)){ sm[el.dataset.sm]=x; antSaveStorage(); renderAntSmith(box,s); } });
 }
 function antEvaluatePhaseNoise(s){
