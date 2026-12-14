@@ -616,6 +616,11 @@ suite('Schematic Studio design bench',async()=>{
     const fftOk = await page.evaluate(()=>
       !!document.querySelector('#studio-view [data-scope-fft] svg') &&
       document.querySelector('#studio-view [data-scope-fft]').textContent.includes('FFT Spectrum'));
+    await st('math').selectOption('xy');
+    const xyOk = await page.evaluate(()=>
+      !!document.querySelector('#studio-view [data-scope-xy] [data-xy-trace]') &&
+      document.querySelector('#studio-view [data-scope-meas]').textContent.includes('Vpp') &&
+      document.querySelector('#studio-view [data-scope-meas]').textContent.includes('RMS'));
     await st('math').selectOption('off');
     await st('stepPart').selectOption('R1');
     const step3 = await page.evaluate(()=>
@@ -625,9 +630,15 @@ suite('Schematic Studio design bench',async()=>{
     const step5 = await page.evaluate(()=>
       document.querySelectorAll('#studio-view [data-step-trace]').length === 5);
     await st('stepPart').selectOption('');
-    check('Oscilloscope Math (CH1−CH2, CH1×CH2, live FFT) and multi-trace .step sweep work cleanly',
-      diffOk && pwrOk && fftOk && step3 && step5,
-      JSON.stringify({diffOk,pwrOk,fftOk,step3,step5}));
+    await page.fill('#studio-view [data-st="find"]','C1');
+    await page.press('#studio-view [data-st="find"]','Enter');
+    await st('preset').selectOption('100n_X7R');
+    const presetOk = await page.evaluate(()=>
+      document.querySelector('#studio-view [data-st="pkg"]').value === '0603 MLCC' &&
+      +document.querySelector('#studio-view [data-st="maxV"]').value === 50);
+    check('Oscilloscope Math (CH1−CH2, CH1×CH2, live FFT, XY), Auto-Measurements, .step sweep and Part Library presets work cleanly',
+      diffOk && pwrOk && fftOk && xyOk && step3 && step5 && presetOk,
+      JSON.stringify({diffOk,pwrOk,fftOk,xyOk,step3,step5,presetOk}));
     check('no design bench page errors',!errs.length,errs.join('; '));
   }finally{await browser.close();}
 });

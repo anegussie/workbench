@@ -377,6 +377,45 @@ const SchematicStudio=(()=>{
     }
     group.clear();selected=d.part||(d.wire!=null?'@'+d.wire:null);refresh();
   }
+  const partPresets={
+    D:[
+      ['1N4148','1N4148 (Fast Si, 0.7V)',{pkg:'1N4148 SOD-123',v:1e-9,maxV:75,maxA:.2,limit:.3,theta:350,tmax:150}],
+      ['1N5819','1N5819 (Schottky, 0.35V)',{pkg:'1N5819 DO-41',v:1e-5,maxV:40,maxA:1,limit:1,theta:80,tmax:125}],
+      ['1N4007','1N4007 (Rectifier, 1kV 1A)',{pkg:'1N4007 DO-41',v:5e-9,maxV:1000,maxA:1,limit:1.5,theta:50,tmax:150}],
+      ['LED_R','Red LED (Vf ≈ 1.8V, 20mA)',{pkg:'0603 Red LED',v:1e-18,maxV:5,maxA:.025,limit:.06,theta:400,tmax:100}]
+    ],
+    Q:[
+      ['2N2222A','2N2222A (NPN, β=200, 0.6A)',{pkg:'2N2222A TO-92',v:200,maxV:40,maxA:.6,limit:.5,theta:200,tmax:150}],
+      ['2N3904','2N3904 (NPN, β=150, 0.2A)',{pkg:'2N3904 SOT-23',v:150,maxV:40,maxA:.2,limit:.35,theta:350,tmax:150}],
+      ['BC547B','BC547B (NPN, β=300, 0.1A)',{pkg:'BC547B TO-92',v:300,maxV:45,maxA:.1,limit:.5,theta:200,tmax:150}]
+    ],
+    M:[
+      ['2N7002','2N7002 (60V 0.3A, 2Ω)',{pkg:'2N7002 SOT-23',v:.08,vt:2.1,ron:2,cgs:35e-12,qg:.5e-9,maxV:60,maxA:.3,limit:.35,theta:350,tmax:150}],
+      ['BS170','BS170 (60V 0.5A, 1.8Ω)',{pkg:'BS170 TO-92',v:.12,vt:2.0,ron:1.8,cgs:40e-12,qg:.7e-9,maxV:60,maxA:.5,limit:.83,theta:150,tmax:150}],
+      ['Si2302','Si2302 (20V 2.5A, 60mΩ)',{pkg:'Si2302 SOT-23',v:4,vt:.95,ron:.06,cgs:340e-12,qg:3.2e-9,maxV:20,maxA:2.5,limit:.75,theta:166,tmax:150}],
+      ['IRLZ44N','IRLZ44N (55V 47A, 22mΩ)',{pkg:'IRLZ44N TO-220',v:18,vt:1.6,ron:.022,cgs:1.7e-9,qg:48e-9,maxV:55,maxA:47,limit:110,theta:62,tmax:175}]
+    ],
+    O:[
+      ['LM358','LM358 (1MHz, 0.3V/µs)',{pkg:'LM358 SOIC-8',v:1e5,sat:13.5,gbw:1e6,slew:3e5,vos:2e-3,en:40e-9,rail:15}],
+      ['TL072','TL072 (3MHz, 13V/µs, JFET)',{pkg:'TL072 SOIC-8',v:2e5,sat:13.5,gbw:3e6,slew:13e6,vos:3e-3,en:18e-9,rail:15}],
+      ['OPA2134','OPA2134 (8MHz, 20V/µs, Audio)',{pkg:'OPA2134 SOIC-8',v:1e6,sat:13.5,gbw:8e6,slew:20e6,vos:.5e-3,en:8e-9,rail:15}],
+      ['OPA320','OPA320 (20MHz, 10V/µs, R-R)',{pkg:'OPA320 SOT-23-5',v:5e5,sat:5,gbw:20e6,slew:10e6,vos:.15e-3,en:7e-9,rail:5.5}]
+    ],
+    U:[
+      ['LM7805','LM7805 (5V 1A, 2V drop)',{pkg:'LM7805 TO-220',v:5,drop:2,iq:5e-3,minC:.1e-6,maxV:35,maxA:1,limit:15,theta:50,tmax:125}],
+      ['AMS1117','AMS1117-3.3 (3.3V 1A, 1.1V drop)',{pkg:'AMS1117-3.3 SOT-223',v:3.3,drop:1.1,iq:5e-3,minC:22e-6,maxV:15,maxA:1,limit:1.2,theta:90,tmax:125}],
+      ['TPS7A47','TPS7A4700 (3.3V 1A, 0.3V LDO)',{pkg:'TPS7A4700 QFN-20',v:3.3,drop:.31,iq:.6e-3,minC:10e-6,maxV:36,maxA:1,limit:2,theta:35,tmax:125}]
+    ],
+    C:[
+      ['100n_X7R','100 nF 50V X7R 0603',{pkg:'0603 MLCC',dielectric:'X7R',v:100e-9,esr:.02,esl:.6e-9,biasLoss:10,maxV:50}],
+      ['10u_X5R','10 µF 16V X5R 0805',{pkg:'0805 MLCC',dielectric:'X5R',v:10e-6,esr:.005,esl:.8e-9,biasLoss:35,maxV:16}],
+      ['100u_EL','100 µF 25V Low-ESR Elec',{pkg:'6.3x7.7mm Elec',dielectric:'Al-Elec',v:100e-6,esr:.18,esl:4e-9,biasLoss:0,ripple:.45,maxV:25}]
+    ],
+    L:[
+      ['4u7_PWR','4.7 µH 3A Shielded Power',{pkg:'5x5mm Shielded',v:4.7e-6,dcr:.045,isat:3.2,srf:35e6,maxA:3}],
+      ['10u_PWR','10 µH 2A Shielded Power',{pkg:'6x6mm Shielded',v:10e-6,dcr:.07,isat:2.2,srf:22e6,maxA:2}]
+    ]
+  };
   function inspector(){
     const p=part(),panel=$('inspector');
     if(!p){
@@ -384,6 +423,9 @@ const SchematicStudio=(()=>{
       panel.innerHTML='<h3>Inspector</h3>'+(wire?'<p>'+wire.join(' → ')+'</p><b>'+esc(m.names[wire[0]])+'</b><p>Choose Wire and click this segment to insert a branch.</p>':'<p>Select a part to change its value or set ratings. Click a channel below to probe a net.</p>');return;
     }
     let html='<h3>'+p.id+' · '+types[p.t][0]+'</h3>';
+    if(partPresets[p.t]){
+      html+=pick('preset','Part library',[['','Choose real part…'],...partPresets[p.t].map(([k,n])=>[k,n])],'');
+    }
     if(p.t==='J')html+=textField('label','Net label',p.label)+'<small>Matching labels connect junctions.</small>';
     const keys=[];
     function number(k,title,lo,hi){
@@ -456,6 +498,11 @@ const SchematicStudio=(()=>{
     StudioBench.sizing(panel,s,p,edit);
     const details=panel.querySelector('[data-ratings]');
     if(details)details.ontoggle=()=>box.dataset.ratings=details.open?'1':'0';
+    if($('preset'))$('preset').onchange=e=>{
+      const hit=(partPresets[p.t]||[]).find(([k])=>k===e.target.value);
+      if(!hit)return;
+      edit(()=>Object.assign(p,hit[2]));
+    };
     if($('label'))$('label').onchange=e=>{
       const name=e.target.value.trim();
       if(name&&(!/^[A-Za-z][A-Za-z0-9_+-]{0,23}$/.test(name)||name in Object.prototype)){
@@ -554,6 +601,7 @@ const SchematicStudio=(()=>{
     if(s.mode!=='dc'){
       const mathOpts=[['off','Off'],['diff','CH1 − CH2'],['power','CH1 × CH2 (Power)']];
       if(s.mode==='time')mathOpts.push(['fft','CH1 FFT / THD']);
+      if(s.mode==='time'||s.mode==='sweep')mathOpts.push(['xy','XY Plot (CH1 vs CH2)']);
       html+=pick('math','Math',mathOpts,s.math||'off');
     }
     if(s.mode==='time'||s.mode==='ac'){
