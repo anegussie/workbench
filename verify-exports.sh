@@ -27,6 +27,11 @@ if (!pw) throw new Error("Playwright not found");
       "circuit.net": StudioExport.kicadNetlist(aaf, conn),
       "circuit.s2p": StudioExport.touchstoneS2p(aaf, conn, null),
       "circuit_verify.py": StudioExport.pythonNgspice(aaf, conn),
+      "ant_openems.py": antExport(antState, "openems"),
+      "ana_filter.cir": anaGenerateSpice(anaState, "filter"),
+      "ana_tia.cir": anaGenerateSpice(anaState, "tia"),
+      "ana_inamp.cir": anaGenerateSpice(anaState, "inamp"),
+      "ana_smps.cir": anaGenerateSpice(anaState, "smps"),
       "fab-bom.csv": StudioExport.fabBomCsv(aaf),
       "board.kicad_dru": boardKicadDru(board),
       "ic_pdk.cir": icPdkSpiceTb(icState),
@@ -69,14 +74,14 @@ if (!pw) throw new Error("Playwright not found");
 ' "$OUT" "$ROOT"
 
 if command -v python3 >/dev/null 2>&1; then
-  python3 -m py_compile "$OUT/circuit_verify.py"
-  echo "  ok  python3 -m py_compile circuit_verify.py"
+  python3 -m py_compile "$OUT/circuit_verify.py" "$OUT/ant_openems.py"
+  echo "  ok  python3 -m py_compile circuit_verify.py ant_openems.py"
 fi
 
 if command -v ngspice >/dev/null 2>&1; then
   ngspice -b "$OUT/circuit.cir" >/dev/null
   echo "  ok  ngspice -b circuit.cir"
-  for cir in "$OUT"/ic_ota_*.cir "$OUT"/ic_study_*_mos.cir; do
+  for cir in "$OUT"/ic_ota_*.cir "$OUT"/ic_study_*_mos.cir "$OUT"/ana_*.cir; do
     (cd "$OUT" && ngspice -b "$(basename "$cir")" >/dev/null 2>&1)
     echo "  ok  ngspice -b $(basename "$cir")"
   done
