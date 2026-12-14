@@ -16,6 +16,7 @@ Use the repository's verified deterministic tools instead of hand-estimating cir
 - `ic_codesign_system` — Co-design coupled IC AFE OTA + ADC + Analog AAF + 50 Ω PCB microstrip + RF patch antenna chains.
 - `ic_diagnose_log` — Diagnose `ngspice` convergence errors, OpenSTA timing violations, or Touchstone S11 impedance mismatches.
 - `ic_physics_lookup` — Look up periodic-table element properties, temperature-dependent silicon/thin-film interconnects, PCB microstrip `Z0`, or RF patch dimensions.
+- `ic_extract_document` — Extract validated IC target specs or `process.json` parameters from a datasheet PDF or schematic image via your local vision server (`http://127.0.0.1:1235`).
 
 ## CLI Workflows
 

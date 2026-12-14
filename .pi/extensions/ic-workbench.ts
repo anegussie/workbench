@@ -121,4 +121,25 @@ export default function icWorkbenchExtension(pi: ExtensionAPI) {
       return runAndFormat(ctx.cwd, params.tool, params.args || {});
     },
   });
+
+  pi.registerTool({
+    name: "ic_extract_document",
+    label: "Extract IC Specs from PDF/Image",
+    description: "Extract validated IC target specs or process.json parameters from a datasheet PDF or schematic PNG/JPG using the local vision AI server (127.0.0.1:1235).",
+    promptSnippet: "Extract validated IC specs or process parameters from a PDF or image",
+    parameters: Type.Object({
+      file: Type.String({ description: "Path to .pdf, .png, .jpg, or .webp datasheet or schematic" }),
+      mode: Type.Optional(Type.Union([Type.Literal("spec"), Type.Literal("process")])),
+      url: Type.Optional(Type.String({ description: "Optional OpenAI-compatible vision endpoint (default http://127.0.0.1:1235/v1/chat/completions)" })),
+    }),
+    async execute(_id, params, _signal, _onUpdate, ctx) {
+      const pdfMod = require(path.resolve(ctx.cwd, "scripts", "pdf-to-ic.cjs"));
+      const file = path.isAbsolute(params.file) ? params.file : path.resolve(ctx.cwd, params.file);
+      const result = await pdfMod.extractFromDocument({ ...params, file });
+      return {
+        content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
+        details: { tool: "ic_extract_document", file },
+      };
+    },
+  });
 }

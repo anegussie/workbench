@@ -67,7 +67,7 @@ async function runLocalAgent(opts = {}) {
     { role: 'user', content: opts.prompt || 'Optimize a SKY130 Miller OTA for 60 dB, 40 MHz, 60 deg, 2 pF, under 400 uW.' }
   ];
   const toolCallsLog = [];
-  let finalReply = '';
+  let finalReply = '', lastOptOta = null, lastOptGap = Infinity;
 
   for (let turn = 0; turn < maxTurns; turn++) {
     const res = await fetch(url, {
@@ -86,8 +86,10 @@ async function runLocalAgent(opts = {}) {
         const fnName = tc.function?.name;
         let args = {};
         try { args = JSON.parse(tc.function?.arguments || '{}'); } catch {}
+        if (fnName === 'optimize_ota' && !args.spec && opts.prompt) args.spec = opts.prompt;
         let out;
         try { out = executeTool(fnName, args); } catch (e) { out = { error: e.message }; }
+        if (fnName === 'optimize_ota' && out?.ota && out.gap <= lastOptGap) { lastOptOta = out.ota; lastOptGap = out.gap; }
         const text = JSON.stringify(out);
         toolCallsLog.push({ turn: turn + 1, tool: fnName, args, ok: !out.error });
         messages.push({ role: 'tool', tool_call_id: tc.id, content: text.slice(0, 12000) });
@@ -96,6 +98,23 @@ async function runLocalAgent(opts = {}) {
     }
     finalReply = msg.content || '';
     break;
+  }
+
+  // Deterministic post-check: preserve the exact verified optimize_ota JSON even if the model
+  // re-rounded parameters or exhausted maxTurns before emitting a final fenced block.
+  if (lastOptOta) {
+    const m = finalReply.match(/```json\s*([\s\S]*?)```/i);
+    let mismatch = !m;
+    if (m) {
+      try {
+        const parsed = JSON.parse(m[1]);
+        const o = parsed.ota || parsed;
+        mismatch = ['w1', 'l1', 'w2', 'l2', 'itail', 'i2'].some(k => Math.abs((+o[k] || 0) - lastOptOta[k]) > 1e-3);
+      } catch { mismatch = true; }
+    }
+    if (mismatch) {
+      finalReply = (finalReply.replace(/```json[\s\S]*?```/gi, '').trim() + '\n\n```json\n' + JSON.stringify({ ota: lastOptOta }, null, 2) + '\n```').trim();
+    }
   }
 
   return { model, url, turns: toolCallsLog.length + 1, toolCalls: toolCallsLog, reply: finalReply };
