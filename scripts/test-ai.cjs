@@ -16,6 +16,8 @@ const { synthesizeCircuit } = require('./studio-ai.cjs');
 const { codesignSystem } = require('./sys-agent.cjs');
 const { runEval } = require('./llm-eval.cjs');
 const { createBridgeServer } = require('./wb-bridge.cjs');
+const { executeTool, TOOL_DEFS } = require('./local-agent.cjs');
+const { mimeFor } = require('./pdf-to-ic.cjs');
 
 let passed = 0, failed = 0;
 function check(name, cond, detail = '') {
@@ -99,6 +101,12 @@ function check(name, cond, detail = '') {
   } finally {
     srv.close();
   }
+
+  // 8. Local tool-calling agent dispatcher & multimodal PDF/image MIME resolver
+  const tOut = executeTool('pcb_microstrip_z0', { w: 0.2, h: 0.1, er: 4.2 });
+  check('local-agent exposes 15 tool defs and executes verified physics tools',
+    TOOL_DEFS.length === 15 && tOut.z0Ohm > 40 && tOut.z0Ohm < 55 &&
+    mimeFor('datasheet.pdf') === 'application/pdf' && mimeFor('sch.png') === 'image/png');
 
   console.log('------------------------------------------------------------');
   console.log(`${passed} passed, ${failed} failed`);

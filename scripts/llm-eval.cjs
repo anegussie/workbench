@@ -7,6 +7,7 @@
 
 const { loadIcRuntime } = require('./ic-cli.cjs');
 const { optimizeContinuous } = require('./ic-opt.cjs');
+const { runLocalAgent } = require('./local-agent.cjs');
 
 const EVAL_SPECS = [
   'SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW -40 to 125 C',
@@ -33,7 +34,7 @@ async function runEval(opts = {}) {
   const ctx = loadIcRuntime();
   const specs = EVAL_SPECS.slice(0, +(opts.limit || EVAL_SPECS.length));
   const results = [];
-  let validJson = 0, passed45 = 0;
+  let validJson = 0, passed45 = 0, usedModel = opts.dryRun || opts['dry-run'] ? 'dry-run-baseline' : (opts.model || 'auto-detected');
 
   for (const spec of specs) {
     let s = ctx.icParseSpecPrompt(spec, ctx.icDefaults()).state;
@@ -41,8 +42,18 @@ async function runEval(opts = {}) {
     if (opts.dryRun || opts['dry-run']) {
       const opt = optimizeContinuous(ctx, s);
       reply = '```json\n' + JSON.stringify({ ota: opt.ota }) + '\n```';
+    } else if (opts.withTools || opts['with-tools']) {
+      const agentRes = await runLocalAgent({
+        url: opts.url || 'http://127.0.0.1:1235/v1/chat/completions',
+        model: opts.model,
+        effort: opts.effort || 'low',
+        prompt: `Use optimize_ota to size an OTA for: ${spec}. Then return ONLY a fenced \`\`\`json {"ota": ...} \`\`\` block with the optimized sizing.`
+      });
+      usedModel = agentRes.model;
+      reply = agentRes.reply;
     } else {
-      reply = await queryModel(opts.url || 'http://localhost:11434/api/chat', opts.model || 'qwen2.5-coder:7b', spec, opts.key);
+      reply = await queryModel(opts.url || 'http://127.0.0.1:1235/v1/chat/completions', opts.model || 'qwen4-35b-a3b-gsq-iq2-s-splash', spec, opts.key);
+      usedModel = opts.model || 'qwen4-35b-a3b-gsq-iq2-s-splash';
     }
     const m = reply.match(/```json\s*([\s\S]*?)```/i) || reply.match(/(\{[\s\S]*\})/);
     let valid = false, pass = false, gapPct = 100, powerUw = null, error = null;
@@ -68,7 +79,7 @@ async function runEval(opts = {}) {
   }
 
   return {
-    model: opts.dryRun || opts['dry-run'] ? 'dry-run-baseline' : (opts.model || 'qwen2.5-coder:7b'),
+    model: usedModel,
     total: specs.length,
     jsonValidRatePct: +(100 * validJson / specs.length).toFixed(1),
     passAt1Pct: +(100 * passed45 / specs.length).toFixed(1),
