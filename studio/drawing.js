@@ -30,7 +30,7 @@ const StudioDrawing=(()=>{
     if(p.t==='Q'||p.t==='P')return 'β '+icFmt(p.v);
     if(p.t==='D')return 'Is '+schFmt(p.v,'A');
     if(p.t==='Z')return 'Vz '+schFmt(p.v,'V');
-    if(p.t==='M'||p.t==='F')return 'Vt '+schFmt(p.vt,'V');
+    if(p.t==='M'||p.t==='F')return p.w&&p.l?icFmt(p.w)+'u/'+icFmt(p.l)+'u'+(p.mult>1?' ×'+p.mult:''):'Vt '+schFmt(p.vt,'V');
     if('EO'.includes(p.t))return icFmt(p.v)+'×';
     if(p.t==='H')return 'gm '+schFmt(p.v,'S');
     if('VI'.includes(p.t)&&p.shape==='Step')return 'Step · '+schFmt(p.amp,types[p.t][1]);

@@ -39,7 +39,22 @@ const StudioExport=(()=>{
       wires:[['J1.a','R1.a'],['R1.b','C1.a'],['R1.b','J2.a'],['C1.b','G1.a']]},
     bridge_sense:{cat:'Sensors',name:'Wheatstone Bridge (350 Ω)',desc:'Balanced 350 Ω strain/RTD bridge with EXC, OUT+, OUT- ports',
       parts:[['R','R1',48,48,350,1],['R','R2',168,48,350,1],['R','R3',48,168,350,1],['R','R4',168,168,350,1],['G','G1',108,240,0,0],['J','J1',108,-12,0,0,'EXC'],['J','J2',-12,108,0,0,'OUTP'],['J','J3',228,108,0,0,'OUTN']],
-      wires:[['J1.a','R1.a'],['J1.a','R2.a'],['R1.b','R3.a'],['R1.b','J2.a'],['R2.b','R4.a'],['R2.b','J3.a'],['R3.b','G1.a'],['R4.b','G1.a']]}
+      wires:[['J1.a','R1.a'],['J1.a','R2.a'],['R1.b','R3.a'],['R1.b','J2.a'],['R2.b','R4.a'],['R2.b','J3.a'],['R3.b','G1.a'],['R4.b','G1.a']]},
+    cmos_inv:{cat:'IC / CMOS',name:'CMOS Inverter (NMOS + PMOS)',desc:'Complementary PMOS/NMOS inverter with VDD, IN, OUT ports',
+      parts:[['F','F1',96,48,0.01,0],['M','M1',96,192,0.01,0],['G','G1',96,264,0,0],['J','J1',96,-24,0,0,'VDD'],['J','J2',0,120,0,0,'IN'],['J','J3',180,120,0,0,'OUT']],
+      wires:[['J1.a','F1.b'],['F1.a','M1.a'],['M1.b','G1.a'],['J2.a','F1.ctrl'],['J2.a','M1.ctrl'],['M1.a','J3.a']]},
+    cmos_mirror:{cat:'IC / CMOS',name:'NMOS Current Mirror (2T)',desc:'Diode-connected M1 + matched output mirror M2',
+      parts:[['M','M1',96,96,0.01,0],['M','M2',240,96,0.02,0],['G','G1',96,168,0,0],['G','G2',240,168,0,0],['J','J1',96,0,0,0,'IREF'],['J','J2',240,0,0,0,'IOUT']],
+      wires:[['J1.a','M1.a'],['M1.a','M1.ctrl'],['M1.ctrl','M2.ctrl'],['M1.b','G1.a'],['M2.b','G2.a'],['M2.a','J2.a']]},
+    cmos_cascode:{cat:'IC / CMOS',name:'Cascode Current Mirror (4T)',desc:'High-Rout 4-transistor NMOS cascode current mirror',
+      parts:[['M','M1',96,192,0.01,0],['M','M2',240,192,0.01,0],['M','M3',96,72,0.01,0],['M','M4',240,72,0.01,0],['G','G1',96,264,0,0],['G','G2',240,264,0,0],['J','J1',96,-12,0,0,'IREF'],['J','J2',240,-12,0,0,'IOUT']],
+      wires:[['J1.a','M3.a'],['M3.a','M3.ctrl'],['M3.ctrl','M4.ctrl'],['M3.b','M1.a'],['M1.a','M1.ctrl'],['M1.ctrl','M2.ctrl'],['M4.b','M2.a'],['M1.b','G1.a'],['M2.b','G2.a'],['M4.a','J2.a']]},
+    cmos_diff:{cat:'IC / CMOS',name:'CMOS Active-Load Diff Pair (4T)',desc:'NMOS diff pair with PMOS current-mirror active load',
+      parts:[['F','F1',96,48,0.01,0],['F','F2',240,48,0.01,0],['M','M1',96,192,0.01,0],['M','M2',240,192,0.01,0],['J','J1',168,-24,0,0,'VDD'],['J','J2',168,264,0,0,'TAIL'],['J','J3',0,192,0,0,'INP'],['J','J4',336,192,0,0,'INN'],['J','J5',324,120,0,0,'OUT']],
+      wires:[['J1.a','F1.b'],['J1.a','F2.b'],['F1.a','F1.ctrl'],['F1.ctrl','F2.ctrl'],['F1.a','M1.a'],['F2.a','M2.a'],['M1.b','J2.a'],['M2.b','J2.a'],['J3.a','M1.ctrl'],['J4.a','M2.ctrl'],['M2.a','J5.a']]},
+    cmos_ota5:{cat:'IC / CMOS',name:'5-Transistor CMOS OTA',desc:'Complete 5T OTA (NMOS diff pair, PMOS active load, tail NMOS)',
+      parts:[['F','F1',96,48,0.01,0],['F','F2',240,48,0.01,0],['M','M1',96,192,0.01,0],['M','M2',240,192,0.01,0],['M','M3',168,312,0.02,0],['G','G1',168,384,0,0],['J','J1',168,-24,0,0,'VDD'],['J','J2',0,192,0,0,'INP'],['J','J3',336,192,0,0,'INN'],['J','J4',72,312,0,0,'VBIAS'],['J','J5',324,120,0,0,'OUT']],
+      wires:[['J1.a','F1.b'],['J1.a','F2.b'],['F1.a','F1.ctrl'],['F1.ctrl','F2.ctrl'],['F1.a','M1.a'],['F2.a','M2.a'],['M1.b','M3.a'],['M2.b','M3.a'],['M3.b','G1.a'],['J2.a','M1.ctrl'],['J3.a','M2.ctrl'],['J4.a','M3.ctrl'],['M2.a','J5.a']]}
   };
 
   function customBlocks(){
@@ -386,11 +401,11 @@ const StudioExport=(()=>{
     }
     if(topo==='ota_5t'){
       const v=s.values, o=s.ota, kn=Math.max(1e-4,v.kn*1e-6*(o.w1/Math.max(0.05,o.l1))), kp=Math.max(1e-4,(v.kp||90)*1e-6*(o.w2/Math.max(0.05,o.l2)));
-      const {p,add,wire,gnd,port}=mkProj('IC 5T CMOS OTA ('+v.vdd+' V)','dc',{probes:['v:J1.a','i:M3','','']});
+      const {p,add,wire,gnd,port}=mkProj('IC 5T CMOS OTA ('+v.vdd+' V)','dc',{probes:['v:J1.a','i:M3','',''],layer:'icop'});
       add('V','V1',72,216,v.vdd,1); add('V','V2',72,336,v.vdd*0.55,1); add('V','V3',72,444,v.vtn+0.25,1);
-      add('F','F1',252,132,kp,0,{vt:v.vtp||0.48}); add('F','F2',408,132,kp,0,{vt:v.vtp||0.48});
-      add('M','M1',252,276,kn,0,{vt:v.vtn}); add('M','M2',408,276,kn,0,{vt:v.vtn});
-      add('M','M3',336,408,kn,0,{vt:v.vtn});
+      add('F','F1',252,132,kp,0,{vt:v.vtp||0.48,w:o.w2,l:o.l2,kp:v.kp||90}); add('F','F2',408,132,kp,0,{vt:v.vtp||0.48,w:o.w2,l:o.l2,kp:v.kp||90});
+      add('M','M1',252,276,kn,0,{vt:v.vtn,w:o.w1,l:o.l1,kp:v.kn}); add('M','M2',408,276,kn,0,{vt:v.vtn,w:o.w1,l:o.l1,kp:v.kn});
+      add('M','M3',336,408,kn,0,{vt:v.vtn,w:o.w1*2,l:o.l1,kp:v.kn});
       gnd('G1',72,276,'V1.b'); gnd('G2',72,396,'V2.b'); gnd('G3',72,504,'V3.b'); gnd('G4',336,480,'M3.b');
       wire('V1.a','F1.b'); wire('V1.a','F2.b'); wire('F1.a','F1.ctrl'); wire('F1.ctrl','F2.ctrl');
       wire('F1.a','M1.a'); wire('F2.a','M2.a'); wire('M1.b','M3.a'); wire('M2.b','M3.a');
@@ -400,12 +415,12 @@ const StudioExport=(()=>{
     }
     if(topo==='mirror'){
       const v = s.values, kp = Math.max(1e-4,v.kn*1e-6*(v.w/Math.max(0.05,v.l)));
-      const {p,add,wire,gnd,port} = mkProj('IC NMOS Current Mirror ('+v.w+'/'+v.l+' µm)', 'dc', {probes:['v:J1.a','i:R1','','']});
+      const {p,add,wire,gnd,port} = mkProj('IC NMOS Current Mirror ('+v.w+'/'+v.l+' µm)', 'dc', {probes:['v:J1.a','i:R1','',''],layer:'icop'});
       add('V','V1',96,216,v.vdd,1);
       add('R','Rref',216,120,Math.max(100,(v.vdd-v.vtn-0.3)/Math.max(1e-5,(v.iref||100)*1e-6)),1);
-      add('M','M1',216,252,kp,0,{vt:v.vtn});
+      add('M','M1',216,252,kp,0,{vt:v.vtn,w:v.w,l:v.l,kp:v.kn});
       add('R','R1',384,120,Math.max(100,v.rd*1000),1);
-      add('M','M2',384,252,kp*(v.mult||2),0,{vt:v.vtn});
+      add('M','M2',384,252,kp*(v.mult||2),0,{vt:v.vtn,w:v.w,l:v.l,mult:v.mult||2,kp:v.kn});
       gnd('G1',96,288,'V1.b'); gnd('G2',216,336,'M1.b'); gnd('G3',384,336,'M2.b');
       wire('V1.a','Rref.a'); wire('V1.a','R1.a'); wire('Rref.b','M1.a'); wire('M1.a','M1.ctrl');
       wire('M1.ctrl','M2.ctrl'); wire('R1.b','M2.a'); port('J1',468,204,'OUT','M2.a');
@@ -413,11 +428,11 @@ const StudioExport=(()=>{
     }
     // CMOS Inverter / Active-Load Stage (NMOS + PMOS)
     const v = s.values;
-    const {p,add,wire,gnd,port} = mkProj('IC CMOS Active-Load ('+topo+')', 'dc', {probes:['v:J1.a','i:M1','','']});
+    const {p,add,wire,gnd,port} = mkProj('IC CMOS Active-Load ('+topo+')', 'dc', {probes:['v:J1.a','i:M1','',''],layer:'icop'});
     add('V','V1',96,216,v.vdd,1);
     add('V','V2',96,336,Math.min(v.vdd,v.vtn+0.35),1);
-    add('F','F1',276,144,Math.max(1e-4,(v.kp||90)*1e-6*(v.w*2/Math.max(0.05,v.l))),0,{vt:v.vtp||0.5});
-    add('M','M1',276,288,Math.max(1e-4,v.kn*1e-6*(v.w/Math.max(0.05,v.l))),0,{vt:v.vtn});
+    add('F','F1',276,144,Math.max(1e-4,(v.kp||90)*1e-6*(v.w*2/Math.max(0.05,v.l))),0,{vt:v.vtp||0.5,w:v.w*2,l:v.l,kp:v.kp||90});
+    add('M','M1',276,288,Math.max(1e-4,v.kn*1e-6*(v.w/Math.max(0.05,v.l))),0,{vt:v.vtn,w:v.w,l:v.l,kp:v.kn});
     gnd('G1',96,276,'V1.b'); gnd('G2',96,396,'V2.b'); gnd('G3',276,360,'M1.b');
     wire('V1.a','F1.b'); wire('F1.a','M1.a'); wire('V2.a','M1.ctrl'); wire('V2.a','F1.ctrl');
     port('J1',372,216,'OUT','M1.a');

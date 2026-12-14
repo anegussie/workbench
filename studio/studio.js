@@ -108,7 +108,7 @@ const SchematicStudio=(()=>{
     ];
     const std=s.symbolStd||'ansi';
     const partBtn=k=>'<button draggable="true" data-add="'+k+'" data-part-name="'+esc((types[k][0]+' '+k).toLowerCase())+'"><svg viewBox="-52 -40 104 82" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="4.5">'+StudioDrawing.symbol(k,std)+'</svg>'+types[k][0]+'</button>';
-    const overlayPills=[['off','Off'],['all','All'],['volts','V'],['amps','I'],['watts','P'],['thermal','°C'],['limits','%'],['margin','Margin'],['alerts','Alerts']];
+    const overlayPills=[['off','Off'],['all','All'],['volts','V'],['amps','I'],['watts','P'],['icop','IC'],['thermal','°C'],['limits','%'],['margin','Margin'],['alerts','Alerts']];
     box.innerHTML='<div class="st-title"><h2>Schematic Studio</h2>'+button('projectMenu','Project ▾','aria-expanded="false"')+
       '<div class="st-tabs" role="group" aria-label="Open schematics">'+library.projects.map((p,i)=>
         '<span class="st-tab"><button data-project="'+i+'" aria-pressed="'+(library.active===i)+'" title="'+esc(p.name)+'">'+esc(p.name)+'</button>'+
@@ -123,7 +123,7 @@ const SchematicStudio=(()=>{
       '<div class="st-tools st-main">'+button('parts','Parts','title="Components (A)"')+button('undo','Undo')+button('redo','Redo')+
       button('select','Select','title="Box select · M for Move"')+button('wire','Wire','title="Wire (W)"')+button('rotate','Rotate','title="Rotate (R)"')+button('flip','Mirror')+button('delete','Delete')+
       button('more','More ▾','aria-expanded="false"')+button('fit','Fit','title="Fit (F)"')+button('out','−','aria-label="Zoom out"')+button('in','+','aria-label="Zoom in"')+button('inspect','Inspector')+
-      pick('layer','DC overlay',[['off','Off'],['all','All (V + I + P)'],['volts','Node voltage'],['amps','Branch current'],['watts','Power'],['limits','Rating usage'],['margin','Design margin'],['thermal','Temperature'],['alerts','Violations']],s.layer||'off')+
+      pick('layer','DC overlay',[['off','Off'],['all','All (V + I + P)'],['volts','Node voltage'],['amps','Branch current'],['watts','Power'],['icop','IC op-point (SAT/gm)'],['limits','Rating usage'],['margin','Design margin'],['thermal','Temperature'],['alerts','Violations']],s.layer||'off')+
       '<input data-st="find" aria-label="Find component or net" placeholder="Find ref/net…" style="width:128px;padding:4px 8px;font-size:12px">'+
       '</div><div class="st-layout" data-st="extra" hidden>'+button('copy','Copy')+button('paste','Paste')+
       button('alignH','Align row')+button('alignV','Align col')+button('distH','Distribute')+button('addNote','+ Note')+
@@ -373,7 +373,7 @@ const SchematicStudio=(()=>{
     StudioDrawing.draw(svg,s,m,run,selected,pending,probe,view,group);
     StudioDrawing.minimap($('minimap'),s,view);
     StudioBench.overlay(svg,s,m,run);
-    $('key').textContent=({all:'Wire color = DC voltage · badges show V, I & P',volts:'Wire color + badges show DC voltage to ground',amps:'Arrows show conventional DC current',watts:'Negative = supplied · regulator shows loss',thermal:'Ambient + DC heat × θ · enter θ in Model',limits:'Highest DC usage · amber ≥80% · red >100%',margin:'Remaining DC rating headroom · amber <20% · red over',alerts:'DC and sampled limit violations'})[s.layer]||'';
+    $('key').textContent=({all:'Wire color = DC voltage · badges show V, I & P',volts:'Wire color + badges show DC voltage to ground',amps:'Arrows show conventional DC current',watts:'Negative = supplied · regulator shows loss',icop:'MOSFET region (SAT/TRI/CUT) · gm · Vds−Vdsat headroom',thermal:'Ambient + DC heat × θ · enter θ in Model',limits:'Highest DC usage · amber ≥80% · red >100%',margin:'Remaining DC rating headroom · amber <20% · red over',alerts:'DC and sampled limit violations'})[s.layer]||'';
     box.querySelectorAll('[data-ov]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.ov===(s.layer||'off'))));
     $('select').setAttribute('aria-pressed',String(marquee));
     $('paste').disabled=!clipboard;$('copy').disabled=$('flip').disabled=!part();
@@ -750,14 +750,24 @@ const SchematicStudio=(()=>{
           }
         }
       }
-      if(p.t==='M'||p.t==='F')number('vt','Threshold · V',0);
+      if(p.t==='M'||p.t==='F'){
+        number('vt','Threshold · V',0);
+        html+='<details data-icwl '+(p.w?'open':'')+'><summary>IC Sizing (W / L / m)</summary>'+
+          input('icW','Width W · µm',p.w||0,0,1e5)+input('icL','Length L · µm',p.l||0.5,0.01,1e4)+
+          input('icMult','Multiplier m',p.mult||1,1,1000)+input('icKp','µCox · µA/V²',p.kp||(p.t==='F'?95:260),1,5000)+
+          '<small>Setting W > 0 updates K = µCox · m · (W/L) automatically.</small></details>';
+      }
       if(p.t==='O')number('sat','Output swing · ±V',.001);
       const dc=run?.bias;
       if(dc){
         const v=dc.d[p.id][0],i=dc.i[p.id][0],mp=m.parts.find(o=>o.id===p.id);
         const st=mp?StudioBench.stress(s,mp,dc):null;
+        const mop=mp?StudioBench.mosOp(mp,dc):null;
         const badge=st?.danger?'<div class="st-lim-bad">⚠ Over limit</div>':st?.ratio!=null?'<div class="st-lim-ok">✓ Within limits ('+icFmt(st.ratio*100)+'%)</div>':'';
-        html+='<div class="st-readout"><small>DC operating point</small>'+[['Voltage',v,'V'],['Current',i,'A'],[p.t==='U'?'Output power':'Power',p.t==='U'?-v*i:v*i,'W']].map(([k,x,u])=>'<div>'+k+'<strong>'+schFmt(x,u)+'</strong></div>').join('')+badge+'</div>';
+        const mosInfo=mop?'<div>Region<strong style="color:'+(mop.region==='SAT'?'#4ade80':mop.region==='TRI'?'#ffcc78':'#94a3b8')+'">'+mop.region+'</strong></div>'+
+          '<div>gm / gm/ID<strong>'+schFmt(mop.gm,'S')+' · '+icFmt(mop.gmid)+' V⁻¹</strong></div>'+
+          '<div>Vds − Vdsat<strong>'+schFmt(mop.headroom,'V')+'</strong></div>':'';
+        html+='<div class="st-readout"><small>DC operating point</small>'+[['Voltage',v,'V'],['Current',i,'A'],[p.t==='U'?'Output power':'Power',p.t==='U'?-v*i:v*i,'W']].map(([k,x,u])=>'<div>'+k+'<strong>'+schFmt(x,u)+'</strong></div>').join('')+mosInfo+badge+'</div>';
       }
       html+=StudioBench.details(p,s,m,dc);
       html+='<details data-model '+(box.dataset.model==='1'?'open':'')+'><summary>Model &amp; package</summary>'+textField('pkg','Package / part',p.pkg||'')+textField('mpn','MPN / datasheet ref',p.mpn||'');
@@ -848,6 +858,10 @@ const SchematicStudio=(()=>{
         edit(()=>p.samples=arr);
       };
     }
+    for(const k of ['icW','icL','icMult','icKp'])if($(k))$(k).onchange=()=>{
+      const w=+$('icW').value, l=Math.max(0.01,+$('icL').value||0.5), mlt=Math.max(1,Math.round(+$('icMult').value||1)), kp=Math.max(1,+$('icKp').value||(p.t==='F'?95:260));
+      edit(()=>{ p.w=w>0?w:0; p.l=l; p.mult=mlt; p.kp=kp; if(w>0) p.v=+(kp*1e-6*mlt*(w/l)).toPrecision(5); });
+    };
     for(const k of keys)numberChange(k,p);
   }
   function numberChange(k,obj){

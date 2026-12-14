@@ -602,17 +602,22 @@ suite('Schematic Studio interchange and wire editing',async()=>{
       const bridgesOk=[dspP,antP].every(p=>{const mm=connect(p);return !mm.faults.length&&!!StudioMath.calculate(p,mm)?.bias;});
       const baseSheet=example('rc'),beforeN=baseSheet.parts.length;
       StudioExport.insertSheet(baseSheet,example('op'));
+      const ota5=StudioExport.buildFromIc(icState,'ota_5t'), om=connect(ota5), oRun=StudioMath.calculate(ota5,om);
+      const mop=StudioBench.mosOp(om.parts.find(p=>p.id==='M1'),oRun.bias);
+      const icBlocksOk=['cmos_inv','cmos_mirror','cmos_cascode','cmos_diff','cmos_ota5'].every(k=>!!StudioExport.blocks[k]);
+      const wlLabel=StudioDrawing.value(ota5.parts.find(p=>p.id==='M1'));
       return {examples,src,bad,zOk:zOut>5.0&&zOut<5.8&&zRt.parts.some(p=>p.t==='Z'&&p.v===5.1),
         hOk:Math.abs(hOut-2)<1e-6&&hRt.parts.some(p=>p.t==='H'&&p.v===0.01),
         pfOk:pRun.bias.v[connect(pnp).names['R1.a']][0]>1&&fRun.bias.v[connect(pmos).names['R1.a']][0]>1,
-        tempOk:vHot>vCold&&Math.abs(vHot-vCold)>0.05,bridgesOk,sheetOk:baseSheet.parts.length>beforeN+3};
+        tempOk:vHot>vCold&&Math.abs(vHot-vCold)>0.05,bridgesOk,sheetOk:baseSheet.parts.length>beforeN+3,
+        icStudioOk:!!mop&&['SAT','TRI','CUT'].includes(mop.region)&&icBlocksOk&&wlLabel.includes('u/')};
     });
     check('all example netlists preserve pin nets, device values and transient waveforms',report.examples.every(r=>r[1]),report.examples);
     check('KiCad sheets embed symbols, project instances and exact electrical connectivity',report.examples.every(r=>r[2]),report.examples);
     check('zero DC bias survives alongside transient drive',report.src.v===0&&report.src.amp===2&&report.src.hz===1000,report.src);
     check('import identifies unsupported or malformed lines',report.bad.every(Boolean),report.bad);
     check('Zener, VCCS, PNP and PMOS solve accurately and round-trip via SPICE',report.zOk&&report.hOk&&report.pfOk,report);
-    check('ambient temperature shifts semiconductor thermal voltage, DSP/RF bridges solve, and sheets instantiate',report.tempOk&&report.bridgesOk&&report.sheetOk,report);
+    check('ambient temperature shifts semiconductor thermal voltage, DSP/RF bridges solve, and sheets instantiate',report.tempOk&&report.bridgesOk&&report.sheetOk&&report.icStudioOk,report);
     await page.setViewportSize({width:1280,height:800});await visitTab(page,'studio');
     const st=k=>page.locator('[data-st="'+k+'"]'),canvas=st('canvas');
     const pt=(x,y)=>canvas.evaluate((el,[x,y])=>{

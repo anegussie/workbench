@@ -24,6 +24,16 @@ const StudioBench=(()=>{
     const danger=ratio>1+1e-9||temp!=null&&p.tmax&&temp>p.tmax;
     return {v,i,power,heat,temp,ratio,danger,limits};
   }
+  function mosOp(p,b){
+    if(!b||!'MF'.includes(p.t))return null;
+    const sgn=p.t==='F'?-1:1;
+    const vg=b.v[p.ctrl]?.[0]??0, vs=b.v[p.b]?.[0]??0, vd=b.v[p.a]?.[0]??0;
+    const vgs=sgn*(vg-vs), vds=sgn*(vd-vs), vov=vgs-(p.vt||0), id=Math.abs(b.i[p.id]?.[0]||0);
+    const region=vov<=1e-4?'CUT':vds>=vov?'SAT':'TRI';
+    const gm=vov>1e-4?p.v*Math.min(vov,Math.max(0,vds)):0;
+    const gmid=id>1e-12?gm/id:0, headroom=vds-Math.max(0,vov);
+    return {vgs,vds,vov,id,region,gm,gmid,headroom};
+  }
   function overlay(svg,s,m,run){
     if(!run||!s.layer||s.layer==='off')return;
     const b=run.bias;
@@ -31,6 +41,16 @@ const StudioBench=(()=>{
     function badge(x,y,label,col='#85ebdc'){
       const w=label.length*7.4+14;
       html+='<g transform="translate('+x+' '+y+')"><rect x="'+(-w/2)+'" y="-11" width="'+w+'" height="21" rx="5" fill="#0b1824eb" stroke="'+col+'" stroke-width="1.2"/><text y="4" font-size="12.5" font-weight="600" text-anchor="middle" fill="'+col+'">'+esc(label)+'</text></g>';
+    }
+    if(s.layer==='icop'){
+      for(const p of m.parts){
+        const op=mosOp(p,b); if(!op)continue;
+        const lbl=op.region==='CUT'?'CUT · Vov '+schFmt(op.vov,'V'):op.region+' · gm '+schFmt(op.gm,'S')+' · '+(op.headroom>=0?'+':'')+schFmt(op.headroom,'V');
+        const col=op.region==='SAT'?'#4ade80':op.region==='TRI'?'#ffcc78':'#94a3b8';
+        badge(p.x+78,p.y+38,lbl,col);
+      }
+      svg.insertAdjacentHTML('beforeend','<g pointer-events="none" data-overlay="icop">'+html+'</g>');
+      return;
     }
     const failed=s.layer==='alerts'?review(s,m,run,null,null).filter(r=>r.status==='Fail').map(r=>r.id):[];
     if(s.layer==='volts'||s.layer==='all'){
@@ -195,5 +215,5 @@ const StudioBench=(()=>{
     if(!rows.some(r=>r.check==='Rating'||r.check.startsWith('DC ')))row('DC ratings','Missing','No component ratings checked.');
     return rows;
   }
-  return {fields,notes,stress,details,overlay,size,sizing,review};
+  return {fields,notes,stress,mosOp,details,overlay,size,sizing,review};
 })();
