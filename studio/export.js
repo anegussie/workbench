@@ -384,15 +384,29 @@ const StudioExport=(()=>{
       wire('V1.a','O1.ctrl'); wire('O1.a','O1.neg'); wire('O1.a','C1.a'); port('J1',456,192,'OUT','O1.a');
       return p;
     }
-    // NMOS / Digital / Mirror stage
+    if(topo==='mirror'){
+      const v = s.values, kp = Math.max(1e-4,v.kn*1e-6*(v.w/Math.max(0.05,v.l)));
+      const {p,add,wire,gnd,port} = mkProj('IC NMOS Current Mirror ('+v.w+'/'+v.l+' µm)', 'dc', {probes:['v:J1.a','i:R1','','']});
+      add('V','V1',96,216,v.vdd,1);
+      add('R','Rref',216,120,Math.max(100,(v.vdd-v.vtn-0.3)/Math.max(1e-5,(v.iref||100)*1e-6)),1);
+      add('M','M1',216,252,kp,0,{vt:v.vtn});
+      add('R','R1',384,120,Math.max(100,v.rd*1000),1);
+      add('M','M2',384,252,kp*(v.mult||2),0,{vt:v.vtn});
+      gnd('G1',96,288,'V1.b'); gnd('G2',216,336,'M1.b'); gnd('G3',384,336,'M2.b');
+      wire('V1.a','Rref.a'); wire('V1.a','R1.a'); wire('Rref.b','M1.a'); wire('M1.a','M1.ctrl');
+      wire('M1.ctrl','M2.ctrl'); wire('R1.b','M2.a'); port('J1',468,204,'OUT','M2.a');
+      return p;
+    }
+    // CMOS Inverter / Active-Load Stage (NMOS + PMOS)
     const v = s.values;
-    const {p,add,wire,gnd,port} = mkProj('IC CMOS Stage ('+topo+')', 'dc', {probes:['v:J1.a','i:R1','','']});
-    add('V','V1',120,216,v.vdd,1);
-    add('V','V2',120,336,Math.min(v.vdd,v.vtn+0.4),1);
-    add('R','R1',276,144,Math.max(100,v.rd*1000),1);
-    add('M','M1',276,264,Math.max(1e-4,v.kn*1e-6*(v.w/Math.max(0.05,v.l))),0,{vt:v.vtn});
-    gnd('G1',120,276,'V1.b'); gnd('G2',120,396,'V2.b'); gnd('G3',276,348,'M1.b');
-    wire('V1.a','R1.a'); wire('R1.b','M1.a'); wire('V2.a','M1.ctrl'); port('J1',372,216,'OUT','M1.a');
+    const {p,add,wire,gnd,port} = mkProj('IC CMOS Active-Load ('+topo+')', 'dc', {probes:['v:J1.a','i:M1','','']});
+    add('V','V1',96,216,v.vdd,1);
+    add('V','V2',96,336,Math.min(v.vdd,v.vtn+0.35),1);
+    add('F','F1',276,144,Math.max(1e-4,(v.kp||90)*1e-6*(v.w*2/Math.max(0.05,v.l))),0,{vt:v.vtp||0.5});
+    add('M','M1',276,288,Math.max(1e-4,v.kn*1e-6*(v.w/Math.max(0.05,v.l))),0,{vt:v.vtn});
+    gnd('G1',96,276,'V1.b'); gnd('G2',96,396,'V2.b'); gnd('G3',276,360,'M1.b');
+    wire('V1.a','F1.b'); wire('F1.a','M1.a'); wire('V2.a','M1.ctrl'); wire('V2.a','F1.ctrl');
+    port('J1',372,216,'OUT','M1.a');
     return p;
   }
 

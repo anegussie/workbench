@@ -76,7 +76,7 @@ def compact(body):
 
 def compact_css(match):
     css = re.sub(r'/\*(?:(?!\*/).)*\*/', '', match.group(1), flags=re.S)
-    css = '\n'.join(l.strip() for l in css.split('\n') if l.strip())
+    css = ''.join(l.strip() for l in css.split('\n') if l.strip())
     css = re.sub(r'[ \t]*([{}:;,])[ \t]*', r'\1', css)
     return '<style>' + css + '</style>'
 

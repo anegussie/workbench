@@ -1397,6 +1397,16 @@ suite('IC analog circuits and comparison', async () => {
     await task('timing');
     await page.fill('#ic-pathMin','990');
     check('invalid timing is never persisted',await page.evaluate(()=>icState.values.pathMin===60 && JSON.parse(localStorage.getItem(icStorage)).values.pathMin===60));
+    await task('sizing');
+    await page.selectOption('#icNodePreset','n28');
+    check('process node preset updates VDD/Vth and Sizing renders multi-L gm/ID trade-off chart',await page.evaluate(()=>{
+      const mir=StudioExport.buildFromIc(icState,'mirror'), cmos=StudioExport.buildFromIc(icState,'cmos');
+      const m1=StudioParts.connect(mir), m2=StudioParts.connect(cmos);
+      return icState.values.vdd===0.9 && icState.values.vtn===0.28 &&
+        document.querySelector('#ic-view').textContent.includes('Multi-L gm/ID Trade-Off') &&
+        mir.parts.filter(p=>p.t==='M').length===2 && !m1.faults.length && !!StudioMath.calculate(mir,m1)?.bias &&
+        cmos.parts.some(p=>p.t==='F') && !m2.faults.length && !!StudioMath.calculate(cmos,m2)?.bias;
+    }));
     check('no analog workspace errors',!errs.length,errs.join('; '));
   }finally{await browser.close();}
 });
@@ -2911,7 +2921,7 @@ suite('bundle guard', () => {
   }).filter(Boolean).join('\n');
   const rawSrc = fs.readFileSync(SOURCE,'utf8')
     .replace(/<style>([\s\S]*?)<\/style>/,(_,css)=>
-      '<style>'+css.replace(/\/\*[\s\S]*?\*\//g,'').split('\n').map(l=>l.trim()).filter(Boolean).join('\n').replace(/[ \t]*([{}:;,])[ \t]*/g,'$1')+'</style>');
+      '<style>'+css.replace(/\/\*[\s\S]*?\*\//g,'').split('\n').map(l=>l.trim()).filter(Boolean).join('').replace(/[ \t]*([{}:;,])[ \t]*/g,'$1')+'</style>');
   const sIdx = rawSrc.indexOf('<script>');
   const head = rawSrc.slice(0,sIdx).replace(/<!--[\s\S]*?-->/g,'').split('\n').map(l=>l.trim()).filter(Boolean).join('\n')+'\n';
   const compact = (head + rawSrc.slice(sIdx))

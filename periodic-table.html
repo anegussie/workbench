@@ -9473,6 +9473,52 @@ function icDefaults(){
     deviceModel:'sq',ekv:icDefaultEkv(),lut:icDefaultLut.map(r=>r.slice()),
     corners:icDefaultCorners(),ota:icDefaultOta(),em:icDefaultEm(),ldo:icDefaultLdo(),pll:icDefaultPll()};
 }
+const icNodePresets = {
+  sky130:{name:'SKY130 (180 nm · 1.8 V)',vdd:1.8,vtn:0.45,vtp:0.48,kn:260,kp:95,lambda:0.08,l:0.5,ecrit:4.5,jmax:1.0},
+  gf180:{name:'GF180MCU (180 nm · 3.3 V)',vdd:3.3,vtn:0.70,vtp:0.75,kn:180,kp:70,lambda:0.05,l:0.5,ecrit:5.0,jmax:1.2},
+  n65:{name:'65 nm LP (1.2 V)',vdd:1.2,vtn:0.35,vtp:0.38,kn:450,kp:180,lambda:0.18,l:0.12,ecrit:3.2,jmax:0.8},
+  n28:{name:'28 nm Bulk (0.9 V)',vdd:0.9,vtn:0.28,vtp:0.30,kn:680,kp:290,lambda:0.30,l:0.06,ecrit:2.5,jmax:0.6}
+};
+function icApplyNode(s,k){
+  const n=icNodePresets[k]; if(!n) return;
+  Object.assign(s.values,{vdd:n.vdd,vtn:n.vtn,vtp:n.vtp,kn:n.kn,kp:n.kp,lambda:n.lambda,l:n.l});
+  s.ekv.ecrit=n.ecrit; s.em.jmax=n.jmax; s.node=k;
+}
+function icGmIdChartSvg(s){
+  const v=s.values, lens=[0.18,0.5,1.0,2.0], gids=[4,6,8,10,12,14,16,18,20,22,24];
+  const nSl=s.ekv?.n||1.35, vt=0.02585*((v.temp+273.15)/298.15), kEff=(s.polarity==='p'?v.kp:v.kn)*1e-6;
+  const cox=8.5e-3; // ~8.5 fF/um^2 illustrative Cox
+  const curves=lens.map(L=>{
+    const lam=v.lambda*(0.5/Math.max(0.05,L));
+    const pts=gids.map(g=>{
+      const vov=Math.max(0.02,2/Math.max(1,g)-nSl*vt*0.4);
+      const gmRo=g/Math.max(0.005,lam);
+      const idW=0.5*kEff/L*vov*vov*(1+g*nSl*vt*0.2);
+      const fTGhz=(g*idW/(2*Math.PI*cox*L*1e-12))/1e9;
+      return {g,gmRo,fTGhz:Math.min(120,fTGhz)};
+    });
+    return {L,pts};
+  });
+  const W=520, H=152, maxRo=Math.max(50,...curves.flatMap(c=>c.pts.map(p=>p.gmRo)));
+  const maxFt=Math.max(1,...curves.flatMap(c=>c.pts.map(p=>p.fTGhz)));
+  const X=g=>46+428*(g-4)/20, Yro=r=>14+112*(1-r/maxRo), Yft=f=>14+112*(1-f/maxFt);
+  const cols=['#38bdf8','#34d399','#fbbf24','#a78bfa'];
+  const gx=X(Math.max(4,Math.min(24,v.efficiency||12)));
+  let body='<rect x="46" y="14" width="428" height="112" fill="var(--bg)" stroke="var(--border)"/>'+
+    '<line x1="'+gx.toFixed(1)+'" y1="14" x2="'+gx.toFixed(1)+'" y2="126" stroke="#ff8a71" stroke-dasharray="4 3"/>';
+  curves.forEach((c,i)=>{
+    body+='<path d="'+c.pts.map((p,j)=>(j?'L':'M')+X(p.g).toFixed(1)+' '+Yro(p.gmRo).toFixed(1)).join(' ')+'" fill="none" stroke="'+cols[i]+'" stroke-width="1.8"/>'+
+      '<path d="'+c.pts.map((p,j)=>(j?'L':'M')+X(p.g).toFixed(1)+' '+Yft(p.fTGhz).toFixed(1)).join(' ')+'" fill="none" stroke="'+cols[i]+'" stroke-width="1.3" stroke-dasharray="4 3" opacity="0.8"/>';
+  });
+  return '<section class="ic-box" style="margin-top:8px"><h3>Multi-L gm/ID Trade-Off Charts (Solid: gm·ro · Dashed: fT GHz)</h3>'+
+    '<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;display:block" role="img" aria-label="Multi-L gm over ID intrinsic gain and transit frequency chart">'+body+
+    '<text x="40" y="20" text-anchor="end" fill="var(--cyan)" font-size="10">'+icFmt(maxRo)+'</text>'+
+    '<text x="40" y="126" text-anchor="end" fill="var(--muted)" font-size="10">0</text>'+
+    '<text x="478" y="20" fill="var(--orange)" font-size="10">'+icFmt(maxFt)+' GHz</text>'+
+    '<text x="46" y="144" fill="var(--muted)" font-size="10">gm/ID = 4 V⁻¹ (Strong)</text>'+
+    '<text x="260" y="144" text-anchor="middle" fill="#ff8a71" font-size="10">Active: '+icFmt(v.efficiency)+' V⁻¹ · L = 0.18 / 0.5 / 1 / 2 µm</text>'+
+    '<text x="474" y="144" text-anchor="end" fill="var(--muted)" font-size="10">24 V⁻¹ (Weak)</text></svg></section>';
+}
 function icSkyOtaPreset(){
   const s = icDefaults();
   s.meta = {id:'sky-ota-'+Date.now().toString(36),name:'SKY130 1.8V Miller OTA',rev:'Rev A'};
@@ -11598,6 +11644,8 @@ function renderIC(){
     '<label for="icDevModel">Device model<select id="icDevModel">'+
       icOption('sq','Square-law (long ch.)',s.deviceModel)+icOption('ekv','All-region EKV',s.deviceModel)+icOption('lut','PDK gm/ID LUT',s.deviceModel)+
     '</select></label>'+
+    '<label for="icNodePreset">Process node<select id="icNodePreset">'+icOption('','Custom / current',s.node||'')+
+      Object.entries(icNodePresets).map(([k,n])=>icOption(k,n.name,s.node||'')).join('')+'</select></label>'+
     ['vdd','temp','freq'].map(icField).join('')+
     '<button id="icEdit">Model inputs</button></div>'+
     '<section id="icModel" hidden>'+
@@ -11633,7 +11681,7 @@ function renderIC(){
     '</select></label><label for="icLow">From<input type="number" step="any" id="icLow"></label>'+
     '<label for="icHigh">To<input type="number" step="any" id="icHigh"></label></div>'+
     '<div id="icPlot"></div></section></div>'+
-    '<div id="icMetrics"></div>')+
+    '<div id="icMetrics"></div>'+(icTask==='sizing'?icGmIdChartSvg(s):''))+
     '<p class="ic-source">'+(s.profile==='sky' ? '<a href="'+icMetalURL+'" target="_blank" rel="noopener">SKY130 · Table 91</a> supplies routing resistances only. ' :
     s.profile==='custom' ? 'Custom routing data. ' : 'Illustrative routing values. ')+
     'MOSFET, EKV, mismatch and noise parameters are editable estimates. Verify with your PDK, corner models and extracted circuit.</p>';
@@ -11648,6 +11696,7 @@ function renderIC(){
   ui('icProjDel').onclick=()=>{ if(icProjects.length<=1) return; icProjects=icProjects.filter(p=>p.id!==icActiveProjId); icSwitchProject(icProjects[0].id); };
 
   ui('icDevModel').onchange=e=>{ s.deviceModel=e.target.value; icSaveStorage(); renderIC(); };
+  ui('icNodePreset').onchange=e=>{ if(e.target.value){ icApplyNode(s,e.target.value); icSaveStorage(); renderIC(); } };
   ui('icEkvN').onchange=e=>{ const x=e.target.valueAsNumber; if(x>=1&&x<=2.5){ s.ekv.n=x; icSaveStorage(); renderIC(); } };
   ui('icEkvEc').onchange=e=>{ const x=e.target.valueAsNumber; if(x>=0.5&&x<=50){ s.ekv.ecrit=x; icSaveStorage(); renderIC(); } };
   ui('icLutRead').onclick=()=>ui('icLutFile').click();
