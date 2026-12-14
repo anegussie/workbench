@@ -15,6 +15,7 @@ const { diagnoseHardwareLog } = require('./diagnose.cjs');
 const { synthesizeCircuit } = require('./studio-ai.cjs');
 const { codesignSystem } = require('./sys-agent.cjs');
 const { runEval } = require('./llm-eval.cjs');
+const { createBridgeServer } = require('./wb-bridge.cjs');
 
 let passed = 0, failed = 0;
 function check(name, cond, detail = '') {
@@ -83,6 +84,21 @@ function check(name, cond, detail = '') {
     .trim().split('\n').map(l => JSON.parse(l));
   check('ic-mcp serves initialize, all 16 tools, and codesign_system call',
     mcpOut.length === 3 && mcpOut[1].result.tools.length === 16 && JSON.parse(mcpOut[2].result.content[0].text).allChecksPass === true);
+
+  // 7. Loopback local-EDA bridge (/health and /codesign)
+  const srv = createBridgeServer({});
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  try {
+    const port = srv.address().port;
+    const h = await (await fetch(`http://127.0.0.1:${port}/health`)).json();
+    const cs = await (await fetch(`http://127.0.0.1:${port}/codesign`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ spec: '12-bit 48 kS/s sensor node, 6 kHz AAF, 50 ohm FR-4, 2.45 GHz patch' })
+    })).json();
+    check('wb-bridge serves loopback /health and /codesign', h.ok === true && cs.allChecksPass === true);
+  } finally {
+    srv.close();
+  }
 
   console.log('------------------------------------------------------------');
   console.log(`${passed} passed, ${failed} failed`);

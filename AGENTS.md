@@ -41,6 +41,7 @@ node scripts/diagnose.cjs --kind ngspice --text "doAnalyses: TRAN: Timestep too 
 node scripts/ic-bench.cjs
 node scripts/ic-dataset.cjs --count 20 --out /tmp/ic-dataset.jsonl
 node scripts/llm-eval.cjs --dry-run
+node scripts/wb-bridge.cjs --port 8765   # Optional loopback bridge for one-click local ngspice from browser UI
 ```
 
 ## Local MCP Server (`scripts/ic-mcp.cjs`)

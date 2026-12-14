@@ -720,9 +720,20 @@ function icResultPanel(box,s){
   const store=icImported.get(s)||{};
   icImported.set(s,store);
   box.innerHTML='<div class="pb-split"><section class="ic-box"><h3>Simulator trace, .op, PVT &amp; parasitics</h3><p>Open ic-wave.txt, ic-noise.txt, CSV, .op log, 45-corner PVT log, or Magic ext2spice parasitics.</p>'+
-    '<div class="ic-actions"><select id="icStage" aria-label="Simulation stage"><option>Simulated</option><option>Post-layout</option></select><button id="icWaveLoad">Open trace</button><input id="icWaveFile" type="file" hidden><button id="icWave2Load">Compare 2nd</button><input id="icWave2File" type="file" hidden><button id="icOpLoad">Open .op log</button><input id="icOpFile" type="file" hidden><button id="icPvtLoad">Open PVT log</button><input id="icPvtFile" type="file" hidden><button id="icParLoad">Open R/C .spice</button><input id="icParFile" type="file" hidden><button id="icGetDeck">Testbenches →</button></div><div id="icTrace"></div><div id="icOpBox"></div><div id="icPvtBox"></div><div id="icParBox"></div></section>'+
+    '<div class="ic-actions"><select id="icStage" aria-label="Simulation stage"><option>Simulated</option><option>Post-layout</option></select><button id="icWaveLoad">Open trace</button><input id="icWaveFile" type="file" hidden><button id="icWave2Load">Compare 2nd</button><input id="icWave2File" type="file" hidden><button id="icOpLoad">Open .op log</button><input id="icOpFile" type="file" hidden><button id="icPvtLoad">Open PVT log</button><input id="icPvtFile" type="file" hidden><button id="icParLoad">Open R/C .spice</button><input id="icParFile" type="file" hidden><button id="icRunBridge">Run local ngspice</button><button id="icGetDeck">Testbenches →</button></div><div id="icTrace"></div><div id="icOpBox"></div><div id="icPvtBox"></div><div id="icParBox"></div></section>'+
     '<section class="ic-box"><h3>OpenSTA timing paths</h3><p>Load a report_checks text report. Choose the report time unit. Negative slack is a violation.</p><div class="ic-actions"><select id="icStaUnits" aria-label="Report time unit"><option>ns</option><option>ps</option></select><button id="icStaLoad">Open timing report</button><input id="icStaFile" type="file" hidden></div><div id="icPaths"></div></section></div><p role="status" id="icResultStatus"></p>';
   ui('icGetDeck').onclick=()=>icGoto('spice');
+  ui('icRunBridge').onclick=async()=>{
+    ui('icResultStatus').textContent='Running OTA deck via http://127.0.0.1:8765 ...';
+    try{
+      const res=await fetch('http://127.0.0.1:8765/run-ngspice',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({deck:icSpiceNetlist(s,'ota')})});
+      const data=await res.json();
+      if(!res.ok||!data.ok) throw Error(data.error||'Bridge error');
+      if(data.wave) store.trace={...icParseTrace(data.wave),name:'local-ngspice-ota.txt',stage:ui('icStage').value};
+      if(data.log) try{store.op=icParseOp(data.log);}catch{}
+      ui('icResultStatus').textContent='Local ngspice completed.'; draw();
+    }catch(err){ui('icResultStatus').textContent='Local bridge unavailable ('+err.message+'). Start with: node scripts/wb-bridge.cjs';}
+  };
   function draw(){
     const t=store.trace, t2=store.trace2, ev=icEvaluateOta(s);
     if(t){
