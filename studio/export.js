@@ -281,7 +281,12 @@ const StudioExport=(()=>{
       }else if(p.t==='U')lines.push(pair+' DC '+p.v+' ; Studio ideal regulator input '+p.ctrl);
       else throw Error('Unsupported SPICE part: '+id);
     }
-    lines.push(...models,s.mode==='ac'?'.ac dec 40 '+s.start+' '+s.end:s.mode==='time'?'.tran '+s.duration/200+' '+s.duration:'.op','.end');
+    const rawProbe=(s.probes||[]).find(Boolean)||'';
+    const probe=(m.names&&m.names[rawProbe.replace(/^[vi]:/,'')])||Object.keys(m.nets||{}).find(n=>n&&n!=='0')||m.parts.map(p=>p.a).find(n=>n&&n!=='0')||'0';
+    const sim=s.mode==='ac'?['.ac dec 40 '+s.start+' '+s.end,'.print ac vdb('+probe+') vp('+probe+')']
+      :s.mode==='time'?['.tran '+s.duration/200+' '+s.duration,'.print tran v('+probe+')']
+      :['.op','.print op v('+probe+')'];
+    lines.push(...models,...sim,'.end');
     return lines.join('\n')+'\n';
   }
 
@@ -627,6 +632,7 @@ const StudioExport=(()=>{
         const toks=line.split(/\s+/),head=toks[0].toLowerCase();
         const ground=n=>/^(0|gnd)$/i.test(n);
         if(head==='.end')break;
+        if(head==='.print'||head==='.plot'||head==='.probe')continue;
         if(head==='.model'&&models.has(toks[1]?.toUpperCase()))continue;
         if(head==='.op'){p.mode='dc';continue;}
         if(head==='.ac'&&toks.length===5&&toks[1].toLowerCase()==='dec'){

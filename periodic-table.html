@@ -16178,7 +16178,7 @@ set_output_delay -clock clk_dsp -max ${tIo} [get_ports {y_out[*] valid_out}]
     const phBits=s.comms?.ddsBits||32, fOut=s.comms?.ddsFreq||Math.round(s.fs/16);
     const ftw=Math.round(fOut*Math.pow(2,phBits)/Math.max(1,s.fs));
     const amp=(1<<(s.bitsIn-1))-1;
-    const lut=Array.from({length:16},(_,i)=>`    4'd${i}: sin_out = ${s.bitsIn}'sd${Math.round(amp*Math.sin(2*Math.PI*i/16))};`).join('\n');
+    const lut=Array.from({length:16},(_,i)=>{const v=Math.round(amp*Math.sin(2*Math.PI*i/16));return `    4'd${i}: sin_out = ${v<0?'-':''}${s.bitsIn}'sd${Math.abs(v)};`;}).join('\n');
     return `// Synthesizable NCO / DDS Phase Accumulator & Sine LUT — ${s.meta.name}
 // Fs = ${s.fs} Hz, Fout = ${fOut} Hz, Phase Width = ${phBits}b, FTW = ${ftw}
 module nco_dds #(

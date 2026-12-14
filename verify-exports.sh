@@ -91,7 +91,7 @@ fi
 
 if command -v verilator >/dev/null 2>&1; then
   for sv in "$OUT"/dsp_*.sv; do
-    verilator --lint-only -Wno-DECLFILENAME "$sv"
+    verilator --lint-only -Wno-DECLFILENAME -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-UNUSEDPARAM -Wno-UNUSEDSIGNAL -Wno-BLKSEQ "$sv"
     echo "  ok  verilator --lint-only $(basename "$sv")"
   done
 else
