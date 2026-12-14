@@ -69,7 +69,16 @@ const StudioExport=(()=>{
       wires:[['J1.a','M1.a'],['J2.a','M1.ctrl'],['M1.b','C1.a'],['C1.b','G1.a'],['M1.b','M2.a'],['J3.a','M2.ctrl'],['M2.b','O1.neg'],['O1.ctrl','G2.a'],['O1.neg','C2.a'],['C2.b','O1.a'],['O1.a','J4.a']]},
     r2r_dac4:{cat:'DSP / Mixed-Signal',name:'4-Bit R-2R DAC Ladder',desc:'Matched 10 kΩ / 20 kΩ 4-bit binary-weighted R-2R DAC network',
       parts:[['R','R1',72,96,2e4,1],['R','R2',168,96,2e4,1],['R','R3',264,96,2e4,1],['R','R4',360,96,2e4,1],['R','R5',0,96,2e4,1],['R','R6',120,24,1e4,0],['R','R7',216,24,1e4,0],['R','R8',312,24,1e4,0],['G','G1',0,168,0,0],['J','J1',72,168,0,0,'B0'],['J','J2',168,168,0,0,'B1'],['J','J3',264,168,0,0,'B2'],['J','J4',360,168,0,0,'B3'],['J','J5',432,24,0,0,'VOUT']],
-      wires:[['R5.b','G1.a'],['R5.a','R1.a'],['R1.a','R6.a'],['R1.b','J1.a'],['R6.b','R2.a'],['R2.a','R7.a'],['R2.b','J2.a'],['R7.b','R3.a'],['R3.a','R8.a'],['R3.b','J3.a'],['R8.b','R4.a'],['R4.b','J4.a'],['R4.a','J5.a']]}
+      wires:[['R5.b','G1.a'],['R5.a','R1.a'],['R1.a','R6.a'],['R1.b','J1.a'],['R6.b','R2.a'],['R2.a','R7.a'],['R2.b','J2.a'],['R7.b','R3.a'],['R3.a','R8.a'],['R3.b','J3.a'],['R8.b','R4.a'],['R4.b','J4.a'],['R4.a','J5.a']]},
+    cmos_tgate:{cat:'DSP / Mixed-Signal',name:'CMOS Transmission Gate',desc:'Complementary NMOS + PMOS rail-to-rail analog pass switch',
+      parts:[['M','M1',120,48,0.01,0],['F','F1',120,168,0.01,0],['J','J1',24,108,0,0,'IN'],['J','J2',216,108,0,0,'OUT'],['J','J3',120,-24,0,0,'CLK'],['J','J4',120,240,0,0,'CLKB']],
+      wires:[['J1.a','M1.a'],['J1.a','F1.a'],['M1.b','J2.a'],['F1.b','J2.a'],['J3.a','M1.ctrl'],['J4.a','F1.ctrl']]},
+    cmos_comp:{cat:'DSP / Mixed-Signal',name:'StrongARM Dynamic Comparator',desc:'Clocked diff pair + cross-coupled PMOS latch for SAR/ΔΣ quantizers',
+      parts:[['F','F1',96,48,0.01,0],['F','F2',240,48,0.01,0],['M','M1',96,192,0.01,0],['M','M2',240,192,0.01,0],['M','M3',168,312,0.02,0],['G','G1',168,384,0,0],['J','J1',168,-24,0,0,'VDD'],['J','J2',0,192,0,0,'INP'],['J','J3',336,192,0,0,'INN'],['J','J4',72,312,0,0,'CLK'],['J','J5',24,120,0,0,'OUTP'],['J','J6',312,120,0,0,'OUTN']],
+      wires:[['J1.a','F1.b'],['J1.a','F2.b'],['F1.a','M1.a'],['F2.a','M2.a'],['F1.a','F2.ctrl'],['F2.a','F1.ctrl'],['M1.b','M3.a'],['M2.b','M3.a'],['M3.b','G1.a'],['J2.a','M1.ctrl'],['J3.a','M2.ctrl'],['J4.a','M3.ctrl'],['F1.a','J5.a'],['F2.a','J6.a']]},
+    sk_aaf:{cat:'DSP / Mixed-Signal',name:'2nd-Order Sallen-Key AAF',desc:'Unity-gain Butterworth 2nd-order anti-aliasing LPF (~10 kHz)',
+      parts:[['R','R1',72,48,1000,0],['R','R2',192,48,1000,0],['C','C1',132,-24,2.2e-8,0],['C','C2',264,120,1.1e-8,1],['O','O1',348,48,1e5,0],['G','G1',264,192,0,0],['J','J1',0,48,0,0,'IN'],['J','J2',432,48,0,0,'OUT']],
+      wires:[['J1.a','R1.a'],['R1.b','R2.a'],['R1.b','C1.a'],['C1.b','O1.a'],['R2.b','C2.a'],['C2.b','G1.a'],['R2.b','O1.ctrl'],['O1.a','O1.neg'],['O1.a','J2.a']]}
   };
 
   function customBlocks(){

@@ -132,15 +132,18 @@ const StudioScope=(()=>{
         const t0=pts[0].x,series=pts.map(p=>({x:p.x-t0,y:p.values[active.i][0]}));
         const spec=StudioMetrics.spectrum(series);
         const f0=spec.k/spec.t,a0=spec.bins[spec.k];
-        let pSig=0,pNad=0,maxSpur=0;
+        let pSig=0,pNad=0,maxSpur=0,maxSpurBin=0;
         for(let b=1;b<spec.bins.length;b++){
           const v=spec.bins[b];
           if(Math.abs(b-spec.k)<=1)pSig+=v*v;
-          else if(b>1&&Math.abs(b-spec.k)>2){pNad+=v*v;if(v>maxSpur)maxSpur=v;}
+          else if(b>1&&Math.abs(b-spec.k)>2){pNad+=v*v;if(v>maxSpur){maxSpur=v;maxSpurBin=b;}}
         }
         const sndr=pNad>1e-30?10*Math.log10(pSig/pNad):120;
         const sfdr=maxSpur>1e-15?20*Math.log10(a0/maxSpur):120;
         const enob=(sndr-1.76)/6.02;
+        const jitMax=f0>0?Math.pow(10,-sndr/20)/(2*Math.PI*f0):0;
+        const hDb=h=>spec.k*h<spec.bins.length?(20*Math.log10(Math.max(1e-12,spec.bins[spec.k*h]/a0))).toFixed(1)+' dBc':'n/a';
+        const spurTxt=maxSpurBin?schFmt(maxSpurBin/spec.t,'Hz'):'n/a';
         fftInfo={f0,fs:spec.bins.length*2/spec.t,enob};
         const maxBin=Math.min(spec.bins.length-1,Math.max(spec.k*12,32));
         const dbFloor=-80;
@@ -168,7 +171,7 @@ const StudioScope=(()=>{
           fSvg+='<circle cx="'+fX(hb).toFixed(1)+'" cy="'+fY(db).toFixed(1)+'" r="3" fill="'+(h===1?'#fbbf24':'#f472b6')+'"/>'+
             '<text x="'+fX(hb).toFixed(1)+'" y="'+(Math.max(12,fY(db)-6)).toFixed(1)+'" text-anchor="middle" font-size="10" fill="'+(h===1?'#fbbf24':'#f472b6')+'">'+(h===1?'f₀':h+'f₀')+'</text>';
         }
-        fftHtml='<div data-scope-fft style="margin-top:8px"><div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:12px;margin-bottom:4px"><span style="color:#38bdf8">CH'+(active.i+1)+' FFT Spectrum</span> · f₀ <b>'+schFmt(f0,'Hz')+'</b> · SNDR <b>'+sndr.toFixed(1)+' dB</b> · SFDR <b>'+sfdr.toFixed(1)+' dBc</b> · ENOB <b>'+enob.toFixed(1)+' bit</b> · THD <b>'+(spec.thd!=null?spec.thd.toFixed(2)+'%':'n/a')+'</b> <button type="button" data-send-dsp style="margin-left:auto;padding:1px 7px;font-size:11px">Send to DSP</button></div>'+
+        fftHtml='<div data-scope-fft style="margin-top:8px"><div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:12px;margin-bottom:4px"><span style="color:#38bdf8">CH'+(active.i+1)+' FFT Spectrum</span> · f₀ <b>'+schFmt(f0,'Hz')+'</b> · SNDR <b>'+sndr.toFixed(1)+' dB</b> · SFDR <b>'+sfdr.toFixed(1)+' dBc</b> · ENOB <b>'+enob.toFixed(1)+' bit</b> · THD <b>'+(spec.thd!=null?spec.thd.toFixed(2)+'%':'n/a')+'</b> · Jitter≤ <b>'+(jitMax?schFmt(jitMax,'s'):'n/a')+'</b> · H2 <b>'+hDb(2)+'</b> · H3 <b>'+hDb(3)+'</b> · Spur <b>'+spurTxt+'</b> <button type="button" data-send-dsp style="margin-left:auto;padding:1px 7px;font-size:11px">Send to DSP</button></div>'+
           '<svg viewBox="0 0 990 132" role="img" aria-label="Channel FFT spectrum" fill="#aabaca" font-size="11">'+fSvg+'</svg></div>';
       }catch(e){
         fftHtml='<div data-scope-fft style="margin-top:6px;font-size:12px;color:#94a3b8">FFT (CH'+(active.i+1)+'): '+esc(e.message)+'</div>';
@@ -231,7 +234,7 @@ const StudioScope=(()=>{
           if(t10==null&&vals[j-1]<lo10&&vals[j]>=lo10)t10=pts[j-1].x+(pts[j].x-pts[j-1].x)*(lo10-vals[j-1])/(vals[j]-vals[j-1]);
           else if(t10!=null&&vals[j-1]<hi90&&vals[j]>=hi90){tRise=pts[j-1].x+(pts[j].x-pts[j-1].x)*(hi90-vals[j-1])/(vals[j]-vals[j-1])-t10;break;}
         }
-        if(tRise>0)chips.push(['Rise 10–90%',schFmt(tRise,'s')]);
+        if(tRise>0)chips.push(['Rise 10–90%',schFmt(tRise,'s')],['12b settle',schFmt(tRise*(9.0109/2.1972),'s')]);
       }
       measHtml='<div data-scope-meas style="display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:4px;font-size:11px;color:#cbd5e1">'+
         chips.map(([k,v],idx)=>idx?'<span>'+k+' <b>'+v+'</b></span>':'<span style="color:'+colors[active.i]+'"><b>'+k+':</b></span>').join(' ')+'</div>';
