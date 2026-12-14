@@ -84,7 +84,13 @@ const StudioExport=(()=>{
       wires:[['C5.b','G1.a'],['C5.a','C1.a'],['C1.a','C2.a'],['C2.a','C3.a'],['C3.a','C4.a'],['C4.a','J5.a'],['C1.b','J1.a'],['C2.b','J2.a'],['C3.b','J3.a'],['C4.b','J4.a']]},
     pll_lpf:{cat:'DSP / Mixed-Signal',name:'PLL 2nd-Order Loop Filter',desc:'Charge-pump stabilizing zero (4.7 kΩ + 100 pF) + 10 pF ripple cap',
       parts:[['R','R1',96,72,4700,1],['C','C1',96,168,1e-10,1],['C','C2',216,120,1e-11,1],['G','G1',96,240,0,0],['G','G2',216,240,0,0],['J','J1',0,24,0,0,'CP_IN'],['J','J2',288,24,0,0,'VCTRL']],
-      wires:[['J1.a','R1.a'],['R1.a','C2.a'],['C2.a','J2.a'],['R1.b','C1.a'],['C1.b','G1.a'],['C2.b','G2.a']]}
+      wires:[['J1.a','R1.a'],['R1.a','C2.a'],['C2.a','J2.a'],['R1.b','C1.a'],['C1.b','G1.a'],['C2.b','G2.a']]},
+    tia_stage:{cat:'DSP / Mixed-Signal',name:'Transimpedance Amp (TIA)',desc:'10 kΩ feedback + 10 pF compensation cap for current-DAC / sensor front-end',
+      parts:[['O','O1',192,48,1e5,0],['R','R1',192,-24,1e4,0],['C','C1',192,-84,1e-11,0],['G','G1',120,108,0,0],['J','J1',48,48,0,0,'I_IN'],['J','J2',276,48,0,0,'VOUT']],
+      wires:[['J1.a','O1.neg'],['O1.ctrl','G1.a'],['O1.neg','R1.a'],['R1.b','O1.a'],['O1.neg','C1.a'],['C1.b','O1.a'],['O1.a','J2.a']]},
+    diff_amp:{cat:'DSP / Mixed-Signal',name:'Diff-to-SE ADC Driver',desc:'Matched 10 kΩ 4-resistor difference amplifier with VREF offset',
+      parts:[['R','R1',72,24,1e4,0],['R','R2',192,-48,1e4,0],['R','R3',72,96,1e4,0],['R','R4',192,168,1e4,0],['O','O1',192,48,1e5,0],['J','J1',0,24,0,0,'INN'],['J','J2',0,96,0,0,'INP'],['J','J3',276,168,0,0,'VREF'],['J','J4',276,48,0,0,'OUT']],
+      wires:[['J1.a','R1.a'],['R1.b','O1.neg'],['O1.neg','R2.a'],['R2.b','O1.a'],['J2.a','R3.a'],['R3.b','O1.ctrl'],['O1.ctrl','R4.a'],['R4.b','J3.a'],['O1.a','J4.a']]}
   };
 
   function customBlocks(){

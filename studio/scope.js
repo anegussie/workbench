@@ -229,12 +229,20 @@ const StudioScope=(()=>{
           }
         }
         const lo10=mn+.1*pp,hi90=mn+.9*pp;
-        let t10=null,tRise=null;
+        let t10=null,tRise=null,t90=null,tFall=null,maxSr=0;
         for(let j=1;j<vals.length;j++){
-          if(t10==null&&vals[j-1]<lo10&&vals[j]>=lo10)t10=pts[j-1].x+(pts[j].x-pts[j-1].x)*(lo10-vals[j-1])/(vals[j]-vals[j-1]);
-          else if(t10!=null&&vals[j-1]<hi90&&vals[j]>=hi90){tRise=pts[j-1].x+(pts[j].x-pts[j-1].x)*(hi90-vals[j-1])/(vals[j]-vals[j-1])-t10;break;}
+          const dt=pts[j].x-pts[j-1].x;
+          if(dt>0)maxSr=Math.max(maxSr,Math.abs(vals[j]-vals[j-1])/dt);
+          if(t10==null&&vals[j-1]<lo10&&vals[j]>=lo10)t10=pts[j-1].x+dt*(lo10-vals[j-1])/(vals[j]-vals[j-1]);
+          else if(t10!=null&&tRise==null&&vals[j-1]<hi90&&vals[j]>=hi90)tRise=pts[j-1].x+dt*(hi90-vals[j-1])/(vals[j]-vals[j-1])-t10;
+          if(t90==null&&vals[j-1]>hi90&&vals[j]<=hi90)t90=pts[j-1].x+dt*(hi90-vals[j-1])/(vals[j]-vals[j-1]);
+          else if(t90!=null&&tFall==null&&vals[j-1]>lo10&&vals[j]<=lo10)tFall=pts[j-1].x+dt*(lo10-vals[j-1])/(vals[j]-vals[j-1])-t90;
         }
         if(tRise>0)chips.push(['Rise 10–90%',schFmt(tRise,'s')],['12b settle',schFmt(tRise*(9.0109/2.1972),'s')]);
+        if(tFall>0)chips.push(['Fall 90–10%',schFmt(tFall,'s')]);
+        if(maxSr>0)chips.push(['Slew',schFmt(maxSr,u+'/s')]);
+        const vEnd=vals.at(-1),over=vEnd>mn+.5*pp?100*(mx-vEnd)/pp:0;
+        if(over>0.5&&over<80)chips.push(['Over',over.toFixed(1)+'%']);
       }
       measHtml='<div data-scope-meas style="display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:4px;font-size:11px;color:#cbd5e1">'+
         chips.map(([k,v],idx)=>idx?'<span>'+k+' <b>'+v+'</b></span>':'<span style="color:'+colors[active.i]+'"><b>'+k+':</b></span>').join(' ')+'</div>';
