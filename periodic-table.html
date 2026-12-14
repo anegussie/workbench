@@ -369,6 +369,145 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 :is(#icOverview,#pbOverview) small{display:block;font-size:13px;color:#ffc374}
 :is(#icMessage,#pbMessage):not(:empty){padding:10px 0}
 .sch-stage{position:relative;overflow:hidden;margin-top:10px;height:310px;border:var(--edge);border-radius:8px;cursor:grab;user-select:none;background-color:#0b1219;background-image:radial-gradient(#263547 1px,transparent 1px);background-size:18px 18px}
+.sch-full,:fullscreen:has(.sch-stage){position:fixed!important;inset:0!important;z-index:9999;background:var(--bg);padding:16px;overflow:auto!important;width:100%!important;height:100%!important}
+:is(.sch-full,:fullscreen) .sch-stage{height:56vh}
+.sch-stage{touch-action:none}
+.sch-stage .sch-canvas svg{max-height:96%!important}
+.sch-lab .sch-canvas svg{height:96%}
+.sch-lab .lab-bar label{display:flex;flex-direction:column;gap:4px}
+.sch-lab .lab-bar input[type=number]{max-width:153px}
+.sch-lab .lab-bar select[data-lab=model]{min-width:min(240px,100%)}
+.sch-hint{pointer-events:none}
+.sch-lab{min-width:0}
+.lab-bar{display:flex;align-items:end;gap:8px;flex-wrap:wrap}
+.lab-bar h3{margin:0 auto 8px 0}
+.lab-bar label{min-width:90px;max-width:100%;flex:0 1 auto}
+.lab-bar label input{max-width:116px}
+.lab-bar output{margin-left:auto;color:var(--cyan);font-variant-numeric:tabular-nums}
+.lab-grid{display:grid;grid-template-columns:minmax(0,1fr) 255px;gap:14px;align-items:start}
+.lab-left,.sch-lab aside{min-width:0}
+.sch-lab aside{background:var(--bg);border:var(--edge);border-radius:9px;padding:12px}
+.sch-lab .sch-stage{height:clamp(300px,31vw,470px)}
+.sch-lab p,.sch-lab details{font-size:13px;color:var(--muted);line-height:1.5;margin:10px 0}
+.sch-lab .sch-canvas [data-lab-net],.sch-lab [data-lab-id]{cursor:pointer}
+.sch-lab svg g:focus-visible{outline:2px solid var(--cyan)}
+.sch-lab small{display:block;font-size:12px;color:var(--muted);margin:7px 0}
+.lab-pair{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.lab-pair label{min-width:0}
+.sch-lab [data-lab=readings] div{display:flex;justify-content:space-between;margin-top:5px;font-size:13px}
+.sch-lab [data-lab=readings] b{color:var(--cyan)}
+.sch-lab [data-lab=issues]{margin:10px 0;color:var(--cyan);font-size:13px}
+.sch-lab [data-fault]{margin:2px 0;text-align:left;color:#ffad86;border-color:#8d5444;white-space:normal;opacity:1}
+.sch-lab input:invalid{border-color:#ff8060}
+.lab-modes{border-top:var(--edge);padding-top:10px}
+.lab-modes button:last-child{margin-left:auto}
+.sch-lab [data-lab=settings],.sch-lab [data-lab=result]{margin-top:10px}
+.sch-lab [data-lab=result]{max-width:1050px}
+.sch-lab [data-lab-plot]{width:100%;cursor:crosshair;display:block;background:#101923;border-radius:8px}
+.sch-lab input[type=range]{width:81%!important;margin-left:12%;accent-color:var(--cyan)}
+.sch-lab .lab-flow{stroke-dasharray:6 5;animation:labTravel 1s linear infinite}
+@keyframes labTravel{to{stroke-dashoffset:-22}}
+@media(prefers-reduced-motion:reduce){.sch-lab .lab-flow{animation:none}}
+@media(max-width:830px){.lab-grid{grid-template-columns:minmax(0,1fr)}.sch-lab .sch-stage{height:270px}.lab-modes button{font-size:12px;padding:6px}.sch-lab .lab-bar label{flex:1 1 95px}.sch-lab .lab-bar select{width:100%}}
+/* Schematic Studio */
+.sd-nav,.sd-row,.sd-line{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:8px 0}
+.sd-nav b{margin-left:auto}
+.sd-panel{border:var(--edge);background:var(--panel);border-radius:8px;padding:4px 12px 10px;max-height:325px;overflow:auto}
+.sd-row{align-items:end}
+#studio-view .sd-row label{flex:1 1 118px;max-width:180px}
+#studio-view .sd-row label:has(select){max-width:240px;flex-basis:190px}
+#studio-view .st-inspector input[type=checkbox]{width:auto;justify-self:start}
+.sd-panel .pb-table{width:100%;margin:5px 0}
+.sd-panel td button+button{margin-left:4px}
+.sd-ok,.review-Pass{color:var(--cyan)}
+.review-Review{color:#ffc06b}.review-Missing{color:var(--muted)}.review-Fail{color:#ff9a78}
+.sd-fail,[data-d=message]{color:#ff9a78}
+.sd-hist{display:flex;align-items:end;gap:3px;height:60px;background:var(--bg);border-bottom:var(--edge)}
+.sd-hist i{flex:1;background:var(--cyan)}
+@media(max-width:640px){
+ .sd-targets :is(table,tbody){display:block}
+ .sd-targets thead{display:none}
+ .sd-targets tr{display:grid;grid-template-columns:repeat(3,1fr);align-items:center;border-bottom:var(--edge);padding:6px 0}
+ .sd-targets .pb-table td{border:0;padding:4px;min-width:0;overflow-wrap:anywhere}
+ .sd-targets td:is(:first-child,:last-child){grid-column:span 2}
+ .sd-targets td:nth-child(5){grid-area:1/3}
+ .sd-targets td:nth-child(2):before{content:'Limits'}
+ .sd-targets td:nth-child(3):before{content:'Nominal'}
+ .sd-targets td:nth-child(4):before{content:'Margin'}
+ .sd-targets td:before{display:block;color:var(--muted);font-size:11px}}
+#studio-view{max-width:1800px;margin:auto;--edge:1px solid var(--border);font-size:13px}
+#studio-view button{font-size:12px;line-height:1.3;padding:7px 10px;white-space:normal}
+#studio-view button:disabled{opacity:.45;cursor:default}
+#studio-view [aria-pressed=true],#studio-view [data-st=run]{background:#113e3d;color:var(--cyan);border-color:#258177}
+#studio-view button:focus-visible,#studio-view g:focus-visible{outline:2px solid var(--cyan)}
+#studio-view label{display:grid;gap:4px;font-size:12px;color:var(--muted);min-width:0}
+#studio-view :is(select,input){width:100%;min-width:0;border:var(--edge);background:var(--bg);padding:6px;color:var(--text);border-radius:6px;font:inherit}
+#studio-view input:invalid{outline:1px solid #ff8a71}
+#studio-view small{display:block;color:var(--muted);font-size:12px;line-height:1.5}
+.st-title,.st-tools,.st-cursors{display:flex;align-items:end;gap:7px;flex-wrap:wrap}
+.st-title{margin-bottom:14px}.st-title h2{margin:0 auto 2px 0;font-size:22px}
+.st-title label{max-width:225px}.st-tools{margin-bottom:9px}
+#studio-view [data-st=saved]{margin:auto 0 auto auto;color:var(--muted);font-size:12px}
+.st-grid{display:grid;grid-template-columns:var(--left,164px) minmax(0,1fr) var(--right,238px);gap:10px;--height:var(--work,clamp(400px,32vw,580px))}
+#studio-view.st-hide-parts .st-grid{grid-template-columns:minmax(0,1fr) var(--right,238px)}
+#studio-view.st-hide-inspect .st-grid{grid-template-columns:var(--left,164px) minmax(0,1fr)}
+#studio-view.st-hide-inspect.st-hide-parts .st-grid{grid-template-columns:minmax(0,1fr)}
+.st-hide-parts .st-parts,.st-hide-inspect .st-inspector{display:none}
+.st-grid>*{min-width:0;height:var(--height);overflow:auto}
+.st-grid aside,.st-analysis,.st-work{background:var(--bg2);border:var(--edge);border-radius:10px;padding:11px}
+.st-grid aside h3{margin:0 0 10px;font-size:14px}
+.st-inspector label,.st-inspector summary{margin:8px 0}
+#studio-view .st-parts button{display:flex;align-items:center;gap:6px;width:100%;text-align:left;justify-content:flex-start;background:transparent;border:1px solid transparent;padding:3px 5px;cursor:grab}
+#studio-view .st-parts button:hover,#studio-view .st-parts button[aria-pressed=true]{background:#213640}
+.st-parts svg{width:28px;height:23px;color:#78ded7;flex-shrink:0}
+.st-parts small{margin:8px 3px}
+.st-work{position:relative;padding:0;background:#0b1520;overflow:hidden}
+.st-work svg{width:100%;height:100%;touch-action:none;user-select:none;cursor:grab;display:block}
+.st-work svg.wiring,.st-work [data-pin]{cursor:crosshair}
+.st-work [data-wire],.st-work [data-part]{cursor:pointer}
+.st-work [data-pin]:hover circle:last-child{fill:#ffbe65;r:7px}
+.st-help{position:absolute;bottom:5px;left:6px;background:#0b1520df;color:#a9bfd1;padding:4px 7px;border-radius:5px;pointer-events:none;font-size:12px}
+.st-readout{border-top:var(--edge);padding-top:8px;margin-top:12px}
+.st-readout div{display:flex;justify-content:space-between;margin-top:4px}
+.st-readout strong,#studio-view [data-st=issues] span{color:var(--cyan)}
+#studio-view [data-st=issues]{margin:11px 0;line-height:1.6;color:var(--muted)}
+#studio-view [data-issue]{color:#ffad8b;border-color:#854c38;margin:2px}
+#studio-view [data-st=run]{margin-left:auto}
+#studio-view [data-st=settings] label{flex:0 1 142px}
+#studio-view [data-st=channels],.st-legend{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
+#studio-view [data-st=channels]>div{display:flex;min-width:0;gap:5px}
+.st-legend{padding:9px 0;font-variant-numeric:tabular-nums;font-size:12px}
+.st-legend b{display:block;margin:4px 0}
+#studio-view [data-st=plot] svg{width:100%;background:#0b1520;border-radius:8px;cursor:crosshair;touch-action:none;display:block}
+.st-cursors{margin-top:8px}.st-cursors label{flex:1;grid-template-columns:auto 1fr;align-items:center}
+#studio-view .st-cursors input{padding:0;accent-color:var(--cyan)}
+.st-cursors output{color:var(--cyan);margin:auto 0}
+.st-layout{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:8px 0}
+#studio-view .st-layout label{display:flex;align-items:center}
+#studio-view .st-layout select{width:auto}
+#studio-view .st-layout input{width:96px;accent-color:var(--cyan)}
+.st-layout small{flex:1}
+[data-st=metrics]{margin-top:10px;padding:8px 12px;border:var(--edge);background:var(--bg2);border-radius:9px}
+[data-st=metrics] svg{display:block;width:100%;background:#0b1520;min-width:490px;border-radius:6px}
+[data-m=out]{overflow:auto}
+[data-m=out] .sd-line{gap:18px}
+.st-analysis{resize:vertical;overflow:auto;min-height:70px}
+.st-inspector summary{cursor:pointer}
+@media(max-width:860px){#studio-view label.st-resize{display:none}.st-layout small{flex-basis:100%}}
+.st-notes{margin:16px 0;color:var(--muted);line-height:1.6}
+#studio-view:fullscreen,#studio-view.sch-full{padding:18px;overflow:auto;background:var(--bg);max-width:none}
+#studio-view:fullscreen .st-grid{--height:56vh}
+@media(max-width:1090px){.st-grid{grid-template-columns:var(--left,142px) minmax(0,1fr) var(--right,204px)}
+ #studio-view [data-st=channels],.st-legend{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:860px){
+ #studio-view .st-grid{display:flex;flex-direction:column;--height:clamp(270px,58vw,460px)}
+ .st-parts,.st-inspector{height:auto!important;max-height:300px}
+ .st-parts{white-space:nowrap;overflow-x:auto}
+ #studio-view .st-parts button{display:inline-flex;width:auto}
+ .st-parts h3,.st-parts small{display:none!important}
+ .st-title h2{width:100%}.st-title label{flex:1 1 130px}
+ .st-cursors output{flex-basis:100%}
+ #studio-view [data-st=settings] label{flex:1 1 110px}}
 .sch-stage:active{cursor:grabbing}
 .sch-stage.light{background-color:#f8fafc;background-image:radial-gradient(#cbd5e1 1px,transparent 1px)}
 .sch-stage.light svg{filter:invert(0.92) hue-rotate(180deg);background:#ffffff !important}
@@ -567,6 +706,7 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
   <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="pcb" title="PCB Design" aria-label="PCB Design"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M2 9h5l3 3h5M22 16h-6l-2 2H9M14 3v4"/><circle cx="16" cy="12" r="1.6"/><circle cx="14" cy="8" r="1.4"/><circle cx="7" cy="18" r="1.5"/></svg><span>PCB Design</span></div>
   <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="dsp" title="DSP Design" aria-label="DSP Design"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h3l2.5-7 4 14 3-10 2.5 5 2-2h3"/></svg><span>DSP Design</span></div>
   <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="ant" title="Antenna Design" aria-label="Antenna Design"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V8M7 20h10M12 8l-4-4M12 8l4-4M5 10a9 9 0 0 1 0-6M19 10a9 9 0 0 0 0-6"/></svg><span>Antenna</span></div>
+  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="studio" title="Schematic Studio" aria-label="Schematic Studio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h4l2-3 4 6 2-3h4v7M15 13h9m-9 4h9m-4 0v4H4V6"/><circle cx="4" cy="13" r="3"/></svg><span>Schematic Studio</span></div>
   <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="ana" title="Analog Circuit Design" aria-label="Analog Circuit Design"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5l15 7-15 7V5zM7 9.5h3M8.5 8v3M7 14.5h3M19 12h3"/></svg><span>Analog</span></div>
   <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="mats" title="Materials" aria-label="Materials"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5"/></svg><span>Materials</span></div>
   <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="shop" title="Shop" aria-label="Shop"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5a5 5 0 0 0-5 6L3 17a2.8 2.8 0 0 0 4 4l6-6a5 5 0 0 0 6-7l-4 4-3-3 4-4z"/></svg><span>Shop</span></div>
@@ -654,6 +794,7 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 <div id="dsp-view" class="view" style="display:none"></div>
 <div id="ant-view" class="view" style="display:none"></div>
 <div id="ana-view" class="view" style="display:none"></div>
+<div id="studio-view" class="view" style="display:none"></div>
 <div id="mats-view" class="view" style="display:none"></div>
 <div id="shop-view" class="view" style="display:none"></div>
 <div id="phys-view" class="view" style="display:none"></div>
@@ -669,6 +810,16 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 <div id="tt" role="tooltip"></div>
 <div id="dp" role="dialog" aria-modal="true" aria-label="Element dossier"><div id="dc"><button class="cb" id="closeDetail" title="Close dossier" aria-label="Close dossier">&times;</button><div id="db"></div></div></div>
 <script src="elements.js"></script>
+<script src="studio/parts.js"></script>
+<script src="studio/solver.js"></script>
+<script src="studio/drawing.js"></script>
+<script src="studio/scope.js"></script>
+<script src="studio/design.js"></script>
+<script src="studio/targets.js"></script>
+<script src="studio/bench.js"></script>
+<script src="studio/metrics.js"></script>
+<script src="studio/export.js"></script>
+<script src="studio/studio.js"></script>
 <script>
 /* ============================================================
    Reference periodic table
@@ -684,7 +835,7 @@ const BY_S = (typeof ELEMENTS !== 'undefined' && ELEMENTS.length) ? new Map(ELEM
 function ELEMENTS_SAFE(){ return (typeof ELEMENTS === 'undefined' || !ELEMENTS) ? [] : ELEMENTS; }
 function PROPS_SAFE(){ return (typeof PROPS === 'undefined' || !PROPS) ? {} : PROPS; }
 function elByZ(z){ return BY_Z.get(z); }
-const TABS = ['table','trends','chem','eng','ic','pcb','dsp','ant','ana','mats','shop','phys','tools','data'];
+const TABS = ['table','trends','chem','eng','ic','pcb','dsp','ant','ana','studio','mats','shop','phys','tools','data'];
 const CAT_COLORS = {
   'alkali':'#e74c3c','alkaline':'#f39c12','transition':'#5b6ab0','post-transition':'#4c82b4',
   'metalloid':'#5cb85c','nonmetal':'#46b4dc','halogen':'#8c64e6','noble':'#b464f0',
@@ -10139,16 +10290,481 @@ function schDownloadPng(svgEl, filename, light){
   img.src = url;
 }
 
+/* Linear circuit analysis. Every branch current is positive from pin a to b.
+   Modified nodal analysis keeps currents through inductors and voltage sources.
+   AC uses the equivalent real block matrix. Transients use backward Euler. */
+function schChecks(m){
+  const messages=[], drivers=new Map(), attached=new Map(), seen=new Set(['0']);
+  const flag=(part,text)=>messages.push({part,text});
+  for(const p of m.parts){
+    if(p.open){flag(p.id,p.id+' has a lifted pin. Reconnect it to solve.');continue;}
+    if(!Number.isFinite(p.v)||Math.abs(p.v)>1e12||(['R','L','C'].includes(p.t)&&p.v<0)||p.t==='C'&&!p.v)
+      flag(p.id,'Invalid '+p.id+' value.');
+    for(const key of [p.a,p.b,p.ctrl].filter(Boolean)){
+      if(!Object.hasOwn(m.nets,key)) flag(p.id,'Unknown pin on '+p.id);
+      attached.set(key,(attached.get(key)||0)+1);
+    }
+    if(p.a===p.b) flag(p.id,p.id+' has shorted terminals.');
+    if(p.t==='V'||p.t==='E'){
+      if(drivers.has(p.a)) flag(p.id,p.id+' and '+drivers.get(p.a)+' both drive '+p.a+'.');
+      drivers.set(p.a,p.id);
+    }
+  }
+  for(let pass=0;pass<m.parts.length;pass++) for(const p of m.parts){
+    if(p.open||p.t==='C'||p.t==='I')continue;
+    if(seen.has(p.a))seen.add(p.b);
+    if(seen.has(p.b))seen.add(p.a);
+  }
+  for(const [key,count] of attached){
+    const p=m.parts.find(x=>x.a===key||x.b===key);
+    if(!seen.has(key))flag(p?.id,key+' has no DC path to ground.');
+    else if(count===1)flag(p?.id,key+' has only one connection.');
+  }
+  return messages;
+}
+function schRun(m,mode){
+  const errors=schChecks(m);
+  if(errors.length)return {errors};
+  try{
+    const dc=schSolve(m,0,0,null,m.step?0:1),samples=[],issues=[];
+    const ac=mode==='ac',time=mode==='time';
+    if(ac){
+      for(let j=0;j<=160;j++){
+        const x=m.start*(m.end/m.start)**(j/160);
+        samples.push({x,op:schSolve(m,x)});
+      }
+    }else if(time){
+      let op=schSolve(m,0,0,null,0);
+      samples.push({x:0,op});
+      const dt=m.duration/800;
+      for(let j=1;j<=800;j++){
+        op=schSolve(m,0,dt,op,1);
+        samples.push({x:dt*j,op});
+      }
+    }else samples.push({x:0,op:dc});
+    for(const p of m.parts){
+      if(p.maxA){
+        let current=Math.abs(dc.i[p.id][0]);
+        if(time)for(const {op} of samples)current=Math.max(current,Math.abs(op.i[p.id][0]));
+        if(current>p.maxA*(1+1e-10))issues.push({part:p.id,text:p.id+' overcurrent · '+schFmt(current,'A')+' vs '+schFmt(p.maxA,'A')});
+      }
+      const isR=p.t==='R';
+      const metric=op=>Math.abs(op.d[p.id][0]*(isR?op.i[p.id][0]:1));
+      let peak=metric(dc);
+      if(time)for(const {op} of samples)peak=Math.max(peak,metric(op));
+      if(p.limit&&peak>p.limit*(1+1e-10))
+        issues.push({part:p.id,text:p.id+' exceeds its limit · '+schFmt(peak,isR?'W':'V')+' vs '+schFmt(p.limit,isR?'W':'V')});
+    }
+    return {dc,samples,issues,errors:[]};
+  }catch(e){return {errors:[{text:e.message}]};}
+}
+function schFmt(x,u){
+  if(!Number.isFinite(x))return '—';
+  const i=x?Math.max(-5,Math.min(3,Math.floor(Math.log10(Math.abs(x))/3))):0;
+  return icFmt(x/10**(i*3))+' '+['f','p','n','µ','m','','k','M','G'][i+5]+u;
+}
+
+const schModels={
+  rail:'PCB · shared power path',pdn:'PCB · decoupling network',rf:'RF · L match',
+  filter:'Analog · Sallen-Key stage',tia:'Analog · amplifier load',adc:'Analog · ADC acquisition',
+  gate:'Digital · fanout',ldo:'IC · regulator output',dsp:'DSP · input low-pass',feed:'Antenna · feed impedance',
+  divider:'Reference · loaded divider'
+};
+function schDefaultModel(key){
+  if(key.startsWith('pcb-'))return key.includes('pdn')?'pdn':key.includes('rf_match')?'rf':'rail';
+  if(key.startsWith('analog-'))return key.includes('tia')?'tia':key.includes('adc')?'adc':'filter';
+  if(key.startsWith('ic-'))return key.includes('ldo')?'ldo':'gate';
+  return key.startsWith('dsp-')?'dsp':'feed';
+}
+function schModel(key){
+  const m={key,nets:{'0':[0,0]},parts:[],drive:'V1',out:'OUT',start:10,end:1e7,duration:.001,height:320,step:0};
+  function node(k,x,y=82){m.nets[k]=[x,y];}
+  function part(id,a,b,v,opt={}){
+    const p={id,t:id[0],a,b,v,...opt};
+    if(!Number.isFinite(v))throw Error('Check '+id+' in the source calculator.');
+    m.parts.push(p);return p;
+  }
+  function source(v,x=66){node('IN',x);part('V1','IN','0',v);}
+  function band(f){m.start=f/100;m.end=f*100;m.duration=1.5/f;}
+  function load(i,step){
+    m.drive='I1';m.step=step;
+    part('I1','OUT','0',i);
+  }
+  const a=anaState,ic=icState.values,b=board,v=b.values,r=b.rails[b.rail];
+  if(key==='rail'){
+    const n=boardPowerTree(b).nodes[b.rail];
+    source(r.volts,52);
+    m.note=r.name+' · regulator output and four series resistances. Child demand is fixed at the tree operating point. The step adds the rail transient load.';
+    if(n.invalid)throw Error('The active rail has no DC solution. Check Power tree.');
+    const names=['IN','TRACE','VIA','PLANE','OUT'];
+    [r.traceR,r.viaR,r.planeR,r.connR].forEach((x,i)=>{
+      node(names[i+1],52+(i+1)*158);
+      part('R'+(i+1),names[i],names[i+1],x/1000,{name:['Trace','Vias','Plane','Contacts'][i]});
+    });
+    load(n.totalOutAmps,r.transientA);
+    m.budget=v.drop/1000;m.duration=10e-6;
+  }else if(key==='pdn'){
+    source(r.volts,50);node('FEED',205);node('OUT',702);
+    part('R1','IN','FEED',v.feedR/1000);
+    part('L1','FEED','OUT',v.feedL*1e-9,{center:279});
+    m.height=500;
+    for(const [i,n,c,esr,esl,x] of [[2,v.na,v.ca,v.ra,v.la,386],[3,v.nb,v.cb,v.rb,v.lb,538]]){
+      if(!n)continue;
+      node('ESR'+i,x,199);node('ESL'+i,x,318);
+      const name=(i===2?'Bulk':'Local')+' bank · '+n+' parallel';
+      part('R'+i,'OUT','ESR'+i,esr/1000/n,{x,name});
+      part('L'+i,'ESR'+i,'ESL'+i,esl*1e-9/n,{name});
+      part('C'+i,'ESL'+i,'0',c*1e-6*n,{name});
+    }
+    load(r.amps,v.step);m.target=v.ripple/1000/v.step;
+    m.note=r.name+' · parallel banks use equivalent R, L and C. AC uses a 1 A load for impedance. The step adds to DC load.';
+    m.start=1e3;m.end=1e9;m.duration=3e-6;
+  }else if(key==='filter'){
+    const f=a.filter,st=anaEvaluateFilter(a).stages[0];
+    if(f.topo==='mfb'||!['lpf','hpf'].includes(f.type))throw Error('Select a Sallen-Key low-pass or high-pass filter in Analog, or choose another circuit.');
+    const hp=f.type==='hpf';m.nets={'0':[0,0]};source(1);
+    node('FB',278);node('SENSE',481);node('OUT',709);
+    for(const pt of Object.values(m.nets))pt[1]+=88;
+    m.height=380;
+    part(hp?'C1':'R1','IN','FB',hp?st.c1Nf*1e-9:st.r1);
+    part(hp?'C2':'R2','FB','SENSE',hp?st.c2Nf*1e-9:st.r2);
+    part(hp?'R1':'C1','FB','OUT',hp?st.r1:st.c1Nf*1e-9,{y:56});
+    part(hp?'R2':'C2','SENSE','0',hp?st.r2:st.c2Nf*1e-9);
+    part('E1','OUT','0',Math.max(1,f.gain),{ctrl:'SENSE',name:'Ideal voltage gain'});
+    part('R3','OUT','0',10000,{name:'Example output load'});
+    m.note='Stage 1 · ideal voltage amplifier with a 10 kΩ example load. No slew rate, clipping or finite bandwidth.';band(f.f0Hz);
+  }else if(key==='rf'||key==='feed'){
+    const ant=antState,rf=b.rf,match=boardEvaluateRf(b);
+    source(1);node('PORT',325);node('OUT',658);
+    part('R1','IN','PORT',key==='rf'?rf.zs:ant.z0,{name:'Source'});
+    const f=(key==='rf'?rf.fMhz:ant.fMhz)*1e6;
+    if(key==='rf'){
+      part('L1','PORT','OUT',match.lpL_nH*1e-9);
+      if(match.lpC_pF>0)part('C1',rf.zs>rf.zl?'PORT':'OUT','0',match.lpC_pF*1e-12,{x:rf.zs>rf.zl?325:545});
+      part('R2','OUT','0',rf.zl);
+      m.note='Low-pass match · shunt capacitor on the high-resistance side. The filter ladder is excluded.';
+    }else{
+      const x=ant.smith.xl;
+      part(x<0?'C1':'L1','PORT','OUT',x<0?-1/(2*Math.PI*f*x):x/(2*Math.PI*f));
+      part('R2','OUT','0',ant.smith.rl);
+      m.out='PORT';m.note='Series equivalent of the Smith load at '+schFmt(f,'Hz')+'. The frequency sweep uses this lumped approximation.';
+    }
+    m.start=f/10;m.end=f*10;m.duration=6/f;
+  }else if(key==='ldo'){
+    const l=icState.ldo;
+    source(l.vout);node('OUT',662);node('CAP',405,207);m.height=399;
+    part('R1','IN','OUT',l.rpass,{center:222,name:'Pass resistance'});
+    part('R2','OUT','CAP',l.esr/1000,{x:405,name:'Capacitor ESR'});
+    part('C1','CAP','0',l.cout*1e-6);
+    load(l.iload/1000,l.iload/10000);
+    band(1/(2*Math.PI*Math.max(.001,l.rpass)*l.cout*1e-6));
+    m.note='Open-loop output equivalent at the set voltage. Load step is 10% of nominal. The feedback loop is excluded.';
+  }else{
+    const d=a.adc;
+    const [volts,R,C,note]={
+      gate:[ic.vdd,ic.driver,ic.fan*ic.cin*1e-15,'IC driver and lumped fanout capacitance. Logic and timing paths are excluded.'],
+      tia:[1,a.tia.routOhm,a.tia.cloadPf*1e-12,'Amplifier output resistance and load capacitance. The feedback stage is excluded.'],
+      adc:[d.vrefV,a.budget.rsOhm,d.cshPf*1e-12,'Sensor source resistance and ADC sample capacitor during acquisition.'],
+      dsp:[1,1000,1/(2*Math.PI*1000*dspState.fir.fp),'Example analog front end at the FIR passband edge. This does not simulate the digital filter.'],
+      divider:[5,1000,1e-6,'Loaded voltage divider with a bypass capacitor. R2 has an editable 0.125 W limit.']
+    }[key];
+    source(volts,104);node('OUT',627);
+    part('R1','IN','OUT',R,{center:287});
+    part('C1','OUT','0',C,{x:key==='divider'?456:627});
+    if(key==='divider')part('R2','OUT','0',1000,{limit:.125});
+    m.note=note;band(1/(2*Math.PI*Math.max(R,1e-6)*Math.max(C,1e-18)));
+  }
+  return m;
+}
+
+const schUnits={R:'Ω',L:'H',C:'F',I:'A',V:'V',E:'V/V'};
+function schImage(m,run,id,net,flow){
+  let wires='',parts='',dots='';
+  const selected='#54e8d4',ink='#a9bfd1',alert='#ff836e';
+  const txt=(x,y,t,c=ink,size=12,align='middle')=>'<text x="'+x+'" y="'+y+'" text-anchor="'+align+'" fill="'+c+'" font-size="'+size+'">'+esc(t)+'</text>';
+  function line(k,path,p,sign){
+    const color=k===net?selected:'#678395',i=run.dc?.i[p.id][0]*sign;
+    const attr=flow&&Math.abs(i)>1e-12?' class="lab-flow" style="animation-direction:'+(i<0?'reverse':'normal')+';animation-duration:'+Math.min(3,Math.max(.28,1/(Math.abs(i)**.25*2)))+'s"':'';
+    wires+='<g data-lab-net="'+k+'"><path d="'+path+'" stroke="transparent" stroke-width="18"/><path d="'+path+'" stroke="'+color+'" stroke-width="2"'+attr+'/></g>';
+  }
+  for(const p of m.parts){
+    const [ax,ay]=m.nets[p.a],[bx,by]=m.nets[p.b];
+    if(p.id==='V2'){
+      const c=run.errors.length?alert:'#d5abff';
+      parts+='<g data-lab-id="V2" role="button" aria-label="Test supply V2" tabindex="0">'+
+        '<path d="M'+ax+' '+ay+'v-40" stroke="'+c+'" stroke-dasharray="3 3"/>'+
+        txt(ax,ay-47,p.open?'V2 open':'V2 · '+schFmt(p.v,'V'),c)+'</g>';
+      continue;
+    }
+    const v=p.t!=='E'&&(p.b==='0'||p.x!=null||ax===bx);
+    const x=v?p.x??ax:p.t==='E'?(ax+m.nets[p.ctrl][0])/2:p.center??(ax+bx)/2;
+    const y=v?(ay+(p.b==='0'?ay+136:by))/2:p.y??ay;
+    const error=[...run.errors,...(run.issues||[])].some(r=>r.part===p.id);
+    const c=error?alert:id===p.id?selected:'#ebbb7c',rot=v?' rotate(90)':'';
+    const path=d=>'<path d="'+d+'"/>';
+    const symbol={
+      R:path('M-24 0h5l4 -8 6 16 6 -16 6 16 6 -16 6 16 4 -8h5'),
+      C:path('M-24 0H-5M-5 -14V14M5 -14V14M5 0H24'),
+      L:path('M-24 0q6 -21 12 0q6 -21 12 0q6 -21 12 0q6 -21 12 0'),
+      V:'<circle r="19"/>'+path('M-24 0H-19M19 0H24M-12 0H-4M-8 -4V4M9 -4V4'),
+      I:'<circle r="19"/>'+path('M-24 0H-19M19 0H24M-12 0H12L5 -6M12 0L5 6'),
+      E:path('M-24 -21V21L24 0Z')
+    }[p.t];
+    if(v){
+      line(p.a,'M'+ax+' '+ay+'H'+x+'V'+(y-24),p,1);
+      if(p.b==='0'){
+        line('0','M'+x+' '+(y+24)+'v30',p,1);
+        wires+='<path transform="translate('+x+' '+(y+54)+')" d="M-13 0H13M-8 5H8M-4 10H4" stroke="'+ink+'" stroke-width="2"/>';
+      }else line(p.b,'M'+x+' '+(y+24)+'V'+by+'H'+bx,p,1);
+    }else{
+      const left=p.ctrl||p.a;
+      line(left,'M'+m.nets[left].join(' ')+'V'+y+'H'+(x-24),p,p.ctrl?0:1);
+      line(p.ctrl?p.a:p.b,'M'+(x+24)+' '+y+'H'+(p.ctrl?ax:bx)+'V'+(p.ctrl?ay:by),p,p.ctrl?-1:1);
+    }
+    const labX=v?30:0,anchor=v?'start':'middle';
+    parts+='<g tabindex="0" role="button" aria-label="Inspect '+p.id+'" data-lab-id="'+p.id+'" transform="translate('+x+' '+y+')">'+
+      '<rect x="'+(v?-26:-48)+'" y="-36" width="'+(v?117:96)+'" height="71" rx="7" fill="'+(id===p.id?'#42deca14':'transparent')+'" stroke="'+(id===p.id||error?c:'none')+'"/>'+
+      '<g transform="translate(0 0)'+rot+'" stroke="'+c+'" stroke-width="2" stroke-linejoin="round">'+(p.open?path('M-24 0L13 -16M18 0H24'):symbol)+'</g>'+
+      txt(labX,v?-6:-23,p.id,c,14,anchor)+txt(labX,v?13:26,p.open?'Open':p.t==='E'?icFmt(p.v)+'×':schFmt(p.v,schUnits[p.t]),ink,12,anchor)+'</g>';
+  }
+  for(const [k,[x,y]] of Object.entries(m.nets)){
+    if(k==='0')continue;
+    const c=k===net?selected:'#94c8ff',inner=k.startsWith('ES');
+    dots+='<g tabindex="0" role="button" aria-label="Probe '+k+'" data-lab-net="'+k+'"><circle cx="'+x+'" cy="'+y+'" r="12" fill="transparent"/><circle cx="'+x+'" cy="'+y+'" r="5" fill="'+c+'"/>'+
+      txt(x,y-13,k,c,12)+(!inner&&run.dc?txt(x,y+22,schFmt(run.dc.v[k][0],'V'),c,12):'')+'</g>';
+  }
+  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 810 '+m.height+'" role="group" aria-label="Interactive '+esc(schModels[m.key])+'" font-family="system-ui" fill="none">'+
+    '<rect width="810" height="'+m.height+'" fill="#0b141f"/>'+wires+parts+dots+'</svg>';
+}
+function schSeries(m,run,mode,probe,quantity,reference){
+  const ac=mode==='ac',unit=quantity==='i'?'A':quantity==='p'?'W':'V';
+  return run.samples.map(({x,op})=>{
+    const id=probe.id,delta=op.d[id],i=op.i[id],v=op.v[probe.net].map((n,j)=>n-op.v[reference][j]);
+    const pair=quantity==='i'?i:quantity==='d'?delta:v;
+    // For a positive sink stimulus, report impedance as -ΔV/ΔI.
+    const sign=ac&&m.step&&quantity==='v'?-1:1;
+    const y=quantity==='p'?delta[0]*i[0]:ac?Math.hypot(...pair):pair[0];
+    return {x,y,phase:Math.atan2(sign*pair[1],sign*pair[0])*180/Math.PI,unit:sign===-1?'Ω':unit};
+  });
+}
+function schPlot(data,ac,target){
+  const ys=data.map(pt=>pt.y);
+  if(target)ys.push(target);
+  let lo=Math.min(...ys),hi=Math.max(...ys);
+  const pad=(hi-lo||Math.abs(hi)||1)*.09;
+  lo=ac?Math.max(0,lo-pad):lo-pad;hi+=pad;
+  const X=i=>92+626*i/(data.length-1),Y=y=>14+146*(hi-y)/(hi-lo);
+  let axes='';
+  for(let i=0;i<=4;i++){
+    const y=lo+(hi-lo)*i/4,j=(data.length-1)*i/4;
+    axes+='<path d="M92 '+Y(y)+'H718M'+X(j)+' 14V160" stroke="#2d4255"/>'+
+      '<text x="84" y="'+(Y(y)+4)+'" text-anchor="end">'+schFmt(y,data[0].unit)+'</text>'+
+      '<text x="'+X(j)+'" y="180" text-anchor="middle">'+schFmt(data[j].x,ac?'Hz':'s')+'</text>';
+  }
+  const curve=data.map((p,i)=>{
+    p.xy=[X(i),Y(p.y)];
+    return (i?'L':'M')+p.xy.map(v=>v.toFixed(2)).join(' ');
+  }).join('');
+  return '<svg data-lab-plot viewBox="0 0 772 192" aria-label="'+(ac?'AC magnitude versus log frequency':'Step response versus time')+'" fill="#b8c4cf" font-size="12">'+axes+
+    (target?'<path d="M92 '+Y(target)+'H718" stroke="#ff9777" stroke-dasharray="4 4"/>':'')+
+    '<path fill="none" stroke="#42dec9" stroke-width="2" d="'+curve+'"/><path data-marker stroke="#fff"/><circle r="4" data-sample fill="#fff"/></svg>';
+}
+
+function schFull(box){
+  const toggle=box.querySelector('[data-sch-full]');
+  function reflect(){
+    const active=document.fullscreenElement===box||box.classList.contains('sch-full');
+    toggle.textContent=active?'Exit full screen':'Full screen';
+    toggle.setAttribute('aria-pressed',String(active));
+  }
+  box.onfullscreenchange=reflect;
+  box.onkeydown=e=>{
+    if(e.key==='Escape'&&box.classList.contains('sch-full')){box.classList.remove('sch-full');reflect();}
+  };
+  toggle.onclick=async()=>{
+    if(document.fullscreenElement===box) await document.exitFullscreen();
+    else if(box.classList.contains('sch-full')) box.classList.remove('sch-full');
+    else try{await box.requestFullscreen();}catch{box.classList.add('sch-full');}
+    reflect();
+  };
+  reflect();
+}
+function schLab(box,modelKey,back){
+  const sel=(label,key,list,val)=>'<label>'+label+'<select data-lab="'+key+'">'+Object.entries(list).map(([k,n])=>icOption(k,n,val)).join('')+'</select></label>';
+  const field=(label,key,x,min,max)=>'<label>'+label+'<input data-lab="'+key+'" type="number" step="any" min="'+min+'" max="'+max+'" value="'+Number(x.toPrecision(10))+'"></label>';
+  const q=key=>box.querySelector('[data-lab="'+key+'"]');
+  const btn=(id,name)=>'<button type="button" data-lab="'+id+'">'+name+'</button>';
+  let m;
+  try{m=schModel(modelKey);}catch(e){
+    box.innerHTML='<div class="ic-box lab-bar"><button data-sch-full>Full screen</button>'+btn('back','← Schematic')+sel('Circuit','model',schModels,modelKey)+'<p role="alert">'+esc(e.message)+'</p></div>';
+    schFull(box);q('back').onclick=back;q('model').onchange=e=>schLab(box,e.target.value,back);return;
+  }
+  let mode=m.step?'ac':'time',quantity='v',net=m.out,reference='0',id=m.parts.find(p=>p.t==='R').id;
+  let run,flow=false;
+  const history=[],redo=[],clone=x=>JSON.parse(JSON.stringify(x));
+  function save(){history.push(clone(m));if(history.length>50)history.shift();redo.length=0;}
+  function restore(from,to){
+    if(!from.length)return;
+    to.push(m);m=from.pop();panel();solve();
+  }
+  box.innerHTML='<section class="ic-box pb-wide sch-lab"><div class="lab-bar">'+btn('back','← Schematic')+
+    sel('Circuit lab','model',schModels,modelKey)+btn('undo','Undo')+btn('redo','Redo')+btn('reset','Reload values')+btn('studio','Copy to Studio')+
+    '<button data-sch-full></button></div><p>'+esc(m.note)+' Edits stay in this lab until you leave or reload values.</p>'+
+    '<div class="lab-grid"><div class="lab-left"><div class="lab-bar"><button data-sch-z="-15" aria-label="Zoom out">−</button><button data-sch-z="0" data-sch-zread title="Fit">100%</button><button data-sch-z="15" aria-label="Zoom in">+</button>'+
+    btn('flow','DC flow')+'<button data-sch-svg>SVG ↓</button><button data-sch-png>PNG ↓</button></div>'+
+    '<div class="sch-stage" data-sch-stage><div class="sch-canvas" data-sch-canvas></div><span class="sch-hint">Select a component or net · Drag to pan · Scroll to zoom</span></div></div>'+
+    '<aside data-lab="inspector"></aside></div><div data-lab="issues" aria-live="polite"></div>'+
+    '<div class="lab-bar lab-modes">'+btn('dc','DC operating point')+btn('ac','AC sweep')+btn('time','Step response')+
+    btn('csv','CSV ↓')+'</div><div data-lab="settings" class="lab-bar"></div><div data-lab="result"></div>'+
+    '<details><summary>Analysis assumptions</summary><p>Linear lumped model. Voltage is measured from the selected net to the reference. Branch current flows from pin A to B. Negative power indicates delivery. V2 is an optional ideal DC test supply to ground. It remains connected in all modes until disconnected in DC. The DC overlay shows the initial bias for load steps and final bias for voltage steps. AC uses a unit input and logarithmic frequency. The transient starts from equilibrium and uses 800 backward Euler steps. Shorten the window to resolve fast edges. Limits apply to DC and sampled transient values. An unset rating is unchecked.</p></details></section>';
+  const canvas=box.querySelector('[data-sch-canvas]');
+  q('back').onclick=back;
+  q('studio').onclick=async()=>{
+    if(document.fullscreenElement===box)await document.exitFullscreen();
+    box.classList.remove('sch-full');
+    SchematicStudio.importLab(m);
+  };
+  q('model').onchange=e=>schLab(box,e.target.value,back);
+  q('undo').onclick=()=>restore(history,redo);q('redo').onclick=()=>restore(redo,history);
+  q('reset').onclick=()=>schLab(box,modelKey,back);
+  q('flow').onclick=()=>{flow=!flow;picture();};
+  for(const key of ['dc','ac','time'])q(key).onclick=()=>{
+    mode=key;if(key==='ac'&&quantity==='p')quantity='v';panel();solve();
+  };
+  function numbers(keys,apply){
+    for(const key of keys){
+      const el=q(key);if(!el)continue;
+      let first=true;
+      el.oninput=()=>{
+        const x=el.valueAsNumber;
+        if(!el.validity.valid||!Number.isFinite(x)){
+          invalid('Enter '+el.min+' to '+el.max+' for '+el.parentNode.firstChild.textContent+'.');return;
+        }
+        if(first)save();first=false;apply(key,x);
+        solve();
+      };
+      el.onblur=()=>first=true;
+    }
+  }
+  const part=()=>m.parts.find(p=>p.id===id);
+  function panel(){
+    if(!part())id=m.parts[0].id;
+    const p=part(),unit=schUnits[p.t],power=p.t==='R',zero=['R','L','I','V'].includes(p.t);
+    const factor=['C','R','L','I','V'].includes(p.t)&&p.v?10**(3*Math.max(-5,Math.min(3,Math.floor(Math.log10(Math.abs(p.v))/3)))):1;
+    const suffix=schFmt(factor,unit).split(' ')[1];
+    q('inspector').innerHTML='<div class="lab-bar"><h3>Inspector</h3>'+sel('Component','part',Object.fromEntries(m.parts.map(o=>[o.id,o.id])),id)+'</div>'+
+      '<p>'+esc(p.name||({V:'Voltage source',R:'Resistor',I:'Current sink',C:'Capacitor',L:'Inductor',E:'Voltage gain'})[p.t])+' · '+p.a+' → '+p.b+(p.ctrl?' · input '+p.ctrl:'')+'</p>'+
+      '<div class="lab-pair">'+field('Value ('+suffix+')','value',p.v/factor,zero?0:1e-9,1e12)+field(power?'Limit (W)':'Limit (V)','limit',p.limit||0,0,1e12)+field('Limit (A)','maxA',p.maxA||0,0,1e12)+'</div>'+
+      '<small>0 disables the rating check.</small><div class="lab-bar">'+btn('lift',p.open?'Reconnect pin':'Lift pin')+'</div>'+
+      '<div data-lab="readings"></div>';
+    q('part').onchange=e=>pick(e.target.value,null);
+    q('lift').onclick=()=>{save();p.open=!p.open;panel();solve();};
+    numbers(['value','limit','maxA'],(k,x)=>{if(k==='value')p.v=x*factor;else p[k]=x;});
+    const nets=Object.fromEntries(Object.keys(m.nets).map(k=>[k,k==='0'?'Ground':k]));
+    const clamp=m.parts.find(o=>o.id==='V2');
+    for(const key of ['dc','ac','time'])q(key).setAttribute('aria-pressed',String(mode===key));
+    q('settings').innerHTML=(mode==='dc'?'':sel('Probe','quantity',{v:'Net voltage',d:'Across '+id,i:'Current · '+id,...(mode==='time'?{p:'Power · '+id}:{})},quantity))+
+      (quantity==='v'||mode==='dc'?sel('Net','net',nets,net)+sel('Reference','ref',nets,reference):'')+
+      (mode==='dc'?sel('Test voltage source V2','clamp',{off:'Disconnected',...Object.fromEntries(Object.keys(nets).filter(n=>n!=='0').map(n=>[n,'Drive '+n]))},clamp?.a||'off'):'')+
+      (mode==='ac'?field('From (Hz)','start',m.start,1e-9,1e18)+field('To (Hz)','end',m.end,1e-9,1e18):
+       mode==='time'?field('Window (s)','duration',m.duration,1e-18,1e8)+(m.step?field('Load step (A)','step',m.step,1e-9,1e6):''):'');
+    if(q('clamp'))q('clamp').onchange=e=>{
+      save();m.parts=m.parts.filter(p=>p.id!=='V2');
+      if(e.target.value!=='off'){
+        m.parts.push({id:'V2',name:'Test supply',a:e.target.value,b:'0',v:clamp?.v??1,t:'V'});
+        id='V2';
+      }
+      panel();solve();
+    };
+    if(q('quantity'))q('quantity').onchange=e=>{quantity=e.target.value;panel();draw();};
+    if(q('net'))q('net').onchange=e=>pick(null,e.target.value);
+    if(q('ref'))q('ref').onchange=e=>{reference=e.target.value;draw();};
+    numbers(['start','end','duration','step'],(k,x)=>{
+      if(k==='step'&&m.target)m.target*=m.step/x;
+      m[k]=x;
+    });
+  }
+  function pick(component,key){
+    if(component){id=component;quantity='i';}
+    if(key!=null){net=key;quantity='v';}
+    panel();solve();
+  }
+  function picture(){
+    q('flow').setAttribute('aria-pressed',String(flow));
+    canvas.innerHTML=schImage(m,run,id,net,flow);
+    canvas.querySelectorAll('[data-lab-id],[data-lab-net]').forEach(el=>{
+      el.onclick=()=>pick(el.dataset.labId,el.dataset.labNet);
+      el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();el.onclick();}};
+    });
+  }
+  function invalid(text){run={errors:[{text}]};draw();}
+  function solve(){
+    if(box.querySelector('.sch-lab input[type=number]:invalid')||[...box.querySelectorAll('.sch-lab input[type=number]')].some(e=>!Number.isFinite(e.valueAsNumber)))return invalid('Correct the highlighted input to resume.');
+    if(mode==='ac'&&m.start>=m.end)return invalid('To must exceed From.');
+    run=schRun(m,mode);
+    if(run.dc&&m.budget&&run.dc.v.IN[0]-run.dc.v.OUT[0]>m.budget)run.issues.push({part:'I1',text:'DC drop exceeds '+schFmt(m.budget,'V')+'.'});
+    if(run.dc&&m.target&&mode==='ac'){
+      const peak=Math.max(...run.samples.map(s=>Math.hypot(...s.op.v.OUT)));
+      if(peak>m.target)run.issues.push({part:'I1',text:'Sampled peak '+schFmt(peak,'Ω')+' exceeds '+schFmt(m.target,'Ω')+'.'});
+    }
+    draw();
+  }
+  function draw(){
+    picture();
+    q('undo').disabled=!history.length;q('redo').disabled=!redo.length;
+    const {dc,errors,samples,issues=[]}=run,list=errors.concat(issues);
+    q('issues').innerHTML=list.length?list.map((e,i)=>'<button data-fault="'+i+'" '+(e.part?'':'disabled')+'>'+esc(e.text)+'</button>').join(' '):
+      '<span>Connected · '+m.parts.length+' components · '+Object.keys(m.nets).length+' nets · '+m.parts.reduce((n,p)=>n+Number(!!p.limit)+Number(!!p.maxA),0)+' ratings checked</span>';
+    q('issues').querySelectorAll('[data-fault]').forEach(b=>b.onclick=()=>pick(list[+b.dataset.fault].part,null));
+    const result=q('result');result.innerHTML='';q('readings').innerHTML='';q('studio').disabled=q('csv').disabled=!dc;
+    if(!dc)return;
+    const volts=dc.d[id][0],amps=dc.i[id][0];
+    q('readings').innerHTML='<small>DC operating point</small>'+[['Voltage',volts,'V'],['Current',amps,'A'],['Power',volts*amps,'W']].map(([label,x,u])=>'<div>'+label+'<b>'+schFmt(x,u)+'</b></div>').join('');
+    let csv;
+    if(mode==='dc'){
+      const rows=m.parts.map(p=>[p.id,p.a,p.b,dc.d[p.id][0],dc.i[p.id][0],dc.d[p.id][0]*dc.i[p.id][0]]);
+      csv=[['Part','A','B','V','A (current)','W'],...rows];
+      result.innerHTML='<h3>'+net+' − '+reference+' · '+schFmt(dc.v[net][0]-dc.v[reference][0],'V')+'</h3><div class="scroll-x"><table class="pb-table"><thead><tr><th>Part</th><th>Pins</th><th>Voltage</th><th>Current</th><th>Power</th></tr></thead><tbody>'+
+        rows.map(([k,a,b,v,i,p])=>'<tr><td><button data-pick-part="'+k+'" aria-pressed="'+(id===k)+'">'+k+'</button></td><td>'+a+' → '+b+'</td><td>'+schFmt(v,'V')+'</td><td>'+schFmt(i,'A')+'</td><td>'+schFmt(p,'W')+'</td></tr>').join('')+'</tbody></table></div>';
+      result.querySelectorAll('[data-pick-part]').forEach(b=>b.onclick=()=>pick(b.dataset.pickPart,null));
+    }else{
+      const ac=mode==='ac',data=schSeries(m,run,mode,{net,id},quantity,reference);
+      const label=quantity==='v'?(ac&&m.step?'−ΔV / ΔI · ':'')+net+' − '+reference:({d:'V',p:'P',i:'I'})[quantity]+'('+id+')';
+      const target=ac&&quantity==='v'&&m.target&&net==='OUT'&&reference==='0'?m.target:null;
+      csv=[[ac?'Hz':'s',label+' ('+data[0].unit+')',...(ac?['Phase (deg)']:[])],...data.map(p=>[p.x,p.y,...(ac?[p.phase]:[])])];
+      result.innerHTML='<div class="lab-bar"><strong>'+label+'</strong><small>'+(ac?(m.step?'1 A AC load':'1 V AC drive')+' · log frequency':'Step at t = 0')+(target?' · target '+schFmt(target,'Ω'):'')+'</small><output></output></div>'+
+        schPlot(data,ac,target)+'<input aria-label="Probe sample" type="range" min="0" max="'+(data.length-1)+'">';
+      const slider=result.querySelector('input'),graph=result.querySelector('svg');
+      function inspect(i){
+        slider.value=i;
+        const p=data[i],pos=p.xy;
+        graph.querySelector('[data-marker]').setAttribute('d','M'+pos[0]+' 14V160');
+        graph.querySelector('[data-sample]').setAttribute('cx',pos[0]);graph.querySelector('[data-sample]').setAttribute('cy',pos[1]);
+        result.querySelector('output').textContent=schFmt(p.x,ac?'Hz':'s')+' · '+schFmt(p.y,p.unit)+(ac?' · '+(p.y?icFmt(p.phase)+'°':'—'):'');
+      }
+      slider.oninput=()=>inspect(+slider.value);
+      graph.onpointermove=graph.onpointerdown=e=>{
+        const b=graph.getBoundingClientRect();inspect(Math.round(Math.min(1,Math.max(0,((e.clientX-b.left)/b.width*772-92)/626))*(data.length-1)));
+      };
+      inspect(ac?80:200);
+    }
+    q('csv').onclick=()=>downloadText(m.key+'-'+mode+'.csv',csv.map(row=>row.map(x=>csvField(String(x))).join(',')).join('\n'));
+  }
+  schBindCanvas(box,'lab-'+modelKey,back,true);
+  panel();solve();
+}
+
 function schRenderStage(opts){
   const light = opts.theme === 'light';
   const flow = opts.flow === true;
   const z = opts.zoom || 100;
   return '<section class="ic-box pb-wide">'+
     '<div class="ic-title"><h3>'+esc(opts.title)+'</h3>'+opts.controlsHtml+
+      '<button type="button" data-sch-lab style="color:var(--cyan)">Circuit lab</button><button type="button" data-sch-full>Full screen</button>'+
       '<button type="button" data-sch-z="-15" title="Zoom out">−</button>'+
       '<button type="button" data-sch-z="0" title="Fit to view" data-sch-zread>'+z+'%</button>'+
       '<button type="button" data-sch-z="15" title="Zoom in">+</button>'+
-      '<button type="button" data-sch-flow aria-pressed="'+flow+'">'+(flow?'⏸ Flow':'▶ Flow')+'</button>'+
+      '<button type="button" data-sch-flow aria-pressed="'+flow+'">'+(flow?'Pause tracing':'Trace lines')+'</button>'+
       '<button type="button" data-sch-theme aria-pressed="'+light+'">'+(light?'☀ Print Light':'☾ Dark')+'</button>'+
       '<button type="button" data-sch-svg>SVG ↓</button>'+
       '<button type="button" data-sch-png>PNG 3× ↓</button>'+
@@ -10167,7 +10783,9 @@ function schRenderStage(opts){
     '</tbody></table></section>';
 }
 
-function schBindCanvas(box, fileBase, onThemeToggle){
+function schBindCanvas(box, fileBase, onThemeToggle,lab=false){
+  schFull(box);
+  if(!lab)box.querySelector('[data-sch-lab]').onclick=()=>schLab(box,schDefaultModel(fileBase),onThemeToggle);
   const stage = box.querySelector('[data-sch-stage]');
   const canvas = box.querySelector('[data-sch-canvas]');
   const zread = box.querySelector('[data-sch-zread]');
@@ -10180,8 +10798,14 @@ function schBindCanvas(box, fileBase, onThemeToggle){
     if(zread) zread.textContent = Math.round(scale*100)+'%';
   };
   stage.onwheel = e => { e.preventDefault(); scale *= e.deltaY < 0 ? 1.12 : 0.89; apply(); };
-  stage.onpointerdown = e => { drag = true; sx = e.clientX - tx; sy = e.clientY - ty; stage.setPointerCapture?.(e.pointerId); };
-  stage.onpointermove = e => { if(!drag) return; tx = e.clientX - sx; ty = e.clientY - sy; apply(); };
+  stage.onpointerdown = e => { drag = true; sx = e.clientX - tx; sy = e.clientY - ty;  };
+  stage.onpointermove = e => {
+    if(!drag||!e.buttons)return;
+    if(Math.hypot(e.clientX-sx-tx,e.clientY-sy-ty)<3&&!stage.hasPointerCapture(e.pointerId))return;
+    if(!stage.hasPointerCapture(e.pointerId))stage.setPointerCapture(e.pointerId);
+    tx=e.clientX-sx;ty=e.clientY-sy;apply();
+  };
+  stage.onpointerleave=()=>{drag=false;};
   stage.onpointerup = stage.onpointercancel = () => { drag = false; };
   stage.ondblclick = () => { scale = 1; tx = 0; ty = 0; apply(); };
   box.querySelectorAll('[data-sch-z]').forEach(b=>b.onclick=()=>{
@@ -10195,7 +10819,7 @@ function schBindCanvas(box, fileBase, onThemeToggle){
     box.dataset.flow = on ? '1' : '0';
     stage.classList.toggle('flow', on);
     flowBtn.setAttribute('aria-pressed', String(on));
-    flowBtn.textContent = on ? '⏸ Flow' : '▶ Flow';
+    flowBtn.textContent = on ? 'Pause tracing' : 'Trace lines';
   };
   const thBtn = box.querySelector('[data-sch-theme]');
   if(thBtn) thBtn.onclick = () => { box.dataset.theme = box.dataset.theme==='light'?'dark':'light'; onThemeToggle(); };
@@ -10206,6 +10830,8 @@ function schBindCanvas(box, fileBase, onThemeToggle){
   };
   const pngBtn = box.querySelector('[data-sch-png]');
   if(pngBtn) pngBtn.onclick = () => schDownloadPng(canvas.querySelector('svg'), fileBase+'.png', box.dataset.theme==='light');
+  apply();
+  if(lab)return;
   // Bi-directional cross-probing: table row <-> schematic SVG
   const callout = box.querySelector('[data-sch-callout]');
   const rowEls = [...box.querySelectorAll('[data-sch-row]')];
@@ -11027,7 +11653,7 @@ const boardTasks = {
   xtalk:{label:'Crosstalk & Via',title:'Coupled crosstalk (NEXT/FEXT) & via 3D parasitics',fields:[],axes:[],custom:true,
     note:'Estimates near-end (NEXT) and far-end (FEXT) crosstalk vs 1W/2W/3W/5W spacing, saturation length, plus through-via capacitance, inductance, impedance, optimal 50 Ω anti-pad diameter and quarter-wave stub back-drill depth.'},
   power:{label:'Power tree',title:'Connected power delivery tree',fields:['inputV'],axes:['amps','volts','eff','inputV'],
-    note:'Cascaded power tree supporting regulators fed from the input bus or upstream rails. Calculates total shared-path current, cumulative trace/via/connector/plane drop, regulator heat, startup surges, junction temperature and decoupling targets.'},
+    note:'Each regulator feeds its local constant-current load and downstream regulator inputs through one shared path. Child converters draw constant power. Startup multipliers apply simultaneously. Calculates total shared-path current, cumulative trace/via/connector/plane drop, regulator heat, startup surges, junction temperature and decoupling targets.'},
   pdn:{label:'Decoupling',title:'Power distribution network',fields:['freq','step','ripple','response','feedR','feedL','ca','ra','la','na','cb','rb','lb','nb'],
     axes:['freq','step','ripple','ca','na','cb','nb','la','lb','feedL'],
     note:'The feed R–L branch and two series RLC banks are in parallel. Enter capacitance after DC-bias derating and include mounting in each ESL. Set local count to zero to omit that bank. The flat target is AC budget / load step. This lumped model omits plane resonances, shared inductance and regulator dynamics.'},
@@ -11099,6 +11725,10 @@ function boardDefaultFlex(){
 function boardHydrateRail(r){
   return {
     name:r.name, volts:r.volts, amps:r.amps, eff:r.eff,
+    bank:r.bank?Object.fromEntries(boardTasks.pdn.fields.map(k=>{
+      if(!boardValid(boardFields[k],r.bank[k])) throw Error('Check the rail decoupling values.');
+      return [k,r.bank[k]];
+    })):null,
     parent:Number.isInteger(r.parent)?r.parent:-1,
     ratedAmps:Number.isFinite(r.ratedAmps)&&r.ratedAmps>=0?r.ratedAmps:0,
     traceR:Number.isFinite(r.traceR)&&r.traceR>=0?r.traceR:0,
@@ -11106,7 +11736,7 @@ function boardHydrateRail(r){
     connR:Number.isFinite(r.connR)&&r.connR>=0?r.connR:0,
     planeR:Number.isFinite(r.planeR)&&r.planeR>=0?r.planeR:0,
     startupMult:Number.isFinite(r.startupMult)&&r.startupMult>=1?r.startupMult:1.25,
-    transientA:Number.isFinite(r.transientA)&&r.transientA>0?r.transientA:0.5,
+    transientA:Number.isFinite(r.transientA)&&r.transientA>0?r.transientA:boardFields.step[2],
     rippleMv:Number.isFinite(r.rippleMv)&&r.rippleMv>0?r.rippleMv:50,
     thetaJA:Number.isFinite(r.thetaJA)&&r.thetaJA>0?r.thetaJA:45,
     ambientC:Number.isFinite(r.ambientC)?r.ambientC:25
@@ -11199,7 +11829,7 @@ function boardValidate(s){
     if(!r || typeof r.name!=='string'||!r.name.trim()||r.name.length>32||
        !['volts','amps','eff'].every(k=>boardValid(boardFields[k],r[k]))) throw Error('Invalid rail name, voltage, current or efficiency.');
     const hr = boardHydrateRail(r);
-    if(hr.parent>=s.rails.length || hr.parent===idx) hr.parent=-1;
+    if(hr.parent< -1||hr.parent>=s.rails.length || hr.parent===idx) hr.parent=-1;
     return hr;
   });
   // Break any parent cycle defensively
@@ -11211,6 +11841,7 @@ function boardValidate(s){
   for(const k of Object.keys(f)) if(!boardValid(f[k],s.values[k])) throw Error('Check '+f[k][0]+'.');
   const {volts,amps,eff}=s.rails[s.rail];
   Object.assign(s.values,{volts,amps,eff});
+  boardSaveBank(s);
   if(!s.meta || typeof s.meta.name!=='string') s.meta={id:'board-1',name:'Untitled Board',rev:'Rev A',notes:''};
   if(!s.fab || typeof s.fab!=='string') s.fab='std4';
   s.fabRules = {...(boardFabPresets[s.fab]||boardFabPresets.std4),...(s.fabRules||{})};
@@ -11341,21 +11972,31 @@ function boardPowerTree(s,overrideRail){
       childInputW += cn.totalInputW;
       childStartupW += cn.startupInputW;
     }
-    const selfW = r.volts * r.amps;
-    const childAmps = childInputW / r.volts;
-    const totalOutAmps = r.amps + childAmps;
-    const totalOutW = selfW + childInputW;
-    const totalInputW = totalOutW * (100 / r.eff);
-    const lossW = totalInputW - totalOutW;
-    const startupAmps = r.amps * (r.startupMult||1.25) + childStartupW / r.volts;
-    const startupInputW = (startupAmps * r.volts) * (100 / r.eff);
-    const pathR = (r.traceR||0) + (r.viaR||0) + (r.connR||0) + (r.planeR||0); // mΩ
-    const dropMv = totalOutAmps * pathR;
-    const loadVolts = Math.max(0, r.volts - dropMv/1000);
+    const pathR = r.traceR + r.viaR + r.connR + r.planeR; // mΩ before all consumers
+    // The local load draws constant current. Each regulated child draws its
+    // input power at the delivered voltage. Use the high-voltage DC root.
+    function operatingPoint(local,watts){
+      const R=pathR/1000, u=r.volts-local*R, d=u*u-4*R*watts;
+      if(!(u>0&&d>=0)) return null;
+      const voltage=(u+Math.sqrt(d))/2;
+      return {voltage,current:local+watts/voltage};
+    }
+    const op=operatingPoint(r.amps,childInputW);
+    const startup=operatingPoint(r.amps*r.startupMult,childStartupW);
+    const invalid=!op||children[i].some(c=>nodes[c].invalid);
+    const startupInvalid=!startup||children[i].some(c=>nodes[c].startupInvalid);
+    // Retain nominal demand for troubleshooting when regulation is impossible.
+    const totalOutAmps=op?.current??(r.amps+childInputW/r.volts);
+    const childAmps=totalOutAmps-r.amps, totalOutW=r.volts*totalOutAmps;
+    const totalInputW=totalOutW*100/r.eff, lossW=totalInputW-totalOutW;
+    const startupAmps=startup?.current??(r.amps*r.startupMult+childStartupW/r.volts);
+    const startupInputW=startupAmps*r.volts*100/r.eff;
+    const dropMv=totalOutAmps*pathR,loadVolts=op?.voltage??0;
+    const selfW=loadVolts*r.amps,pathLossW=totalOutAmps*dropMv/1000;
     const loadPct = r.ratedAmps > 0 ? 100 * totalOutAmps / r.ratedAmps : null;
     const targetZ = (r.rippleMv||50) / Math.max(0.001, r.transientA||0.5);
     const tjC = (r.ambientC??25) + lossW * (r.thetaJA??45);
-    nodes[i] = {i,r,children:children[i],selfW,childAmps,totalOutAmps,totalOutW,totalInputW,lossW,startupAmps,startupInputW,pathR,dropMv,loadVolts,loadPct,targetZ,tjC};
+    nodes[i] = {i,r,children:children[i],invalid,startupInvalid,pathLossW,selfW,childAmps,totalOutAmps,totalOutW,totalInputW,lossW,startupAmps,startupInputW,pathR,dropMv,loadVolts,loadPct,targetZ,tjC};
     return nodes[i];
   }
   for(let i=0;i<n;i++) calc(i);
@@ -11364,7 +12005,10 @@ function boardPowerTree(s,overrideRail){
   const totalDeliveredW = nodes.reduce((a,nd)=>a+nd.selfW,0);
   const totalLossW = totalInputW - totalDeliveredW;
   const totalStartupW = roots.reduce((a,nd)=>a+nd.startupInputW,0);
-  return {nodes,roots,totalInputW,totalDeliveredW,totalLossW,totalStartupW};
+  const regulatorLossW=nodes.reduce((a,nd)=>a+nd.lossW,0);
+  const pathLossW=nodes.reduce((a,nd)=>a+nd.pathLossW,0);
+  return {nodes,roots,totalInputW,totalDeliveredW,totalLossW,totalStartupW,regulatorLossW,pathLossW,
+    invalid:roots.some(n=>n.invalid),startupInvalid:roots.some(n=>n.startupInvalid)};
 }
 
 function boardEvaluateBga(s){
@@ -11435,6 +12079,10 @@ function boardCheckAll(s){
   // 1. Power path voltage drop (trace + worst tree rail)
   const tr = boardEvaluate('trace',s);
   const tree = boardPowerTree(s);
+  if(tree.invalid||tree.startupInvalid){
+    const msg=tree.invalid?'No steady DC solution':'No startup solution';
+    for(const group of [checks,drcElec]) mk(group,'Power path',msg,'Regulated','—','fail','power','Reduce path resistance or load. Tree shows estimated demand.');
+  }
   const worstDropRail = tree.nodes.reduce((best,nd)=>nd.dropMv>best.dropMv?nd:best,tree.nodes[0]);
   const dropVal = worstDropRail.pathR > 0 ? worstDropRail.dropMv : tr.results[0].value;
   const dropBudget = p.drop;
@@ -11449,7 +12097,7 @@ function boardCheckAll(s){
   const ratedNodes = tree.nodes.filter(nd=>nd.loadPct!==null);
   const worstLoad = ratedNodes.length ? ratedNodes.reduce((a,b)=>b.loadPct>a.loadPct?b:a) : null;
   if(worstLoad){
-    const st = worstLoad.loadPct > 85 ? 'fail' : worstLoad.loadPct > 75 ? 'warn' : 'pass';
+    const st = worstLoad.loadPct > 80 ? 'fail' : worstLoad.loadPct > 75 ? 'warn' : 'pass';
     mk(checks, worstLoad.r.name+' regulator load', icFmt(worstLoad.loadPct)+'%', '≤ 80%', icFmt(80-worstLoad.loadPct)+'%', st, 'power',
       st==='pass'?'Healthy derating margin':'Upgrade regulator current rating or redistribute downstream rails');
     mk(drcElec,'Regulator load ('+worstLoad.r.name+')',icFmt(worstLoad.loadPct)+'%','≤ 80%',icFmt(80-worstLoad.loadPct)+'%',st,'power','Keep sustained load ≤ 80% of rated current');
@@ -11608,12 +12256,18 @@ function boardEvaluate(task,s,raw=s.values){
     const tree = boardPowerTree(s,p);
     const active = tree.nodes[s.rail];
     add('Input power',tree.totalInputW,'W'); add('Input current',tree.totalInputW/p.inputV,'A');
-    add('Delivered power',tree.totalDeliveredW,'W'); add('Regulator loss',tree.totalLossW,'W');
+    add('Delivered power',tree.totalDeliveredW,'W'); add('Regulator loss',tree.regulatorLossW,'W');
     add('Efficiency',100*tree.totalDeliveredW/tree.totalInputW,'%');
     add('Rail power',active.totalOutW,'W'); add('Rail loss',active.lossW,'W');
-    add('Rail input',active.totalInputW/(active.r.parent>=0?tree.nodes[active.r.parent].r.volts:p.inputV),'A');
+    add('Rail input',active.totalInputW/(active.r.parent>=0?tree.nodes[active.r.parent].loadVolts:p.inputV),'A');
+    add('Conductor loss',tree.pathLossW,'W');
+    add('At load',active.loadVolts,'V');
+    add('Startup current',tree.startupInvalid?null:tree.totalStartupW/p.inputV,'A');
+    if(tree.invalid) results.forEach(r=>r.value=null);
     warning=s.rails.length+' rails · '+icFmt(p.inputV)+' V bus'+(active.pathR>0?' · load '+icFmt(active.loadVolts)+' V (−'+icFmt(active.dropMv)+' mV)':'');
     if(active.loadPct!==null && active.loadPct>80) warning+=' · load '+icFmt(active.loadPct)+'% (>80%)';
+    if(tree.invalid) warning='No regulated DC solution. Check path resistance and load.';
+    else if(tree.startupInvalid) warning+=' · no regulated startup solution';
   }else if(task==='pdn'){
     // mΩ, MHz, µF, nH. Sum admittances before taking the reciprocal.
     const omega=2*Math.PI*p.freq;
@@ -11658,7 +12312,24 @@ try{ board=boardValidate(JSON.parse(localStorage.getItem(boardKey))); }catch{}
     cur.board = JSON.parse(JSON.stringify(board));
   }
 })();
+function boardSaveBank(s){
+  const r=s.rails[s.rail];
+  r.bank=Object.fromEntries(boardTasks.pdn.fields.map(k=>[k,s.values[k]]));
+  r.transientA=s.values.step;
+  r.rippleMv=s.values.ripple;
+}
+function boardSelectSupply(s,i){
+  s.rail=i;
+  const r=s.rails[i];
+  for(const k of boardTasks.pdn.fields) s.values[k]=r.bank?.[k]??boardFields[k][2];
+  if(!r.bank){
+    if(boardValid(boardFields.step,r.transientA)) s.values.step=r.transientA;
+    if(boardValid(boardFields.ripple,r.rippleMv)) s.values.ripple=r.rippleMv;
+  }
+  boardValidate(s);boardSaveStorage();
+}
 function boardSaveStorage(){
+  boardSaveBank(board);
   try{
     localStorage.setItem(boardKey,JSON.stringify(board));
     const idx = boardProjects.findIndex(p=>p.id===boardActiveProjId);
@@ -11804,12 +12475,13 @@ function boardRails(){
       esc(r.name)+'</b><small style="color:var(--muted)">'+parentTxt+'</small></span><span>'+r.volts+' V · '+icFmt(nd.totalOutAmps)+' A'+pctTxt+'</span><b>'+icFmt(nd.totalOutW)+' W</b></button>';
   }).join('')+'</div>';
 }
-function boardPowerTreeSvg(s){
+const boardSchAttrs='id="pbSvgSch" xmlns="http://www.w3.org/2000/svg" ';
+function boardPowerTreeSvg(s,schematic=false,annot=true){
   const tree = boardPowerTree(s);
   const byDepth = new Map();
   const depthOf = i => {
     let d=1, p=s.rails[i].parent;
-    while(p>=0 && d<12){ d++; p=s.rails[p].parent; }
+    while(p>=0 && d<=s.rails.length){ d++; p=s.rails[p].parent; }
     return d;
   };
   tree.nodes.forEach(nd=>{
@@ -11847,18 +12519,19 @@ function boardPowerTreeSvg(s){
     const sy = nd.r.parent>=0 ? src.y+nodeH/2 : busY+30;
     const tx = p.x, ty = p.y+nodeH/2, mx = (sx+tx)/2;
     edges += '<path d="M'+sx+' '+sy+' C'+mx+' '+sy+' '+mx+' '+ty+' '+tx+' '+ty+'" fill="none" stroke="'+(nd.i===s.rail?'var(--cyan)':'#4b5b6e')+'" stroke-width="'+(nd.i===s.rail?2.2:1.5)+'"/>';
-    const overLoad = nd.loadPct!==null && nd.loadPct>80;
+    const overLoad = nd.invalid||nd.loadPct!==null && nd.loadPct>80;
     const stroke = nd.i===s.rail ? 'var(--cyan)' : overLoad ? 'var(--red)' : 'var(--border)';
     const fill = nd.i===s.rail ? '#143834' : 'var(--bg2)';
     nodesSvg += '<g class="pb-tree-node" data-tree-rail="'+nd.i+'"><rect x="'+p.x+'" y="'+p.y+'" width="'+nodeW+'" height="'+nodeH+'" rx="8" fill="'+fill+'" stroke="'+stroke+'" stroke-width="'+(nd.i===s.rail?2:1.2)+'"/>'+
-      '<text x="'+(p.x+10)+'" y="'+(p.y+18)+'" fill="var(--text)" font-size="12" font-weight="600">'+esc(nd.r.name)+'</text>'+
+      '<text x="'+(p.x+10)+'" y="'+(p.y+18)+'" fill="var(--text)" font-size="12" font-weight="600">'+esc((schematic?'U'+(nd.i+1)+' ':'')+nd.r.name.slice(0,schematic?7:10))+'</text>'+
       '<text x="'+(p.x+nodeW-8)+'" y="'+(p.y+18)+'" text-anchor="end" fill="'+(overLoad?'var(--red)':'var(--cyan)')+'" font-size="11">'+icFmt(nd.loadVolts)+' V</text>'+
       '<text x="'+(p.x+10)+'" y="'+(p.y+34)+'" fill="var(--muted)" font-size="11">'+icFmt(nd.totalOutAmps)+' A · '+icFmt(nd.lossW)+' W loss</text>'+
-      '<text x="'+(p.x+10)+'" y="'+(p.y+49)+'" fill="'+(nd.dropMv>s.values.drop?'var(--orange)':'var(--muted)')+'" font-size="10.5">ΔV '+icFmt(nd.dropMv)+' mV · Tj '+icFmt(nd.tjC)+'°C</text>'+
-      (nd.loadPct!==null?'<rect x="'+(p.x+10)+'" y="'+(p.y+55)+'" width="'+(nodeW-20)+'" height="4" rx="2" fill="var(--bg3)"/><rect x="'+(p.x+10)+'" y="'+(p.y+55)+'" width="'+Math.min(nodeW-20,(nodeW-20)*nd.loadPct/100)+'" height="4" rx="2" fill="'+(nd.loadPct>85?'var(--red)':nd.loadPct>75?'var(--yellow)':'var(--green)')+'"/>':'')+
+      '<text x="'+(p.x+10)+'" y="'+(p.y+49)+'" fill="'+(nd.dropMv>s.values.drop?'var(--orange)':'var(--muted)')+'" font-size="10.5">'+(nd.invalid?'No DC solution':annot?'ΔV '+icFmt(nd.dropMv)+' mV · Tj '+icFmt(nd.tjC)+'°C':'')+'</text>'+
+      (nd.loadPct!==null?'<rect x="'+(p.x+10)+'" y="'+(p.y+55)+'" width="'+(nodeW-20)+'" height="4" rx="2" fill="var(--bg3)"/><rect x="'+(p.x+10)+'" y="'+(p.y+55)+'" width="'+Math.min(nodeW-20,(nodeW-20)*nd.loadPct/100)+'" height="4" rx="2" fill="'+(nd.loadPct>80?'var(--red)':nd.loadPct>75?'var(--yellow)':'var(--green)')+'"/>':'')+
       '</g>';
   });
-  return '<div class="pb-tree-wrap"><svg class="pb-tree-svg" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Power distribution tree">'+edges+nodesSvg+'</svg></div>';
+  const svg='<svg class="pb-tree-svg" '+(schematic?boardSchAttrs:'')+'viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Power distribution tree">'+edges+nodesSvg+'</svg>';
+  return schematic?svg:'<div class="pb-tree-wrap">'+svg+'</div>';
 }
 
 function boardBgaSvg(s,bgaEval){
@@ -12977,7 +13650,7 @@ function renderBoardSchematics(box,s){
   let body = '', hSvg = 152, title = '', srcTask = 'power', rows = [];
 
   if(topo==='pdn'){
-    const v = s.values, zTgt = (v.ripple / 1000) / Math.max(0.01, v.step) * 1000;
+    const v=s.values,pdn=boardEvaluate('pdn',s),zTgt=pdn.limit,z=pdn.results[0].value;
     title = 'Board PDN Decoupling Network Schematic'; srcTask = 'pdn';
     body = S.txt(12,56,'VRM','#e2e8f0','start',9)+S.w(42,52,66,52)+
       S.rh(84,52,'Rfeed',v.feedR+'mΩ')+S.w(102,52,126,52)+S.lh(146,52,'Lfeed',v.feedL+'nH')+
@@ -12985,12 +13658,12 @@ function renderBoardSchematics(box,s){
       S.cv(218,76,'Bulk ('+v.na+'×)',v.ca+'µF')+S.w(218,52,218,64)+S.gnd(218,88)+
       S.cv(294,76,'Local ('+v.nb+'×)',v.cb+'µF')+S.w(294,52,294,64)+S.gnd(294,88)+
       blk(354,34,76,38,'IC Load',v.step+'A step','#4ade80')+
-      S.badge(392,102,'Ztgt '+zTgt.toFixed(0)+' mΩ',true);
+      S.badge(382,102,icFmt(z)+' mΩ',z<=zTgt);
     rows = [
       ['Lfeed, Rfeed','VRM + Plane Feed',v.feedL+' nH / '+v.feedR+' mΩ','Series feed impedance'],
       ['Cbulk ('+v.na+'×)','Bulk Decoupling Bank',v.ca+' µF · ESR '+v.ra+' mΩ · ESL '+v.la+' nH','Low-freq charge reservoir'],
       ['Cloc ('+v.nb+'×)','Local MLCC Bank',v.cb+' µF · ESR '+v.rb+' mΩ · ESL '+v.lb+' nH','High-freq transient suppression'],
-      ['Target Z','PDN Target Impedance',zTgt.toFixed(1)+' mΩ','ΔV '+v.ripple+' mV / ΔI '+v.step+' A']
+      ['Target Z',s.rails[s.rail].name+' at '+icFmt(v.freq)+' MHz',icFmt(zTgt)+' mΩ target',icFmt(zTgt-z)+' mΩ margin']
     ];
   } else if(topo==='hs_diff'){
     const h = s.hs, xt = boardEvaluateXtalk(s);
@@ -13063,28 +13736,16 @@ function renderBoardSchematics(box,s){
       ['Plane Cavity','1st Cavity Resonance',r.modes[0].name+' = '+r.modes[0].fMhz.toFixed(0)+' MHz',e.boardWmm+'×'+e.boardHmm+' mm board']
     ];
   } else {
-    // Cascaded Power Tree schematic
-    const rails = s.rails.slice(0,4);
-    title = 'Board Power Delivery Tree & Regulator Schematic'; srcTask = 'power';
-    body = blk(14,42,68,48,'Input Bus',s.values.inputV+' V','#f59e0b')+S.w(82,66,112,66);
-    rails.forEach((rl,i)=>{
-      const y = 14 + i*34;
-      const dropMv = (rl.traceR+rl.viaR+rl.connR+rl.planeR)*rl.amps;
-      body += S.w(112,66,112,y+14)+S.w(112,y+14,142,y+14)+
-        blk(142,y,118,28,rl.name,rl.volts+'V · '+rl.amps+'A · '+rl.eff+'%','#38bdf8')+
-        S.w(260,y+14,296,y+14)+S.rh(314,y+14,'Rpath',(rl.traceR+rl.viaR+rl.connR+rl.planeR).toFixed(1)+'mΩ')+
-        S.w(332,y+14,362,y+14)+S.badge(396,y+14,'-'+dropMv.toFixed(1)+'mV',dropMv<=50);
-    });
-    hSvg = Math.max(132, 24 + rails.length*34);
-    rows = rails.map((rl,i)=>{
-      const rTot = rl.traceR+rl.viaR+rl.connR+rl.planeR;
-      const drop = rTot * rl.amps;
-      return ['U'+(i+1)+' ('+rl.name+')',rl.parent>=0?'Fed from '+s.rails[rl.parent].name:'Fed from '+s.values.inputV+' V Bus',
-        rl.volts+' V / '+rl.amps+' A ('+rl.eff+'% eff)','Path '+rTot.toFixed(1)+' mΩ · Drop '+drop.toFixed(1)+' mV'];
-    });
+    const tree=boardPowerTree(s);
+    rows=tree.nodes.map(n=>[
+      'U'+(n.i+1)+' ('+n.r.name+')',
+      n.r.parent<0?s.values.inputV+' V bus':'From U'+(n.r.parent+1)+' · '+s.rails[n.r.parent].name,
+      n.invalid?'No regulated DC solution':icFmt(n.loadVolts)+' V delivered · '+icFmt(n.totalOutAmps)+' A total · '+icFmt(n.pathLossW)+' W in path',
+      n.invalid?'Check load and resistance':icFmt(n.dropMv)+' mV drop · '+icFmt(s.values.drop-n.dropMv)+' mV margin'
+    ]);
   }
 
-  const rawSvg = '<svg id="pbSvgSch" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 444 '+hSvg+'" role="img" aria-label="'+esc(title)+'" style="width:100%;max-height:'+(hSvg+32)+'px;background:#0b1219;border:var(--edge);border-radius:8px">'+body+'</svg>';
+  const rawSvg = topo==='power_tree'?boardPowerTreeSvg(s,true,annot):'<svg '+boardSchAttrs+'viewBox="0 0 444 '+hSvg+'" role="img" aria-label="'+esc(title)+'" style="width:100%;max-height:'+(hSvg+32)+'px;background:#0b1219;border:var(--edge);border-radius:8px">'+body+'</svg>';
   const cleanSvg = annot ? rawSvg : rawSvg.replace(/<rect[^>]*rx="4"[^>]*><\/rect><text[^>]*>[^<]*<\/text>/g,'');
   box.innerHTML = schRenderStage({
     title:'PCB Board-Level Schematic Viewer',
@@ -13095,7 +13756,7 @@ function renderBoardSchematics(box,s){
         icOption('hv_iso','HV Isolation & Creepage',topo)+icOption('emc_io','EMC / ESD I/O Filter',topo)+
       '</select>'+
       '<button id="pbSchAnnot" aria-pressed="'+annot+'">'+(annot?'✓ Margin Badges':'Margin Badges')+'</button>',
-    extraBtns:'<button id="pbSchEdit">Edit Calc →</button><button id="pbSchKicad">KiCad (.kicad_sch) ↓</button>',
+    extraBtns:'<button id="pbSchEdit">Edit Calc →</button><button id="pbSchKicad" title="Component sketch without wiring. Power export includes the first four rails.">KiCad sketch · unwired ↓</button>',
     cols:['Ref / Block','Function / Net','Value / Spec','Design Margin'], rows
   });
   ui('pbSchTopo').onchange=e=>{ box.dataset.topo=e.target.value; renderBoardSchematics(box,s); };
@@ -13103,6 +13764,25 @@ function renderBoardSchematics(box,s){
   ui('pbSchEdit').onclick=()=>boardGo(srcTask);
   ui('pbSchKicad').onclick=()=>downloadText('pcb-'+topo+'.kicad_sch',boardGenerateKicadSch(s,topo),'text/plain');
   schBindCanvas(box, 'pcb-'+topo, ()=>renderBoardSchematics(box,s));
+  if(topo==='power_tree'){
+    const groups=[...box.querySelectorAll('[data-tree-rail]')];
+    for(const g of groups){
+      const i=+g.dataset.treeRail,tr=box.querySelector('[data-sch-row="'+i+'"]');
+      const probe=tr.onclick;
+      tr.onclick=()=>{
+        probe();
+        groups.forEach(el=>el.style.opacity=el===g?'1':'0.5');
+        box.querySelectorAll('svg text').forEach(t=>t.style.textDecoration='');
+        ui('pbSchEdit').textContent='Edit U'+(i+1)+' →';
+        ui('pbSchEdit').onclick=()=>{boardSelectSupply(s,i);boardGo('power');};
+      };
+      g.setAttribute('tabindex','0');g.setAttribute('role','button');
+      g.setAttribute('aria-label','Probe '+s.rails[i].name);
+      g.querySelectorAll('text').forEach(t=>t.onclick=null);
+      g.onclick=()=>tr.click();
+      g.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();tr.click();}};
+    }
+  }
 }
 
 let boardKicadData = null;
@@ -13274,7 +13954,7 @@ function renderBoard(){
   }
 
   const selectRail=i=>{
-    s.rail=i; boardValidate(s); boardSaveStorage(); renderBoard();
+    boardSelectSupply(s,i); renderBoard();
   };
   if(usesRail) ui('pbRail').onchange=e=>selectRail(+e.target.value);
   if(power){
@@ -13353,13 +14033,13 @@ function boardRefresh(){
     ui('pbRail').selectedOptions[0].textContent=rail.name;
     ui('pbRails').innerHTML=boardRails();
     v.querySelectorAll('[data-rail]').forEach(b=>b.onclick=()=>{
-      s.rail=+b.dataset.rail;boardValidate(s);boardSaveStorage();renderBoard();
+      boardSelectSupply(s,+b.dataset.rail);renderBoard();
     });
   }
   if(ui('pbTreeViz')){
     ui('pbTreeViz').innerHTML=boardPowerTreeSvg(s);
     v.querySelectorAll('[data-tree-rail]').forEach(g=>g.onclick=()=>{
-      s.rail=+g.dataset.treeRail;boardValidate(s);boardSaveStorage();renderBoard();
+      boardSelectSupply(s,+g.dataset.treeRail);renderBoard();
     });
   }
   if(ui('pbCross')){
@@ -17780,7 +18460,7 @@ function switchTab(tab){
   document.body.classList.remove('nav-open');
   ui('tableTools').hidden = tab !== 'table';
   // IC setup fields have explicit fixed units, including in their JSON files.
-  document.querySelectorAll('.header .cg').forEach(group => group.hidden = tab === 'ic' || tab === 'pcb' || tab === 'dsp' || tab === 'ant' || tab === 'ana');
+  document.querySelectorAll('.header .cg').forEach(group => group.hidden = tab === 'ic' || tab === 'pcb' || tab === 'dsp' || tab === 'ant' || tab === 'ana' || tab === 'studio');
   document.querySelector('.table-layout').hidden = tab !== 'table';
   ui('cp').hidden = tab !== 'table';
   ui('filterMenu').open = false;
@@ -17817,6 +18497,7 @@ function switchTab(tab){
   if(tab === 'dsp') renderDsp();
   if(tab === 'ant') renderAnt();
   if(tab === 'ana') renderAna();
+  if(tab === 'studio') SchematicStudio.render();
   if(tab === 'mats') renderMaterials();
   if(tab === 'shop') renderShop();
   if(tab === 'phys') renderPhysics();
@@ -17867,6 +18548,7 @@ function suggest(query){
     toolsFilterQ = toolGroup = '';
     switchTab('tools'); openTool(title);
   });
+  if(matchesTool('Schematic Studio',q,'oscilloscope signal generator circuit editor wire simulation'))group('Workspace',['Schematic Studio'],()=>switchTab('studio'));
   const anaMatches = Object.keys(anaTasks).filter(k => matchesTool('Analog '+anaTasks[k].label,q,anaTasks[k].title+' '+anaTasks[k].note));
   group('Analog',anaMatches.map(k=>anaTasks[k].label),title=>{
     if(state.tab === 'table'){ state.search = ''; renderTable(); }

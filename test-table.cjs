@@ -118,7 +118,7 @@ async function launch(target) {
 }
 async function closeSharedBrowser(){ if(SHARED_BROWSER){ await SHARED_BROWSER.close(); SHARED_BROWSER = null; } }
 
-const TABS = ['table', 'tools', 'trends', 'eng', 'ic', 'pcb', 'dsp', 'ant', 'ana', 'mats', 'shop', 'data', 'chem', 'phys'];
+const TABS = ['table', 'tools', 'trends', 'eng', 'ic', 'pcb', 'dsp', 'ant', 'ana', 'studio', 'mats', 'shop', 'data', 'chem', 'phys'];
 
 /* Runs a function in every tab and returns the visible text of <body>. */
 async function allTabsText(page) {
@@ -464,6 +464,359 @@ suite('DSP design models and workspace', async () => {
   }finally{await browser.close();}
 });
 
+suite('Schematic Studio design bench',async()=>{
+  const {browser,page,errs}=await launch(TARGET);
+  try{
+    const r=await page.evaluate(()=>{
+      const {example,connect}=StudioParts,D=StudioDesign,B=StudioBench,A=StudioMetrics;
+      const rc=D.generate('rc',[1600,1e-7]),pick=(s,id)=>s.parts.find(p=>p.id===id);
+      const f=1/(2*Math.PI*1e-4);
+      const opts={node:'OUT',lo:f,hi:2*f,count:11,part:'V1',step:1};
+      const vals=(mode,params={})=>A.analyze(rc,mode,{...opts,...params}).graphs[0].lines;
+      const z=vals('z'),noise=vals('noise')[0][1][0];
+      const family=vals('family',{part:'R1',step:10}).map(l=>l[1][0]);
+      const step=vals('step',{hi:1e-4})[0][1].at(-1);
+      const load=vals('load',{hi:1e-3,step:.0001})[0][1].at(-1);
+      const line=vals('line',{hi:1e-3,step:.1})[0][1].at(-1);
+      const ideal=B.size(rc,pick(rc,'R1'),0,1600)[0].v;
+      Object.assign(pick(rc,'C1'),{esr:10,esl:.001,biasLoss:50,ripple:.000001});
+      const parasitic=vals('z')[0][1][0];
+      const transient=StudioMath.calculate({...rc,mode:'time'},connect(rc));
+      const reg=example('reg'),m=connect(reg),bias=StudioMath.solve(m,p=>p.v);
+      const u=B.stress(reg,m.parts.find(p=>p.id==='U1'),bias);
+      pick(reg,'V1').v=3;
+      const dropout=StudioMath.solve(connect(reg),p=>p.v).v.OUT[0];
+      const op=example('op');Object.assign(pick(op,'O1'),{gbw:1e6,rail:4,slew:1000,vos:.001});
+      const loop=A.analyze(op,'loop',{...opts,part:'O1',lo:1,hi:1e8,count:201});
+      const slow=A.analyze(op,'step',{...opts,hi:1e-4}).graphs[0].lines[0][1].at(-1);
+      const thd=A.spectrum(Array.from({length:1025},(_,i)=>{
+        const x=i/1024;return {x,y:Math.sin(2*Math.PI*x*10)+.01*Math.sin(2*Math.PI*x*20)};
+      }));
+      const rl=example('rc');Object.assign(pick(rl,'C1'),{t:'L',v:1e-3,dcr:100,isat:.0001});
+      const dc=StudioMath.calculate({...rl,mode:'dc'},connect(rl));
+      return {z:z.map(l=>l[1][0]),noise,family,step,load,line,ideal,parasitic,
+        ripple:transient.issues.some(o=>o.text.includes('ripple')),u,dropout,source:bias.i.V1[0],
+        phase:loop.stats[1][1],slow,thd:thd.thd,bin:thd.k,rl:dc.bias.i.C1[0],sat:dc.issues.some(o=>o.text.includes('saturation'))};
+    });
+    check('RC input and output impedances at cutoff',close(r.z[0],1000*Math.SQRT2)&&close(r.z[1],1000*Math.SQRT1_2),r.z);
+    check('resistor noise density includes RC transfer',close(r.noise,Math.sqrt(4*1.380649e-23*298.15*1000/2),1e-16),r.noise);
+    check('three AC responses follow resistance changes',r.family.every((v,i)=>close(v,1/Math.hypot(1,.9+i*.1))));
+    check('load, line and one-time-constant step responses',close(r.step,1-1/Math.E,.002)&&close(r.load,.9,.001)&&close(r.line,1.1,.001),[r.step,r.load,r.line]);
+    check('single-part solve recovers design equation',close(r.ideal,1/(2*Math.PI*1600*1e-7),1e-6));
+    check('series ESR, ESL and DC bias change impedance and ripple',close(r.parasitic,Math.hypot(1010,10-2000))&&r.ripple,[r.parasitic,r.ripple]);
+    check('linear regulator includes IQ, dropout and thermal rise',close(r.source,-.101)&&close(r.u.heat,.175)&&close(r.u.temp,37.25)&&close(r.dropout,2.7));
+    check('single-pole follower has near 90 degree phase margin and slew limit',Math.abs(parseFloat(r.phase)-90)<.1&&close(r.slow,.101,.003),[r.phase,r.slow]);
+    check('coherent spectrum identifies harmonic distortion',r.bin===10&&close(r.thd,1,1e-5),r.thd);
+    check('DC winding loss and saturation check',close(r.rl,1/1100)&&r.sat,[r.rl,r.sat]);
+    await page.click('[data-tab=studio]');
+    const st=k=>page.locator('[data-st="'+k+'"]'),d=k=>page.locator('[data-d="'+k+'"]'),m=k=>page.locator('[data-m="'+k+'"]');
+    await st('example').selectOption('reg');await d('review').click();
+    check('review separates effective C failure from passing DC target',(await d('body').innerText()).includes('7.5 µF')&&await d('fix0').isVisible());
+    await d('jump0').click();
+    check('review selects the referenced part',(await st('inspector').innerText()).includes('U1 · Linear regulator'));
+    await d('fix0').click();
+    check('preferred capacitor fix clears finding',(await d('body').innerText()).includes('0 Fail'));
+    await st('undo').click();await st('layer').selectOption('alerts');
+    check('undo restores regulator warning',(await page.locator('[data-overlay]').textContent()).includes('Review'));
+    await st('layer').selectOption('thermal');
+    check('thermal overlay uses component ratings',(await page.locator('[data-overlay]').textContent()).includes('53.05 °C'));
+    await st('layer').selectOption('amps');
+    check('branch direction shown',/[↑↓]/.test(await page.locator('[data-overlay]').textContent()));
+    await page.locator('[data-part=R1] rect').click();
+    await page.locator('[data-model] summary').click();await st('theta').fill('400');await st('theta').press('Enter');
+    await d('review').click();
+    check('temperature limit fails after model edit',(await d('body').innerText()).includes('−32')||(await d('body').innerText()).includes('-32 °C'));
+    await d('synth').click();await d('generate').click();
+    await page.getByText('Size R1 to a target').click();await page.click('[data-size=solve]');
+    check('sizing preview includes E24 and E96',(await page.locator('[data-size=results]').textContent()).includes('E96'));
+    await page.click('[data-choice="0"]');check('sizing applies calculated part',close(+await st('v').inputValue(),994.718,.00001));
+    await st('undo').click();check('size edit is reversible',await st('v').inputValue()==='1000');
+    await st('advanced').click();await m('mode').selectOption('family');await m('run').click();
+    check('AC comparison draws three traces',await m('out').locator('polyline').count()===3);
+    await m('mode').selectOption('noise');await m('run').click();
+    check('noise measurement reports integrated result',(await m('out').innerText()).includes('Integrated RMS'));
+    await m('lo').fill('invalid');await m('run').click();
+    check('invalid band removes stale measurement',!await m('out').locator('svg').count());
+    await page.setViewportSize({width:390,height:850});await m('lo').fill('10');await m('run').click();
+    check('measurement fits mobile workspace',await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.setViewportSize({width:1440,height:1000});
+    check('StudioExport inserts building blocks, computes PCB handoff and exports wired KiCad/SPICE/BOM/Report',await page.evaluate(()=>{
+      const s = StudioParts.example('reg');
+      const m = StudioParts.connect(s);
+      const run = StudioMath.calculate(s, m);
+      const pcb = StudioExport.pcbSummary(s, m, run);
+      const kicad = StudioExport.kicadSch(s, m);
+      const spice = StudioExport.spice(s, m);
+      const bom = StudioExport.bomCsv(s, m, run);
+      const rep = StudioExport.reportMd(s, m, run);
+      const js = JSON.parse(StudioExport.projectJson(s));
+      const s2 = StudioParts.clone(s), n0 = s2.parts.length, w0 = s2.wires.length;
+      const added = StudioExport.insertBlock(s2, StudioExport.blocks.can_term);
+      return added.length>=4 && s2.parts.length>n0 && s2.wires.length>w0 &&
+        pcb.decoupling.length>=1 &&
+        kicad.includes('(kicad_sch') && kicad.includes('(wire (pts') && kicad.includes('(label ') &&
+        spice.includes('.end') && bom.includes('Ref,Type,Value') &&
+        rep.includes('## Design Review Checklist') && js.format==='STUDIO-1';
+    }));
+    await page.click('[data-d=blocks]');
+    check('Building blocks panel renders categories and insert buttons',await page.evaluate(()=>
+      document.querySelectorAll('#studio-view [data-d^="ins"]').length>=10));
+    await page.click('[data-d=pcb]');
+    check('PCB handoff panel renders trace sizing and Send to PCB button',await page.evaluate(()=>
+      !!document.querySelector('#studio-view [data-d="topcb"]')));
+    await page.click('[data-d=export]');
+    check('Export panel previews wired KiCad schematic',await page.evaluate(()=>
+      document.querySelector('#studio-view [data-d="expre"]').value.includes('(wire (pts')));
+    await st('layer').selectOption('all');
+    await st('frame').click();
+    await page.fill('#studio-view [data-st="find"]','R1');
+    await page.press('#studio-view [data-st="find"]','Enter');
+    check('All (V+I+P) overlay, sheet frame and Find ref/net work on Schematic Studio canvas',await page.evaluate(()=>
+      !!document.querySelector('#studio-view [data-overlay="all"]') &&
+      !!document.querySelector('#studio-view [data-sheet-frame]') &&
+      document.querySelector('#studio-view [data-part="R1"] title').textContent.includes('Resistor')));
+    check('no design bench page errors',!errs.length,errs.join('; '));
+  }finally{await browser.close();}
+});
+
+suite('Schematic Studio design targets and optimization',async()=>{
+  const {browser,page,errs}=await launch(TARGET);
+  try{
+    const r=await page.evaluate(async()=>{
+      const D=StudioDesign,all=[],tick=async()=>{};
+      for(const [key,desc] of Object.entries(D.generators)){
+        const s=D.generate(key,desc.filter((_,i)=>i>0&&i%2===0).map(D.parse));
+        const m=StudioParts.connect(s);
+        all.push([key,m.faults.length,D.measure(s,m).values]);
+      }
+      const s=D.generate('rc',[1600,100e-9]);
+      s.study={seed:17,samples:25,cold:-10,hot:70,objective:'center'};
+      const resistor=s.parts.find(p=>p.id==='R1');
+      resistor.ppm=-100;
+      const a=await D.analyze(s,tick),b=await D.analyze(s,tick);
+      resistor.v=1200;resistor.locked=true;
+      const opt=await D.optimize(s,tick);
+      return {all,values:['4.7kΩ','100n','2.2µF','1M','10mA','1E3'].map(D.parse),
+        invalid:Number.isNaN(D.parse('4k!')),corners:a.corners.length,repeat:JSON.stringify(a.samples)===JSON.stringify(b.samples),
+        lock:opt.candidates.length>0&&opt.candidates.every(o=>o.changes.every(([id])=>id==='C1'))};
+    });
+    check('engineering notation and prefix case',r.invalid&&r.values.every((x,i)=>close(x,[4700,1e-7,2.2e-6,1e6,.01,1000][i],1e-14)));
+    check('all ten generated designs solve with connected targets',r.all.length===10&&r.all.every(([,n,v])=>n===0&&v.length&&v.every(Number.isFinite)),r.all);
+    check('calculated cutoff agrees with RC formula',close(r.all.find(a=>a[0]==='rc')[2][0],1/(2*Math.PI*1e-4),1e-6));
+    check('seeded studies repeat and include both temperatures',r.corners===8&&r.repeat);
+    check('E24 optimization respects locks',r.lock);
+    await page.click('[data-tab=studio]');
+    const d=k=>page.locator('[data-d="'+k+'"]'),st=k=>page.locator('[data-st="'+k+'"]');
+    await d('synth').click();await d('generate').click();
+    check('step source shows amplitude on the drawing',(await st('canvas').textContent()).includes('Step · 1 V'));
+    check('generated RC target passes nominally',await d('body').locator('.sd-ok').count()===1);
+    await d('stats').click();await d('go').click();
+    await d('tighten').waitFor({timeout:5000});
+    check('tolerance check identifies C1', (await d('tighten').innerText()).includes('C1 to ±5%')&&(await d('output').innerText()).includes('0 / 4 endpoint'));
+    await d('tighten').click();
+    check('editing invalidates previous yield',!(await d('output').innerText()));
+    await d('go').click();
+    await page.waitForFunction(()=>document.querySelector('[data-d=output]')?.innerText.includes('yield'),null,{timeout:5000});
+    check('tighter tolerance passes all RC endpoints',(await d('output').innerText()).includes('4 / 4 endpoint'));
+    await st('v').fill('1.2k');await st('v').press('Enter');await d('fix').click();
+    check('failed cutoff has corrective guidance',(await d('body').innerText()).includes('Decrease the RC'));
+    await d('try').click();await d('go').click();await d('apply').waitFor({timeout:5000});
+    check('preview keeps original values',await st('v').inputValue()==='1200'&&(await d('preview').innerText()).includes('Meets nominal'));
+    await d('apply').click();
+    check('apply updates live target',await st('v').inputValue()==='1000'&&await d('body').locator('.sd-ok').count()===1);
+    await st('undo').click();
+    check('optimizer is one undo step',await st('v').inputValue()==='1200'&&await d('body').locator('.sd-fail').count()===1);
+    await d('change0').click();await d('min').fill('1.3k');await d('add').click();
+    check('target editor updates pass margin',await d('body').locator('.sd-ok').count()===1);
+    const count=key=>page.locator('[data-'+key+']').count();
+    const n=await count('part'),w=await count('wire');
+    await page.locator('[data-part="R1"]').click();
+    await page.locator('[data-pin="J2.a"]').click({modifiers:['Shift']});
+    await st('copy').click();await st('paste').click();
+    check('paste preserves internal wires only',await count('part')===n+2&&await count('wire')===w+1);
+    await st('flip').click();
+    check('mirror affects selected parts only',await page.locator('[data-part] g[transform*="scale(-1"]').count()===2);
+    await st('undo').click();await st('undo').click();
+    await page.reload();await page.setViewportSize({width:390,height:844});
+    check('mobile target table survives reload and fits screen',await d('body').locator('.sd-ok').count()===1&&await d('body').locator('.scroll-x').evaluate(el=>el.scrollWidth<=el.clientWidth));
+    check('no design workspace page errors',!errs.length,errs.join('; '));
+  }finally{await browser.close();}
+});
+
+suite('Schematic Studio connected projects and instruments',async()=>{
+  const {browser,page,errs}=await launch(TARGET);
+  try{
+    const report=await page.evaluate(()=>{
+      const {connect,example}=StudioParts;
+      const analyze=s=>StudioMath.calculate(s,connect(s));
+      const out=(s,r)=>r.bias.v[connect(s).names['J2.a']][0];
+      const results={};
+      for(const k of ['clip','rc','mos','npn','op']){
+        const s=example(k);
+        for(const mode of ['time','dc','ac','sweep']){
+          s.mode=mode;const r=analyze(s);
+          if(mode==='dc')results[k]=out(s,r);
+          if(!r.points.every(pt=>pt.values.slice(0,2).every(z=>Number.isFinite(z[0]))))throw Error(k+' '+mode);
+        }
+      }
+      const rc=example('rc'),v=rc.parts[0];
+      Object.assign(v,{shape:'Step',amp:1,offset:0});
+      rc.duration=1e-4;
+      const wave=analyze(rc);
+      results.step=wave.points.at(-1).values[1][0];
+      results.adaptive=new Set(wave.points.slice(1).map((pt,i)=>(pt.x-wave.points[i].x).toPrecision(5))).size;
+      rc.mode='ac';rc.start=1/(2*Math.PI*rc.duration);rc.end=rc.start*10;
+      results.ac=analyze(rc).points[0].values[1];
+      rc.mode='sweep';rc.sweep='V1';rc.lo=-1;rc.hi=3;rc.points=9;
+      results.sweep=analyze(rc).points.map(pt=>pt.values[1][0]);
+      const arbitrary={shape:'Arbitrary',hz:1,offset:1,amp:2,samples:[0,1,0,-1]};
+      results.arbitrary=[.125,.25,.75].map(t=>StudioMath.wave(arbitrary,t));
+      const twin=example('rc');
+      twin.parts.push(StudioParts.create('V','V2',500,100));
+      twin.wires.push(['V1.a','V2.a'],['V1.b','V2.b']);
+      results.conflict=connect(twin).faults.some(f=>f.text.includes('drive the same'));
+      const labels=example('rc');labels.parts.find(p=>p.id==='J2').label='IN';
+      results.short=connect(labels).faults.some(f=>f.text.includes('shorted'));
+      results.copies=Object.keys(schModels).filter(k=>{
+        const model=schModel(k),s=StudioParts.fromLab(model),m=connect(s);
+        const dc=schRun(model,'dc').dc;
+        return !m.faults.length&&Math.abs(analyze(s).bias.v[model.out][0]-dc.v[model.out][0])<1e-8;
+      });
+      return results;
+    });
+    check('diode bias solves exponential I–V law',close((1-report.clip)/1000,1e-12*Math.expm1(report.clip/.02585),1e-9));
+    check('switches pull down and feedback follower tracks input',report.mos>0&&report.mos<.1&&report.npn>0&&report.npn<.2&&close(report.op,1,.001));
+    check('RC time constant and adaptive timestep',close(report.step,1-1/Math.E,.002)&&report.adaptive>2);
+    check('RC AC magnitude and phase',close(report.ac[0],Math.SQRT1_2)&&close(report.ac[1],-45));
+    check('DC source sweep includes both endpoints',report.sweep.length===9&&report.sweep[0]===-1&&report.sweep[8]===3);
+    check('custom waveform interpolates signed samples',report.arbitrary.join(',')==='2,3,-1');
+    check('ERC catches source conflict and named-net short',report.conflict&&report.short);
+    check('all Lab transfers preserve output bias',report.copies.length===11,report.copies);
+    await page.click('[data-tab=studio]');
+    const st=k=>page.locator('[data-st="'+k+'"]'),pin=k=>page.locator('[data-pin="'+k+'"]');
+    await st('new').click();
+    const at=(x,y)=>page.evaluate(([x,y])=>{
+      const pt=new DOMPoint(x,y).matrixTransform(document.querySelector('[data-st=canvas]').getScreenCTM());return{x:pt.x,y:pt.y};
+    },[x,y]);
+    for(const [t,x,y] of [['V',144,240],['R',456,240],['G',300,384]]){
+      const pt=await at(x,y);
+      await page.click('[data-add='+t+']');await page.mouse.click(pt.x,pt.y);
+    }
+    check('open pins block analysis',(await st('issues').textContent()).includes('Open pin')&&await st('csv').isDisabled());
+    for(const [a,b] of [['V1.b','G1.a'],['R1.b','G1.a'],['V1.a','R1.a']]){
+      await pin(a).click();await pin(b).click();
+    }
+    await st('dc').click();
+    check('user wired 3.3 V source and resistor draw 3.3 mA',(await st('plot').textContent()).includes('3.3 mA'));
+    const start=await at(456,240),end=await at(540,144);
+    await page.mouse.move(start.x,start.y);await page.mouse.down();await page.mouse.move(end.x,end.y,{steps:5});await page.mouse.up();
+    check('drag keeps connectivity and snaps symbol', (await page.locator('[data-part="R1"]').getAttribute('transform')).includes('540 144')&&(await st('plot').textContent()).includes('3.3 mA'));
+    await page.locator('.st-inspector [data-ratings] summary').click();
+    await st('limit').fill('.001');await st('limit').press('Enter');
+    check('calculated dissipation exceeds assigned rating',(await st('issues').textContent()).includes('exceeds'));
+    await st('undo').click();await st('duplicate').click();
+    await st('rename').click();await page.fill('[aria-label="Project name"]','Bench A');await page.press('[aria-label="Project name"]','Enter');
+    await page.waitForFunction(()=>location.hash.includes('t=studio'),null,{timeout:3000});
+    await page.reload();
+    check('active revision and custom wires survive reload',(await st('projects').locator('option:checked').textContent())==='Bench A'&&(await st('plot').textContent()).includes('3.3 mA'));
+    await st('example').selectOption('rc');
+    await page.selectOption('[data-channel="2"]','i:R1');
+    await page.selectOption('[data-channel="3"]','d:C1');
+    await st('trigger').selectOption('Rising');
+    check('four channels and trigger render together',await page.locator('.st-legend b').count()===4&&(await st('plot').textContent()).includes('orange line'));
+    await st('pin').click();
+    check('comparison uses dashed baseline',(await st('plot').textContent()).includes('dashed baseline'));
+    await st('ac').click();await st('phase').selectOption('angle');
+    check('Bode phase readout',(await st('plot').textContent()).includes('°'));
+    await page.evaluate(()=>boardGo('schematics'));
+    await page.click('#pbCustom [data-sch-lab]');
+    await page.selectOption('#pbCustom [data-lab="model"]','divider');
+    await page.click('#pbCustom [data-lab="studio"]');
+    check('Circuit Lab transfers to a new named Studio project',(await st('projects').locator('option:checked').textContent()).includes('divider'));
+    await page.setViewportSize({width:390,height:850});
+    check('Studio fits a phone screen',await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    check('no Studio page errors',!errs.length,errs.join('; '));
+  }finally{await browser.close();}
+});
+
+suite('Circuit lab analysis and schematic probes', async () => {
+  const {browser,page,errs}=await launch(TARGET);
+  try{
+    const numeric=await page.evaluate(()=>{
+      const failures=[];
+      for(const key of Object.keys(schModels)){
+        for(const mode of ['dc','ac','time']){
+          const run=schRun(schModel(key),mode);
+          if(run.errors.length||!run.samples.every(t=>Object.values(t.op.v).flat().every(Number.isFinite))) failures.push(key+' '+mode);
+        }
+      }
+      const d=schModel('divider'),dc=schSolve(d),pdn=schModel('pdn');
+      const rc=schModel('gate'),r=rc.parts.find(p=>p.t==='R'),c=rc.parts.find(p=>p.t==='C');
+      rc.duration=r.v*c.v;
+      const ac=schSolve(rc,1/(2*Math.PI*rc.duration)).v.OUT;
+      const end=schRun(rc,'time').samples.at(-1).op.v.OUT[0]/rc.parts[0].v;
+      const net=schSolve(pdn,1e6);
+      const floating=schModel('divider');floating.parts=floating.parts.filter(p=>p.t!=='R');
+      return {failures,dc:dc.v.OUT[0],current:dc.i.R1[0],source:dc.i.V1[0],ac,end,
+        pdn:Math.hypot(...net.v.OUT)*1000,expected:boardEvaluate('pdn',board,{...board.values,freq:1}).results[0].value,
+        floating:schChecks(floating).some(e=>e.text.includes('no DC path'))};
+    });
+    check('all eleven lab templates solve in three modes',!numeric.failures.length,numeric.failures.join(', '));
+    check('divider DC, signed current and KCL',close(numeric.dc,2.5)&&close(numeric.current,.0025)&&close(numeric.source,-.0025));
+    check('RC at cutoff gives -45° with 1/√2 magnitude',close(numeric.ac[0],.5)&&close(numeric.ac[1],-.5));
+    check('RC step reaches 63.2% after one time constant',close(numeric.end,1-Math.exp(-1),.0003));
+    check('parallel bank MNA agrees with independent PDN model',close(numeric.pdn,numeric.expected,1e-7));
+    check('floating DC island is reported',numeric.floating);
+    const homes=await page.evaluate(()=>{
+      const results=[];
+      for(const [open,box] of [[icGoto,'icCustom'],[anaGoto,'anaCustom'],[dspGo,'dspCustom'],[antGo,'antCustom'],[boardGo,'pbCustom']]){
+        open('schematics');
+        const host=ui(box);
+        host.querySelector('[data-sch-lab]').click();
+        results.push(host.querySelector('[data-lab=model]').value);
+        host.querySelector('[data-lab=back]').click();
+        if(!host.querySelector('[data-sch-lab]'))throw Error('Cannot return from '+box);
+      }
+      return results;
+    });
+    check('lab opens in each viewer with workspace inputs',homes.join(',')==='gate,filter,dsp,feed,rail',homes.join(','));
+    const lab=k=>page.locator('#pbCustom [data-lab="'+k+'"]');
+    await page.click('#pbCustom [data-sch-lab]');
+    await lab('model').selectOption('divider');
+    await page.click('#pbCustom [data-lab-id=R2]');
+    check('pointer selects correct symbol and branch current',await lab('part').inputValue()==='R2'&&await lab('quantity').inputValue()==='i');
+    await lab('dc').click();
+    await lab('value').fill('2');
+    check('live edits recalculate divider', (await lab('readings').textContent()).includes('3.3333 V'));
+    await lab('maxA').fill('0.0001');
+    check('overcurrent selects failing part',(await lab('issues').textContent()).includes('R2 overcurrent'));
+    await lab('undo').click();
+    await lab('lift').click();
+    check('lifted pins suppress stale output',await lab('csv').isDisabled()&&!(await lab('readings').textContent())&&(await lab('issues').textContent()).includes('lifted'));
+    await lab('lift').click();
+    await lab('clamp').selectOption('IN');
+    check('conflicting ideal sources block analysis',await lab('csv').isDisabled()&&(await lab('issues').textContent()).includes('both drive'));
+    await lab('clamp').selectOption('off');
+    await lab('ac').click();
+    await page.click('#pbCustom [data-lab-net=OUT] circle');
+    await lab('ref').selectOption('IN');
+    check('net probes show phase and selected reference',(await lab('result').textContent()).includes('OUT − IN')&&(await lab('result').textContent()).includes('°'));
+    await lab('start').fill('100000000');
+    check('invalid AC bounds clear chart',await lab('csv').isDisabled()&&!await page.locator('[data-lab-plot]').count());
+    await lab('start').fill('10');
+    const dl=page.waitForEvent('download',{timeout:5000});
+    await lab('csv').click();
+    const csv=fs.readFileSync(await (await dl).path(),'utf8');
+    check('AC sample export includes reference, frequency and phase',csv.includes('OUT − IN')&&csv.includes('Phase')&&csv.trim().split('\n').length===162);
+    await page.click('#pbCustom [data-sch-full]');
+    check('full screen expands the active viewer',await page.evaluate(()=>!!document.fullscreenElement||!!document.querySelector('.sch-full')));
+    await page.click('#pbCustom [data-sch-full]');
+    await page.setViewportSize({width:390,height:850});
+    check('lab fits narrow viewport',await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    check('no viewer or simulation errors',!errs.length,errs.join('; '));
+  }finally{await browser.close();}
+});
+
 suite('PCB design models and workspace', async () => {
   const {browser,page,errs}=await launch(TARGET);
   try{
@@ -659,6 +1012,23 @@ suite('PCB design models and workspace', async () => {
       ui('pbSchTopo').value = 'hs_diff'; ui('pbSchTopo').dispatchEvent(new Event('change'));
       return ok1 && ui('pbSvgSch').outerHTML.includes('Diff Pair') && boardGenerateKicadSch(board,'pdn').includes('(kicad_sch');
     }));
+    const shared=await page.evaluate(()=>{
+      boardGo('dashboard');ui('pbProjFpga').click();
+      const t=boardPowerTree(board),root=t.nodes[0];
+      const balance=t.totalInputW-t.totalDeliveredW-t.regulatorLossW-t.pathLossW;
+      const child=root.children.reduce((acc,i)=>acc+t.nodes[i].totalInputW,0)/root.loadVolts;
+      boardGo('pdn');ui('pb-ca').value=62;boardRefresh();
+      boardSelectSupply(board,0);const separate=board.values.ca!==62;
+      boardSelectSupply(board,3);const restored=board.values.ca===62;
+      boardGo('power');ui('pbAdd').click();boardGo('schematics');
+      const nodes=ui('pbSvgSch').querySelectorAll('[data-tree-rail]');
+      nodes[1].querySelector('text').dispatchEvent(new MouseEvent('click',{bubbles:true}));
+      ui('pbSchEdit').click();
+      return {balance,child,actual:root.childAmps,separate,restored,count:nodes.length,rail:board.rail,task:boardTask};
+    });
+    check('input power accounts for converter and conductor losses',close(shared.balance,0)&&close(shared.child,shared.actual));
+    check('capacitor banks follow their rail',shared.separate&&shared.restored);
+    check('five-rail schematic opens the probed supply',shared.count===5&&shared.rail===1&&shared.task==='power');
     check('no PCB workspace errors',!errs.length,errs.join('; '));
   }finally{await browser.close();}
 });
@@ -2126,14 +2496,24 @@ suite('bundle guard', () => {
     return;
   }
   const size = fs.statSync(file).size;
-  check('standalone reference stays below 1.6 MB', size > 400000 && size < 1600000, size + ' bytes');
+  check('standalone reference stays below 1.65 MB', size > 400000 && size < 1650000, size + ' bytes');
   const html = fs.readFileSync(file, 'utf8');
-  const [before,after] = fs.readFileSync(SOURCE,'utf8').split('<script src="elements.js"></script>');
+  const pack=body=>body.split('\n').map(line=>{
+    line=line.replace(/^[ \t]+/,'');
+    if(line.startsWith('//'))return '';
+    if(line.includes('/')||line.includes(String.fromCharCode(96)))return line;
+    return line.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[ \t]*([,;:{}()=])[ \t]*/g,(m,p)=>p||m);
+  }).join('\n');
+  const compact = fs.readFileSync(SOURCE,'utf8').replace(/<script>([\s\S]*?)<\/script>/,
+    block=>pack(block.replace(/^[ \t]*\/\*(?:(?!\*\/)[\s\S])*\*\/[ \t]*$/gm,'')))
+    .replace(/<script src="(studio\/[a-z]+\.js)"><\/script>/g,(_,file)=>
+      '<script>\n'+pack(fs.readFileSync(path.join(ROOT,file),'utf8').trimEnd())+'\n</script>');
+  const [before,after] = compact.split('<script src="elements.js"></script>');
   const data = fs.readFileSync(path.join(ROOT,'elements.js'),'utf8').trim();
   check('bundle matches the current reference and element data',
     html.startsWith(before) && html.endsWith(after) && html.includes(data));
   check('element data is inlined', /const ELEMENTS = \[/.test(html));
-  check('no external script reference left', !/script src="elements\.js"/.test(html));
+  check('no external script reference left', !/<script src=/.test(html));
   check('inlining note present', html.includes('inlined by build_table.sh'));
 });
 
@@ -3988,7 +4368,7 @@ suite('missing data guard', async () => {
     await page.goto('file://' + target);
     await page.waitForSelector('.tab', { timeout: 20000 });
     const r = await page.evaluate(() => {
-      const tabs = ['table', 'trends', 'chem', 'eng', 'ic', 'pcb', 'dsp', 'ant', 'ana', 'mats', 'shop', 'phys', 'tools', 'data'];
+      const tabs = ['table', 'trends', 'chem', 'eng', 'ic', 'pcb', 'dsp', 'ant', 'ana', 'studio', 'mats', 'shop', 'phys', 'tools', 'data'];
       const out = { views: {} };
       tabs.forEach(t => switchTab(t));
       tabs.forEach(t => { const v = document.getElementById(t + '-view'); out.views[t] = (v ? v.textContent : '').trim().slice(0, 80); });

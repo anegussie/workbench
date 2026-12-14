@@ -1,18 +1,19 @@
 # Periodic Table - engineering reference
 
-Single-file interactive periodic table for chemists, chemical engineers and
-physicists. Works offline from `file://`, no server, no build step required
-to view - open `periodic-table.html` in any browser.
+Open `periodic-table.html` with `elements.js` and the `studio/` directory
+beside it. The app works offline. For a portable copy, run
+`bash build_table.sh` and take `dist/periodic-table-standalone.html`.
 
 ## Layout
 
 | Path | Role |
 |---|---|
-| `periodic-table.html` | The whole app: markup, CSS, JS. Edit this. |
+| `periodic-table.html` | Main app, navigation, styles and engineering workspaces. |
+| `studio/` | Circuit topology, shared solver, interactive drawing, scope and editor. |
 | `elements.js` | Element data (generated - do not hand-edit). |
 | `gen_data.py` | Data generator: `data/*.json` -> `elements.js`. |
 | `data/` | Source JSON (Wikipedia infoboxes, Bowserinator table, curated notes). |
-| `build_table.sh` | Inlines `elements.js` into `dist/periodic-table-standalone.html`. |
+| `build_table.sh` | Bundles the element data and Studio scripts into the standalone HTML. |
 | `test-table.cjs` | Regression suite (Playwright + Chrome). |
 | `test_gen_data.py` | Offline tests for the data pipeline: redirect stubs, thermal rules. |
 | `check.sh` | Build + test in one command. |
@@ -51,6 +52,120 @@ end of a run so it can be audited. Those numbers carry an `est` flag in the
 generated data so the UI says "estimate" instead of presenting them as measured
 (only astatine and francium still need it - their infoboxes give no melting or
 boiling point at all).
+
+## Schematic Studio
+
+Open **Schematic Studio** from the sidebar, or choose **Copy to Studio**
+in Circuit Lab to preserve the edited component values in a new project.
+Projects, probes and instrument settings save locally in the current browser.
+Use **Duplicate** before changing a design you want to keep. Undo history
+and the pinned plot last for the editing session. CSV exports measurements.
+
+### Design to a target
+
+1. Choose **Generate circuit** → **RC low-pass** → **Create project**.
+   The starting values are 1 kΩ and 100 nF. **Targets** compares the
+   solved cutoff of about 1.592 kHz with a 1.5–1.7 kHz range. Select a
+   measurement to locate its component. Edit either bound or add checks
+   for DC voltage, branch current, dissipation, AC magnitude or step droop.
+2. In **Tolerances**, choose **Run study**. R1 at ±1% and C1 at ±10%
+   pass nominally but miss the cutoff range at all four endpoints.
+   Choose **Set C1 to ±5%** and rerun to check the narrower range.
+   Modify individual percentages and ppm/°C under **Design variation**.
+3. Set R1 to `1.2k` and press Enter. **Diagnostics** explains the low
+   cutoff. In **Optimize**, lock any fixed parts and search nearby E24
+   values. Review the predicted margins before applying a candidate.
+   **Undo** restores all edited values together. Rerun the tolerance
+   study after changing the design.
+
+The ten templates provide starting values and show the assumptions used
+to size them. The LED has a constant forward drop. The LDO and differential
+termination templates use equivalent networks that exclude regulator loop
+dynamics and transmission-line reflections.
+
+The study varies each component's main value independently and uniformly.
+One shared uniform temperature per trial scales those values using the
+entered coefficients relative to 25 °C. Unsolved trials count as failures.
+The same seed reproduces a run with unchanged inputs. Studio checks all
+endpoint combinations for up to eight toleranced parts and samples 128
+patterns for larger designs. Interior extremes can be missed. Estimated
+yield describes this model only. Optimization compares nominal target
+violations and DC ratings first, then target centering or resistor loss.
+It searches single changes and selected pairs. Use the scope to review
+transients and confirm behavior against device data and bench measurements.
+
+### Try the diode limiter
+
+1. Select V1 and compare its DC bias with its time-domain sine settings.
+   The generator uses offset and peak amplitude. For an arbitrary waveform,
+   enter a comma-separated period of normalized samples between −1 and 1.
+2. Compare IN and OUT. Click CH3 and select a wire, or choose I(D1) to
+   display diode current on the right axis. Choose **Rising** to align
+   time zero to the first upward crossing on the selected channel.
+3. Click the graph for cursor A and Shift-click for cursor B. The scope
+   reports the difference, peak-to-peak range and time-weighted RMS.
+4. Pin the baseline, change R1 and compare the trace with the dashed
+   original. Change to **AC sweep** for small-signal magnitude and phase
+   around the DC bias. **Parameter sweep** recomputes the DC operating
+   point for each value of the selected component.
+
+### Draw a circuit
+
+Choose **New** and drag parts onto the grid. Click two terminal circles
+to wire them. Click the empty grid between terminals for bends. For a
+branch, start at a terminal and finish on an existing wire. Wire crossings
+alone do not connect. Junctions with the same label share a net. Each
+ground symbol connects to the same reference. Use **R** to rotate, **Esc**
+to cancel, and **Delete** to remove the selected part or wire.
+
+Shift-click parts or use **Select** and drag a rectangle. Drag the group
+to move it. **Copy** and **Paste** preserve internal wires and give copied
+net labels unique names. **Mirror** flips the selected symbols. With the
+canvas focused, Ctrl or Cmd with A, C, V and D selects all, copies, pastes
+and duplicates. Drag between pins to connect them directly.
+
+Enter SI values or use engineering suffixes such as `4.7k`, `100n`,
+`2.2u`, `10m` or `1M`. Lowercase m means milli and uppercase M means mega.
+Set voltage, current and power limits under
+**Ratings**. Zero disables that limit. Select an issue to inspect the part.
+Device current and power refer to the main output branch. The diode and
+NPN models assume room temperature. The NMOS model uses a square law and
+the op amp has finite gain and a smooth output limit. These models exclude
+device capacitances and self-heating. Transients compare a full backward
+Euler step with two half steps to control voltage error. Try a tighter
+tolerance and shorter window when evaluating fast transitions.
+
+## Circuit lab
+
+Open **Schematics → Circuit lab** from PCB Design, IC Design, Analog, DSP
+Design or Antenna. Choose a circuit to copy its starting values from the
+corresponding workspace. Lab edits apply to that session. Switching circuits,
+leaving the lab or choosing **Reload values** discards those edits.
+
+For a quick example, select **Reference · loaded divider** and choose **DC
+operating point**. A 5 V source and two 1 kΩ resistors give 2.5 V at OUT.
+Select R2 and change its value to 2 kΩ. OUT rises to 3.333 V. Set a 1 mA
+current limit by entering 0.001 A to reveal an overcurrent. Try **Lift pin**
+and **Reconnect pin** to see how an open connection affects the analysis.
+
+- Select a wire or junction to probe voltage. Choose a second net as the
+  reference. Select a component for its terminal voltage, branch current and
+  absorbed power. Current is positive from pin A to B.
+- **DC flow** animates the solved bias currents. **Trace lines** on the
+  reference drawing is a visual aid with no electrical interpretation.
+- **AC sweep** uses a unit source on a logarithmic frequency axis. For a
+  driven load, the net response reports impedance as −ΔV/ΔI. Read phase
+  at the cursor or export the samples as CSV.
+- **Step response** starts at equilibrium and uses 800 backward Euler steps.
+  Decrease the time window to resolve fast changes. Ratings are checked
+  against DC and sampled transient values. A zero rating disables that check.
+- **Test voltage source V2** applies an ideal supply to the chosen net.
+  Disconnect it in the DC controls to remove it from all analyses.
+
+The lab solves the displayed linear circuit. The eleven models include
+individual stages and lumped equivalents. The model note identifies the
+assumptions and omitted behavior. A circuit that solves can still exceed
+device limits or require a more detailed transistor or transmission line model.
 
 ## PCB Design
 

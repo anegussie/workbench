@@ -53,6 +53,35 @@ for line in data.split('\n')[:6]:
 note = ('<!-- elements.js inlined by build_table.sh on build; edit gen_data.py, '
         'not this file. -->')
 
+# Preserve line boundaries, data and literal contents. Our scripts have no
+# multiline strings. Skip punctuation compaction on lines with regexes.
+token = re.compile(r''''(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[ \t]*([,;:{}()=])[ \t]*''')
+def compact(body):
+    lines = []
+    for line in body.split('\n'):
+        line = line.lstrip(' \t')
+        if line.startswith('//'):
+            line = ''
+        elif '/' not in line and chr(96) not in line:
+            line = token.sub(lambda m: m[1] or m[0], line)
+        lines.append(line)
+    return '\n'.join(lines)
+
+prefix, script = html.split('<script>', 1)
+body, suffix = script.split('</script>', 1)
+body = re.sub(r'(?ms)^[ \t]*/\*(?:(?!\*/).)*\*/[ \t]*$', '', body)
+html = prefix + '<script>' + compact(body) + '</script>' + suffix
+
+def inline_studio(match):
+    path = os.path.join(os.path.dirname(src_path), match.group(1))
+    with open(path, encoding='utf-8') as fh:
+        source = fh.read()
+    if '</script' in source.lower():
+        sys.exit('Cannot inline script: ' + path)
+    return '<script>\n' + compact(source.rstrip()) + '\n</script>'
+
+html = re.sub(r'<script src="(studio/[a-z]+\.js)"></script>', inline_studio, html)
+
 # A replacement callable, so backslashes in the data are never treated as escapes.
 bundle = tag.sub(lambda _m: '<script>\n%s\n%s\n</script>' % (note, data.strip('\n')), html, count=1)
 
@@ -64,7 +93,7 @@ if header:
 PY
 
 # Sanity check: the bundle must parse and must not still reference the external file.
-if grep -q 'script src="elements.js"' "$OUT"; then
+if grep -q '<script src=' "$OUT"; then
     echo "build_table.sh: external reference still present in output" >&2
     exit 1
 fi

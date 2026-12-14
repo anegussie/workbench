@@ -37,6 +37,23 @@ The workspace opens on the **Board Dashboard** and provides an integrated PCB de
 - **Connected power tree**: Link rails hierarchically (`Fed from` input bus or upstream regulator). Automatically cascades downstream current through shared parent regulators, computes cumulative trace/via/connector/plane voltage drop (`Pull Trace & Via R into this rail`), regulator load %, startup surge, heat dissipation, estimated junction temperature, and renders an interactive SVG power distribution diagram.
 - **Decoupling (PDN)**: Parallel R–L feed and two series RLC capacitor banks with logarithmic frequency sweep, target impedance line, and peak detection.
 
+In **Schematics → Power Delivery Tree**, select a regulator or its table row.
+The probe shows voltage at the load, total current including downstream
+supplies, path loss and remaining drop margin. **Edit U…** opens that rail.
+The KiCad download is an unwired component sketch. Its power sketch includes
+up to four regulators. The interactive tree includes all rails.
+
+The DC model places each rail’s trace, via, connector and plane resistance
+before its loads. Local loads draw fixed current. Downstream regulators draw
+fixed input power at the voltage after that drop. Startup multipliers apply
+simultaneously. If the circuit cannot sustain regulation, the dashboard flags
+the failed case and the diagram shows demand estimates for troubleshooting.
+
+Each rail retains its own decoupling network, load step and AC budget.
+Select the rail in Decoupling before editing the capacitor banks. The PDN
+schematic badge compares impedance with the target at the selected frequency.
+Check the sweep separately for out-of-budget peaks.
+
 ## 7. Thermal & Advanced PDN Optimizer
 
 - Compare natural convection, forced airflow, and heatsink + TIM cooling paths against $T_{j,\max}$.
