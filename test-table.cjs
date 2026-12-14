@@ -616,7 +616,7 @@ suite('Schematic Studio interchange and wire editing',async()=>{
       const oSpice=StudioExport.spice(ota5,om2), oImp=StudioExport.importSpice(oSpice);
       const lamRt=oSpice.includes('LAMBDA=')&&oImp.parts.some(p=>p.t==='M'&&p.lambda>0);
       const xsch=StudioExport.xschemSch(ota5,om);
-      const icBlocksOk=['cmos_inv','cmos_mirror','cmos_cascode','cmos_diff','cmos_ota5'].every(k=>!!StudioExport.blocks[k]);
+      const icBlocksOk=['cmos_inv','cmos_mirror','cmos_cascode','cmos_diff','cmos_ota5','cmos_miller','ac_loop_break'].every(k=>!!StudioExport.blocks[k]);
       const wlLabel=StudioDrawing.value(ota5.parts.find(p=>p.id==='M1'));
       return {examples,src,bad,zOk:zOut>5.0&&zOut<5.8&&zRt.parts.some(p=>p.t==='Z'&&p.v===5.1),
         hOk:Math.abs(hOut-2)<1e-6&&hRt.parts.some(p=>p.t==='H'&&p.v===0.01),

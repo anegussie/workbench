@@ -54,7 +54,13 @@ const StudioExport=(()=>{
       wires:[['J1.a','F1.b'],['J1.a','F2.b'],['F1.a','F1.ctrl'],['F1.ctrl','F2.ctrl'],['F1.a','M1.a'],['F2.a','M2.a'],['M1.b','J2.a'],['M2.b','J2.a'],['J3.a','M1.ctrl'],['J4.a','M2.ctrl'],['M2.a','J5.a']]},
     cmos_ota5:{cat:'IC / CMOS',name:'5-Transistor CMOS OTA',desc:'Complete 5T OTA (NMOS diff pair, PMOS active load, tail NMOS)',
       parts:[['F','F1',96,48,0.01,0],['F','F2',240,48,0.01,0],['M','M1',96,192,0.01,0],['M','M2',240,192,0.01,0],['M','M3',168,312,0.02,0],['G','G1',168,384,0,0],['J','J1',168,-24,0,0,'VDD'],['J','J2',0,192,0,0,'INP'],['J','J3',336,192,0,0,'INN'],['J','J4',72,312,0,0,'VBIAS'],['J','J5',324,120,0,0,'OUT']],
-      wires:[['J1.a','F1.b'],['J1.a','F2.b'],['F1.a','F1.ctrl'],['F1.ctrl','F2.ctrl'],['F1.a','M1.a'],['F2.a','M2.a'],['M1.b','M3.a'],['M2.b','M3.a'],['M3.b','G1.a'],['J2.a','M1.ctrl'],['J3.a','M2.ctrl'],['J4.a','M3.ctrl'],['M2.a','J5.a']]}
+      wires:[['J1.a','F1.b'],['J1.a','F2.b'],['F1.a','F1.ctrl'],['F1.ctrl','F2.ctrl'],['F1.a','M1.a'],['F2.a','M2.a'],['M1.b','M3.a'],['M2.b','M3.a'],['M3.b','G1.a'],['J2.a','M1.ctrl'],['J3.a','M2.ctrl'],['J4.a','M3.ctrl'],['M2.a','J5.a']]},
+    cmos_miller:{cat:'IC / CMOS',name:'2-Stage Miller CMOS OTA (Cc + Rz)',desc:'7T two-stage Miller-compensated CMOS OTA with nulling resistor Rz',
+      parts:[['F','F1',96,48,0.01,0],['F','F2',240,48,0.01,0],['F','F3',432,48,0.02,0],['M','M1',96,192,0.01,0],['M','M2',240,192,0.01,0],['M','M3',168,312,0.02,0],['M','M4',432,312,0.02,0],['C','C1',336,120,1e-12,0],['R','R1',336,192,1200,0],['G','G1',168,384,0,0],['G','G2',432,384,0,0],['J','J1',240,-24,0,0,'VDD'],['J','J2',0,192,0,0,'INP'],['J','J3',312,240,0,0,'INN'],['J','J4',72,312,0,0,'VBIAS'],['J','J5',516,180,0,0,'OUT']],
+      wires:[['J1.a','F1.b'],['J1.a','F2.b'],['J1.a','F3.b'],['F1.a','F1.ctrl'],['F1.ctrl','F2.ctrl'],['F1.a','M1.a'],['F2.a','M2.a'],['F2.a','F3.ctrl'],['F2.a','C1.a'],['C1.b','R1.a'],['R1.b','F3.a'],['F3.a','M4.a'],['F3.a','J5.a'],['M1.b','M3.a'],['M2.b','M3.a'],['M3.b','G1.a'],['M4.b','G2.a'],['J2.a','M1.ctrl'],['J3.a','M2.ctrl'],['J4.a','M3.ctrl'],['J4.a','M4.ctrl']]},
+    ac_loop_break:{cat:'IC / CMOS',name:'AC Loop-Break Stability Probe',desc:'1 GH DC-short + 1 MF AC-inject for open-loop UGBW / PM / GM',
+      parts:[['L','L1',120,48,1e9,0],['C','C1',216,144,1e6,1],['J','J1',24,48,0,0,'FB_IN'],['J','J2',216,48,0,0,'FB_OUT'],['J','J3',216,216,0,0,'AC_INJ']],
+      wires:[['J1.a','L1.a'],['L1.b','J2.a'],['J2.a','C1.a'],['C1.b','J3.a']]}
   };
 
   function customBlocks(){

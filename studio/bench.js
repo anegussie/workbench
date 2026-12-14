@@ -51,9 +51,11 @@ const StudioBench=(()=>{
     }
     if(s.layer==='icop'){
       for(const p of m.parts){
-        const op=mosOp(p,b); if(!op)continue;
-        const lbl=op.region==='CUT'?'CUT · Vov '+schFmt(op.vov,'V'):op.region+' · gm '+schFmt(op.gm,'S')+' · '+(op.headroom>=0?'+':'')+schFmt(op.headroom,'V');
-        const col=op.region==='SAT'?'#4ade80':op.region==='TRI'?'#ffcc78':'#94a3b8';
+        const op=mosOp(p,b,s.ambient??25); if(!op)continue;
+        const tight=op.region==='SAT'&&op.headroom<0.1;
+        const tag=tight?'SAT!':op.region;
+        const lbl=op.region==='CUT'?'CUT · Vov '+schFmt(op.vov,'V'):tag+' · gm '+schFmt(op.gm,'S')+' · '+(op.headroom>=0?'+':'')+schFmt(op.headroom,'V');
+        const col=op.region==='SAT'?(tight?'#fbbf24':'#4ade80'):op.region==='TRI'?'#ff8e73':'#94a3b8';
         badge(p.x+78,p.y+38,lbl,col);
       }
       svg.insertAdjacentHTML('beforeend','<g pointer-events="none" data-overlay="icop">'+html+'</g>');

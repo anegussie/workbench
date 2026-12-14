@@ -414,17 +414,20 @@ const SchematicStudio=(()=>{
     const el=$('icop');if(!el)return;
     const mos=m.parts.filter(p=>'MF'.includes(p.t));
     if(!mos.length){el.innerHTML='<small style="padding:8px">No NMOS or PMOS devices in this schematic. Insert a CMOS block or place M/F devices.</small>';return;}
-    el.innerHTML='<div class="scroll-x"><table class="pb-table"><thead><tr><th>Ref</th><th>Type</th><th>W/L</th><th>Region</th><th>Vgs</th><th>Vds</th><th>Vov</th><th>Vds−Vdsat</th><th>Id</th><th>gm</th><th>gm/ID</th><th>ro</th><th>gm·ro</th><th>fT</th><th>vn (nV/√Hz)</th></tr></thead><tbody>'+
-      mos.map(p=>{
-        const op=run?.bias?StudioBench.mosOp(p,run.bias,s.ambient??25):null;
-        const col=op?.region==='SAT'?'#4ade80':op?.region==='TRI'?'#ffcc78':'#94a3b8';
+    const ops=mos.map(p=>({p,op:run?.bias?StudioBench.mosOp(p,run.bias,s.ambient??25):null}));
+    const totGm=ops.reduce((acc,r)=>acc+(r.op?.gm||0),0);
+    el.innerHTML='<div class="scroll-x"><table class="pb-table"><thead><tr><th>Ref</th><th>Type</th><th>W/L</th><th>Region</th><th>Vgs</th><th>Vds</th><th>Vov</th><th>Vds−Vdsat</th><th>Id</th><th>gm</th><th>gm/ID</th><th>ro</th><th>gm·ro</th><th>fT</th><th>vn (nV/√Hz)</th><th>Noise %</th></tr></thead><tbody>'+
+      ops.map(({p,op})=>{
+        const tight=op?.region==='SAT'&&op.headroom<0.1;
+        const col=op?.region==='SAT'?(tight?'#fbbf24':'#4ade80'):op?.region==='TRI'?'#ff8e73':'#94a3b8';
+        const share=op&&totGm>1e-12?(100*op.gm/totGm).toFixed(1)+'%':'—';
         return '<tr><td><button data-icop-part="'+p.id+'">'+p.id+'</button></td><td>'+(p.t==='F'?'PMOS':'NMOS')+'</td><td>'+esc(StudioDrawing.value(p))+'</td>'+
-          '<td style="color:'+col+';font-weight:700">'+(op?op.region:'—')+'</td>'+
+          '<td style="color:'+col+';font-weight:700">'+(op?(tight?'SAT!':op.region):'—')+'</td>'+
           '<td>'+(op?schFmt(op.vgs,'V'):'—')+'</td><td>'+(op?schFmt(op.vds,'V'):'—')+'</td><td>'+(op?schFmt(op.vov,'V'):'—')+'</td>'+
           '<td>'+(op?schFmt(op.headroom,'V'):'—')+'</td><td>'+(op?schFmt(op.id,'A'):'—')+'</td>'+
           '<td>'+(op?schFmt(op.gm,'S'):'—')+'</td><td>'+(op?icFmt(op.gmid)+' V⁻¹':'—')+'</td>'+
           '<td>'+(op&&Number.isFinite(op.ro)?schFmt(op.ro,'Ω'):'∞')+'</td><td>'+(op&&Number.isFinite(op.gmro)?icFmt(op.gmro)+'×':'∞')+'</td>'+
-          '<td>'+(op&&op.ftHz?schFmt(op.ftHz,'Hz'):'—')+'</td><td>'+(op&&op.vnNv?icFmt(op.vnNv):'—')+'</td></tr>';
+          '<td>'+(op&&op.ftHz?schFmt(op.ftHz,'Hz'):'—')+'</td><td>'+(op&&op.vnNv?icFmt(op.vnNv):'—')+'</td><td>'+share+'</td></tr>';
       }).join('')+'</tbody></table></div>';
     el.querySelectorAll('[data-icop-part]').forEach(b=>b.onclick=()=>{choose([b.dataset.icopPart]);inspector();paint();});
   }
