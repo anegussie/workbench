@@ -37,7 +37,7 @@ async function runEval(opts = {}) {
   let validJson = 0, passed45 = 0, usedModel = opts.dryRun || opts['dry-run'] ? 'dry-run-baseline' : (opts.model || 'auto-detected');
 
   for (const spec of specs) {
-    let s = ctx.icParseSpecPrompt(spec, ctx.icDefaults()).state;
+    let s = ctx.icParseSpecPrompt(spec, /sky130/i.test(spec) ? ctx.icSkyOtaPreset() : ctx.icDefaults()).state;
     let reply = '';
     if (opts.dryRun || opts['dry-run']) {
       const opt = optimizeContinuous(ctx, s);

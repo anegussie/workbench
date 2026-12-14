@@ -57,11 +57,15 @@ function buildState(ctx, opts = {}) {
   if (opts.spec) s = ctx.icParseSpecPrompt(opts.spec, s).state;
   if (opts.ota && typeof opts.ota === 'object') {
     const allowed = ctx.icDefaultOta();
+    const topoAlias = opts.ota.topo ?? opts.ota.topology;
+    if (typeof topoAlias === 'string') {
+      if (/folded/i.test(topoAlias)) s.ota.topo = 'folded';
+      else if (/miller/i.test(topoAlias)) s.ota.topo = 'miller';
+    }
     for (const k of Object.keys(allowed)) {
       const v = opts.ota[k];
-      if (v === undefined) continue;
-      if (k === 'topo' && (v === 'miller' || v === 'folded')) s.ota.topo = v;
-      else if (k === 'parasitics' && typeof v === 'boolean') s.ota.parasitics = v;
+      if (v === undefined || k === 'topo') continue;
+      if (k === 'parasitics' && typeof v === 'boolean') s.ota.parasitics = v;
       else if (typeof v === 'number' && Number.isFinite(v) && v >= 0) s.ota[k] = v;
     }
   }

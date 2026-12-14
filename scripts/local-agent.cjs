@@ -86,7 +86,10 @@ async function runLocalAgent(opts = {}) {
         const fnName = tc.function?.name;
         let args = {};
         try { args = JSON.parse(tc.function?.arguments || '{}'); } catch {}
-        if (fnName === 'optimize_ota' && !args.spec && opts.prompt) args.spec = opts.prompt;
+        if (fnName === 'optimize_ota') {
+          if (!args.spec && opts.prompt) args.spec = opts.prompt;
+          else if (opts.prompt && /folded/i.test(opts.prompt) && !/folded/i.test(args.spec || '')) args.spec = 'Folded ' + args.spec;
+        }
         let out;
         try { out = executeTool(fnName, args); } catch (e) { out = { error: e.message }; }
         if (fnName === 'optimize_ota' && out?.ota && out.gap <= lastOptGap) { lastOptOta = out.ota; lastOptGap = out.gap; }
