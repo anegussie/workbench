@@ -21,7 +21,7 @@ OUT="${1:-$DIR/dist/periodic-table-standalone.html}"
 mkdir -p "$(dirname "$OUT")"
 
 SRC="$SRC" DATA="$DATA" OUT="$OUT" python3 - <<'PY'
-import json, os, re, sys
+import base64, gzip, json, os, re, sys
 
 src_path = os.environ['SRC']
 data_path = os.environ['DATA']
@@ -77,7 +77,8 @@ def compact(body):
 def compact_css(match):
     css = re.sub(r'/\*(?:(?!\*/).)*\*/', '', match.group(1), flags=re.S)
     css = ''.join(l.strip() for l in css.split('\n') if l.strip())
-    css = re.sub(r'[ \t]*([{}:;,])[ \t]*', r'\1', css)
+    # A space before a pseudo-class is a descendant combinator (#pt :is(...)).
+    css = re.sub(r'[ \t]*([{};,])[ \t]*', r'\1', css)
     return '<style>' + css + '</style>'
 
 html = re.sub(r'<style>([\s\S]*?)</style>', compact_css, html, count=1)
@@ -98,23 +99,21 @@ def inline_studio(match):
 
 html = re.sub(r'<script src="(studio/[a-z]+\.js)"></script>', inline_studio, html)
 
-# Share field lists across element rows in the offline copy. Optional fields
-# differ, so preserve each distinct key sequence and the original row order.
+# Compress only JSON, keeping all executable code in plain script tags.
 prefix, rows = data.split('const ELEMENTS = [\n', 1)
 rows, suffix = rows.split('\n];', 1)
-fields, values = [], []
+values = []
 for row in rows.splitlines():
-    # The generator emits JSON values and unquoted JS property names.
     quoted = re.sub(r'"(?:\\.|[^"\\])*"|([a-zA-Z_]\w*):',
                     lambda m: '"' + m[1] + '":' if m[1] else m[0], row.rstrip(','))
-    obj = json.loads(quoted)
-    keys = list(obj)
-    if keys not in fields:
-        fields.append(keys)
-    values.append([fields.index(keys), list(obj.values())])
-packed = json.dumps([fields, values], ensure_ascii=False, separators=(',', ':'))
-data = (prefix + 'const ELEMENTS = (([fields,rows])=>rows.map(([f,r])=>'
-        'Object.fromEntries(fields[f].map((k,i)=>[k,r[i]]))))(' + packed + ');' + suffix)
+    values.append(json.loads(quoted))
+raw = json.dumps(values, ensure_ascii=False, separators=(',', ':')).encode()
+encoded = base64.b64encode(gzip.compress(raw, mtime=0)).decode()
+data = (prefix + 'const ELEMENTS = [];\n'
+        'const elementReady = (async()=>{'
+        'const bytes=Uint8Array.from(atob("' + encoded + '"),c=>c.charCodeAt(0));'
+        'const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));'
+        'ELEMENTS.push(...await new Response(stream).json());})();' + suffix)
 if '</script' in data.lower():
     sys.exit('Cannot inline packed element data')
 

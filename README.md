@@ -3,6 +3,8 @@
 Open `periodic-table.html` with `elements.js` and the `studio/` directory
 beside it. The app works offline. For a portable copy, run
 `bash build_table.sh` and take `dist/periodic-table-standalone.html`.
+The portable file uses the browser's gzip `DecompressionStream` support
+to unpack the element data locally. The source version reads it directly.
 
 The periodic table opens by default. Use the **•••** menu to start on Home
 or resume your last workspace. Use **⌘K** or **Ctrl+K** to find a tool,
@@ -18,6 +20,19 @@ The sidebar also lists pins and favorites under **Quick access**.
 and open reports or the design sheet. In
 **Calculators**, choose a discipline and a calculator, then optionally
 select a second one alongside it. **Show all** opens every calculator.
+
+## Engineering Academy
+
+Choose **Academy** or append `#t=learn` to the page URL. The 80 lessons
+cover semiconductors, IC design, DSP, analog, PCB, RF, power and materials.
+Use the track selector or search across lessons, the 50 illustrated entries
+in **Symbol Atlas**, and the 104 entries in **Notation & Units**.
+
+For example, search for **propagation delay** in the Symbol Atlas and choose
+**Try the example**. Vary the trace length to see its effect on flight time.
+Open **Delay & matching** to work with the board model. Returning to Academy
+in the same session restores the lesson and slider values. The last lesson
+and successful quick checks are saved in local browser storage when available.
 
 ## Layout
 

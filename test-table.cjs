@@ -640,7 +640,7 @@ suite('Schematic Studio interchange and wire editing',async()=>{
       const kicadRe=StudioExport.importKicadSch(kicadTxt);
       const archTxt=exportWorkbenchArchive();
       openCommandPalette('Miller');
-      const palOk=ui('cmdPal').open&&ui('cmdPalList').textContent.includes('Miller')&&!!ui('cmdJumpBtn')&&!!ui('keysBtn')&&!!ui('keysDlg')&&learnLessons.length===12&&learnSymbols.length===26&&learnNotation.length===36;
+      const palOk=ui('cmdPal').open&&ui('cmdPalList').textContent.includes('Miller')&&!!ui('cmdJumpBtn')&&!!ui('keysBtn')&&!!ui('keysDlg')&&learnLessons.length===80&&learnSymbols.length===50&&learnNotation.length===104;
       ui('cmdPal').close();
       const extOk=palOk&&ascTxt.includes('Version 4')&&ascRe.parts.length>=6&&kicadRe.parts.length>=6&&StudioExport.kicadNetlist(aafProj,aafConn).includes('(export (version "E")')&&StudioExport.pythonNgspice(aafProj,aafConn).includes('ngspice')&&StudioExport.fabBomCsv(aafProj).includes('Designator,Footprint,Quantity')&&StudioExport.touchstoneS2p(aafProj,aafConn,null).includes('# Hz S DB R 50')&&boardKicadDru(board).includes('(version 1)')&&Math.abs(antTouchstoneToZl('# MHz S RI R 50\n2450 0.3333 0.0\n',2450,50).rl-100)<1&&icPdkSpiceTb(icState).includes('ngspice')&&archTxt.includes('WORKBENCH-1');
       const icBlocksOk=['cmos_inv','cmos_mirror','cmos_cascode','cmos_diff','cmos_ota5','cmos_miller','ac_loop_break','sc_sh','sc_integ','r2r_dac4','cmos_tgate','cmos_comp','sk_aaf','cap_dac4','pll_lpf','tia_stage','diff_amp','idac_cell','lc_vco'].every(k=>!!StudioExport.blocks[k])&&!aafConn.faults.length&&aafProj.mode==='ac'&&extOk;
@@ -1612,6 +1612,171 @@ suite('IC design models and workspace', async () => {
     }));
     check('IC workspace ran without exceptions',!errs.length,errs.join('; '));
   }finally{await browser.close();}
+});
+
+suite('Academy lessons, labs and progress',async()=>{
+  const {browser,page,errs}=await launch(TARGET);
+  page.setDefaultTimeout(5000);
+  const pick=id=>page.click('[data-pick="'+id+'"]');
+  try{
+    await visitTab(page,'learn');
+    check('eight complete tracks with stable ids, quizzes and examples',await page.evaluate(()=>
+      new Set(learnLessons.map(l=>l.id)).size===80 &&
+      courseTracks.slice(1).map(t=>learnLessons.filter(l=>l.track===t).length).join(',')==='8,12,12,12,10,10,8,8' &&
+      learnLessons.every(l=>l.opts.length===3 && l.opts[l.ans] && l.why && learnExamples[l.id] && l.pitfall)));
+    const examples=await page.evaluate(()=>{
+      const results=[];
+      for(const lesson of learnLessons){
+        chooseLesson(lesson.id);
+        const panel=ui('learnExample'), slider=panel.querySelector('input');
+        const read=()=>panel.querySelector('output').textContent;
+        const initial=read(), plot=panel.querySelector('svg').innerHTML;
+        slider.value=slider.min;
+        slider.dispatchEvent(new Event('input'));
+        const changed=read()!==initial && panel.querySelector('svg').innerHTML!==plot;
+        for(const control of panel.querySelectorAll('input')){
+          for(const value of [control.min,control.max]){
+            control.value=value;
+            control.dispatchEvent(new Event('input'));
+            if(!Number.isFinite(parseFloat(read())) || /NaN|undefined|Infinity/.test(panel.innerHTML))throw Error(lesson.id+' at '+value);
+          }
+        }
+        panel.querySelector('button').click();
+        results.push([lesson.id,initial,changed,read()===initial]);
+      }
+      return results;
+    });
+    check('all 80 examples redraw, calculate at both limits and reset',examples.length===80 &&
+      examples.every(([,value,changed,reset])=>changed && reset && Number.isFinite(parseFloat(value))),examples);
+    const defaults=Object.fromEntries(examples);
+    check('worked values for alias frequency, setup slack, ADC settling and LC resonance',
+      defaults['dsp-nyquist']==='14 kHz' && defaults['ic-pvt']==='0.5 ns' &&
+      defaults['ana-adc']==='9.01 τ' && defaults['ana-smps']==='5.03 kHz',defaults);
+    check('new example calculations agree with reference values',
+      defaults['semiconductors-thermal']==='25.85 mV' && defaults['ic-wire']==='60.8 ps' &&
+      defaults['dsp-resample']==='48 kHz' && defaults['analog-tia']==='1.2 V' &&
+      defaults['pcb-flight']==='1 ns' && defaults['rf-reflect']==='10 %' &&
+      defaults['power-loss']==='5 W' && defaults['materials-cool']==='22.07 K',defaults);
+    await pick('dsp-fft');
+    await page.locator('#learnExample input').fill('10');
+    check('an on-bin tone has zero leakage',await page.locator('#learnExample output').textContent()==='0 %');
+    await page.click('[data-lq][data-lo="1"]');
+    check('wrong answer allows retry without credit',await page.evaluate(()=>ui('learnProgress').innerText.includes('0 / 80') && ui('learnFeedback').classList.contains('bad')));
+    await page.click('[data-lq][data-lo="0"]');
+    await page.click('[data-lq][data-lo="0"]');
+    check('mastery updates all counters once',await page.evaluate(()=>ui('learnProgress').innerText.includes('1 / 80') &&
+      ui('learnBadge').innerText.includes('Mastered') && document.querySelector('[data-trackcount=DSP]').innerText==='1 / 12' &&
+      document.querySelector('[data-pick="dsp-fft"] b').classList.contains('passed')));
+    const y=await page.evaluate(()=>{window.scrollTo(0,140);return window.scrollY;});
+    await page.click('[data-lgo]');
+    await visitTab(page,'learn');
+    check('return from lab restores lesson, controls and page position',await page.evaluate(y=>
+      ui('learnReader').dataset.lesson==='dsp-fft' && ui('learnExample').querySelector('input').value==='10' &&
+      y>0 && Math.abs(scrollY-y)<3,y));
+    await page.reload();
+    await visitTab(page,'learn');
+    check('mastery and current lesson persist across reload',await page.evaluate(()=>
+      ui('learnProgress').innerText.includes('1 / 80') && ui('learnReader').dataset.lesson==='dsp-fft'));
+    const labs=await page.evaluate(()=>{
+      const original={'ic-gmid':'sizing','ic-miller':'studio','ic-mismatch':'noise','ic-pvt':'corners',
+        'dsp-nyquist':'studio','dsp-firiir':'iir','dsp-fixed':'fixed','dsp-fft':'fft',
+        'ana-noise':'budget','ana-stab':'tia','ana-adc':'adc','ana-smps':'smps'};
+      const failures=[];
+      for(const l of learnLessons){
+        chooseLesson(l.id);
+        ui('learnReader').querySelector('[data-lgo]').click();
+        const value={ic:icTask,dsp:dspTask,ana:anaTask,studio:'studio',ant:antTask,pcb:boardTask,
+          tools:document.querySelector('#tools-view .calc.focused h4')?.textContent}[state.tab];
+        if(value!==(original[l.id]||l.lab) || ui(state.tab+'-view').innerText.length<100)failures.push([l.id,state.tab,value]);
+        switchTab('learn');
+      }
+      chooseLesson('ic-pvt');
+      ui('learnReader').querySelector('[data-timing]').click();
+      if(icTask!=='timing')failures.push(['timing',icTask]);
+      switchTab('learn');
+      return failures;
+    });
+    check('all labs and separate timing link reach populated workspaces',labs.length===0,JSON.stringify(labs));
+    await page.fill('#learnSearch','CMRR');
+    await page.click('#learnBody [data-lview=notation]');
+    check('empty lesson search offers matching reference results',await page.locator('.term').count()===1 && (await page.locator('.term').innerText()).includes('CMRR'));
+    await page.fill('#learnSearch','xxxx-no-such-topic');
+    await page.click('#learnBody [data-clear]');
+    check('clear restores all notation entries',await page.locator('.term').count()===104);
+    await page.click('.term [data-study="rf-array"]');
+    check('notation opens the associated example',await page.evaluate(()=>ui('learnReader').dataset.lesson==='rf-array'));
+    await page.click('[data-lview=symbols]');
+    check('symbol atlas shows 50 diagrams',await page.locator('[data-symcard] svg').count()===50);
+    check('every track has diagrams and every diagram lesson exists',await page.evaluate(()=>
+      courseTracks.slice(1).every(t=>learnSymbols.some(x=>x.track===t)) &&
+      learnSymbols.every(x=>x.lesson && (x.tip||x.caution) && learnLessons.some(l=>l.id===x.lesson))));
+    await page.click('[data-ltrack=IC]');
+    await page.click('[data-study="semiconductors-gm"]');
+    check('cross-track symbol selects its lesson and explains the diagram',await page.evaluate(()=>
+      ui('learnReader').dataset.lesson==='semiconductors-gm' && !!ui('learnReader').querySelector('details figure svg')));
+    await page.click('[data-ltrack=All]');
+    await page.click('[data-lview=symbols]');
+    await page.click('[data-study="pcb-flight"]');
+    check('diagram opens the associated lesson',await page.evaluate(()=>ui('learnReader').dataset.lesson==='pcb-flight'));
+    await page.setViewportSize({width:320,height:800});
+    for(const view of ['symbols','notation','lessons']){
+      await page.click('.sections [data-lview='+view+']');
+      check(view+' fits a phone',await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    }
+    await page.selectOption('#trackPick','DSP');
+    await page.selectOption('#lessonPick','dsp-nyquist');
+    await page.click('[data-step="dsp-firiir"]');
+    check('mobile lesson picker and next stay within the filtered track',await page.evaluate(()=>
+      ui('lessonPick').options.length===12 && ui('learnReader').dataset.lesson==='dsp-firiir'));
+    check('no Academy page errors',!errs.length,errs.join('; '));
+  }finally{await browser.close();}
+});
+
+suite('table preview and quick comparison', async () => {
+  const {browser,page,errs} = await launch(TARGET);
+  page.setDefaultTimeout(5000);
+  try{
+    await page.focus('#pt [data-z="14"]');
+    check('keyboard preview follows the element without selecting it',await page.evaluate(()=>
+      ui('elementPreview').innerText.includes('Silicon') && !state.selected &&
+      ui('elementPreview').querySelector('svg').getAttribute('aria-label').includes('2, 8, 4')));
+    await page.selectOption('#cellValue','tc');
+    check('small thermal conductivities do not round to zero',await page.evaluate(()=>
+      ELEMENTS.filter(el=>el.tc>0).every(el=>Number(gridNumber('tc',el.tc))>0)));
+    await page.selectOption('#cellValue','rho');
+    check('grid gas density uses the same unit as solid density',await page.evaluate(()=>{
+      const h = ui('pt').querySelector('[data-z="1"] .val');
+      return ui('cellValue').selectedOptions[0].text.includes('g/cm3') &&
+        Number(h.innerText)===elByZ(1).rho && h.title.includes('g/L');
+    }));
+    await page.fill('#elementFilter','gold');
+    await page.waitForFunction(()=>ui('count').textContent==='1 of 118 shown');
+    check('preview returns to the filtered match',await page.evaluate(()=>
+      ui('elementPreview').innerText.includes('Gold') && !state.selected));
+    await page.fill('#elementFilter','Fe Ni Cu');
+    await page.waitForSelector('#matchedElements .primary');
+    await page.selectOption('#tableMode','list');
+    check('list mode keeps one set of results and the comparison action',await page.evaluate(()=>
+      ui('matchedElements').childElementCount===1 && !!ui('matchedElements').querySelector('.primary')));
+    await page.click('#matchedElements .primary');
+    check('compare the matches directly',await page.evaluate(()=>
+      state.compare.join(',')==='26,28,29' && ui('cp').offsetHeight && !!ui('cmpExport')));
+    await page.click('#closeCompare');
+    await page.selectOption('#tableMode','grid');
+    await page.fill('#elementFilter','Al Si');
+    await page.waitForFunction(()=>ui('count').textContent==='2 of 118 shown');
+    check('a full comparison cannot silently discard a selection',await page.evaluate(()=>
+      !ui('matchedElements').querySelector('.primary') && state.compare.length===3));
+    await page.fill('#elementFilter','Al Fe');
+    await page.click('#matchedElements .primary');
+    check('add only new matches in the available slots',await page.evaluate(()=>
+      state.compare.join(',')==='26,28,29,13'));
+    await page.fill('#elementFilter','zzzzzzzzzz');
+    await page.click('#matchedElements button:has-text("Clear filters")');
+    check('clear a failed search while preserving the comparison and units',await page.evaluate(()=>
+      ui('count').textContent==='118 of 118 shown' && state.compare.length===4 && state.cellValue==='rho'));
+    check('no preview errors',!errs.length,errs.join('; '));
+  } finally {await browser.close();}
 });
 
 suite('workbench shortcuts and filters', async () => {
@@ -2962,7 +3127,7 @@ suite('sublimation in the calculators', async () => {
 
 /* The standalone bundle is the artifact people actually share; guard its shape so a
    build that silently drops the data or an external reference cannot ship. */
-suite('bundle guard', () => {
+suite('bundle guard', async () => {
   const file = BUNDLE;
   if (!fs.existsSync(file)) {
     check('bundle exists (run: bash build_table.sh)', false, file + ' missing');
@@ -2980,7 +3145,7 @@ suite('bundle guard', () => {
   }).filter(Boolean).join('\n');
   const rawSrc = fs.readFileSync(SOURCE,'utf8')
     .replace(/<style>([\s\S]*?)<\/style>/,(_,css)=>
-      '<style>'+css.replace(/\/\*[\s\S]*?\*\//g,'').split('\n').map(l=>l.trim()).filter(Boolean).join('').replace(/[ \t]*([{}:;,])[ \t]*/g,'$1')+'</style>');
+      '<style>'+css.replace(/\/\*[\s\S]*?\*\//g,'').split('\n').map(l=>l.trim()).filter(Boolean).join('').replace(/[ \t]*([{};,])[ \t]*/g,'$1')+'</style>');
   const sIdx = rawSrc.indexOf('<script>');
   const head = rawSrc.slice(0,sIdx).replace(/<!--[\s\S]*?-->/g,'').split('\n').map(l=>l.trim()).filter(Boolean).join('\n')+'\n';
   const compact = (head + rawSrc.slice(sIdx))
@@ -2991,9 +3156,11 @@ suite('bundle guard', () => {
   const [before,after] = compact.split('<script src="elements.js"></script>');
   const data = fs.readFileSync(path.join(ROOT,'elements.js'),'utf8').trim();
   check('bundle matches the current reference',html.startsWith(before) && html.endsWith(after));
-  const readData=src=>require('node:vm').runInNewContext(src+'\nJSON.stringify({ELEMENTS,PROPS,POS})');
+  const readData=src=>require('node:vm').runInNewContext(src+
+    '\n(async()=>{if(typeof elementReady!=="undefined")await elementReady;return JSON.stringify({ELEMENTS,PROPS,POS})})()',
+    {atob,Blob,DecompressionStream,Response});
   const inlined=html.slice(before.length,-after.length).match(/^<script>([\s\S]+)<\/script>$/);
-  check('inlined data preserves every element, property and position',inlined && readData(inlined[1])===readData(data));
+  check('inlined data preserves every element, property and position',inlined && await readData(inlined[1])===await readData(data));
   check('no external script reference left', !/<script src=/.test(html));
   check('inlining note present', html.includes('inlined by build_table.sh'));
 });
