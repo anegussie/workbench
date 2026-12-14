@@ -648,7 +648,7 @@ suite('Schematic Studio interchange and wire editing',async()=>{
       openCommandPalette('Miller');
       const palOk=ui('cmdPal').open&&ui('cmdPalList').textContent.includes('Miller')&&!!ui('cmdJumpBtn')&&!!ui('keysBtn')&&!!ui('keysDlg')&&learnLessons.length===80&&learnSymbols.length===50&&learnNotation.length===104;
       ui('cmdPal').close();
-      const extOk=palOk&&ascTxt.includes('Version 4')&&ascRe.parts.length>=6&&kicadRe.parts.length>=6&&StudioExport.kicadNetlist(aafProj,aafConn).includes('(export (version "E")')&&StudioExport.pythonNgspice(aafProj,aafConn).includes('ngspice')&&StudioExport.fabBomCsv(aafProj).includes('Designator,Footprint,Quantity')&&StudioExport.touchstoneS2p(aafProj,aafConn,null).includes('# Hz S DB R 50')&&boardKicadDru(board).includes('(version 1)')&&Math.abs(antTouchstoneToZl('# MHz S RI R 50\n2450 0.3333 0.0\n',2450,50).rl-100)<1&&icPdkSpiceTb(icState).includes('ngspice')&&archTxt.includes('WORKBENCH-1');
+      const extOk=palOk&&ascTxt.includes('Version 4')&&ascRe.parts.length>=6&&kicadRe.parts.length>=6&&StudioExport.kicadNetlist(aafProj,aafConn).includes('(export (version "E")')&&StudioExport.pythonNgspice(aafProj,aafConn).includes('ngspice')&&StudioExport.fabBomCsv(aafProj).includes('Designator,Footprint,Quantity')&&StudioExport.touchstoneS2p(aafProj,aafConn,null).includes('# Hz S DB R 50')&&boardKicadDru(board).includes('(version 1)')&&Math.abs(antTouchstoneToZl('# MHz S RI R 50\n2450 0.3333 0.0\n',2450,50).rl-100)<1&&icPdkSpiceTb({...icState,node:'sky130'}).includes('ngspice')&&archTxt.includes('WORKBENCH-1');
       const icBlocksOk=['cmos_inv','cmos_mirror','cmos_cascode','cmos_diff','cmos_ota5','cmos_miller','ac_loop_break','sc_sh','sc_integ','r2r_dac4','cmos_tgate','cmos_comp','sk_aaf','cap_dac4','pll_lpf','tia_stage','diff_amp','idac_cell','lc_vco'].every(k=>!!StudioExport.blocks[k])&&!aafConn.faults.length&&aafProj.mode==='ac'&&extOk;
       const wlLabel=StudioDrawing.value(ota5.parts.find(p=>p.id==='M1'));
       return {examples,src,bad,zOk:zOut>5.0&&zOut<5.8&&zRt.parts.some(p=>p.t==='Z'&&p.v===5.1),
@@ -1469,7 +1469,7 @@ suite('IC analog circuits and comparison', async () => {
         lay.nf>=1 && lay.rgOhm>0 && cmp.tauPs>0 && cmp.tDecPs>0 && cmp.kbMv>0 &&
         mc.bins.length===16 && mc.pmMean>20 && pa.ccSide>0 && pa.indD>0 && pk.fResMhz>10 && pk.droopMv>0 &&
         sr.readOk && sr.writeOk && sr.snmMv>50 && es.bwTcoilGhz>es.bwRawGhz && ck.pClkMw>0 && ck.skewPs>0 &&
-        cdc.mtbfOk && cdc.fifoDepth>=8 && ir.irMv>0 && ir.viaCuts>=1 && md.includes('IC Tape-Out Sign-Off Report') &&
+        cdc.mtbfOk && cdc.fifoDepth>=8 && ir.irMv>0 && ir.viaCuts>=1 && md.includes('IC design review · analytical estimates') &&
         le.nOpt>=2 && le.fo4>1 && tw.tjC>25 && tw.dpw>1000 && tw.yieldPct>50;
     }));
     check('no analog workspace errors',!errs.length,errs.join('; '));
@@ -1557,7 +1557,7 @@ suite('IC design models and workspace', async () => {
     await page.click('#icProjClone');
     check('IC clone revision increments Rev A to Rev B and pins baseline',await page.evaluate(()=>icState.meta.rev==='Rev B'&&icPinned!==null&&icProjects.length>=3));
     await task('corners');
-    check('PVT corner matrix evaluates all 5 corners',await page.evaluate(()=>ui('icCustom').querySelectorAll('tbody tr').length===5));
+    check('PVT corner matrix evaluates all 45 corners',await page.evaluate(()=>ui('icCustom').querySelectorAll('tbody tr').length===45));
     await task('mos');
     await page.fill('#ic-gate','0.35');
     check('EKV model computes subthreshold weak-inversion current',await page.evaluate(()=>{
@@ -1584,11 +1584,12 @@ suite('IC design models and workspace', async () => {
       return ev.jDc>ev.jLim && ev.nOpt>=1 && ev.minWidthEm>1;
     }));
     await task('spice');
-    check('SPICE and xschem exporters generate valid .cir and .sch decks',await page.evaluate(()=>{
+    check('SPICE and xschem exporters generate valid .cir and connected .sch decks',await page.evaluate(()=>{
       const txt=ui('icSpiceOut').value;
       const xsch=icXschemExport(icState,'ota');
-      return txt.includes('.model nch') && txt.includes('.ac dec 20') && txt.includes('.noise') &&
-        xsch.includes('xschem version') && xsch.includes('devices/nfet_01v8.sym');
+      return txt.includes('.model nch') && txt.includes('ac dec 20') && txt.includes('noise v(out)') &&
+        xsch.includes('xschem version') && xsch.includes('devices/nmos4.sym') &&
+        xsch.includes('\nN ') && xsch.includes('devices/lab_pin.sym');
     }));
     // IC Phases 7-8 (LDO & Bandgap, PLL & SAR ADC) + Transistor Schematics
     await task('ldo');
@@ -1610,11 +1611,55 @@ suite('IC design models and workspace', async () => {
       ui('icSchCorner').value = 'SS'; ui('icSchCorner').dispatchEvent(new Event('change'));
       const ssOk = ui('icCustom').textContent.includes('Corner (SS)') && ui('icCustom').textContent.includes('125°C');
       ui('icSchTopo').value = 'dig_sta'; ui('icSchTopo').dispatchEvent(new Event('change'));
-      const staOk = !!ui('icSvgSta') && !!ui('icCustom').querySelector('.sch-plot-wrap svg');
+      const staOk = !!ui('icSvgSta') && !!ui('icCustom').querySelector('.sch-plot-wrap svg') && ui('icSchXsch').disabled && ui('icSchCir').disabled;
       ui('icSchTopo').value = 'dig_cdc'; ui('icSchTopo').dispatchEvent(new Event('change'));
       const cdcOk = !!ui('icSvgCdc') && ui('icCustom').textContent.includes('MTBF');
       ui('icSchTopo').value = 'dig_sram'; ui('icSchTopo').dispatchEvent(new Event('change'));
       return ok1 && ssOk && staOk && cdcOk && !!ui('icSvgSram');
+    }));
+    // IC engineering recommendations: GF180 persistence, SKY130 130 nm, MC targetPm, PDK manager, Results, 22-study Library, Semiconductors
+    await page.selectOption('#icNodePreset','gf180');
+    await reloadWorkbench(page);
+    check('GF180MCU node survives reload and SKY130 is labeled 130 nm',await page.evaluate(()=>{
+      const pdk=icPdkSpiceTb(icState,'ota');
+      return icState.node==='gf180' && icState.values.vdd===3.3 &&
+        pdk.includes('sm141064.ngspice') && pdk.includes('nfet_03v3') &&
+        icNodePresets.sky130.name.includes('130 nm') && !icNodePresets.sky130.name.includes('180 nm');
+    }));
+    await task('process');
+    check('PDK manager imports process kit and multi-bias gm/ID curves',await page.evaluate(()=>{
+      const s=icDefaults();
+      const tpl=icKitTemplate(s); tpl.name='Test 90nm'; tpl.maxV=1.2; tpl.device.vdd=1.1;
+      icInstallKit(s,tpl);
+      const csv='type,l,vds,vsb,temp,gmid,idw,gmgds,ft\nn,0.18,0.9,0,25,8,40,30,35\nn,0.18,0.9,0,25,15,5,60,12\np,0.18,0.9,0,25,10,15,40,18\np,0.18,0.9,0,25,18,2,70,6\n';
+      icLoadCurves(s,csv,'char.csv');
+      const mc60=icRunMonteCarlo({...icSkyOtaPreset(),ota:{...icSkyOtaPreset().ota,targetPm:60}});
+      const mc45=icRunMonteCarlo({...icSkyOtaPreset(),ota:{...icSkyOtaPreset().ota,targetPm:45}});
+      return s.kit.name==='Test 90nm' && s.values.vdd===1.1 && s.curves.length===2 &&
+        s.deviceModel==='lut' && s.lutSource==='char.csv' && mc60.pmYield<=mc45.pmYield &&
+        ui('icCustom').textContent.includes('GF180MCU');
+    }));
+    await task('results');
+    check('Results parses ngspice AC/transient traces and OpenSTA timing reports',await page.evaluate(()=>{
+      const ac=icParseTrace('frequency gain_db phase_deg\n1e3 40 -5\n1e6 10 -60\n1e7 -10 -120\n');
+      const sta=icParseSta('Startpoint: u1/Q\nEndpoint: u2/D\nPath Group: clk\nPath Type: max\n-0.12 slack (VIOLATED)\nStartpoint: u3/Q\nEndpoint: u4/D\nPath Group: clk\nPath Type: max\n0.25 slack (MET)\n');
+      return ac.log && ac.unity>1e6 && ac.unity<1e7 && ac.pm>80 && ac.pm<100 &&
+        sta.length===2 && sta[0].slack===-0.12 && sta[1].slack===0.25;
+    }));
+    await task('library');
+    check('Circuit library covers 22 studies with valid metrics and ngspice decks',await page.evaluate(()=>{
+      const keys=Object.keys(icStudies);
+      return keys.length===22 && keys.every(k=>{
+        const r=icStudies[k], val=icStudyPoint(k,r[4],r[7],icState), dk=icStudyDeck(k,r[4],r[7],icState);
+        return Number.isFinite(val) && dk.includes('wrdata ic-wave.txt') && dk.includes('.end');
+      }) && ui('icCustom').textContent.includes('Equivalent branches');
+    }));
+    await task('physics');
+    check('Semiconductors panel computes silicon physics, periodic-table wires and wafer yield',await page.evaluate(()=>{
+      const txt=ui('icCustom').textContent;
+      const si=icSilicon(icState,icState.fab);
+      return si.eg>1.0 && si.eg<1.2 && si.ni>1e9 && si.cox>0 &&
+        txt.includes('Copper') && txt.includes('Ruthenium') && txt.includes('4H-SiC') && txt.includes('Wafer economics');
     }));
     check('IC workspace ran without exceptions',!errs.length,errs.join('; '));
   }finally{await browser.close();}
@@ -3316,7 +3361,10 @@ suite('bundle guard', async () => {
   const size = fs.statSync(file).size;
   check('standalone reference stays below 1.80 MB', size > 400000 && size < 1800000, size + ' bytes');
   // Inflate the shipped stylesheet independently and compare it with the compact source.
-  const html = fs.readFileSync(file, 'utf8').replace(/<style data-gzip="([^"]+)">body\{visibility:hidden\}<\/style>/,
+  const packed = fs.readFileSync(file, 'utf8');
+  const pool = packed.match(/unpack\("([^"]+)"\)\.json\(\)\]\);ELEMENTS\.push/);
+  const fragments = JSON.parse(require('node:zlib').gunzipSync(Buffer.from(pool[1],'base64')));
+  const html = packed.replace(/uiMarkup\[(\d+)\]/g,(_,i)=>"'"+fragments[i]+"'").replace(/<style data-gzip="([^"]+)">body\{visibility:hidden\}<\/style>/,
     (_,b64)=>'<style>'+require('node:zlib').gunzipSync(Buffer.from(b64,'base64')).toString('utf8')+'</style>');
   const pack=body=>body.split('\n').map(line=>{
     line=line.replace(/[ \t]+\/\*(?:(?!\*\/).)*\*\/[ \t]*$/,'');

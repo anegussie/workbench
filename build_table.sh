@@ -87,6 +87,17 @@ prefix, script = html.split('<script>', 1)
 prefix = re.sub(r'<!--[\s\S]*?-->', '', prefix)
 prefix = '\n'.join(l.strip() for l in prefix.split('\n') if l.strip()) + '\n'
 body, suffix = script.split('</script>', 1)
+# Render functions run after elementReady. Pool only plain HTML fragments
+# starting a line in those functions. Escaped strings and JS stay untouched.
+fragments = {}
+def pool_markup(block):
+    def index(match):
+        key = match[1]
+        return 'uiMarkup[%d]+' % fragments.setdefault(key, len(fragments))
+    return re.sub(r"^[ \t]*'(<[^'\\\n]{40,})'\+", index, block[0], flags=re.M)
+
+body = re.sub(r'^function render\w+\([^\n]*\{\n.*?^\}', pool_markup, body, flags=re.M | re.S)
+markup = base64.b64encode(gzip.compress(json.dumps(list(fragments), ensure_ascii=False).encode(), mtime=0)).decode()
 body = re.sub(r'(?ms)^[ \t]*/\*(?:(?!\*/).)*\*/[ \t]*$', '', body)
 html = prefix + '<script>\n' + compact(body) + '\n</script>' + suffix
 
@@ -110,14 +121,14 @@ for row in rows.splitlines():
     values.append(json.loads(quoted))
 raw = json.dumps(values, ensure_ascii=False, separators=(',', ':')).encode()
 encoded = base64.b64encode(gzip.compress(raw, mtime=0)).decode()
-data = (prefix + 'const ELEMENTS = [];\n'
+data = (prefix + 'const ELEMENTS = [], uiMarkup = [];\n'
         'const elementReady = (async()=>{'
         'const unpack=s=>new Response(new Blob([Uint8Array.from(atob(s),c=>c.charCodeAt(0))])'
         '.stream().pipeThrough(new DecompressionStream("gzip")));'
         'const css=typeof document!=="undefined"&&document.querySelector("style[data-gzip]");'
-        'try{const [styles,rows]=await Promise.all([css?unpack(css.dataset.gzip).text():null,'
-        'unpack("' + encoded + '").json()]);'
-        'ELEMENTS.push(...rows);'
+        'try{const [styles,rows,markup]=await Promise.all([css?unpack(css.dataset.gzip).text():null,'
+        'unpack("' + encoded + '").json(),unpack("' + markup + '").json()]);'
+        'ELEMENTS.push(...rows);uiMarkup.push(...markup);'
         'if(css){css.textContent=styles;delete css.dataset.gzip}}'
         'catch(e){if(css)css.remove();throw e}})();' + suffix)
 if '</script' in data.lower():
