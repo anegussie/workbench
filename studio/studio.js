@@ -485,7 +485,7 @@ const SchematicStudio=(()=>{
         m=connect(s);
         try{run=StudioMath.calculate(s,m);}catch{run=null;}
         paint();
-        if(run&&s.mode!=='dc')StudioScope.plot($('plot'),s,m,run,baseline);
+        if(run&&s.mode!=='dc')StudioScope.plot($('plot'),s,m,run,baseline,computeStepRuns());
       };
       $('livetune').onchange=e=>{
         const finalV=p.v;p.v=baseV;
@@ -551,10 +551,21 @@ const SchematicStudio=(()=>{
       n('lo','From · SI',-1e12,1e12);n('hi','To · SI',-1e12,1e12);
     }
     if(['sweep','ac'].includes(s.mode))n('points','Samples',3,1001);
+    if(s.mode!=='dc'){
+      const mathOpts=[['off','Off'],['diff','CH1 − CH2'],['power','CH1 × CH2 (Power)']];
+      if(s.mode==='time')mathOpts.push(['fft','CH1 FFT / THD']);
+      html+=pick('math','Math',mathOpts,s.math||'off');
+    }
+    if(s.mode==='time'||s.mode==='ac'){
+      const steppable=m.parts.filter(p=>'RCLVI'.includes(p.t)&&Number.isFinite(p.v)&&p.v!==0);
+      const validStep=steppable.some(p=>p.id===s.stepPart)?s.stepPart:'';
+      html+=pick('stepPart','.step part',[['','Off'],...steppable.map(p=>[p.id,p.id+' ('+schFmt(p.v,types[p.t][1])+')'])],validStep);
+      if(validStep)html+=pick('stepSpan','.step values',[['3','0.5× · 1× · 2×'],['5','0.5× · 0.75× · 1× · 1.5× · 2×'],['dec','0.1× · 1× · 10×']],s.stepSpan||'3');
+    }
     $('settings').innerHTML=html;
     if($('points'))$('points').step='1';
     keys.forEach(k=>numberChange(k,s));
-    for(const key of ['trigger','active','drive','phase','sweep'])if($(key))$(key).onchange=e=>{
+    for(const key of ['trigger','active','drive','phase','sweep','math','stepPart','stepSpan'])if($(key))$(key).onchange=e=>{
       const v=e.target.value;
       edit(()=>{
         s[key]=key==='phase'?v==='angle':key==='active'?+v:v;
@@ -583,6 +594,28 @@ const SchematicStudio=(()=>{
     box.querySelectorAll('[data-channel]').forEach(el=>el.onchange=()=>{
       cancel();s.probes[+el.dataset.channel]=el.value;save();refresh();
     });
+  }
+  function computeStepRuns(){
+    if((s.mode!=='time'&&s.mode!=='ac')||!s.stepPart||!run)return null;
+    const target=s.parts.find(p=>p.id===s.stepPart);
+    if(!target||!Number.isFinite(target.v)||target.v===0)return null;
+    const mults=s.stepSpan==='5'?[.5,.75,1,1.5,2]:s.stepSpan==='dec'?[.1,1,10]:[.5,1,2];
+    const unit=types[target.t][1],traces=[];
+    for(const mult of mults){
+      const val=+(target.v*mult).toPrecision(5);
+      const label=target.id+'='+schFmt(val,unit);
+      if(mult===1){traces.push({mult,value:val,label,run});continue;}
+      try{
+        const cs=clone(s),cp=cs.parts.find(p=>p.id===target.id);
+        cp.v=val;
+        const cm=connect(cs);
+        if(!cm.faults.length){
+          const crun=StudioMath.calculate(cs,cm);
+          if(crun?.points?.length)traces.push({mult,value:val,label,run:crun});
+        }
+      }catch{}
+    }
+    return traces.length>1?{partId:target.id,unit,traces}:null;
   }
   function exportData(){
     const ac=s.mode==='ac';
@@ -631,7 +664,7 @@ const SchematicStudio=(()=>{
         return '<tr><td><button data-dc="'+p.id+'">'+p.id+'</button></td><td>'+schFmt(v,'V')+'</td><td>'+schFmt(i,'A')+'</td><td>'+schFmt(v*i,'W')+'</td></tr>';
       }).join('')+'</tbody></table></div>';
       plot.querySelectorAll('button').forEach(el=>el.onclick=()=>{selected=el.dataset.dc;inspector();paint();});
-    }else StudioScope.plot(plot,s,m,run,baseline);
+    }else StudioScope.plot(plot,s,m,run,baseline,computeStepRuns());
   }
   return {render,importLab,openProject};
 })();

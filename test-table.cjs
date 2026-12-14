@@ -602,6 +602,32 @@ suite('Schematic Studio design bench',async()=>{
       return !m.faults.length && !!run?.bias && imp.mode==='ac' && rampOk && pwlOk &&
         !!document.querySelector('#studio-view [data-st="livetune"]');
     }));
+    await st('time').click();
+    await st('math').selectOption('diff');
+    const diffOk = await page.evaluate(()=>
+      !!document.querySelector('#studio-view [data-math-trace="diff"]') &&
+      document.querySelector('#studio-view [data-st="plot"]').textContent.includes('CH1−CH2') &&
+      !!document.querySelector('#studio-view [data-read="math"]')?.textContent.includes('A '));
+    await st('math').selectOption('power');
+    const pwrOk = await page.evaluate(()=>
+      !!document.querySelector('#studio-view [data-math-trace="power"]') &&
+      document.querySelector('#studio-view [data-st="plot"]').textContent.includes('Pavg'));
+    await st('math').selectOption('fft');
+    const fftOk = await page.evaluate(()=>
+      !!document.querySelector('#studio-view [data-scope-fft] svg') &&
+      document.querySelector('#studio-view [data-scope-fft]').textContent.includes('FFT Spectrum'));
+    await st('math').selectOption('off');
+    await st('stepPart').selectOption('R1');
+    const step3 = await page.evaluate(()=>
+      document.querySelectorAll('#studio-view [data-step-trace]').length === 3 &&
+      !!document.querySelector('#studio-view [data-step-legend]'));
+    await st('stepSpan').selectOption('5');
+    const step5 = await page.evaluate(()=>
+      document.querySelectorAll('#studio-view [data-step-trace]').length === 5);
+    await st('stepPart').selectOption('');
+    check('Oscilloscope Math (CH1−CH2, CH1×CH2, live FFT) and multi-trace .step sweep work cleanly',
+      diffOk && pwrOk && fftOk && step3 && step5,
+      JSON.stringify({diffOk,pwrOk,fftOk,step3,step5}));
     check('no design bench page errors',!errs.length,errs.join('; '));
   }finally{await browser.close();}
 });

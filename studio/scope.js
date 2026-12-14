@@ -1,7 +1,9 @@
-// Synchronized four-channel display with physical time/frequency coordinates.
+// Synchronized four-channel display with physical time/frequency coordinates,
+// Math channels (CH1−CH2, CH1×CH2, CH1 FFT/THD), and multi-trace .step overlays.
 const StudioScope=(()=>{
   const {colors,clamp}=StudioParts;
-  function plot(box,s,m,run,baseline){
+  const stepColors=['#60a5fa','#34d399','#fbbf24','#f472b6','#a78bfa'];
+  function plot(box,s,m,run,baseline,stepRuns){
     const ac=s.mode==='ac',time=s.mode==='time',pts=run.points;
     const channels=s.probes.map((key,i)=>{
       const [kind,pin]=key.split(':');
@@ -30,6 +32,23 @@ const StudioScope=(()=>{
     const X=x=>80+824*(log(x)-xmin)/span;
     const phase=ac&&s.phase;
     const ref=baseline&&baseline.mode===s.mode&&baseline.probes.join()===s.probes.join()&&baseline.points[0].x===pts[0].x&&baseline.points.at(-1).x===pts.at(-1).x?baseline.points:null;
+    const mathMode=s.math||'off';
+    const ch0=channels.find(c=>c.i===0),ch1=channels.find(c=>c.i===1);
+    let math=null;
+    if(!phase&&(mathMode==='diff'||mathMode==='power')&&ch0&&ch1){
+      const vals=pts.map(p=>mathMode==='diff'?p.values[0][0]-p.values[1][0]:p.values[0][0]*p.values[1][0]);
+      const mLow=Math.min(...vals),mHigh=Math.max(...vals);
+      let sumSq=0,sumAvg=0;
+      for(let j=1;j<pts.length;j++){
+        const dx=pts[j].x-pts[j-1].x;
+        sumSq+=dx*(vals[j]**2+vals[j-1]**2)/2;
+        sumAvg+=dx*(vals[j]+vals[j-1])/2;
+      }
+      const dxTot=pts.at(-1).x-pts[0].x||1;
+      const mUnit=mathMode==='diff'?(ch0.unit===ch1.unit?ch0.unit:''):(ch0.unit!==ch1.unit?'W':ch0.unit==='V'?'V²':'A²');
+      math={mode:mathMode,vals,low:mLow,high:mHigh,rms:Math.sqrt(sumSq/dxTot),avg:sumAvg/dxTot,unit:mUnit,sameAxis:mathMode==='diff'&&ch0.unit===ch1.unit};
+    }
+    const steps=stepRuns&&stepRuns.traces&&stepRuns.traces.length>1?stepRuns:null;
     let svg='',legend='';
     const lim={};
     for(const unit of ['V','A']){
@@ -39,6 +58,15 @@ const StudioScope=(()=>{
       for(const c of items)for(const row of ref?pts.concat(ref):pts){
         const y=row.values[c.i]?.[phase?1:0];
         if(Number.isFinite(y)){lo=Math.min(lo,y);hi=Math.max(hi,y);}
+      }
+      if(math&&math.sameAxis&&math.unit===unit){
+        lo=Math.min(lo,math.low);hi=Math.max(hi,math.high);
+      }
+      if(steps&&active.unit===unit){
+        for(const tr of steps.traces)for(const row of tr.run.points){
+          const y=row.values[active.i]?.[phase?1:0];
+          if(Number.isFinite(y)){lo=Math.min(lo,y);hi=Math.max(hi,y);}
+        }
       }
       const pad=(hi-lo||Math.abs(hi)||1)*.08;
       if(phase){lo=-180;hi=180;}else{lo-=pad;hi+=pad;}
@@ -53,19 +81,87 @@ const StudioScope=(()=>{
       svg+='<path d="M80 '+(18+i*43.25)+'H904M'+x+' 18V191" stroke="#253849"/><text x="'+x+'" y="213" text-anchor="middle">'+fmt((ac?Math.exp(t):t)-trig)+'</text>';
     }
     if(trig)svg+='<path d="M'+X(trig)+' 18V191" stroke="#fd995b" stroke-dasharray="4 3"/>';
+    if(steps){
+      steps.traces.forEach((tr,ti)=>{
+        const col=stepColors[ti%stepColors.length],nom=tr.mult===1;
+        const d=tr.run.points.map((row,j)=>(j?'L':'M')+X(row.x).toFixed(2)+' '+lim[active.unit](row.values[active.i][phase?1:0]).toFixed(2)).join(' ');
+        svg+='<path data-step-trace="'+ti+'" d="'+d+'" fill="none" stroke="'+col+'" stroke-width="'+(nom?'2.3':'1.6')+'" opacity="'+(nom?'1':'.82')+'"/>';
+      });
+    }
     for(const c of channels){
       const {i,unit,name,low,high,rms}=c;
-      for(const rows of ref?[ref,pts]:[pts]){
-        const d=rows.map((row,j)=>(j?'L':'M')+X(row.x).toFixed(2)+' '+lim[unit](row.values[i][phase?1:0]).toFixed(2)).join(' ');
-        svg+='<path d="'+d+'" fill="none" stroke="'+colors[i]+'" stroke-width="2" '+(rows===ref?'stroke-dasharray="5 4" opacity=".55"':'')+'/>';
+      if(!(steps&&i===active.i)){
+        for(const rows of ref?[ref,pts]:[pts]){
+          const d=rows.map((row,j)=>(j?'L':'M')+X(row.x).toFixed(2)+' '+lim[unit](row.values[i][phase?1:0]).toFixed(2)).join(' ');
+          svg+='<path d="'+d+'" fill="none" stroke="'+colors[i]+'" stroke-width="2" '+(rows===ref?'stroke-dasharray="5 4" opacity=".55"':'')+'/>';
+        }
       }
       legend+='<div style="color:'+colors[i]+'">CH'+(i+1)+' · '+esc(name)+' <b data-read="'+i+'"></b><small>'+
         (time?'p-p '+schFmt(high-low,unit)+' · RMS '+schFmt(rms,unit):'Max '+schFmt(high,unit))+'</small></div>';
     }
-    box.innerHTML='<div class="st-legend">'+legend+'</div><svg viewBox="0 0 990 226" role="img" aria-label="Four channel '+s.mode+' plot" fill="#aabaca" font-size="12">'+svg+
+    if(math){
+      let yMap;
+      if(math.sameAxis&&lim[math.unit])yMap=lim[math.unit];
+      else{
+        const pad=(math.high-math.low||Math.abs(math.high)||1)*.08;
+        const mLo=math.low-pad,mHi=math.high+pad;
+        yMap=v=>18+173*(mHi-v)/(mHi-mLo);
+      }
+      const d=pts.map((row,j)=>(j?'L':'M')+X(row.x).toFixed(2)+' '+yMap(math.vals[j]).toFixed(2)).join(' ');
+      svg+='<path data-math-trace="'+math.mode+'" d="'+d+'" fill="none" stroke="#f472b6" stroke-width="2" stroke-dasharray="6 3"/>';
+      legend+='<div style="color:#f472b6">MATH · '+(math.mode==='diff'?'CH1−CH2':'CH1×CH2')+' <b data-read="math"></b><small>'+
+        (math.mode==='diff'?'p-p '+schFmt(math.high-math.low,math.unit)+' · RMS '+schFmt(math.rms,math.unit):'Pavg '+schFmt(math.avg,math.unit)+' · Pk '+schFmt(Math.max(Math.abs(math.low),Math.abs(math.high)),math.unit))+
+        '</small></div>';
+    }
+    let stepBar='';
+    if(steps){
+      stepBar='<div class="st-legend" data-step-legend style="margin-top:4px;font-size:11px"><span style="color:#94a3b8">.step CH'+(active.i+1)+':</span> '+
+        steps.traces.map((tr,ti)=>'<span style="color:'+stepColors[ti%stepColors.length]+'">● '+esc(tr.label)+(tr.mult===1?' (nom)':'')+'</span>').join(' ')+'</div>';
+    }
+    let fftHtml='';
+    if(time&&mathMode==='fft'){
+      try{
+        const t0=pts[0].x,series=pts.map(p=>({x:p.x-t0,y:p.values[active.i][0]}));
+        const spec=StudioMetrics.spectrum(series);
+        const f0=spec.k/spec.t,a0=spec.bins[spec.k];
+        const maxBin=Math.min(spec.bins.length-1,Math.max(spec.k*12,32));
+        const dbFloor=-80;
+        const fX=b=>80+824*(b/Math.max(1,maxBin));
+        const fY=db=>16+92*(0-Math.max(dbFloor,Math.min(0,db)))/(0-dbFloor);
+        let fSvg='';
+        for(let i=0;i<=4;i++){
+          const db=-i*20,y=fY(db);
+          fSvg+='<path d="M80 '+y+'H904" stroke="#253849"/><text x="69" y="'+(y+4)+'" text-anchor="end">'+db+' dB</text>';
+        }
+        for(let i=0;i<=4;i++){
+          const b=Math.round(maxBin*i/4),x=fX(b);
+          fSvg+='<path d="M'+x+' 16V108" stroke="#253849"/><text x="'+x+'" y="124" text-anchor="middle">'+schFmt(b/spec.t,'Hz')+'</text>';
+        }
+        let d='';
+        for(let b=1;b<=maxBin;b++){
+          const db=20*Math.log10(Math.max(1e-12,spec.bins[b]/a0));
+          d+=(b===1?'M':'L')+fX(b).toFixed(2)+' '+fY(db).toFixed(2)+' ';
+        }
+        fSvg+='<path d="'+d+'" fill="none" stroke="#38bdf8" stroke-width="1.8"/>';
+        for(let h=1;h<=5;h++){
+          const hb=spec.k*h;
+          if(hb>maxBin)break;
+          const db=20*Math.log10(Math.max(1e-12,spec.bins[hb]/a0));
+          fSvg+='<circle cx="'+fX(hb).toFixed(1)+'" cy="'+fY(db).toFixed(1)+'" r="3" fill="'+(h===1?'#fbbf24':'#f472b6')+'"/>'+
+            '<text x="'+fX(hb).toFixed(1)+'" y="'+(Math.max(12,fY(db)-6)).toFixed(1)+'" text-anchor="middle" font-size="10" fill="'+(h===1?'#fbbf24':'#f472b6')+'">'+(h===1?'f₀':h+'f₀')+'</text>';
+        }
+        fftHtml='<div data-scope-fft style="margin-top:8px"><div class="st-legend" style="font-size:12px"><span style="color:#38bdf8">CH'+(active.i+1)+' FFT Spectrum</span> · f₀ <b>'+schFmt(f0,'Hz')+'</b> · Peak <b>'+schFmt(a0,active.unit)+'</b> · THD <b>'+(spec.thd!=null?spec.thd.toFixed(2)+'%':'n/a')+'</b></div>'+
+          '<svg viewBox="0 0 990 132" role="img" aria-label="Channel FFT spectrum" fill="#aabaca" font-size="11">'+fSvg+'</svg></div>';
+      }catch(e){
+        fftHtml='<div data-scope-fft style="margin-top:6px;font-size:12px;color:#94a3b8">FFT (CH'+(active.i+1)+'): '+esc(e.message)+'</div>';
+      }
+    }
+    const mathWarn=(mathMode==='diff'||mathMode==='power')&&!(ch0&&ch1)?' · Math requires CH1 & CH2':'';
+    box.innerHTML='<div class="st-legend">'+legend+'</div>'+stepBar+'<svg viewBox="0 0 990 226" role="img" aria-label="Four channel '+s.mode+' plot" fill="#aabaca" font-size="12">'+svg+
       '<path data-a stroke="#ddefff"/><path data-b stroke="#ffce88" stroke-dasharray="4 3"/></svg>'+
       '<div class="st-cursors"><label>A <input type="range" aria-label="Cursor A"></label><label>B <input type="range" aria-label="Cursor B"></label><output></output></div>'+
-      '<small>'+warning+' '+pts.length+' samples · '+(ac?'Log frequency · unit excitation':time?'Adaptive step · '+(trig?'orange line marks t = 0':'full window'):'DC parameter sweep')+(ref?' · dashed baseline':baseline?' · baseline needs matching axes and probes':'')+'</small>';
+      fftHtml+
+      '<small>'+warning+' '+pts.length+' samples · '+(ac?'Log frequency · unit excitation':time?'Adaptive step · '+(trig?'orange line marks t = 0':'full window'):'DC parameter sweep')+(ref?' · dashed baseline':baseline?' · baseline needs matching axes and probes':'')+mathWarn+'</small>';
     const [a,b]=box.querySelectorAll('input'),graph=box.querySelector('svg');
     a.max=b.max=pts.length-1;
     function nearest(x){
@@ -82,6 +178,11 @@ const StudioScope=(()=>{
       for(const {i,unit} of channels){
         const y=l.values[i][phase?1:0],z=r.values[i][phase?1:0],show=v=>phase?icFmt(v)+'°':schFmt(v,unit);
         box.querySelector('[data-read="'+i+'"]').textContent='A '+show(y)+' · Δ '+show(z-y);
+      }
+      if(math){
+        const y=math.vals[a.value],z=math.vals[b.value];
+        const el=box.querySelector('[data-read="math"]');
+        if(el)el.textContent='A '+schFmt(y,math.unit)+' · Δ '+schFmt(z-y,math.unit);
       }
     }
     a.oninput=b.oninput=inspect;
