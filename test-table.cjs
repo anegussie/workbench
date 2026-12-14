@@ -163,7 +163,10 @@ suite('Analog circuit design models and workspace', async () => {
     await task('budget');
     check('signal-chain error & noise budget computes DC RTI, SNR, ENOB and NFB',await page.evaluate(()=>{
       const r = anaEvaluateBudget(anaState);
-      return r.dcRtiUv>0 && r.rmsRtoUv>0 && r.snrDb>70 && r.enob>12 && r.nfb<r.enob;
+      const rp = anaBestResPair('div',3.3,0.8,10000,'E96');
+      return r.dcRtiUv>0 && r.rmsRtoUv>0 && r.snrDb>70 && r.enob>12 && r.nfb<r.enob &&
+        Math.abs(rp.errPct)<1 && anaSignoffReportMd(anaState).includes('Analog Circuit Sign-Off Report') &&
+        !!document.getElementById('anaSimStudio') && !!document.getElementById('anaReport');
     }));
     await task('filter');
     check('active filter synthesizes E96/E12 stages, GBW margin and renders Bode SVG',await page.evaluate(()=>{

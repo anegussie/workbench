@@ -14524,7 +14524,7 @@ function renderBoardSchematics(box,s){
   });
   ui('pbSchTopo').onchange=e=>{ box.dataset.topo=e.target.value; renderBoardSchematics(box,s); };
   ui('pbSchAnnot').onclick=()=>{ box.dataset.annot=annot?'0':'1'; renderBoardSchematics(box,s); };
-  ui('pbSchSim').onclick=()=>Studio.openProject(StudioExport.buildFromPcb(s,topo));
+  ui('pbSchSim').onclick=()=>SchematicStudio.openProject(StudioExport.buildFromPcb(s,topo));
   ui('pbSchEdit').onclick=()=>boardGo(srcTask);
   ui('pbSchKicad').onclick=()=>downloadText('pcb-'+topo+'.kicad_sch',boardGenerateKicadSch(s,topo),'text/plain');
   schBindCanvas(box, 'pcb-'+topo, ()=>renderBoardSchematics(box,s));
@@ -19251,8 +19251,49 @@ function renderAnaDashboard(box,s){
   box.querySelectorAll('[data-agoto]').forEach(tr=>tr.onclick=()=>anaGoto(tr.dataset.agoto));
 }
 
+function anaBestResPair(mode,vin,vout,rBase,series){
+  const e24=[1.0,1.1,1.2,1.3,1.5,1.6,1.8,2.0,2.2,2.4,2.7,3.0,3.3,3.6,3.9,4.3,4.7,5.1,5.6,6.2,6.8,7.5,8.2,9.1];
+  const base=series==='E24'?e24:Array.from({length:96},(_,i)=>Math.round(100*Math.pow(10,i/96))/100);
+  const dec=Math.pow(10,Math.floor(Math.log10(Math.max(10,rBase))));
+  const vals=[];
+  for(const m of [0.1,1,10]) for(const v of base) vals.push(v*dec*m);
+  const target=mode==='div'?Math.max(1e-4,Math.min(0.9999,vout/Math.max(1e-6,vin))):Math.max(1.01,vout);
+  let best={r1:vals[0],r2:vals[0],act:target,errPct:100};
+  for(const r1 of vals){
+    const r2Ideal=mode==='div'?r1*target/(1-target):r1*(target-1);
+    let lo=0,hi=vals.length-1;
+    while(lo<hi){const mid=(lo+hi)>>1;if(vals[mid]<r2Ideal)lo=mid+1;else hi=mid;}
+    for(const idx of [Math.max(0,lo-1),lo]){
+      const r2=vals[idx];
+      const act=mode==='div'?r2/(r1+r2):1+r2/r1;
+      const errPct=100*(act-target)/target;
+      if(Math.abs(errPct)<Math.abs(best.errPct)) best={r1,r2,act:mode==='div'?act*vin:act,errPct};
+    }
+  }
+  const rth=(best.r1*best.r2)/(best.r1+best.r2);
+  const iqMa=mode==='div'?1000*vin/(best.r1+best.r2):0;
+  return {...best,rth,iqMa,pMw:mode==='div'?iqMa*vin:0};
+}
+function anaSignoffReportMd(s){
+  const b=anaEvaluateBudget(s), f=anaEvaluateFilter(s), t=anaEvaluateTia(s), ia=anaEvaluateInamp(s), sm=anaEvaluateSmps(s), ad=anaEvaluateAdc(s);
+  return `# Analog Circuit Sign-Off Report — ${s.meta.name} (${s.meta.rev})\n\n`+
+    `## 1. Signal-Chain Noise & DC Budget\n`+
+    `- **DC Error (RTI):** ${b.dcRtiUv.toFixed(1)} µV · **RMS Noise (RTO):** ${b.rmsRtoUv.toFixed(1)} µVrms\n`+
+    `- **SNR / ENOB / NFB:** ${b.snrDb.toFixed(1)} dB · ${b.enob.toFixed(2)} bits · ${b.nfb.toFixed(2)} noise-free bits (**${b.pass?'PASS':'REVIEW'}**)\n\n`+
+    `## 2. Active Filter (${s.filter.topo}, ${s.filter.type.toUpperCase()}, f0 = ${icFmt(s.filter.f0Hz)} Hz)\n`+
+    `- **Max Q:** ${f.qMax.toFixed(2)} · **Req. GBW:** ${f.reqGbwMhz.toFixed(2)} MHz · **GBW Margin:** ${f.gbwMargin.toFixed(1)}× (**${f.pass?'PASS':'REVIEW'}**)\n\n`+
+    `## 3. Photodiode TIA & Capacitive-Load Stability\n`+
+    `- **BW:** ${t.bwKhz.toFixed(1)} kHz · **Cf (opt):** ${t.cfOptPf.toFixed(2)} pF · **Phase Margin:** ${t.pmEstDeg.toFixed(1)}° (**${t.pass?'PASS':'REVIEW'}**)\n`+
+    `- **Riso (opt):** ${t.risoOptOhm.toFixed(1)} Ω · **Output Noise:** ${t.rmsOutUv.toFixed(1)} µVrms\n\n`+
+    `## 4. 3-Op-Amp In-Amp & SMPS / SAR ADC Driver\n`+
+    `- **In-Amp:** Rg = ${icFmt(ia.rgSnapOhm)} Ω · CMRR = ${ia.cmrrDb.toFixed(1)} dB · Diamond = **${ia.pass?'PASS':'CLIP'}**\n`+
+    `- **SMPS:** Duty ${(sm.D*100).toFixed(1)}% · Eff ${sm.effPct.toFixed(1)}% · Ripple ${sm.vRipTotMv.toFixed(1)} mVpp · PM ${sm.pmDeg.toFixed(1)}° (**${sm.pass?'PASS':'REVIEW'}**)\n`+
+    `- **SAR ADC Driver:** Rflt = ${icFmt(ad.rfltSnap)} Ω · Cflt = ${ad.cfltPf.toFixed(0)} pF · kT/C = ${ad.ktcUv.toFixed(1)} µV vs 1 LSB = ${ad.lsbUv.toFixed(1)} µV (**${ad.pass?'PASS':'REVIEW'}**)\n`;
+}
 function renderAnaBudget(box,s){
   const b = s.budget, r = anaEvaluateBudget(s);
+  const rd = s.resDiv || (s.resDiv={mode:'div',vin:3.3,vout:0.8,rBase:10000,series:'E96'});
+  const rp = anaBestResPair(rd.mode,rd.vin,rd.vout,rd.rBase,rd.series);
   box.innerHTML = '<div class="pb-split">'+
     '<section class="ic-box"><h3>Signal-chain &amp; op-amp parameters</h3><div class="ic-fields">'+
       '<label>Stage Gain Av<span class="ic-input"><input type="number" step="1" aria-label="Stage voltage gain" data-ab="gain" value="'+b.gain+'"><small>V/V</small></span></label>'+
@@ -19284,8 +19325,20 @@ function renderAnaBudget(box,s){
         '<tr><td><b>Total Spot Noise RTI</b></td><td class="num">'+r.enTotNv.toFixed(2)+' nV/√Hz</td><td class="num">Op-Amp + 4kTR + in·R</td></tr>'+
         '<tr><td><b>SNR / 1 LSB</b></td><td class="num">'+r.snrDb.toFixed(1)+' dB</td><td class="num">1 LSB = '+r.lsbUv.toFixed(1)+' µV</td></tr>'+
       '</tbody></table>'+
+      '<h4 style="margin-top:12px">Precision E96 / E24 Divider &amp; Gain-Pair Finder</h4>'+
+      '<div class="ic-fields">'+
+        '<label>Mode<select id="anaRdMode" aria-label="Resistor ratio mode">'+icOption('div','Divider (Vin → Vout)',rd.mode)+icOption('noninv','Gain (1 + R2/R1)',rd.mode)+'</select></label>'+
+        '<label>Series<select id="anaRdSer" aria-label="Resistor series">'+icOption('E96','E96 (1%)',rd.series)+icOption('E24','E24 (5%)',rd.series)+'</select></label>'+
+        (rd.mode==='div'?'<label>Vin<span class="ic-input"><input type="number" step="any" data-rd="vin" value="'+rd.vin+'"><small>V</small></span></label>':'')+
+        '<label>'+(rd.mode==='div'?'Target Vout':'Target Gain Av')+'<span class="ic-input"><input type="number" step="any" data-rd="vout" value="'+rd.vout+'"><small>'+(rd.mode==='div'?'V':'V/V')+'</small></span></label>'+
+        '<label>R Scale<span class="ic-input"><input type="number" step="1000" data-rd="rBase" value="'+rd.rBase+'"><small>Ω</small></span></label>'+
+      '</div>'+
+      '<small id="anaRdOut"><b>R1 = '+icFmt(rp.r1)+' Ω · R2 = '+icFmt(rp.r2)+' Ω</b> · Actual <b>'+rp.act.toFixed(4)+(rd.mode==='div'?' V':'×')+'</b> ('+(rp.errPct>=0?'+':'')+rp.errPct.toFixed(3)+'% / '+Math.round(rp.errPct*1e4)+' ppm) · Rth <b>'+icFmt(rp.rth)+' Ω</b>'+(rd.mode==='div'?' · Iq <b>'+rp.iqMa.toFixed(3)+' mA</b> ('+rp.pMw.toFixed(2)+' mW)':'')+'</small>'+
     '</section></div>';
   box.querySelectorAll('[data-ab]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>=0){ b[el.dataset.ab]=x; anaSaveStorage(); renderAnaBudget(box,s); } });
+  ui('anaRdMode').onchange=e=>{ rd.mode=e.target.value; rd.vout=rd.mode==='div'?0.8:10; anaSaveStorage(); renderAnaBudget(box,s); };
+  ui('anaRdSer').onchange=e=>{ rd.series=e.target.value; anaSaveStorage(); renderAnaBudget(box,s); };
+  box.querySelectorAll('[data-rd]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>0){ rd[el.dataset.rd]=x; anaSaveStorage(); renderAnaBudget(box,s); } });
 }
 
 function renderAnaFilter(box,s){
@@ -19744,7 +19797,7 @@ function renderAnaSchematics(box,s){
     cols:['Component','Function','Synthesized Value','Operating Point / Margin'], rows
   });
   ui('anaSchTopo').onchange=e=>{ box.dataset.topo=e.target.value; renderAnaSchematics(box,s); };
-  ui('anaSchSim').onclick=()=>Studio.openProject(StudioExport.buildFromAnalog(s,topo));
+  ui('anaSchSim').onclick=()=>SchematicStudio.openProject(StudioExport.buildFromAnalog(s,topo));
   ui('anaSchEdit').onclick=()=>anaGoto(srcTask);
   ui('anaSchBom').onclick=()=>{
     const txt = rows.map(r=>r.join('\t')).join('\n');
@@ -19762,6 +19815,8 @@ function renderAnaSchematics(box,s){
 function renderAna(){
   const v = ui('ana-view'), s = anaState;
   v.innerHTML = '<div class="ic-title"><h2>Analog Circuit Design Workbench</h2><span>Signal Chains · Filters · Stability · SMPS · SPICE</span>'+
+    '<button id="anaSimStudio">Simulate in Studio →</button>'+
+    '<button id="anaReport">Sign-Off Report ↓</button>'+
     '<button id="anaExp">Export setup</button><button id="anaImp">Import setup</button>'+
     '<input id="anaFile" aria-label="Import Analog setup JSON" type="file" accept=".json" hidden></div>'+
     '<div class="pb-proj-bar">'+
@@ -19778,6 +19833,8 @@ function renderAna(){
   ui('anaProjRev').onchange=e=>{ s.meta.rev=e.target.value.trim()||'Rev A'; anaSaveStorage(); renderAna(); };
   ui('anaDef').onclick=()=>{ anaState=anaDefaults(); anaSaveStorage(); renderAna(); };
   ui('anaTiaPre').onclick=()=>{ anaState=anaTiaPreset(); anaSaveStorage(); renderAna(); };
+  ui('anaSimStudio').onclick=()=>{ const topo=['filter','tia','inamp','smps','adc','refldo'].includes(anaTask)?anaTask:'filter'; SchematicStudio.openProject(StudioExport.buildFromAnalog(s,topo)); };
+  ui('anaReport').onclick=()=>downloadText('analog-signoff-report.md',anaSignoffReportMd(s),'text/markdown');
   ui('anaExp').onclick=()=>downloadText('analog-setup.json',JSON.stringify({format:'ANA-1',task:anaTask,state:s},null,2),'application/json');
   ui('anaImp').onclick=()=>ui('anaFile').click();
   ui('anaFile').onchange=async e=>{

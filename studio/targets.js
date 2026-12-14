@@ -134,8 +134,8 @@ const StudioTargets=(()=>{
         StudioExport.saveCustomBlock(nm,s);render(box,s,m,api);
       });
       bind('syncdsp',()=>{
-        if(typeof Studio==='undefined'||!Studio.openProject)return;
-        Studio.openProject(StudioExport.buildFromDspAaf(typeof dspState!=='undefined'?dspState:null));
+        if(typeof SchematicStudio==='undefined'||!SchematicStudio.openProject)return;
+        SchematicStudio.openProject(StudioExport.buildFromDspAaf(typeof dspState!=='undefined'?dspState:null));
       });
       if(sheets.length)bind('inssheet',()=>{
         const src=sheets[+q('subsheet').value]?.proj;if(!src||!src.parts.length)throw Error('Selected sheet is empty.');
