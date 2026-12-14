@@ -126,12 +126,22 @@ const StudioScope=(()=>{
       stepBar='<div data-step-legend style="display:flex;flex-wrap:wrap;gap:6px 12px;margin:4px 0;font-size:11px"><span style="color:#94a3b8">.step CH'+(active.i+1)+':</span> '+
         steps.traces.map((tr,ti)=>'<span style="color:'+stepColors[ti%stepColors.length]+'">● '+esc(tr.label)+(tr.mult===1?' (nom)':'')+'</span>').join(' ')+'</div>';
     }
-    let fftHtml='';
+    let fftHtml='',fftInfo=null;
     if(time&&mathMode==='fft'){
       try{
         const t0=pts[0].x,series=pts.map(p=>({x:p.x-t0,y:p.values[active.i][0]}));
         const spec=StudioMetrics.spectrum(series);
         const f0=spec.k/spec.t,a0=spec.bins[spec.k];
+        let pSig=0,pNad=0,maxSpur=0;
+        for(let b=1;b<spec.bins.length;b++){
+          const v=spec.bins[b];
+          if(Math.abs(b-spec.k)<=1)pSig+=v*v;
+          else if(b>1&&Math.abs(b-spec.k)>2){pNad+=v*v;if(v>maxSpur)maxSpur=v;}
+        }
+        const sndr=pNad>1e-30?10*Math.log10(pSig/pNad):120;
+        const sfdr=maxSpur>1e-15?20*Math.log10(a0/maxSpur):120;
+        const enob=(sndr-1.76)/6.02;
+        fftInfo={f0,fs:spec.bins.length*2/spec.t,enob};
         const maxBin=Math.min(spec.bins.length-1,Math.max(spec.k*12,32));
         const dbFloor=-80;
         const fX=b=>80+824*(b/Math.max(1,maxBin));
@@ -158,7 +168,7 @@ const StudioScope=(()=>{
           fSvg+='<circle cx="'+fX(hb).toFixed(1)+'" cy="'+fY(db).toFixed(1)+'" r="3" fill="'+(h===1?'#fbbf24':'#f472b6')+'"/>'+
             '<text x="'+fX(hb).toFixed(1)+'" y="'+(Math.max(12,fY(db)-6)).toFixed(1)+'" text-anchor="middle" font-size="10" fill="'+(h===1?'#fbbf24':'#f472b6')+'">'+(h===1?'f₀':h+'f₀')+'</text>';
         }
-        fftHtml='<div data-scope-fft style="margin-top:8px"><div style="display:flex;flex-wrap:wrap;gap:6px 12px;font-size:12px;margin-bottom:4px"><span style="color:#38bdf8">CH'+(active.i+1)+' FFT Spectrum</span> · f₀ <b>'+schFmt(f0,'Hz')+'</b> · Peak <b>'+schFmt(a0,active.unit)+'</b> · THD <b>'+(spec.thd!=null?spec.thd.toFixed(2)+'%':'n/a')+'</b></div>'+
+        fftHtml='<div data-scope-fft style="margin-top:8px"><div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:12px;margin-bottom:4px"><span style="color:#38bdf8">CH'+(active.i+1)+' FFT Spectrum</span> · f₀ <b>'+schFmt(f0,'Hz')+'</b> · SNDR <b>'+sndr.toFixed(1)+' dB</b> · SFDR <b>'+sfdr.toFixed(1)+' dBc</b> · ENOB <b>'+enob.toFixed(1)+' bit</b> · THD <b>'+(spec.thd!=null?spec.thd.toFixed(2)+'%':'n/a')+'</b> <button type="button" data-send-dsp style="margin-left:auto;padding:1px 7px;font-size:11px">Send to DSP</button></div>'+
           '<svg viewBox="0 0 990 132" role="img" aria-label="Channel FFT spectrum" fill="#aabaca" font-size="11">'+fSvg+'</svg></div>';
       }catch(e){
         fftHtml='<div data-scope-fft style="margin-top:6px;font-size:12px;color:#94a3b8">FFT (CH'+(active.i+1)+'): '+esc(e.message)+'</div>';
@@ -289,6 +299,15 @@ const StudioScope=(()=>{
       (e.shiftKey?b:a).value=nearest(990*(e.clientX-rect.left)/rect.width);inspect();
     };
     inspect();
+    const dspBtn=box.querySelector('[data-send-dsp]');
+    if(dspBtn&&fftInfo)dspBtn.onclick=()=>{
+      if(typeof dspState==='undefined'||typeof dspGo!=='function')return;
+      dspState.fs=Math.max(100,Math.round(fftInfo.fs));
+      dspState.fir.fp=Math.max(10,Math.round(fftInfo.f0));
+      dspState.iir.fc=Math.max(10,Math.round(fftInfo.f0));
+      dspState.bitsIn=Math.max(4,Math.min(24,Math.round(Math.max(4,fftInfo.enob))));
+      dspSaveStorage();dspGo('sandbox');
+    };
   }
   return {plot};
 })();

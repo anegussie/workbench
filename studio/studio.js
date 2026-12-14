@@ -800,7 +800,12 @@ const SchematicStudio=(()=>{
           (mop.cgs?'<div>Cgs / Cgd<strong>'+schFmt(mop.cgs,'F')+' · '+schFmt(mop.cgd,'F')+'</strong></div>':'')+
           (mop.ftHz?'<div>fT / Thermal vn<strong>'+schFmt(mop.ftHz,'Hz')+' · '+icFmt(mop.vnNv)+' nV/√Hz</strong></div>':'')+
           '<div>Vds − Vdsat<strong>'+schFmt(mop.headroom,'V')+'</strong></div>':'';
-        html+='<div class="st-readout"><small>DC operating point</small>'+[['Voltage',v,'V'],['Current',i,'A'],[p.t==='U'?'Output power':'Power',p.t==='U'?-v*i:v*i,'W']].map(([k,x,u])=>'<div>'+k+'<strong>'+schFmt(x,u)+'</strong></div>').join('')+mosInfo+badge+'</div>';
+        const capInfo=p.t==='C'&&p.v>0?(()=>{
+          const vn=Math.sqrt(1.380649e-23*((s.ambient??25)+273.15)/p.v);
+          const snr=20*Math.log10((0.5/Math.SQRT2)/vn);
+          return '<div>kT/C noise<strong>'+schFmt(vn,'Vrms')+'</strong></div><div>kT/C DR (1Vpp)<strong>'+snr.toFixed(1)+' dB · '+((snr-1.76)/6.02).toFixed(1)+' bit</strong></div>';
+        })():'';
+        html+='<div class="st-readout"><small>DC operating point</small>'+[['Voltage',v,'V'],['Current',i,'A'],[p.t==='U'?'Output power':'Power',p.t==='U'?-v*i:v*i,'W']].map(([k,x,u])=>'<div>'+k+'<strong>'+schFmt(x,u)+'</strong></div>').join('')+mosInfo+capInfo+badge+'</div>';
       }
       html+=StudioBench.details(p,s,m,dc);
       html+='<details data-model '+(box.dataset.model==='1'?'open':'')+'><summary>Model &amp; package</summary>'+textField('pkg','Package / part',p.pkg||'')+textField('mpn','MPN / datasheet ref',p.mpn||'');

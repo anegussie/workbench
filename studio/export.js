@@ -60,7 +60,16 @@ const StudioExport=(()=>{
       wires:[['J1.a','F1.b'],['J1.a','F2.b'],['J1.a','F3.b'],['F1.a','F1.ctrl'],['F1.ctrl','F2.ctrl'],['F1.a','M1.a'],['F2.a','M2.a'],['F2.a','F3.ctrl'],['F2.a','C1.a'],['C1.b','R1.a'],['R1.b','F3.a'],['F3.a','M4.a'],['F3.a','J5.a'],['M1.b','M3.a'],['M2.b','M3.a'],['M3.b','G1.a'],['M4.b','G2.a'],['J2.a','M1.ctrl'],['J3.a','M2.ctrl'],['J4.a','M3.ctrl'],['J4.a','M4.ctrl']]},
     ac_loop_break:{cat:'IC / CMOS',name:'AC Loop-Break Stability Probe',desc:'1 GH DC-short + 1 MF AC-inject for open-loop UGBW / PM / GM',
       parts:[['L','L1',120,48,1e9,0],['C','C1',216,144,1e6,1],['J','J1',24,48,0,0,'FB_IN'],['J','J2',216,48,0,0,'FB_OUT'],['J','J3',216,216,0,0,'AC_INJ']],
-      wires:[['J1.a','L1.a'],['L1.b','J2.a'],['J2.a','C1.a'],['C1.b','J3.a']]}
+      wires:[['J1.a','L1.a'],['L1.b','J2.a'],['J2.a','C1.a'],['C1.b','J3.a']]},
+    sc_sh:{cat:'DSP / Mixed-Signal',name:'CMOS Sample-and-Hold',desc:'NMOS sampling switch + 2 pF hold cap + unity buffer',
+      parts:[['M','M1',120,48,0.01,0],['C','C1',216,120,2e-12,1],['O','O1',336,48,1e5,0],['G','G1',216,192,0,0],['J','J1',24,48,0,0,'VIN'],['J','J2',120,-24,0,0,'CLK'],['J','J3',420,48,0,0,'VOUT']],
+      wires:[['J1.a','M1.a'],['J2.a','M1.ctrl'],['M1.b','C1.a'],['C1.b','G1.a'],['M1.b','O1.ctrl'],['O1.a','O1.neg'],['O1.a','J3.a']]},
+    sc_integ:{cat:'DSP / Mixed-Signal',name:'Switched-Cap Integrator',desc:'Two-phase (PHI1/PHI2) 1 pF sampling + 4 pF integrating stage',
+      parts:[['M','M1',96,48,0.01,0],['C','C1',168,120,1e-12,1],['M','M2',240,48,0.01,0],['O','O1',360,48,1e5,0],['C','C2',360,-24,4e-12,0],['G','G1',168,192,0,0],['G','G2',312,120,0,0],['J','J1',0,48,0,0,'IN'],['J','J2',96,-24,0,0,'PHI1'],['J','J3',240,-24,0,0,'PHI2'],['J','J4',444,48,0,0,'OUT']],
+      wires:[['J1.a','M1.a'],['J2.a','M1.ctrl'],['M1.b','C1.a'],['C1.b','G1.a'],['M1.b','M2.a'],['J3.a','M2.ctrl'],['M2.b','O1.neg'],['O1.ctrl','G2.a'],['O1.neg','C2.a'],['C2.b','O1.a'],['O1.a','J4.a']]},
+    r2r_dac4:{cat:'DSP / Mixed-Signal',name:'4-Bit R-2R DAC Ladder',desc:'Matched 10 kΩ / 20 kΩ 4-bit binary-weighted R-2R DAC network',
+      parts:[['R','R1',72,96,2e4,1],['R','R2',168,96,2e4,1],['R','R3',264,96,2e4,1],['R','R4',360,96,2e4,1],['R','R5',0,96,2e4,1],['R','R6',120,24,1e4,0],['R','R7',216,24,1e4,0],['R','R8',312,24,1e4,0],['G','G1',0,168,0,0],['J','J1',72,168,0,0,'B0'],['J','J2',168,168,0,0,'B1'],['J','J3',264,168,0,0,'B2'],['J','J4',360,168,0,0,'B3'],['J','J5',432,24,0,0,'VOUT']],
+      wires:[['R5.b','G1.a'],['R5.a','R1.a'],['R1.a','R6.a'],['R1.b','J1.a'],['R6.b','R2.a'],['R2.a','R7.a'],['R2.b','J2.a'],['R7.b','R3.a'],['R3.a','R8.a'],['R3.b','J3.a'],['R8.b','R4.a'],['R4.b','J4.a'],['R4.a','J5.a']]}
   };
 
   function customBlocks(){

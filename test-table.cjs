@@ -616,7 +616,7 @@ suite('Schematic Studio interchange and wire editing',async()=>{
       const oSpice=StudioExport.spice(ota5,om2), oImp=StudioExport.importSpice(oSpice);
       const lamRt=oSpice.includes('LAMBDA=')&&oImp.parts.some(p=>p.t==='M'&&p.lambda>0);
       const xsch=StudioExport.xschemSch(ota5,om);
-      const icBlocksOk=['cmos_inv','cmos_mirror','cmos_cascode','cmos_diff','cmos_ota5','cmos_miller','ac_loop_break'].every(k=>!!StudioExport.blocks[k]);
+      const icBlocksOk=['cmos_inv','cmos_mirror','cmos_cascode','cmos_diff','cmos_ota5','cmos_miller','ac_loop_break','sc_sh','sc_integ','r2r_dac4'].every(k=>!!StudioExport.blocks[k]);
       const wlLabel=StudioDrawing.value(ota5.parts.find(p=>p.id==='M1'));
       return {examples,src,bad,zOk:zOut>5.0&&zOut<5.8&&zRt.parts.some(p=>p.t==='Z'&&p.v===5.1),
         hOk:Math.abs(hOut-2)<1e-6&&hRt.parts.some(p=>p.t==='H'&&p.v===0.01),
@@ -679,7 +679,8 @@ suite('Schematic Studio interchange and wire editing',async()=>{
     await st('icOpTab').click();
     check('docked IC Op tab renders and PVT 3-corner step option exists',await st('icop').isVisible()&&await page.evaluate(()=>!!document.querySelector('#studio-view [data-st=stepPart] option[value="__PVT__"]')));
     await st('fftTab').click();
-    check('docked FFT tab activates FFT spectrum and status bar shows zoom',await page.locator('[data-scope-fft]').count()===1&&(await st('statusbar').textContent()).includes('Zoom '));
+    const fftText=await page.locator('[data-scope-fft]').textContent();
+    check('docked FFT tab activates FFT spectrum and status bar shows zoom',await page.locator('[data-scope-fft]').count()===1&&fftText.includes('SNDR')&&fftText.includes('ENOB')&&await page.locator('[data-send-dsp]').count()===1&&(await st('statusbar').textContent()).includes('Zoom '));
     await st('more').click();await st('theme').selectOption('print');await st('symStd').selectOption('iec');await st('frame').click();
     check('IEC symbols, print theme and A4/A3 title block render on canvas',await page.evaluate(()=>{
       const svg=document.querySelector('#studio-view [data-st=canvas]').innerHTML;
