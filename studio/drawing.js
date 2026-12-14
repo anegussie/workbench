@@ -136,7 +136,8 @@ const StudioDrawing=(()=>{
       html+='<g data-part="'+p.id+'" transform="translate('+p.x+' '+p.y+')" tabindex="0" role="button" aria-label="'+p.id+' '+types[p.t][0]+'">'+
         '<title>'+esc(p.id+' · '+types[p.t][0]+' ('+value(p)+')'+dcTip)+'</title>'+
         '<rect x="'+(-w/2)+'" y="'+(-h/2)+'" width="'+w+'" height="'+h+'" rx="6" fill="'+(sel?(light?'#d6f3ef':'#18313c'):'transparent')+'" stroke="'+(err||sel?color:'none')+'"/>'+
-        '<g transform="rotate('+(p.rot*90)+') scale('+(p.flip?-1:1)+' 1)" stroke="'+color+'" stroke-width="2.2" stroke-linejoin="round">'+symbol(p.t,std)+'</g>'+
+        '<g transform="rotate('+(p.rot*90)+') scale('+(p.flip?-1:1)+' 1)" stroke="'+color+'" stroke-width="2.2" stroke-linejoin="round">'+
+          (p.t==='J'&&/^(VDD|VCC|3V3|5V)/i.test(p.label||'')?path('M0 0V-14M-10 -14H10'):symbol(p.t,std))+'</g>'+
         (p.t==='G'||!label?'':txt(rx,ry,label,color,14,anchor,' data-label="ref" data-for="'+p.id+'"'))+
         (small?'':txt(vx,vy,value(p),sel?(light?'#0a6e6a':'#93ebdc'):(light?'#475d73':'#acbed0'),12,anchor,' data-label="val" data-for="'+p.id+'"'))+'</g>';
       for(const [k,[px,py]] of Object.entries(pins(p))){

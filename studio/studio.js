@@ -752,10 +752,11 @@ const SchematicStudio=(()=>{
       }
       if(p.t==='M'||p.t==='F'){
         number('vt','Threshold · V',0);
-        html+='<details data-icwl '+(p.w?'open':'')+'><summary>IC Sizing (W / L / m)</summary>'+
+        html+='<details data-icwl '+(p.w?'open':'')+'><summary>IC Sizing (W / L / m / λ)</summary>'+
           input('icW','Width W · µm',p.w||0,0,1e5)+input('icL','Length L · µm',p.l||0.5,0.01,1e4)+
           input('icMult','Multiplier m',p.mult||1,1,1000)+input('icKp','µCox · µA/V²',p.kp||(p.t==='F'?95:260),1,5000)+
-          '<small>Setting W > 0 updates K = µCox · m · (W/L) automatically.</small></details>';
+          input('icLam','Modulation λ · 1/V',p.lambda||0,0,5)+
+          '<small>Setting W > 0 updates K = µCox · m · (W/L). λ > 0 enables finite ro = 1/(λ·ID).</small></details>';
       }
       if(p.t==='O')number('sat','Output swing · ±V',.001);
       const dc=run?.bias;
@@ -766,6 +767,7 @@ const SchematicStudio=(()=>{
         const badge=st?.danger?'<div class="st-lim-bad">⚠ Over limit</div>':st?.ratio!=null?'<div class="st-lim-ok">✓ Within limits ('+icFmt(st.ratio*100)+'%)</div>':'';
         const mosInfo=mop?'<div>Region<strong style="color:'+(mop.region==='SAT'?'#4ade80':mop.region==='TRI'?'#ffcc78':'#94a3b8')+'">'+mop.region+'</strong></div>'+
           '<div>gm / gm/ID<strong>'+schFmt(mop.gm,'S')+' · '+icFmt(mop.gmid)+' V⁻¹</strong></div>'+
+          (Number.isFinite(mop.ro)?'<div>ro / gm·ro<strong>'+schFmt(mop.ro,'Ω')+' · '+icFmt(mop.gmro)+'×</strong></div>':'')+
           '<div>Vds − Vdsat<strong>'+schFmt(mop.headroom,'V')+'</strong></div>':'';
         html+='<div class="st-readout"><small>DC operating point</small>'+[['Voltage',v,'V'],['Current',i,'A'],[p.t==='U'?'Output power':'Power',p.t==='U'?-v*i:v*i,'W']].map(([k,x,u])=>'<div>'+k+'<strong>'+schFmt(x,u)+'</strong></div>').join('')+mosInfo+badge+'</div>';
       }
@@ -858,9 +860,9 @@ const SchematicStudio=(()=>{
         edit(()=>p.samples=arr);
       };
     }
-    for(const k of ['icW','icL','icMult','icKp'])if($(k))$(k).onchange=()=>{
-      const w=+$('icW').value, l=Math.max(0.01,+$('icL').value||0.5), mlt=Math.max(1,Math.round(+$('icMult').value||1)), kp=Math.max(1,+$('icKp').value||(p.t==='F'?95:260));
-      edit(()=>{ p.w=w>0?w:0; p.l=l; p.mult=mlt; p.kp=kp; if(w>0) p.v=+(kp*1e-6*mlt*(w/l)).toPrecision(5); });
+    for(const k of ['icW','icL','icMult','icKp','icLam'])if($(k))$(k).onchange=()=>{
+      const w=+$('icW').value, l=Math.max(0.01,+$('icL').value||0.5), mlt=Math.max(1,Math.round(+$('icMult').value||1)), kp=Math.max(1,+$('icKp').value||(p.t==='F'?95:260)), lam=Math.max(0,+$('icLam').value||0);
+      edit(()=>{ p.w=w>0?w:0; p.l=l; p.mult=mlt; p.kp=kp; p.lambda=lam; if(w>0) p.v=+(kp*1e-6*mlt*(w/l)).toPrecision(5); });
     };
     for(const k of keys)numberChange(k,p);
   }
@@ -892,6 +894,7 @@ const SchematicStudio=(()=>{
     const items=m.parts.map(p=>[p.id,p.id+' · '+types[p.t][0]]);
     if(s.ambient==null)s.ambient=25;
     n('ambient','Ambient · °C',-273.14,1e4);
+    html+=pick('corner','PVT Corner',[['TT','TT (Nom)'],['FF','FF (+15% μ, −60mV)'],['SS','SS (−15% μ, +60mV)']],s.corner||'TT');
     if(s.mode==='time'){
       n('duration','Window · s',1e-15,1e8);n('tol','Relative tolerance',.000001,.1);
       html+=pick('trigger','Trigger',pair(['Free','Rising','Falling']),s.trigger);
@@ -929,7 +932,7 @@ const SchematicStudio=(()=>{
     $('settings').innerHTML=html;
     if($('points'))$('points').step='1';
     keys.forEach(k=>numberChange(k,s));
-    for(const key of ['trigger','active','drive','phase','sweep','math','stepPart','stepSpan'])if($(key))$(key).onchange=e=>{
+    for(const key of ['corner','trigger','active','drive','phase','sweep','math','stepPart','stepSpan'])if($(key))$(key).onchange=e=>{
       const v=e.target.value;
       edit(()=>{
         s[key]=key==='phase'?v==='angle':key==='active'?+v:v;

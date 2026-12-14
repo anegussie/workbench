@@ -164,7 +164,7 @@ const StudioTargets=(()=>{
       const base=(s.name||'schematic').toLowerCase().replace(/[^a-z0-9]+/g,'-');
       const simp=StudioExport.simplifiedModels(m);
       body.innerHTML='<div class="sd-row">'+
-        btn('exkicad','Wired KiCad (.kicad_sch) ↓')+btn('exspice','SPICE Netlist (.cir) ↓')+
+        btn('exkicad','Wired KiCad (.kicad_sch) ↓')+btn('exxsch','xschem (.sch) ↓')+btn('exspice','SPICE Netlist (.cir) ↓')+
         btn('exbom','BOM (.csv) ↓')+btn('exsvg','Printable SVG ↓')+
         btn('exmd','Design Report (.md) ↓')+btn('exjson','Export Project (.json) ↓')+
         btn('imjson','Import Project (.json)')+btn('imspice','Import SPICE (.cir)')+
@@ -176,6 +176,7 @@ const StudioTargets=(()=>{
         '<textarea data-d="expre" aria-label="Export preview or SPICE import box" rows="10" style="width:100%;margin-top:6px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;background:var(--bg);color:var(--cyan);padding:8px;border:var(--edge);border-radius:6px"></textarea>';
       try{q('expre').value=StudioExport.kicadSch(s,m);}catch(err){report(err);}
       bind('exkicad',()=>{const t=StudioExport.kicadSch(s,m);q('expre').value=t;downloadText(base+'.kicad_sch',t,'text/plain');});
+      bind('exxsch',()=>{const t=StudioExport.xschemSch(s,m);q('expre').value=t;downloadText(base+'.sch',t,'text/plain');});
       bind('exspice',()=>{const t=StudioExport.spice(s,m);q('expre').value=t;downloadText(base+'.cir',t,'text/plain');});
       bind('exbom',()=>{const t=StudioExport.bomCsv(s,m,api.run);q('expre').value=t;downloadText(base+'-bom.csv',t,'text/csv');});
       bind('exsvg',()=>{const el=document.querySelector('#studio-view [data-st="canvas"]');if(el)downloadText(base+'.svg',el.outerHTML,'image/svg+xml');});

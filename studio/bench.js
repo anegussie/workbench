@@ -30,9 +30,10 @@ const StudioBench=(()=>{
     const vg=b.v[p.ctrl]?.[0]??0, vs=b.v[p.b]?.[0]??0, vd=b.v[p.a]?.[0]??0;
     const vgs=sgn*(vg-vs), vds=sgn*(vd-vs), vov=vgs-(p.vt||0), id=Math.abs(b.i[p.id]?.[0]||0);
     const region=vov<=1e-4?'CUT':vds>=vov?'SAT':'TRI';
-    const gm=vov>1e-4?p.v*Math.min(vov,Math.max(0,vds)):0;
+    const gm=vov>1e-4?p.v*Math.min(vov,Math.max(0,vds))*(1+(p.lambda||0)*Math.abs(vds)):0;
     const gmid=id>1e-12?gm/id:0, headroom=vds-Math.max(0,vov);
-    return {vgs,vds,vov,id,region,gm,gmid,headroom};
+    const ro=p.lambda&&id>1e-12?1/(p.lambda*id):Infinity, gmro=Number.isFinite(ro)?gm*ro:Infinity;
+    return {vgs,vds,vov,id,region,gm,gmid,headroom,ro,gmro};
   }
   function overlay(svg,s,m,run){
     if(!run||!s.layer||s.layer==='off')return;

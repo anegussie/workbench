@@ -403,9 +403,9 @@ const StudioExport=(()=>{
       const v=s.values, o=s.ota, kn=Math.max(1e-4,v.kn*1e-6*(o.w1/Math.max(0.05,o.l1))), kp=Math.max(1e-4,(v.kp||90)*1e-6*(o.w2/Math.max(0.05,o.l2)));
       const {p,add,wire,gnd,port}=mkProj('IC 5T CMOS OTA ('+v.vdd+' V)','dc',{probes:['v:J1.a','i:M3','',''],layer:'icop'});
       add('V','V1',72,216,v.vdd,1); add('V','V2',72,336,v.vdd*0.55,1); add('V','V3',72,444,v.vtn+0.25,1);
-      add('F','F1',252,132,kp,0,{vt:v.vtp||0.48,w:o.w2,l:o.l2,kp:v.kp||90}); add('F','F2',408,132,kp,0,{vt:v.vtp||0.48,w:o.w2,l:o.l2,kp:v.kp||90});
-      add('M','M1',252,276,kn,0,{vt:v.vtn,w:o.w1,l:o.l1,kp:v.kn}); add('M','M2',408,276,kn,0,{vt:v.vtn,w:o.w1,l:o.l1,kp:v.kn});
-      add('M','M3',336,408,kn,0,{vt:v.vtn,w:o.w1*2,l:o.l1,kp:v.kn});
+      add('F','F1',252,132,kp,0,{vt:v.vtp||0.48,w:o.w2,l:o.l2,kp:v.kp||90,lambda:v.lambda||0.08}); add('F','F2',408,132,kp,0,{vt:v.vtp||0.48,w:o.w2,l:o.l2,kp:v.kp||90,lambda:v.lambda||0.08});
+      add('M','M1',252,276,kn,0,{vt:v.vtn,w:o.w1,l:o.l1,kp:v.kn,lambda:v.lambda||0.08}); add('M','M2',408,276,kn,0,{vt:v.vtn,w:o.w1,l:o.l1,kp:v.kn,lambda:v.lambda||0.08});
+      add('M','M3',336,408,kn,0,{vt:v.vtn,w:o.w1*2,l:o.l1,kp:v.kn,lambda:v.lambda||0.08});
       gnd('G1',72,276,'V1.b'); gnd('G2',72,396,'V2.b'); gnd('G3',72,504,'V3.b'); gnd('G4',336,480,'M3.b');
       wire('V1.a','F1.b'); wire('V1.a','F2.b'); wire('F1.a','F1.ctrl'); wire('F1.ctrl','F2.ctrl');
       wire('F1.a','M1.a'); wire('F2.a','M2.a'); wire('M1.b','M3.a'); wire('M2.b','M3.a');
@@ -418,9 +418,9 @@ const StudioExport=(()=>{
       const {p,add,wire,gnd,port} = mkProj('IC NMOS Current Mirror ('+v.w+'/'+v.l+' µm)', 'dc', {probes:['v:J1.a','i:R1','',''],layer:'icop'});
       add('V','V1',96,216,v.vdd,1);
       add('R','Rref',216,120,Math.max(100,(v.vdd-v.vtn-0.3)/Math.max(1e-5,(v.iref||100)*1e-6)),1);
-      add('M','M1',216,252,kp,0,{vt:v.vtn,w:v.w,l:v.l,kp:v.kn});
+      add('M','M1',216,252,kp,0,{vt:v.vtn,w:v.w,l:v.l,kp:v.kn,lambda:v.lambda||0.08});
       add('R','R1',384,120,Math.max(100,v.rd*1000),1);
-      add('M','M2',384,252,kp*(v.mult||2),0,{vt:v.vtn,w:v.w,l:v.l,mult:v.mult||2,kp:v.kn});
+      add('M','M2',384,252,kp*(v.mult||2),0,{vt:v.vtn,w:v.w,l:v.l,mult:v.mult||2,kp:v.kn,lambda:v.lambda||0.08});
       gnd('G1',96,288,'V1.b'); gnd('G2',216,336,'M1.b'); gnd('G3',384,336,'M2.b');
       wire('V1.a','Rref.a'); wire('V1.a','R1.a'); wire('Rref.b','M1.a'); wire('M1.a','M1.ctrl');
       wire('M1.ctrl','M2.ctrl'); wire('R1.b','M2.a'); port('J1',468,204,'OUT','M2.a');
@@ -431,8 +431,8 @@ const StudioExport=(()=>{
     const {p,add,wire,gnd,port} = mkProj('IC CMOS Active-Load ('+topo+')', 'dc', {probes:['v:J1.a','i:M1','',''],layer:'icop'});
     add('V','V1',96,216,v.vdd,1);
     add('V','V2',96,336,Math.min(v.vdd,v.vtn+0.35),1);
-    add('F','F1',276,144,Math.max(1e-4,(v.kp||90)*1e-6*(v.w*2/Math.max(0.05,v.l))),0,{vt:v.vtp||0.5,w:v.w*2,l:v.l,kp:v.kp||90});
-    add('M','M1',276,288,Math.max(1e-4,v.kn*1e-6*(v.w/Math.max(0.05,v.l))),0,{vt:v.vtn,w:v.w,l:v.l,kp:v.kn});
+    add('F','F1',276,144,Math.max(1e-4,(v.kp||90)*1e-6*(v.w*2/Math.max(0.05,v.l))),0,{vt:v.vtp||0.5,w:v.w*2,l:v.l,kp:v.kp||90,lambda:v.lambda||0.08});
+    add('M','M1',276,288,Math.max(1e-4,v.kn*1e-6*(v.w/Math.max(0.05,v.l))),0,{vt:v.vtn,w:v.w,l:v.l,kp:v.kn,lambda:v.lambda||0.08});
     gnd('G1',96,276,'V1.b'); gnd('G2',96,396,'V2.b'); gnd('G3',276,360,'M1.b');
     wire('V1.a','F1.b'); wire('F1.a','M1.a'); wire('V2.a','M1.ctrl'); wire('V2.a','F1.ctrl');
     port('J1',372,216,'OUT','M1.a');
@@ -738,6 +738,28 @@ const StudioExport=(()=>{
     });
   }
 
-  return {blocks,customBlocks,saveCustomBlock,insertBlock,insertSheet,pcbSummary,sendToPcb,kicadSch,spice,bomCsv,reportMd,projectJson,
+  function xschemSch(s,m){
+    const symMap={R:'devices/res.sym',C:'devices/capa.sym',L:'devices/ind.sym',V:'devices/vsource.sym',I:'devices/isource.sym',
+      D:'devices/diode.sym',Z:'devices/diode.sym',Q:'devices/npn.sym',P:'devices/pnp.sym',
+      M:'devices/nmos4.sym',F:'devices/pmos4.sym',G:'devices/gnd.sym',J:'devices/lab_pin.sym',O:'devices/ampli.sym',U:'devices/vsource.sym',E:'devices/vcvs.sym',H:'devices/vccs.sym'};
+    const lines=['v {xschem version=3.4.5 file_version=1.2}','G {}','K {}','V {}','S {}','E {}'];
+    for(const p of s.parts){
+      const x=Math.round(p.x/12)*20, y=Math.round(p.y/12)*20, sym=symMap[p.t]||'devices/res.sym';
+      const attr=p.t==='G'?'lab=GND':p.t==='J'?'lab='+(p.label||p.id):
+        'MF'.includes(p.t)?'name='+p.id+(p.w&&p.l?' W='+p.w+'u L='+p.l+'u m='+(p.mult||1):' value='+p.v):
+        'name='+p.id+' value='+p.v;
+      lines.push('C {'+sym+'} '+x+' '+y+' '+(p.rot||0)+' '+(p.flip?1:0)+' {'+attr+'}');
+    }
+    for(const w of s.wires){
+      const pts=StudioDrawing.route(s,m,w), net=m.names[w[0]];
+      for(let i=1;i<pts.length;i++){
+        const [x1,y1]=pts[i-1],[x2,y2]=pts[i];
+        lines.push('N '+Math.round(x1/12)*20+' '+Math.round(y1/12)*20+' '+Math.round(x2/12)*20+' '+Math.round(y2/12)*20+' { lab='+net+' }');
+      }
+    }
+    return lines.join('\n')+'\n';
+  }
+
+  return {blocks,customBlocks,saveCustomBlock,insertBlock,insertSheet,pcbSummary,sendToPcb,kicadSch,xschemSch,spice,bomCsv,reportMd,projectJson,
     buildFromAnalog,buildFromIc,buildFromPcb,buildFromDsp,buildFromAnt,buildFromRfFilter,importSpice,simplifiedModels};
 })();

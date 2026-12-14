@@ -116,9 +116,12 @@ function schSolve(m,f=0,dt=0,prev=null,level=1,ctx=null){
 }
 
 const StudioMath=(()=>{
-  function models(m,prev,ambient=25){
+  function models(m,prev,ambient=25,corner='TT'){
     const out={};
-    const vt=0.02585*((ambient+273.15)/298.15);
+    const cTemp=corner==='FF'?-40:corner==='SS'?125:ambient;
+    const vt=0.02585*((cTemp+273.15)/298.15);
+    const dvth=corner==='FF'?-0.06:corner==='SS'?0.06:0;
+    const muMul=corner==='FF'?1.15:corner==='SS'?0.85:1;
     const voltage=k=>prev?.v[k]?.[0]??0;
     for(const p of m.parts){
       if(p.t==='U')out[p.id]={vin:voltage(p.ctrl)};
@@ -158,23 +161,27 @@ const StudioMath=(()=>{
         law(b,a,alpha*ib-ir,[[a,-gr],[b,alpha*gb],[c,gr-alpha*gb]]);
         law(b,c,(1-alpha)*ib+(1-reverse)*ir,[[a,(1-reverse)*gr],[b,(1-alpha)*gb],[c,-(1-alpha)*gb-(1-reverse)*gr]]);
       }else if(p.t==='F'){
+        const pvt=Math.max(0.05,(p.vt||0)+dvth), pkp=p.v*muMul, lam=p.lambda||0;
         if(p.ron){
-          const g=-u>p.vt?1/p.ron:1e-10;
+          const g=-u>pvt?1/p.ron:1e-10;
           law(a,b,g*v,[[a,g],[b,-g]]);continue;
         }
-        const vsg=-u,vsd=-v,d=Math.abs(vsd),over=Math.max(0,vsg-Math.min(0,vsd)-p.vt),x=Math.min(over,d);
-        const gm=p.v*x,gd=p.v*(over-x)+1e-10;
-        const i=Math.sign(vsd)*gm*(over-.5*x)+vsd*1e-10;
+        const vsg=-u,vsd=-v,d=Math.abs(vsd),over=Math.max(0,vsg-Math.min(0,vsd)-pvt),x=Math.min(over,d);
+        const i0=pkp*x*(over-.5*x), clm=1+lam*d;
+        const gm=pkp*x*clm, gd=pkp*(over-x)*clm+lam*i0+1e-10;
+        const i=Math.sign(vsd)*i0*clm+vsd*1e-10;
         law(b,a,i,vsd>=0?[[a,-gd],[b,gd+gm],[c,-gm]]:[[a,-gd-gm],[b,gd],[c,gm]]);
       }else{
+        const pvt=Math.max(0.05,(p.vt||0)+dvth), pkp=p.v*muMul, lam=p.lambda||0;
         if(p.ron){
-          const g=u>p.vt?1/p.ron:1e-10;
+          const g=u>pvt?1/p.ron:1e-10;
           law(a,b,g*v,[[a,g],[b,-g]]);continue;
         }
-        // Symmetric square law, K in A/V², small off-state conductance.
-        const d=Math.abs(v),over=Math.max(0,u-Math.min(0,v)-p.vt),x=Math.min(over,d);
-        const gm=p.v*x,gd=p.v*(over-x)+1e-10;
-        const i=Math.sign(v)*gm*(over-.5*x)+v*1e-10;
+        // Symmetric square law + channel-length modulation, K in A/V².
+        const d=Math.abs(v),over=Math.max(0,u-Math.min(0,v)-pvt),x=Math.min(over,d);
+        const i0=pkp*x*(over-.5*x), clm=1+lam*d;
+        const gm=pkp*x*clm, gd=pkp*(over-x)*clm+lam*i0+1e-10;
+        const i=Math.sign(v)*i0*clm+v*1e-10;
         law(a,b,i,v>=0?[[a,gd],[b,-gd-gm],[c,gm]]:[[a,gd+gm],[b,-gd],[c,-gm]]);
       }
     }
@@ -209,11 +216,11 @@ const StudioMath=(()=>{
       p.shape==='Step'?(t>0?1:0):f<p.duty/100?1:-1;
     return p.offset+p.amp*q;
   }
-  function solve(m,source,dt=0,prev=null,ambient=25){
+  function solve(m,source,dt=0,prev=null,ambient=25,corner='TT'){
     let last=prev;
     const devices=m.parts.filter(p=>'DZQPMFOU'.includes(p.t));
     for(let iter=0;iter<100;iter++){
-      const op=schSolve(m,0,dt,prev,1,{models:models(m,last,ambient),source,last});
+      const op=schSolve(m,0,dt,prev,1,{models:models(m,last,ambient,corner),source,last});
       if(!devices.length)return op;
       let diff=0;
       for(const k of Object.keys(op.v))diff=Math.max(diff,Math.abs(op.v[k][0]-(last?.v[k][0]??0)));
@@ -233,8 +240,8 @@ const StudioMath=(()=>{
     throw Error('DC iteration did not converge. Check device bias, feedback and supply values.');
   }
   function transient(m,s,emit){
-    const amb=s.ambient??25;
-    let t=0,prev=solve(m,p=>wave(p,0),0,null,amb),dt=s.duration/200,attempts=0;
+    const amb=s.ambient??25, cor=s.corner||'TT';
+    let t=0,prev=solve(m,p=>wave(p,0),0,null,amb,cor),dt=s.duration/200,attempts=0;
     emit(0,prev);
     const signals=m.parts.filter(p=>['V','I'].includes(p.t)&&!['DC','Step'].includes(p.shape));
     const ceiling=Math.min(s.duration/120,...signals.map(p=>1/(p.hz*Math.max(48,2*(p.samples?.length||0)))));
@@ -251,9 +258,9 @@ const StudioMath=(()=>{
       const src=p=>wave(p,p.shape==='Pulse'?next-dt*1e-8:next);
       let coarse,fine;
       try{
-        coarse=solve(m,src,dt,prev,amb);
-        const half=solve(m,p=>wave(p,t+dt/2),dt/2,prev,amb);
-        fine=solve(m,src,dt/2,half,amb);
+        coarse=solve(m,src,dt,prev,amb,cor);
+        const half=solve(m,p=>wave(p,t+dt/2),dt/2,prev,amb,cor);
+        fine=solve(m,src,dt/2,half,amb,cor);
       }catch(err){if(dt<tiny*10)throw err;dt/=4;continue;}
       let err=0;
       for(const k of Object.keys(fine.v)){
@@ -267,8 +274,8 @@ const StudioMath=(()=>{
   }
   function calculate(s,m){
     const points=[],issues=[],peaks=new Map(),ripple={};let lastTime=0;
-    const amb=s.ambient??25;
-    const bias=solve(m,p=>p.v,0,null,amb);
+    const amb=s.ambient??25, cor=s.corner||'TT';
+    const bias=solve(m,p=>p.v,0,null,amb,cor);
     function emit(x,op){
       const values=s.probes.map(probe=>{
         const [type,id]=probe.split(':');
@@ -307,7 +314,7 @@ const StudioMath=(()=>{
     if(s.mode==='ac'){
       if(!(s.end>s.start))throw Error('End frequency must exceed start frequency.');
       if(!m.parts.some(p=>p.id===s.drive&&['V','I'].includes(p.t)))throw Error('Select an independent source for AC excitation.');
-      const ctx={models:models(m,bias,amb)};
+      const ctx={models:models(m,bias,amb,cor)};
       for(let i=0;i<s.points;i++){
         const f=s.start*(s.end/s.start)**(i/(s.points-1));
         emit(f,schSolve(m,f,0,null,1,ctx));
@@ -320,7 +327,7 @@ const StudioMath=(()=>{
       try{
         for(let j=0;j<s.points;j++){
           part.v=s.lo+(s.hi-s.lo)*j/(s.points-1);
-          emit(part.v,solve(m,p=>p.v,0,null,amb));
+          emit(part.v,solve(m,p=>p.v,0,null,amb,cor));
         }
       }finally{part.v=initial;}
     }
