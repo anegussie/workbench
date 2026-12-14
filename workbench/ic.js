@@ -460,17 +460,17 @@ function icSpiceNetlist(s,circuit){
   return deck.replace(/\.end\s*$/,['.control','set wr_singlescale','set wr_vecnames','op',...opCmd,sweep,...traces,...noiseCmd,'quit','.endc','.end',''].join('\n'));
 }
 function icOtaStbDeck(s){
-  const base=icReferenceDeck(s,'ota'), fold=s.ota.topo==='folded';
-  const fb=fold?'Vref inp vcm dc 0\nLfb out inn 1e6\nCinj inn acsrc 1e6\nVac acsrc 0 ac 1':'Vref inn vcm dc 0\nLfb out inp 1e6\nCinj inp acsrc 1e6\nVac acsrc 0 ac 1';
-  const probe=fold?'-v(out)/v(inn)':'-v(out)/v(inp)';
+  const base=icReferenceDeck(s,'ota'), s1=['folded','telescopic','telescope'].includes(s.ota.topo);
+  const fb=s1?'Vref inp vcm dc 0\nLfb out inn 1e6\nCinj inn acsrc 1e6\nVac acsrc 0 ac 1':'Vref inn vcm dc 0\nLfb out inp 1e6\nCinj inp acsrc 1e6\nVac acsrc 0 ac 1';
+  const probe=s1?'-v(out)/v(inn)':'-v(out)/v(inp)';
   return '* Closed-loop DC-feedback AC stability (STB) testbench\n'+
     base.replace(/^Vin .*\nVref .*$/m,fb).replace(/\.end\s*$/,'.control\nset wr_singlescale\nset wr_vecnames\nop\nac dec 20 10 1g\nlet loop_t = '+probe+'\nlet gain_db = db(loop_t)\nlet phase_deg = 180/pi*ph(loop_t)\nwrdata ic-wave.txt gain_db phase_deg\nquit\n.endc\n.end\n');
 }
 function icOtaStepDeck(s){
-  const base=icReferenceDeck(s,'ota'), v0=(s.values.vdd/2-0.05).toFixed(3), v1=(s.values.vdd/2+0.05).toFixed(3), fold=s.ota.topo==='folded';
-  const stim=fold?'Vin inp 0 pulse('+v0+' '+v1+' 10n 50p 50p 1u 2u)\nVfb inn out 0':'Vin inn 0 pulse('+v0+' '+v1+' 10n 50p 50p 1u 2u)\nVfb inp out 0';
+  const base=icReferenceDeck(s,'ota'), v0=(s.values.vdd/2-0.05).toFixed(3), v1=(s.values.vdd/2+0.05).toFixed(3), s1=['folded','telescopic','telescope'].includes(s.ota.topo);
+  const stim=s1?'Vin inp 0 pulse('+v0+' '+v1+' 10n 50p 50p 1u 2u)\nVfb inn out 0':'Vin inn 0 pulse('+v0+' '+v1+' 10n 50p 50p 1u 2u)\nVfb inp out 0';
   return '* Unity-gain OTA large-signal step settling testbench\n'+
-    base.replace(/^Vcm .*\nVin .*\nVref .*$/m,stim).replace(/\.end\s*$/,'.control\nset wr_singlescale\nset wr_vecnames\ntran 100p 200n\nlet v_in = v('+(fold?'inp':'inn')+')\nlet v_out = v(out)\nwrdata ic-wave.txt v_in v_out\nquit\n.endc\n.end\n');
+    base.replace(/^Vcm .*\nVin .*\nVref .*$/m,stim).replace(/\.end\s*$/,'.control\nset wr_singlescale\nset wr_vecnames\ntran 100p 200n\nlet v_in = v('+(s1?'inp':'inn')+')\nlet v_out = v(out)\nwrdata ic-wave.txt v_in v_out\nquit\n.endc\n.end\n');
 }
 function icPvtSpiceTb(s,circuit='ota'){
   const base=icReferenceDeck(s,circuit), c=s.corners, p=s.values, d=c.vddTol/100;
@@ -698,26 +698,26 @@ function icParseSta(text){
 }
 function icPlot(node,trace,col,overlay=null){
   const {rows,log,head}=trace,scale=x=>log?Math.log10(x):x;
+  const ovs=overlay?(Array.isArray(overlay)?overlay:[overlay]):[];
   const min=scale(rows[0][0]),max=scale(rows.at(-1)[0]);
   let lo=Infinity,hi=-Infinity;
   for(const a of rows){lo=Math.min(lo,a[col]);hi=Math.max(hi,a[col]);}
-  if(overlay) for(const a of overlay.rows){if(Number.isFinite(a[1])){lo=Math.min(lo,a[1]);hi=Math.max(hi,a[1]);}}
+  for(const ov of ovs) for(const a of ov.rows){if(Number.isFinite(a[1])){lo=Math.min(lo,a[1]);hi=Math.max(hi,a[1]);}}
   const x=a=>90+550*(scale(a[0])-min)/(max-min),y=v=>hi===lo?116:205-180*(v-lo)/(hi-lo);
   const points=rows.map(a=>x(a).toFixed(2)+','+y(a[col]).toFixed(2)).join(' ');
-  const ovPts=overlay?overlay.rows.map(a=>x(a).toFixed(2)+','+y(a[1]).toFixed(2)).join(' '):'';
+  const ovLines=ovs.map(ov=>'<polyline points="'+ov.rows.map(a=>x(a).toFixed(2)+','+y(a[1]).toFixed(2)).join(' ')+'" stroke="'+(ov.color||'var(--orange)')+'" stroke-width="1.6" stroke-dasharray="5 3" fill="none"/>').join('');
   node.innerHTML='<svg viewBox="0 0 680 250" role="img" aria-label="'+esc(head[col])+'" style="width:100%;max-height:320px">'+
     [0,.25,.5,.75,1].map(t=>'<path d="M90 '+(25+180*t)+'h550" stroke="var(--muted)" opacity=".22"/><text x="80" y="'+(29+180*t)+'" text-anchor="end" fill="var(--muted)" font-size="12">'+icFmt(hi-(hi-lo)*t)+'</text>').join('')+
-    '<polyline points="'+points+'" stroke="var(--cyan)" stroke-width="2" fill="none"/>'+
-    (ovPts?'<polyline points="'+ovPts+'" stroke="var(--orange)" stroke-width="1.8" stroke-dasharray="5 3" fill="none"/>':'')+
+    '<polyline points="'+points+'" stroke="var(--cyan)" stroke-width="2" fill="none"/>'+ovLines+
     '<line y1="22" y2="206" stroke="var(--orange)" />'+
-    '<g fill="var(--muted)" font-size="13"><text x="90" y="232">'+icFmt(rows[0][0])+'</text><text x="360" y="232" text-anchor="middle">'+esc(trace.axis||(log?'Frequency · Hz (log)':head[0]==='time'?'Time · s':head[0]==='temp-sweep'?'Temperature · °C':'Voltage · V'))+(overlay?' · dashed: '+esc(overlay.label):'')+'</text><text x="640" y="232" text-anchor="end">'+icFmt(rows.at(-1)[0])+'</text></g></svg>'+
+    '<g fill="var(--muted)" font-size="13"><text x="90" y="232">'+icFmt(rows[0][0])+'</text><text x="360" y="232" text-anchor="middle">'+esc(trace.axis||(log?'Frequency · Hz (log)':head[0]==='time'?'Time · s':head[0]==='temp-sweep'?'Temperature · °C':'Voltage · V'))+(ovs.length?' · dashed: '+esc(ovs.map(o=>o.label).join(' / ')):'')+'</text><text x="640" y="232" text-anchor="end">'+icFmt(rows.at(-1)[0])+'</text></g></svg>'+
     '<input style="width:100%" type="range" min="0" max="'+(rows.length-1)+'" aria-label="Trace sample"><output></output>';
   const input=node.querySelector('input'),svg=node.querySelector('svg');
   const move=i=>{
     const a=rows[i];input.value=i;
     for(const attr of ['x1','x2']) node.querySelector('line').setAttribute(attr,x(a));
     let txt=a.map((v,k)=>head[k]+' '+icFmt(v)).join(' · ');
-    if(overlay&&overlay.rows[i]) txt+=' · '+overlay.label+' '+icFmt(overlay.rows[i][1])+' (Δ '+icFmt(a[col]-overlay.rows[i][1])+')';
+    for(const ov of ovs) if(ov.rows[i]) txt+=' · '+ov.label+' '+icFmt(ov.rows[i][1])+(ovs.length===1?' (Δ '+icFmt(a[col]-ov.rows[i][1])+')':'');
     node.querySelector('output').textContent=txt;
   };
   input.oninput=()=>move(+input.value);
@@ -754,7 +754,15 @@ function icResultPanel(box,s){
       const plotCol=col=>{
         let ov=null;
         if(t2&&t2.head[0]===t.head[0]&&col<t2.head.length) ov={rows:t.rows.map((r,i)=>[r[0],t2.rows[Math.min(i,t2.rows.length-1)][col]]),label:t2.stage+' · '+t2.name};
-        else if(isAc&&ui('icOvOta')?.checked&&(t.head[col]==='gain_db'||t.head[col]==='phase_deg')){
+        else if(isAc&&ui('icOvPvt')?.checked&&(t.head[col]==='gain_db'||t.head[col]==='phase_deg')){
+          const freqs=t.rows.map(r=>r[0]), idx=t.head[col]==='gain_db'?1:2, c=s.corners, d=(c.vddTol||10)/100;
+          const mk=(cn,vMul,temp,color)=>{
+            const cs={...s,values:{...s.values,vdd:s.values.vdd*vMul,temp,vtn:s.values.vtn+cn.dvtn,vtp:s.values.vtp+cn.dvtp,kn:s.values.kn*cn.mkn,kp:s.values.kp*cn.mkp}};
+            return {rows:icOtaBodeAt(cs,freqs).map(r=>[r[0],r[idx]]),label:cn.name,color};
+          };
+          const lc=icLegacyCorners(s), by=n=>lc.find(x=>x.name===n)||lc[0];
+          ov=[mk(by('TT'),1,s.values.temp,'var(--orange)'),mk(by('SS'),1-d,c.tMax||125,'#ef4444'),mk(by('FF'),1+d,c.tMin??-40,'#22c55e')];
+        }else if(isAc&&ui('icOvOta')?.checked&&(t.head[col]==='gain_db'||t.head[col]==='phase_deg')){
           const bode=icOtaBodeAt(s,t.rows.map(r=>r[0]));
           ov={rows:bode.map(r=>[r[0],t.head[col]==='gain_db'?r[1]:r[2]]),label:'Analytical OTA'};
         }else if(t.snmMetrics) ov={rows:t.snmMetrics.mirror,label:'Mirrored VTC (butterfly)'};
@@ -784,10 +792,11 @@ function icResultPanel(box,s){
       }
       ui('icTrace').innerHTML='<h4>'+esc(t.stage+' · '+t.name+' · '+t.rows.length+' points')+(t2?' vs '+esc(t2.stage+' · '+t2.name):'')+'</h4>'+
         '<div class="ic-actions"><label>Signal<select id="icSignal">'+t.head.slice(1).map((h,i)=>icOption(i+1,h,1)).join('')+'</select></label>'+
-        (isAc&&!t2?'<label style="display:inline-flex;align-items:center;gap:6px"><input id="icOvOta" type="checkbox" checked>Overlay analytical OTA</label>':'')+'</div><div id="icGraph"></div>'+
+        (isAc&&!t2?'<label style="display:inline-flex;align-items:center;gap:6px"><input id="icOvOta" type="checkbox" checked>Overlay analytical OTA</label><label style="display:inline-flex;align-items:center;gap:6px"><input id="icOvPvt" type="checkbox">Overlay TT/SS/FF corners</label>':'')+'</div><div id="icGraph"></div>'+
         (cmpRows.length?icTable(['Metric','Analytical',t.stage,'Δ (Sim − Est)'],cmpRows):'');
       ui('icSignal').onchange=e=>plotCol(+e.target.value);
       if(ui('icOvOta')) ui('icOvOta').onchange=()=>plotCol(+ui('icSignal').value);
+      if(ui('icOvPvt')) ui('icOvPvt').onchange=()=>plotCol(+ui('icSignal').value);
       plotCol(1);
     }
     ui('icOpBox').innerHTML='';

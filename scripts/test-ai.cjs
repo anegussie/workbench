@@ -108,6 +108,13 @@ function check(name, cond, detail = '') {
     TOOL_DEFS.length === 15 && tOut.z0Ohm > 40 && tOut.z0Ohm < 55 &&
     mimeFor('datasheet.pdf') === 'application/pdf' && mimeFor('sch.png') === 'image/png');
 
+  // 9. PDK smoke calibration & folded/telescopic STB decks
+  const { runPdkSmoke, toBsim4Deck } = require('./pdk-smoke.cjs');
+  const pdkRes = runPdkSmoke({ node: 'sky130', topo: 'telescopic', ngspice: '/nonexistent' });
+  const bsim = toBsim4Deck('.model nch nmos\n.model pch pmos\nM1 d g s 0 nch w=10u l=0.5u\n', 'sky130', '/pdk/sky130.lib.spice', 'tt');
+  check('pdk-smoke evaluates telescopic OTA and rewrites BSIM4 subckt calls',
+    pdkRes.ok === true && pdkRes.analytical.gainDb > 60 && bsim.includes('XM1 d g s 0 sky130_fd_pr__nfet_01v8 W=10 L=0.5'));
+
   console.log('------------------------------------------------------------');
   console.log(`${passed} passed, ${failed} failed`);
   if (failed) process.exit(1);

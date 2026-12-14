@@ -38,6 +38,8 @@ if (!pw) throw new Error("Playwright not found");
       "ic_ota_miller.cir": icSpiceNetlist(icSkyOtaPreset(), "ota"),
       "ic_ota_folded.cir": icSpiceNetlist({...icSkyOtaPreset(), ota:{...icSkyOtaPreset().ota, topo:"folded"}}, "ota"),
       "ic_ota_stb.cir": icOtaStbDeck(icSkyOtaPreset()),
+      "ic_ota_folded_stb.cir": icOtaStbDeck({...icSkyOtaPreset(), ota:{...icSkyOtaPreset().ota, topo:"folded"}}),
+      "ic_ota_telescopic_stb.cir": icOtaStbDeck({...icSkyOtaPreset(), ota:{...icSkyOtaPreset().ota, topo:"telescopic"}}),
       "ic_ota_step.cir": icOtaStepDeck(icSkyOtaPreset()),
       "ic_ota_pvt.cir": icPvtSpiceTb(icSkyOtaPreset(), "ota"),
       "ic_ota.sch": icXschemExport(icSkyOtaPreset(), "ota", false),
@@ -79,11 +81,39 @@ if command -v python3 >/dev/null 2>&1; then
 fi
 
 if command -v ngspice >/dev/null 2>&1; then
-  ngspice -b "$OUT/circuit.cir" >/dev/null
+  ngspice -b "$OUT/circuit.cir" >"$OUT/circuit.log" 2>&1
   echo "  ok  ngspice -b circuit.cir"
+  node -e '
+    const fs = require("fs");
+    const log = fs.readFileSync(process.argv[1], "utf8");
+    const pts = [];
+    for (const line of log.split(/\r?\n/)) {
+      const m = line.trim().match(/^\d+\s+([+-]?\d+\.\d+e[+-]?\d+)\s+([+-]?\d+\.\d+e[+-]?\d+)/i);
+      if (m) pts.push([+m[1], +m[2]]);
+    }
+    if (pts.length < 20) throw new Error("circuit.cir: too few AC points (" + pts.length + ")");
+    const pb = pts[0][1], sb = pts[pts.length - 1][1];
+    const fc = pts.find(p => p[1] <= pb - 3);
+    if (!(pb > -1 && pb < 1)) throw new Error("circuit.cir passband gain out of range: " + pb);
+    if (!fc || fc[0] < 4000 || fc[0] > 8000) throw new Error("circuit.cir -3dB fc out of range: " + (fc && fc[0]));
+    if (!(sb < -35)) throw new Error("circuit.cir stopband gain too high: " + sb);
+    console.log("  ok  circuit.cir numeric: pb=" + pb.toFixed(2) + "dB fc=" + Math.round(fc[0]) + "Hz sb=" + sb.toFixed(1) + "dB");
+  ' "$OUT/circuit.log"
   for cir in "$OUT"/ic_ota_*.cir "$OUT"/ic_study_*_mos.cir "$OUT"/ana_*.cir; do
-    (cd "$OUT" && ngspice -b "$(basename "$cir")" >/dev/null 2>&1)
-    echo "  ok  ngspice -b $(basename "$cir")"
+    base="$(basename "$cir")"
+    (cd "$OUT" && ngspice -b "$base" >"$OUT/${base}.log" 2>&1)
+    echo "  ok  ngspice -b $base"
+    if [ "$base" = "ic_ota_stb.cir" ] || [ "$base" = "ic_ota_folded_stb.cir" ] || [ "$base" = "ic_ota_telescopic_stb.cir" ]; then
+      node -e '
+        const fs = require("fs");
+        const { loadIcRuntime } = require(process.argv[2] + "/scripts/ic-cli.cjs");
+        const tr = loadIcRuntime().icParseTrace(fs.readFileSync(process.argv[1], "utf8"), process.argv[3]);
+        const g0 = tr.rows[0][1], ugf = tr.unity ? tr.unity / 1e6 : 0, pm = tr.pm;
+        const minG = process.argv[3].includes("folded") ? 30 : 45;
+        if (!(g0 > minG && ugf > 10 && pm > 30)) throw new Error(process.argv[3] + " numeric fail: gain=" + g0 + " ugf=" + ugf + " pm=" + pm);
+        console.log("  ok  " + process.argv[3] + " numeric: gain=" + g0.toFixed(1) + "dB ugf=" + ugf.toFixed(1) + "MHz pm=" + pm.toFixed(1) + "deg");
+      ' "$OUT/ic-wave.txt" "$ROOT" "$base"
+    fi
   done
 else
   echo "  skip ngspice (not installed)"
@@ -96,6 +126,57 @@ if command -v verilator >/dev/null 2>&1; then
   done
 else
   echo "  skip verilator (not installed)"
+fi
+
+if command -v iverilog >/dev/null 2>&1 && command -v vvp >/dev/null 2>&1; then
+  cat >"$OUT/tb_nco.sv" <<'EOF'
+module tb;
+  reg clk=0, rst_n=0, en=1;
+  wire signed [15:0] sin_out;
+  nco_dds dut(.clk(clk),.rst_n(rst_n),.en(en),.sin_out(sin_out));
+  always #5 clk = ~clk;
+  integer max_v = 0, min_v = 0, i;
+  initial begin
+    #12 rst_n = 1;
+    for (i = 0; i < 20; i = i + 1) begin
+      @(posedge clk); #1;
+      if (sin_out > max_v) max_v = sin_out;
+      if (sin_out < min_v) min_v = sin_out;
+    end
+    if (max_v < 20000 || min_v > -20000) begin $display("FAIL NCO max=%0d min=%0d", max_v, min_v); $fatal(1); end
+    $display("PASS NCO max=%0d min=%0d", max_v, min_v);
+    $finish;
+  end
+endmodule
+EOF
+  iverilog -g2012 -o "$OUT/tb_nco.vvp" "$OUT/dsp_nco.sv" "$OUT/tb_nco.sv"
+  vvp "$OUT/tb_nco.vvp" | grep -q "PASS NCO"
+  echo "  ok  iverilog functional sim dsp_nco.sv"
+  cat >"$OUT/tb_ddc.sv" <<'EOF'
+module tb;
+  reg clk=0, rst_n=0, valid_in=1;
+  reg signed [15:0] x_in=16'sd16384, lo_cos=16'sd16384, lo_sin=16'sd16384;
+  wire valid_out;
+  wire signed [15:0] i_out, q_out;
+  ddc_iq_mixer dut(.clk(clk),.rst_n(rst_n),.valid_in(valid_in),.x_in(x_in),.lo_cos(lo_cos),.lo_sin(lo_sin),.valid_out(valid_out),.i_out(i_out),.q_out(q_out));
+  always #5 clk = ~clk;
+  initial begin
+    #12 rst_n = 1;
+    repeat (4) @(posedge clk);
+    #1;
+    if (!valid_out || i_out < 7000 || i_out > 9000 || q_out > -7000 || q_out < -9000) begin
+      $display("FAIL DDC valid=%0d i=%0d q=%0d", valid_out, i_out, q_out); $fatal(1);
+    end
+    $display("PASS DDC i=%0d q=%0d", i_out, q_out);
+    $finish;
+  end
+endmodule
+EOF
+  iverilog -g2012 -o "$OUT/tb_ddc.vvp" "$OUT/dsp_ddc.sv" "$OUT/tb_ddc.sv"
+  vvp "$OUT/tb_ddc.vvp" | grep -q "PASS DDC"
+  echo "  ok  iverilog functional sim dsp_ddc.sv"
+else
+  echo "  skip iverilog (not installed)"
 fi
 
 echo "verify-exports.sh: OK"

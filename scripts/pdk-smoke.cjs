@@ -1,0 +1,146 @@
+#!/usr/bin/env node
+'use strict';
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const { loadIcRuntime } = require('./ic-cli.cjs');
+
+function detectPdk(node, explicitRoot) {
+  const roots = [
+    explicitRoot,
+    process.env.PDK_ROOT,
+    path.join(os.homedir(), '.volare', 'volare', node === 'gf180' ? 'gf180mcu' : 'sky130', 'versions'),
+    path.join(os.homedir(), '.volare'),
+    '/usr/share/pdk',
+  ].filter(Boolean);
+  const rel = node === 'gf180'
+    ? path.join('gf180mcuD', 'libs.tech', 'ngspice', 'sm141064.ngspice')
+    : path.join('sky130A', 'libs.tech', 'ngspice', 'sky130.lib.spice');
+  for (const r of roots) {
+    const direct = path.join(r, rel);
+    if (fs.existsSync(direct)) return { root: r, lib: direct };
+    if (fs.existsSync(r) && fs.statSync(r).isDirectory()) {
+      for (const sub of fs.readdirSync(r)) {
+        const cand = path.join(r, sub, rel);
+        if (fs.existsSync(cand)) return { root: path.join(r, sub), lib: cand };
+      }
+    }
+  }
+  return null;
+}
+
+function toBsim4Deck(deck, node, libPath, corner = 'tt') {
+  const isGf = node === 'gf180';
+  const section = isGf ? (corner === 'tt' ? 'typical' : corner) : corner;
+  const nMod = isGf ? 'nfet_03v3' : 'sky130_fd_pr__nfet_01v8';
+  const pMod = isGf ? 'pfet_03v3' : 'sky130_fd_pr__pfet_01v8';
+  const suffix = isGf ? 'u' : '';
+  return deck
+    .replace(/^\.model nch.*\n\.model pch.*$/m, `.lib "${libPath}" ${section}`)
+    .replace(/^(M\d+) (.+?) ([np])ch w=(\S+)u l=(\S+)u$/gm,
+      (_, id, pins, t, w, l) => `X${id} ${pins} ${t === 'n' ? nMod : pMod} W=${w}${suffix} L=${l}${suffix}`);
+}
+
+function runPdkSmoke(opts = {}) {
+  const node = (opts.node || 'sky130').toLowerCase();
+  const topo = (opts.topo || 'miller').toLowerCase();
+  const corner = opts.corner || 'tt';
+  const ngspice = opts.ngspice || 'ngspice';
+  const ctx = loadIcRuntime();
+  const s = ctx.icSkyOtaPreset();
+  if (node === 'gf180' && ctx.icNodePresets?.gf180) {
+    s.node = 'gf180';
+    Object.assign(s.values, ctx.icNodePresets.gf180.values || {});
+  }
+  s.ota.topo = topo;
+  const analytical = ctx.icEvaluateOta(s);
+  const pdk = detectPdk(node, opts.pdkRoot);
+  const rawDeck = ctx.icOtaStbDeck(s);
+  const deck = pdk ? toBsim4Deck(rawDeck, node, pdk.lib, corner) : rawDeck;
+
+  const probe = spawnSync(ngspice, ['-v'], { encoding: 'utf8' });
+  if (probe.error || probe.status !== 0) {
+    return {
+      ok: true,
+      node,
+      topo,
+      corner,
+      pdkFound: Boolean(pdk),
+      pdkLib: pdk ? pdk.lib : null,
+      ngspiceAvailable: false,
+      installHint: pdk ? null : `volare enable --pdk ${node === 'gf180' ? 'gf180mcu' : 'sky130'}`,
+      analytical: {
+        gainDb: +analytical.gainDb.toFixed(2),
+        gbwMhz: +analytical.gbwMhz.toFixed(2),
+        pmDeg: +analytical.pmDeg.toFixed(1),
+      },
+    };
+  }
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pdk-smoke-'));
+  try {
+    const cir = path.join(tmp, 'ota_stb.cir');
+    fs.writeFileSync(cir, deck, 'utf8');
+    const sim = spawnSync(ngspice, ['-b', 'ota_stb.cir'], { cwd: tmp, encoding: 'utf8', timeout: 60000 });
+    const wavePath = path.join(tmp, 'ic-wave.txt');
+    if (sim.status !== 0 || !fs.existsSync(wavePath)) {
+      return {
+        ok: false,
+        node,
+        topo,
+        mode: pdk ? 'bsim4' : 'level1',
+        pdkFound: Boolean(pdk),
+        error: (sim.stderr || sim.stdout || 'ngspice failed').slice(-400),
+      };
+    }
+    const tr = ctx.icParseTrace(fs.readFileSync(wavePath, 'utf8'), 'ota_stb');
+    const simGain = tr.rows[0][1];
+    const simUgf = tr.unity ? tr.unity / 1e6 : 0;
+    const simPm = tr.pm;
+    return {
+      ok: true,
+      node,
+      topo,
+      corner,
+      mode: pdk ? 'bsim4' : 'level1',
+      pdkFound: Boolean(pdk),
+      pdkLib: pdk ? pdk.lib : null,
+      ngspiceAvailable: true,
+      analytical: {
+        gainDb: +analytical.gainDb.toFixed(2),
+        gbwMhz: +analytical.gbwMhz.toFixed(2),
+        pmDeg: +analytical.pmDeg.toFixed(1),
+      },
+      simulated: {
+        gainDb: +simGain.toFixed(2),
+        gbwMhz: +simUgf.toFixed(2),
+        pmDeg: simPm != null ? +simPm.toFixed(1) : null,
+      },
+      delta: {
+        gainDb: +(simGain - analytical.gainDb).toFixed(2),
+        gbwMhz: +(simUgf - analytical.gbwMhz).toFixed(2),
+        pmDeg: simPm != null ? +(simPm - analytical.pmDeg).toFixed(1) : null,
+      },
+    };
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+if (require.main === module) {
+  const args = process.argv.slice(2);
+  const opts = {};
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--node') opts.node = args[++i];
+    else if (args[i] === '--topo') opts.topo = args[++i];
+    else if (args[i] === '--corner') opts.corner = args[++i];
+    else if (args[i] === '--pdk-root') opts.pdkRoot = args[++i];
+    else if (args[i] === '--ngspice') opts.ngspice = args[++i];
+  }
+  const res = runPdkSmoke(opts);
+  process.stdout.write(JSON.stringify(res, null, 2) + '\n');
+  if (!res.ok) process.exit(1);
+}
+
+module.exports = { detectPdk, toBsim4Deck, runPdkSmoke };

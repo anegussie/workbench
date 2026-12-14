@@ -19,12 +19,12 @@ jobs:
       - name: Install EDA & browser tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y ngspice verilator
+          sudo apt-get install -y ngspice verilator iverilog
           npm install --no-save playwright
           npx playwright install --with-deps chrome
 
       - name: Run build, generator, AI/MCP, and browser regression suite
         run: sh check.sh
 
-      - name: Verify all 33 external-tool exports (SPICE, KiCad, SystemVerilog, Python)
+      - name: Verify all 40 external-tool exports (SPICE, KiCad, SystemVerilog, Python)
         run: bash verify-exports.sh
