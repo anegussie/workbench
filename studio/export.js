@@ -202,5 +202,262 @@ const StudioExport=(()=>{
     return JSON.stringify({format:'STUDIO-1',project:s},null,2);
   }
 
-  return {blocks,customBlocks,saveCustomBlock,insertBlock,pcbSummary,sendToPcb,kicadSch,spice,bomCsv,reportMd,projectJson};
+  // One-click "Simulate in Studio" circuit builders for Analog, IC and PCB Schematics
+  function mkProj(name, mode, opts={}){
+    const p = StudioParts.project(name);
+    p.mode = mode; p.layer = 'all';
+    Object.assign(p, opts);
+    const add = (t,id,x,y,v,rot=0,extra={}) => { const o=create(t,id,x,y,v,rot); Object.assign(o,extra); p.parts.push(o); return o; };
+    const wire = (a,b) => p.wires.push([a,b]);
+    const gnd = (id,x,y,from) => { add('G',id,x,y,0,0); wire(from,id+'.a'); };
+    const port = (id,x,y,lbl,from) => { add('J',id,x,y,0,0,{label:lbl}); wire(from,id+'.a'); };
+    return {p, add, wire, gnd, port};
+  }
+
+  function buildFromAnalog(s, topo){
+    if(topo==='tia'){
+      const t = s.tia, r = anaEvaluateTia(s);
+      const {p,add,wire,gnd,port} = mkProj('Analog TIA ('+t.rfKohm+'k)', 'ac', {
+        start:100, end:Math.max(1e5, r.bwKhz*1000*10), drive:'I1', probes:['v:J1.a','','','']
+      });
+      add('I','I1',120,216,1e-6,1);
+      add('C','C1',216,216,t.cinPf*1e-12,1);
+      add('O','O1',360,216,1e5,0,{gbw:t.gbwMhz*1e6,sat:12});
+      add('R','R1',360,120,t.rfKohm*1000,0);
+      add('C','C2',360,60,r.cfOptPf*1e-12,0);
+      gnd('G1',120,288,'I1.b'); gnd('G2',216,288,'C1.b'); gnd('G3',288,240,'O1.ctrl');
+      wire('I1.a','C1.a'); wire('C1.a','O1.neg'); wire('O1.neg','R1.a'); wire('O1.neg','C2.a');
+      wire('R1.b','O1.a'); wire('C2.b','O1.a'); port('J1',456,216,'OUT','O1.a');
+      return p;
+    }
+    if(topo==='inamp'){
+      const a = s.inamp, G = Math.max(2, a.gain);
+      const {p,add,wire,gnd,port} = mkProj('Analog Gain Stage (G='+G+')', 'dc', {probes:['v:J1.a','','','']});
+      add('V','V1',120,216,a.vdiffMv/1000,1);
+      add('O','O1',288,216,1e5,0,{sat:Math.max(5,a.vpV)});
+      add('R','R1',288,300,1000*(G-1),0);
+      add('R','R2',192,348,1000,1);
+      gnd('G1',120,288,'V1.b'); gnd('G2',192,420,'R2.b');
+      wire('V1.a','O1.ctrl'); wire('O1.a','R1.b'); wire('R1.a','O1.neg'); wire('O1.neg','R2.a');
+      port('J1',396,216,'OUT','O1.a');
+      return p;
+    }
+    if(topo==='smps'){
+      const q = s.smps, r = anaEvaluateSmps(s);
+      const fsw = q.fswKhz*1000;
+      const {p,add,wire,gnd,port} = mkProj('Analog '+q.topo.toUpperCase()+' Stage', 'time', {
+        duration:12/fsw, probes:['v:J1.a','i:L1','','']
+      });
+      add('V','V1',120,216,q.voutV,1,{shape:'Pulse',offset:0,amp:q.vinV,hz:fsw,duty:Math.round(r.D*100)});
+      add('L','L1',240,168,r.lUh*1e-6,0,{dcr:0.05});
+      add('C','C1',348,240,q.coutUf*1e-6,1,{esr:q.esrMohm/1000});
+      add('R','R1',444,240,Math.max(0.5,q.voutV/q.ioutA),1);
+      gnd('G1',120,288,'V1.b'); gnd('G2',348,312,'C1.b'); gnd('G3',444,312,'R1.b');
+      wire('V1.a','L1.a'); wire('L1.b','C1.a'); wire('L1.b','R1.a'); port('J1',516,168,'OUT','L1.b');
+      return p;
+    }
+    if(topo==='adc'){
+      const a = s.adc, r = anaEvaluateAdc(s);
+      const {p,add,wire,gnd,port} = mkProj('SAR ADC Kickback RC', 'time', {
+        duration:Math.max(1e-7, a.tacqNs*1e-9*2), probes:['v:J1.a','v:V1.a','','']
+      });
+      add('V','V1',120,216,a.vrefV/2,1,{shape:'Step',offset:0,amp:a.vrefV/2});
+      add('R','R1',240,168,r.rfltSnap,0);
+      add('C','C1',348,240,r.cfltPf*1e-12,1);
+      gnd('G1',120,288,'V1.b'); gnd('G2',348,312,'C1.b');
+      wire('V1.a','R1.a'); wire('R1.b','C1.a'); port('J1',420,168,'OUT','R1.b');
+      return p;
+    }
+    if(topo==='refldo'){
+      const q = s.refldo;
+      const {p,add,wire,gnd,port} = mkProj('LC Pi-Filter + LDO + Ref RC', 'ac', {
+        start:10, end:Math.max(1e6,q.smpsFswKhz*2000), drive:'V1', probes:['v:J1.a','','','']
+      });
+      add('V','V1',96,216,q.vinMinV,1);
+      add('L','L1',192,168,q.piLuh*1e-6,0,{dcr:0.1});
+      add('C','C1',276,240,q.piCuf*1e-6,1);
+      add('R','R1',360,168,q.refRohm,0);
+      add('C','C2',444,240,q.refCuf*1e-6,1);
+      gnd('G1',96,288,'V1.b'); gnd('G2',276,312,'C1.b'); gnd('G3',444,312,'C2.b');
+      wire('V1.a','L1.a'); wire('L1.b','C1.a'); wire('L1.b','R1.a'); wire('R1.b','C2.a');
+      port('J1',516,168,'OUT','R1.b');
+      return p;
+    }
+    // Default: Active Filter (Sallen-Key Stage 1)
+    const f = s.filter, r = anaEvaluateFilter(s), st = r.stages[0];
+    const {p,add,wire,gnd,port} = mkProj('Analog Filter ('+icFmt(f.f0Hz)+' Hz)', 'ac', {
+      start:Math.max(1,f.f0Hz*0.05), end:f.f0Hz*20, drive:'V1', probes:['v:J1.a','','','']
+    });
+    add('V','V1',96,216,1,1);
+    add('R','R1',192,168,st.r1,0);
+    add('R','R2',300,168,st.r2,0);
+    add('C','C1',300,84,st.c1Nf*1e-9,0);
+    add('C','C2',372,240,st.c2Nf*1e-9,1);
+    add('O','O1',456,192,1e5,0,{gbw:f.gbwMhz*1e6,sat:12});
+    gnd('G1',96,288,'V1.b'); gnd('G2',372,312,'C2.b');
+    wire('V1.a','R1.a'); wire('R1.b','R2.a'); wire('R1.b','C1.a'); wire('R2.b','C2.a');
+    wire('R2.b','O1.ctrl'); wire('C1.b','O1.a'); wire('O1.a','O1.neg');
+    port('J1',540,192,'OUT','O1.a');
+    return p;
+  }
+
+  function buildFromIc(s, topo){
+    if(topo==='ldo'||topo==='bgr'){
+      const l = s.ldo;
+      const {p,add,wire,gnd,port} = mkProj('IC '+topo.toUpperCase()+' ('+l.vout+' V)', 'dc', {probes:['v:J1.a','i:R1','','']});
+      add('V','V1',120,216,l.vin,1);
+      add('U','U1',264,168,l.vout,0,{drop:l.rpass*l.iload/1000,iq:l.iq*1e-6});
+      add('C','C1',360,240,l.cout*1e-6,1,{esr:l.esr/1000});
+      add('R','R1',456,240,Math.max(1,l.vout/(l.iload/1000)),1);
+      gnd('G1',120,288,'V1.b'); gnd('G2',360,312,'C1.b'); gnd('G3',456,312,'R1.b');
+      wire('V1.a','U1.ctrl'); wire('U1.a','C1.a'); wire('U1.a','R1.a'); port('J1',528,168,'OUT','U1.a');
+      return p;
+    }
+    if(topo==='ota_miller'||topo==='ota_folded'){
+      const o = s.ota, ev = icEvaluateOta(s);
+      const {p,add,wire,gnd,port} = mkProj('IC OTA ('+ev.gbwMhz.toFixed(1)+' MHz)', 'ac', {
+        start:100, end:Math.max(1e6,ev.gbwMhz*1e6*10), drive:'V1', probes:['v:J1.a','','','']
+      });
+      add('V','V1',120,216,s.values.vdd/2,1);
+      add('O','O1',276,192,Math.pow(10,ev.gainDb/20),0,{gbw:ev.gbwMhz*1e6,sat:s.values.vdd});
+      add('C','C1',384,252,o.cl*1e-12,1);
+      gnd('G1',120,288,'V1.b'); gnd('G2',384,324,'C1.b');
+      wire('V1.a','O1.ctrl'); wire('O1.a','O1.neg'); wire('O1.a','C1.a'); port('J1',456,192,'OUT','O1.a');
+      return p;
+    }
+    // NMOS / Digital / Mirror stage
+    const v = s.values;
+    const {p,add,wire,gnd,port} = mkProj('IC CMOS Stage ('+topo+')', 'dc', {probes:['v:J1.a','i:R1','','']});
+    add('V','V1',120,216,v.vdd,1);
+    add('V','V2',120,336,Math.min(v.vdd,v.vtn+0.4),1);
+    add('R','R1',276,144,Math.max(100,v.rd*1000),1);
+    add('M','M1',276,264,Math.max(1e-4,v.kn*1e-6*(v.w/Math.max(0.05,v.l))),0,{vt:v.vtn});
+    gnd('G1',120,276,'V1.b'); gnd('G2',120,396,'V2.b'); gnd('G3',276,348,'M1.b');
+    wire('V1.a','R1.a'); wire('R1.b','M1.a'); wire('V2.a','M1.ctrl'); port('J1',372,216,'OUT','M1.a');
+    return p;
+  }
+
+  function buildFromPcb(s, topo){
+    if(topo==='pdn'){
+      const v = s.values;
+      const {p,add,wire,gnd,port} = mkProj('PCB PDN Decoupling', 'ac', {
+        start:1000, end:1e8, drive:'V1', probes:['v:J1.a','','','']
+      });
+      add('V','V1',96,216,v.volts,1);
+      add('R','R1',180,168,Math.max(0.001,v.feedR/1000),0);
+      add('L','L1',276,168,Math.max(1e-10,v.feedL*1e-9),0);
+      add('C','C1',360,240,Math.max(1e-9,v.ca*v.na*1e-6),1,{esr:v.ra/1000/Math.max(1,v.na),esl:v.la*1e-9/Math.max(1,v.na)});
+      add('C','C2',444,240,Math.max(1e-10,v.cb*v.nb*1e-6),1,{esr:v.rb/1000/Math.max(1,v.nb),esl:v.lb*1e-9/Math.max(1,v.nb)});
+      add('R','R2',528,240,Math.max(0.2,v.volts/Math.max(0.1,v.amps)),1);
+      gnd('G1',96,288,'V1.b'); gnd('G2',360,312,'C1.b'); gnd('G3',444,312,'C2.b'); gnd('G4',528,312,'R2.b');
+      wire('V1.a','R1.a'); wire('R1.b','L1.a'); wire('L1.b','C1.a'); wire('L1.b','C2.a'); wire('L1.b','R2.a');
+      port('J1',588,168,'OUT','L1.b');
+      return p;
+    }
+    if(topo==='rf_match'){
+      const rf = s.rf, r = boardEvaluateRf(s);
+      const f0 = rf.fMhz*1e6;
+      const {p,add,wire,gnd,port} = mkProj('PCB RF L-Match ('+rf.fMhz+' MHz)', 'ac', {
+        start:f0*0.2, end:f0*3, drive:'V1', probes:['v:J1.a','','','']
+      });
+      add('V','V1',96,216,1,1);
+      add('R','R1',192,168,rf.zs,0);
+      add('L','L1',288,168,r.lpL_nH*1e-9,0);
+      add('C','C1',372,240,r.lpC_pF*1e-12,1);
+      add('R','R2',468,240,rf.zl,1);
+      gnd('G1',96,288,'V1.b'); gnd('G2',372,312,'C1.b'); gnd('G3',468,312,'R2.b');
+      wire('V1.a','R1.a'); wire('R1.b','L1.a'); wire('L1.b','C1.a'); wire('L1.b','R2.a');
+      port('J1',540,168,'OUT','L1.b');
+      return p;
+    }
+    // Power Delivery Tree / Rail Drop
+    const rl = s.rails[s.rail] || s.rails[0];
+    const rPath = Math.max(0.005, (rl.traceR+rl.viaR+rl.connR+rl.planeR)/1000);
+    const {p,add,wire,gnd,port} = mkProj('PCB Rail '+rl.name+' ('+rl.volts+' V)', 'dc', {probes:['v:J1.a','i:R1','','']});
+    add('V','V1',120,216,s.values.inputV,1);
+    add('U','U1',240,168,rl.volts,0,{drop:0.3});
+    add('R','R1',360,168,rPath,0);
+    add('R','R2',456,240,Math.max(0.2,rl.volts/Math.max(0.1,rl.amps)),1);
+    gnd('G1',120,288,'V1.b'); gnd('G2',456,312,'R2.b');
+    wire('V1.a','U1.ctrl'); wire('U1.a','R1.a'); wire('R1.b','R2.a'); port('J1',528,168,'OUT','R1.b');
+    return p;
+  }
+
+  function parseSpiceVal(tok){
+    if(!tok)return NaN;
+    const m=String(tok).trim().match(/^([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*(meg|[tgkmunpf])?/i);
+    if(!m)return NaN;
+    const mult={t:1e12,g:1e9,meg:1e6,k:1e3,m:1e-3,u:1e-6,n:1e-9,p:1e-12,f:1e-15};
+    return +m[1]*(m[2]?mult[m[2].toLowerCase()]||1:1);
+  }
+
+  function importSpice(text){
+    const lines=String(text||'').split(/\r?\n/).map(l=>l.replace(/;.*$/,'').trim()).filter(l=>l&&!l.startsWith('*'));
+    const p=StudioParts.project('Imported SPICE');
+    p.mode='dc';p.layer='all';
+    const netPins=new Map();
+    const regPin=(net,pin)=>{
+      const k=net.toLowerCase()==='gnd'?'0':net;
+      if(!netPins.has(k))netPins.set(k,[]);
+      netPins.get(k).push(pin);
+    };
+    let idx=0;
+    for(const line of lines){
+      const toks=line.split(/\s+/);
+      const head=toks[0].toLowerCase();
+      if(head==='.ac'){p.mode='ac';const s=parseSpiceVal(toks[3]),e=parseSpiceVal(toks[4]);if(s>0)p.start=s;if(e>s)p.end=e;continue;}
+      if(head==='.tran'){p.mode='time';const d=parseSpiceVal(toks[2]||toks[1]);if(d>0)p.duration=d;continue;}
+      if(head.startsWith('.'))continue;
+      const t=toks[0][0].toUpperCase();
+      if(!'RCLVIDQM'.includes(t)||toks.length<3)continue;
+      const id=toks[0].toUpperCase();
+      const col=idx%4,row=Math.floor(idx/4);
+      const x=120+col*168,y=168+row*156;
+      const isGnd=n=>n==='0'||n.toLowerCase()==='gnd';
+      if('RCLVID'.includes(t)){
+        const n1=toks[1],n2=toks[2];
+        let valTok=toks[3];
+        if('VI'.includes(t)&&valTok&&valTok.toUpperCase()==='DC')valTok=toks[4];
+        const v=t==='D'?1e-12:parseSpiceVal(valTok);
+        const rot=(isGnd(n2)||isGnd(n1))?1:0;
+        const part=create(t,id,x,y,Number.isFinite(v)&&v!==0?v:types[t][2],rot);
+        p.parts.push(part);
+        regPin(n1,id+'.a');regPin(n2,id+'.b');
+        if(t==='V'&&!p.drive)p.drive=id;
+      }else if(t==='Q'||t==='M'){
+        const part=create(t,id,x,y,types[t][2],0);
+        p.parts.push(part);
+        regPin(toks[1],id+'.a');regPin(toks[2],id+'.ctrl');regPin(toks[3],id+'.b');
+      }
+      idx++;
+    }
+    if(!p.parts.length)throw Error('No supported SPICE elements (R, C, L, V, I, D, Q, M) found.');
+    // Attach ground symbols to every '0' pin
+    let gi=1,ji=1;
+    for(const pin of (netPins.get('0')||[])){
+      const pid=pin.split('.')[0],part=p.parts.find(o=>o.id===pid);
+      const gid='G'+(gi++);
+      p.parts.push(create('G',gid,part.x,part.y+84,0,0));
+      p.wires.push([pin,gid+'.a']);
+    }
+    // Wire shared non-ground nets and add named ports
+    let outPin='';
+    for(const [net,pins] of netPins){
+      if(net==='0')continue;
+      for(let i=1;i<pins.length;i++)p.wires.push([pins[i-1],pins[i]]);
+      if(/^[A-Za-z]/.test(net)&&pins.length){
+        const pid=pins[0].split('.')[0],part=p.parts.find(o=>o.id===pid);
+        const jid='J'+(ji++);
+        const j=create('J',jid,part.x+48,part.y-48,0,0);j.label=net.slice(0,24);
+        p.parts.push(j);p.wires.push([pins[0],jid+'.a']);
+        if(/OUT/i.test(net))outPin=jid+'.a';
+      }
+      if(!outPin&&pins.length)outPin=pins[0];
+    }
+    if(outPin)p.probes=['v:'+outPin,'','',''];
+    return p;
+  }
+
+  return {blocks,customBlocks,saveCustomBlock,insertBlock,pcbSummary,sendToPcb,kicadSch,spice,bomCsv,reportMd,projectJson,
+    buildFromAnalog,buildFromIc,buildFromPcb,importSpice};
 })();

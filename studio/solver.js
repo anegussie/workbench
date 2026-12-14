@@ -162,6 +162,24 @@ const StudioMath=(()=>{
   }
   function wave(p,t){
     if(p.shape==='DC')return p.v;
+    if(p.shape==='Ramp'){
+      const tr=p.hz>0?1/p.hz:1e-3;
+      return p.offset+p.amp*Math.min(1,Math.max(0,t/tr));
+    }
+    if(p.shape==='Chirp'){
+      return p.offset+p.amp*Math.sin(2*Math.PI*p.hz*t*(1+2*p.hz*t));
+    }
+    if(p.shape==='PWL'){
+      const pts=p.pwlPts||[[0,0],[1e-3,p.amp||3.3]];
+      if(t<=pts[0][0])return pts[0][1];
+      for(let i=1;i<pts.length;i++){
+        if(t<=pts[i][0]){
+          const [t0,v0]=pts[i-1],[t1,v1]=pts[i];
+          return v0+(v1-v0)*(t-t0)/Math.max(1e-18,t1-t0);
+        }
+      }
+      return pts[pts.length-1][1];
+    }
     const f=t*p.hz%1;
     if(p.shape==='Arbitrary'){
       const data=p.samples||[0,1,0,-1],x=f*data.length,j=Math.floor(x);

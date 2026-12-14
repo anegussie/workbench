@@ -160,10 +160,12 @@ const StudioTargets=(()=>{
         btn('exkicad','Wired KiCad (.kicad_sch) ↓')+btn('exspice','SPICE Netlist (.cir) ↓')+
         btn('exbom','BOM (.csv) ↓')+btn('exsvg','Printable SVG ↓')+
         btn('exmd','Design Report (.md) ↓')+btn('exjson','Export Project (.json) ↓')+
-        btn('imjson','Import Project (.json)')+
-        '<input data-d="imfile" aria-label="Import Schematic Studio project JSON" type="file" accept=".json" hidden></div>'+
-        '<small>Wired KiCad export preserves all symbols, orthogonal routed wires and net labels. Preview below:</small>'+
-        '<textarea data-d="expre" aria-label="Export preview" readonly rows="10" style="width:100%;margin-top:8px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;background:var(--bg);color:var(--cyan);padding:8px;border:var(--edge);border-radius:6px">'+esc(StudioExport.kicadSch(s,m))+'</textarea>';
+        btn('imjson','Import Project (.json)')+btn('imspice','Import SPICE (.cir)')+
+        '<input data-d="imfile" aria-label="Import Schematic Studio project JSON" type="file" accept=".json" hidden>'+
+        '<input data-d="imcir" aria-label="Import SPICE netlist file" type="file" accept=".cir,.sp,.net,.txt" hidden></div>'+
+        '<small>Wired KiCad export preserves all symbols, orthogonal routed wires and net labels. Or paste/edit SPICE below and click Load pasted SPICE:</small>'+
+        '<div class="sd-row" style="margin-top:6px">'+btn('loadspice','Load SPICE from box below →')+'</div>'+
+        '<textarea data-d="expre" aria-label="Export preview or SPICE import box" rows="10" style="width:100%;margin-top:6px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;background:var(--bg);color:var(--cyan);padding:8px;border:var(--edge);border-radius:6px">'+esc(StudioExport.kicadSch(s,m))+'</textarea>';
       bind('exkicad',()=>{const t=StudioExport.kicadSch(s,m);q('expre').value=t;downloadText(base+'.kicad_sch',t,'text/plain');});
       bind('exspice',()=>{const t=StudioExport.spice(s,m);q('expre').value=t;downloadText(base+'.cir',t,'text/plain');});
       bind('exbom',()=>{const t=StudioExport.bomCsv(s,m,api.run);q('expre').value=t;downloadText(base+'-bom.csv',t,'text/csv');});
@@ -171,6 +173,12 @@ const StudioTargets=(()=>{
       bind('exmd',()=>{const t=StudioExport.reportMd(s,m,api.run);q('expre').value=t;downloadText(base+'-report.md',t,'text/markdown');});
       bind('exjson',()=>{const t=StudioExport.projectJson(s);q('expre').value=t;downloadText(base+'.studio.json',t,'application/json');});
       bind('imjson',()=>q('imfile').click());
+      bind('imspice',()=>q('imcir').click());
+      bind('loadspice',()=>api.activate(StudioExport.importSpice(q('expre').value)));
+      q('imcir').onchange=async e=>{
+        const file=e.target.files[0];if(!file)return;
+        try{api.activate(StudioExport.importSpice(await file.text()));}catch(err){report(err);}
+      };
       q('imfile').onchange=async e=>{
         const file=e.target.files[0];if(!file)return;
         try{

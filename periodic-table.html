@@ -11130,13 +11130,14 @@ function renderIcSchematics(box,s){
         icOption('SS','PVT: SS (Slow/Hot)',corner)+icOption('FS','PVT: FS',corner)+icOption('SF','PVT: SF',corner)+
       '</select>'+
       '<button id="icSchAnnot" aria-pressed="'+annot+'">'+(annot?'✓ DC Badges':'DC Badges')+'</button>',
-    extraBtns:'<button id="icSchEdit">Edit Sizing →</button>'+
+    extraBtns:'<button id="icSchSim">Simulate in Studio →</button><button id="icSchEdit">Edit Sizing →</button>'+
       '<button id="icSchXsch">xschem (.sch) ↓</button><button id="icSchCir">SPICE (.cir) ↓</button>',
     cols:['Instance','Device / Role','Sizing / Value','Operating Point'], rows:devices
   });
   ui('icSchTopo').onchange=e=>{ box.dataset.topo=e.target.value; renderIcSchematics(box,s); };
   ui('icSchCorner').onchange=e=>{ box.dataset.corner=e.target.value; renderIcSchematics(box,s); };
   ui('icSchAnnot').onclick=()=>{ box.dataset.annot=annot?'0':'1'; renderIcSchematics(box,s); };
+  ui('icSchSim').onclick=()=>Studio.openProject(StudioExport.buildFromIc(sc,topo));
   ui('icSchEdit').onclick=()=>icGoto(srcTask);
   ui('icSchXsch').onclick=()=>downloadText('ic-'+topo+'.sch', icXschemExport(sc,xschKey), 'text/plain');
   ui('icSchCir').onclick=()=>downloadText('ic-'+topo+'.cir', icSpiceNetlist(sc,xschKey), 'text/plain');
@@ -13756,11 +13757,12 @@ function renderBoardSchematics(box,s){
         icOption('hv_iso','HV Isolation & Creepage',topo)+icOption('emc_io','EMC / ESD I/O Filter',topo)+
       '</select>'+
       '<button id="pbSchAnnot" aria-pressed="'+annot+'">'+(annot?'✓ Margin Badges':'Margin Badges')+'</button>',
-    extraBtns:'<button id="pbSchEdit">Edit Calc →</button><button id="pbSchKicad" title="Component sketch without wiring. Power export includes the first four rails.">KiCad sketch · unwired ↓</button>',
+    extraBtns:'<button id="pbSchSim">Simulate in Studio →</button><button id="pbSchEdit">Edit Calc →</button><button id="pbSchKicad" title="Component sketch without wiring. Power export includes the first four rails.">KiCad sketch · unwired ↓</button>',
     cols:['Ref / Block','Function / Net','Value / Spec','Design Margin'], rows
   });
   ui('pbSchTopo').onchange=e=>{ box.dataset.topo=e.target.value; renderBoardSchematics(box,s); };
   ui('pbSchAnnot').onclick=()=>{ box.dataset.annot=annot?'0':'1'; renderBoardSchematics(box,s); };
+  ui('pbSchSim').onclick=()=>Studio.openProject(StudioExport.buildFromPcb(s,topo));
   ui('pbSchEdit').onclick=()=>boardGo(srcTask);
   ui('pbSchKicad').onclick=()=>downloadText('pcb-'+topo+'.kicad_sch',boardGenerateKicadSch(s,topo),'text/plain');
   schBindCanvas(box, 'pcb-'+topo, ()=>renderBoardSchematics(box,s));
@@ -18391,10 +18393,11 @@ function renderAnaSchematics(box,s){
         icOption('inamp','3-Op-Amp In-Amp',topo)+icOption('smps','SMPS Buck / Boost',topo)+
         icOption('adc','SAR ADC Kickback Driver',topo)+icOption('refldo','LC Pi-Filter + LDO + Ref',topo)+
       '</select>',
-    extraBtns:'<button id="anaSchEdit">Edit Calc →</button><button id="anaSchBom">Copy BOM</button><button id="anaSchKicad">KiCad (.kicad_sch) ↓</button><button id="anaSchCir">SPICE (.cir) ↓</button>',
+    extraBtns:'<button id="anaSchSim">Simulate in Studio →</button><button id="anaSchEdit">Edit Calc →</button><button id="anaSchBom">Copy BOM</button><button id="anaSchKicad">KiCad (.kicad_sch) ↓</button><button id="anaSchCir">SPICE (.cir) ↓</button>',
     cols:['Component','Function','Synthesized Value','Operating Point / Margin'], rows
   });
   ui('anaSchTopo').onchange=e=>{ box.dataset.topo=e.target.value; renderAnaSchematics(box,s); };
+  ui('anaSchSim').onclick=()=>Studio.openProject(StudioExport.buildFromAnalog(s,topo));
   ui('anaSchEdit').onclick=()=>anaGoto(srcTask);
   ui('anaSchBom').onclick=()=>{
     const txt = rows.map(r=>r.join('\t')).join('\n');

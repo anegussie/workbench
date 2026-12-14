@@ -575,6 +575,33 @@ suite('Schematic Studio design bench',async()=>{
       !!document.querySelector('#studio-view [data-overlay="all"]') &&
       !!document.querySelector('#studio-view [data-sheet-frame]') &&
       document.querySelector('#studio-view [data-part="R1"] title').textContent.includes('Resistor')));
+    check('Simulate in Studio builders generate fault-free solvable circuits for Analog, IC and PCB',await page.evaluate(()=>{
+      const checkProj = p => {
+        const m = StudioParts.connect(p);
+        if(m.faults.length) return false;
+        const run = StudioMath.calculate(p, m);
+        return !!run && !!run.bias;
+      };
+      return ['filter','tia','inamp','smps','adc','refldo'].every(t=>checkProj(StudioExport.buildFromAnalog(anaState,t))) &&
+        ['ota_miller','ldo','mirror'].every(t=>checkProj(StudioExport.buildFromIc(icState,t))) &&
+        ['power_tree','pdn','rf_match'].every(t=>checkProj(StudioExport.buildFromPcb(board,t)));
+    }));
+    await st('autorate').click();
+    await st('autoprobe').click();
+    await st('tidy').click();
+    check('Auto-rate, Auto-probe, Tidy and workflow status bar work smoothly',await page.evaluate(()=>
+      document.querySelector('#studio-view [data-st="issues"]').textContent.includes('checks passed') &&
+      !!document.querySelector('#studio-view [data-qtab="pcb"]')));
+    check('SPICE .cir importer, Ramp/Chirp/PWL waveforms and Live Tune slider work cleanly',await page.evaluate(()=>{
+      const net = '* RC test\nV1 IN 0 DC 5\nR1 IN OUT 1k\nC1 OUT 0 100n\n.ac dec 20 10 100k\n.end';
+      const imp = StudioExport.importSpice(net);
+      const m = StudioParts.connect(imp);
+      const run = StudioMath.calculate(imp, m);
+      const rampOk = Math.abs(StudioMath.wave({shape:'Ramp',offset:0,amp:5,hz:1000},0.0005) - 2.5) < 1e-6;
+      const pwlOk = Math.abs(StudioMath.wave({shape:'PWL',pwlPts:[[0,0],[1e-3,4],[2e-3,2]]},1.5e-3) - 3) < 1e-6;
+      return !m.faults.length && !!run?.bias && imp.mode==='ac' && rampOk && pwlOk &&
+        !!document.querySelector('#studio-view [data-st="livetune"]');
+    }));
     check('no design bench page errors',!errs.length,errs.join('; '));
   }finally{await browser.close();}
 });

@@ -88,6 +88,9 @@ const SchematicStudio=(()=>{
   function importLab(model){
     activate(StudioParts.fromLab(model));switchTab('studio');
   }
+  function openProject(proj){
+    activate(proj);switchTab('studio');
+  }
   function render(){
     box=ui('studio-view');cancel();
     box.innerHTML='<div class="st-title"><h2>Schematic Studio</h2>'+
@@ -97,7 +100,7 @@ const SchematicStudio=(()=>{
       button('rename','Rename')+'<button data-sch-full></button></div>'+
       '<div class="st-tools">'+button('parts','Components','aria-pressed="true"')+button('undo','Undo')+button('redo','Redo')+
       button('select','Select')+button('copy','Copy')+button('paste','Paste')+button('flip','Mirror')+
-      button('wire','Wire')+button('rotate','Rotate')+button('delete','Delete')+button('fit','Fit')+button('out','−','aria-label="Zoom out"')+button('in','+','aria-label="Zoom in"')+button('inspect','Inspector','aria-pressed="true"')+'<span data-st="saved"></span></div>'+
+      button('wire','Wire')+button('rotate','Rotate')+button('delete','Delete')+button('tidy','Tidy')+button('autorate','Auto-rate 2×')+button('fit','Fit')+button('out','−','aria-label="Zoom out"')+button('in','+','aria-label="Zoom in"')+button('inspect','Inspector','aria-pressed="true"')+'<span data-st="saved"></span></div>'+
       '<section data-st="design"></section><div class="st-layout">'+
       pick('layer','DC overlay',[['off','Off'],['all','All (V + I + P)'],['volts','Node voltage'],['amps','Branch current'],['watts','Power'],['limits','Rating usage'],['thermal','Temperature'],['alerts','Violations']],s.layer||'off')+
       button('frame','Sheet frame','aria-pressed="'+!!s.frame+'"')+
@@ -113,7 +116,7 @@ const SchematicStudio=(()=>{
       '<div data-st="issues" aria-live="polite"></div>'+
       '<section class="st-analysis"><div class="st-tools">'+button('scope','Scope','aria-expanded="true"')+
       button('dc','DC')+button('time','Transient')+button('ac','AC sweep')+button('sweep','Parameter sweep')+button('advanced','Measurements')+
-      button('pin','Pin baseline')+button('csv','CSV ↓')+button('run','Run analysis')+'</div>'+
+      button('autoprobe','Auto-probe')+button('pin','Pin baseline')+button('csv','CSV ↓')+button('run','Run analysis')+'</div>'+
       '<div data-st="metrics" hidden></div><div data-st="analysis"><div class="st-tools" data-st="settings"></div><div data-st="channels"></div><div data-st="plot"></div></div></section>'+
       '<details class="st-notes"><summary>Controls and model limits</summary><p>Click a terminal then another terminal to wire. Click empty grid points for bends. Finish on a wire to create a junction. Crossings connect only at dots. Name junctions alike to connect them. Drag the background to pan. Esc cancels, R rotates, Delete removes. Values use SI base units. The generator uses offset ± amplitude. Step goes from offset to offset + amplitude. DC and AC bias use the DC field. AC drives one source with unit amplitude. Click the plot for cursor A or Shift-click for B.</p>'+
       '<p>Models use an ideal voltage amplifier, a saturating op amp, a room-temperature diode, a simplified Ebers–Moll NPN and a square-law NMOS. Optional capacitor ESR and ESL, inductor DCR, NMOS gate capacitance and amplifier dynamics use entered values. Thermal estimates are steady-state only. Currents and power use the main output branch. Limits cover DC and sampled time or parameter sweeps. A limit of zero disables it. Transients use adaptive backward Euler. CSV contains the displayed probes.</p></details>';
@@ -160,6 +163,35 @@ const SchematicStudio=(()=>{
     $('copy').onclick=copy;$('paste').onclick=paste;
     $('delete').onclick=remove;
     $('wire').onclick=()=>{const on=placement!=='wire'&&!pending;cancel();if(on)placement='wire';paint();};
+    $('tidy').onclick=()=>edit(()=>{s.parts.forEach(p=>{p.x=Math.round(p.x/24)*24;p.y=Math.round(p.y/24)*24;});fit();});
+    $('autorate').onclick=()=>{
+      if(!run?.bias)return;
+      const stdW=[0.125,0.25,0.5,1,2,5,10,25],stdV=[6.3,10,16,25,35,50,100,250];
+      const pickStd=(val,arr)=>arr.find(x=>x>=val*2)||+(val*2).toPrecision(2);
+      edit(()=>{
+        for(const p of s.parts){
+          const mp=m.parts.find(x=>x.id===p.id);if(!mp||'GJVI'.includes(p.t))continue;
+          const st=StudioBench.stress(s,mp,run.bias);if(!st)continue;
+          if(p.t==='R'&&!p.limit)p.limit=pickStd(Math.max(0.01,st.heat),stdW);
+          if(p.t==='C'&&!p.maxV)p.maxV=pickStd(Math.max(1,Math.abs(st.v)),stdV);
+          if('LMDQU'.includes(p.t)&&!p.maxA)p.maxA=+Math.max(0.1,Math.abs(st.i)*2).toPrecision(2);
+          if('MQU'.includes(p.t)&&!p.limit)p.limit=pickStd(Math.max(0.05,st.heat),stdW);
+        }
+      });
+    };
+    $('autoprobe').onclick=()=>{
+      const nets=[...m.groups.keys()].filter(n=>n!=='0');
+      const outNet=nets.find(n=>/OUT|VOUT/i.test(n))||nets.at(-1);
+      const inNet=nets.find(n=>/IN|VIN/i.test(n)&&n!==outNet)||nets.find(n=>n!==outNet);
+      const curPart=m.parts.find(p=>p.t==='L')||m.parts.find(p=>p.t==='R')||m.parts.find(p=>p.t==='U');
+      s.probes=[
+        outNet?'v:'+m.groups.get(outNet)[0]:'',
+        inNet?'v:'+m.groups.get(inNet)[0]:'',
+        curPart?'i:'+curPart.id:'',
+        ''
+      ];
+      save();refresh();
+    };
     $('fit').onclick=()=>{fit();paint();};
     $('in').onclick=()=>zoom(.8);$('out').onclick=()=>zoom(1.25);
     $('advanced').onclick=()=>{
@@ -298,7 +330,13 @@ const SchematicStudio=(()=>{
       }
       if(e.key==='Delete'||e.key==='Backspace'){e.preventDefault();remove();}
       else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();$(e.shiftKey?'redo':'undo').click();}
-      else if(e.key.toLowerCase()==='r'&&!e.ctrlKey&&!e.metaKey)$('rotate').click();
+      else if(!e.ctrlKey&&!e.metaKey){
+        const k=e.key.toLowerCase();
+        if(k==='r')$('rotate').click();
+        else if(k==='w')$('wire').click();
+        else if(k==='g'){cancel();placement='G';paint();}
+        else if(k==='f'){fit();paint();}
+      }
     };
   }
   function tap(d){
@@ -353,15 +391,24 @@ const SchematicStudio=(()=>{
     }
     if(!'GJ'.includes(p.t)){
       number('v',('VI'.includes(p.t)?'DC bias':'Value')+' · '+types[p.t][1],'VI'.includes(p.t)?-1e12:'RL'.includes(p.t)?0:1e-18,1e12);
+      if(p.v!==0&&'RCLVIUOM'.includes(p.t)){
+        html+='<label style="margin-top:4px">Live Tune (<span data-st="tunemult">1.00×</span>)'+
+          '<input type="range" data-st="livetune" aria-label="Live tune '+p.id+' value multiplier" min="-0.7" max="0.7" step="0.01" value="0"></label>';
+      }
       if('VI'.includes(p.t)){
-        html+=pick('shape','Generator',pair(['DC','Sine','Triangle','Pulse','Step','Arbitrary']),p.shape);
+        html+=pick('shape','Generator',pair(['DC','Sine','Triangle','Pulse','Step','Ramp','Chirp','PWL','Arbitrary']),p.shape);
         if(p.shape!=='DC'){
-          number('offset','Offset · '+types[p.t][1]);number('amp','Amplitude · '+types[p.t][1]);
-          if(p.shape!=='Step')number('hz','Frequency · Hz',1e-9,1e15);
-          if(p.shape==='Pulse')number('duty','Duty cycle · %',.01,99.99);
-          if(p.shape==='Arbitrary'){
-            html+=textField('samples','One period · comma separated',(p.samples||[0,1,0,-1]).join(','));
-            html+='<small>Equally spaced samples from −1 to 1. Values interpolate and repeat.</small>';
+          if(p.shape==='PWL'){
+            html+=textField('pwl','PWL pairs (t,v, …)',p.pwl||'0,0, 1m,3.3, 3m,3.3, 4m,1.8');
+            html+='<small>Comma-separated time,value pairs (SI suffixes like 1m, 100u supported).</small>';
+          }else{
+            number('offset','Offset · '+types[p.t][1]);number('amp','Amplitude · '+types[p.t][1]);
+            if(p.shape!=='Step')number('hz',(p.shape==='Ramp'?'1 / Ramp time':'Frequency')+' · Hz',1e-9,1e15);
+            if(p.shape==='Pulse')number('duty','Duty cycle · %',.01,99.99);
+            if(p.shape==='Arbitrary'){
+              html+=textField('samples','One period · comma separated',(p.samples||[0,1,0,-1]).join(','));
+              html+='<small>Equally spaced samples from −1 to 1. Values interpolate and repeat.</small>';
+            }
           }
         }
       }
@@ -417,6 +464,34 @@ const SchematicStudio=(()=>{
       edit(()=>p.label=name);
     };
     if($('shape'))$('shape').onchange=e=>edit(()=>p.shape=e.target.value);
+    if($('pwl')){
+      $('pwl').onchange=e=>{
+        const toks=e.target.value.split(/[\s,]+/).filter(Boolean).map(t=>StudioDesign.parse(t));
+        if(toks.length<4||toks.length%2||!toks.every(Number.isFinite)){
+          $('help').textContent='Enter at least two time,value pairs (e.g. 0,0, 1m,3.3).';return;
+        }
+        const pts=[];for(let i=0;i<toks.length;i+=2)pts.push([toks[i],toks[i+1]]);
+        pts.sort((a,b)=>a[0]-b[0]);
+        edit(()=>{p.pwl=e.target.value.trim();p.pwlPts=pts;});
+      };
+    }
+    if($('livetune')){
+      const baseV=p.v;
+      $('livetune').oninput=e=>{
+        const mult=Math.pow(10,+e.target.value);
+        if($('tunemult'))$('tunemult').textContent=mult.toFixed(2)+'×';
+        p.v=+(baseV*mult).toPrecision(4);
+        if($('v'))$('v').value=p.v;
+        m=connect(s);
+        try{run=StudioMath.calculate(s,m);}catch{run=null;}
+        paint();
+        if(run&&s.mode!=='dc')StudioScope.plot($('plot'),s,m,run,baseline);
+      };
+      $('livetune').onchange=e=>{
+        const finalV=p.v;p.v=baseV;
+        edit(()=>{p.v=finalV;});
+      };
+    }
     if($('samples')){
       $('samples').maxLength=2048;
       $('samples').onchange=e=>{
@@ -534,8 +609,16 @@ const SchematicStudio=(()=>{
     if(!$('metrics').hidden)StudioMetrics.render($('metrics'),s,m,save);
     StudioTargets.render($('design'),s,m,{edit,activate,save,run,focus:id=>{choose([id]);inspector();paint();},refresh});
     const errors=m.faults.concat(run?.issues||[]);
+    const rev=StudioBench.review(s,m,run,null,null);
+    const revPass=rev.filter(r=>r.status==='Pass').length,revWarn=rev.filter(r=>r.status==='Fail'||r.status==='Review').length;
     $('issues').innerHTML=errors.length?errors.map((e,i)=>'<button data-issue="'+i+'">'+esc(e.text)+'</button>').join(''):
-      '<span>✓ Connected</span> · '+m.parts.length+' components · '+Object.keys(m.nets).length+' nets · '+m.parts.filter(p=>p.maxA||p.maxV||p.limit).length+' rated';
+      '<span>✓ Connected</span> · '+m.parts.length+' components · '+Object.keys(m.nets).length+' nets · '+
+      m.parts.filter(p=>p.maxA||p.maxV||p.limit).length+'/'+m.parts.length+' rated · '+
+      revPass+' checks passed'+(revWarn?' · '+revWarn+' review':'')+
+      ' <button type="button" data-qtab="review" style="margin-left:8px;padding:2px 7px;font-size:11px">Review</button>'+
+      ' <button type="button" data-qtab="pcb" style="padding:2px 7px;font-size:11px">PCB Handoff</button>'+
+      ' <button type="button" data-qtab="export" style="padding:2px 7px;font-size:11px">Export</button>';
+    box.querySelectorAll('[data-qtab]').forEach(el=>el.onclick=()=>box.querySelector('[data-d="'+el.dataset.qtab+'"]')?.click());
     box.querySelectorAll('[data-issue]').forEach(el=>el.onclick=()=>{
       const id=errors[+el.dataset.issue].id;
       if(id){selected=id;inspector();paint();}
@@ -550,5 +633,5 @@ const SchematicStudio=(()=>{
       plot.querySelectorAll('button').forEach(el=>el.onclick=()=>{selected=el.dataset.dc;inspector();paint();});
     }else StudioScope.plot(plot,s,m,run,baseline);
   }
-  return {render,importLab};
+  return {render,importLab,openProject};
 })();
