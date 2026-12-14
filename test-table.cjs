@@ -310,9 +310,10 @@ suite('Antenna design models and workspace', async () => {
       return Number.isFinite(ev.afDbm) && ev.sMwCm2>0 && ev.minSepCm>0;
     }));
     await task('rfchain');
-    check('RF Front-End Chain computes cascaded Friis NF, IIP3, MDS and SFDR and pushes NF to Link Budget',await page.evaluate(()=>{
-      const ev=antEvaluateRfChain(antState);
-      const ok=ev.rows.length===5 && ev.gainDb>15 && ev.nfDb>2 && ev.nfDb<6 && ev.sfdrDb>40 && ev.mdsDbm<-80;
+    check('RF Front-End Chain computes cascaded Friis NF, IIP3, MDS, SFDR and PLL phase-noise jitter',await page.evaluate(()=>{
+      const ev=antEvaluateRfChain(antState), pn=antEvaluatePhaseNoise(antState);
+      const ok=ev.rows.length===5 && ev.gainDb>15 && ev.nfDb>2 && ev.nfDb<6 && ev.sfdrDb>40 && ev.mdsDbm<-80 &&
+        pn.rmsDeg>0.01 && pn.rmsDeg<10 && pn.jitterFs>0.1 && pn.evmPct>0 && !!ui('antPnPush');
       ui('antRfcPush').click();
       return ok && Math.abs(antState.link.nfDb-ev.nfDb)<0.05;
     }));
@@ -498,6 +499,12 @@ suite('DSP design models and workspace', async () => {
     }));
     await page.click('#anaToDsp');
     check('Analog Active Filter hands off cutoff and ENOB back to DSP',await page.evaluate(()=>state.tab==='dsp' && dspTask==='fir' && dspState.bitsIn>=8));
+    await task('sandbox');
+    await page.selectOption('#dspSbTgt','chain');
+    check('DSP Sandbox runs full CIC-FIR-IIR chain and reports IEEE-1241 SINAD and THD',await page.evaluate(()=>{
+      const ev=dspRunSandbox(dspState,null);
+      return Number.isFinite(ev.sinadMeas) && Number.isFinite(ev.thdMeas) && ui('dspCustom').textContent.includes('IEEE-1241');
+    }));
     check('no DSP workspace errors',!errs.length,errs.join('; '));
   }finally{await browser.close();}
 });
@@ -2891,9 +2898,12 @@ suite('bundle guard', () => {
     if(line.includes(String.fromCharCode(96))||line.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g,'').includes('/'))return line;
     return line.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[ \t]*([,;:{}()=?&|*<>!%])[ \t]*/g,(m,p)=>p||m);
   }).filter(Boolean).join('\n');
-  const compact = fs.readFileSync(SOURCE,'utf8')
+  const rawSrc = fs.readFileSync(SOURCE,'utf8')
     .replace(/<style>([\s\S]*?)<\/style>/,(_,css)=>
-      '<style>'+css.replace(/\/\*[\s\S]*?\*\//g,'').split('\n').map(l=>l.trim()).filter(Boolean).join('\n')+'</style>')
+      '<style>'+css.replace(/\/\*[\s\S]*?\*\//g,'').split('\n').map(l=>l.trim()).filter(Boolean).join('\n')+'</style>');
+  const sIdx = rawSrc.indexOf('<script>');
+  const head = rawSrc.slice(0,sIdx).replace(/<!--[\s\S]*?-->/g,'').split('\n').map(l=>l.trim()).filter(Boolean).join('\n')+'\n';
+  const compact = (head + rawSrc.slice(sIdx))
     .replace(/<script>([\s\S]*?)<\/script>/,
     (_,body)=>'<script>\n'+pack(body.replace(/^[ \t]*\/\*(?:(?!\*\/)[\s\S])*\*\/[ \t]*$/gm,''))+'\n</script>')
     .replace(/<script src="(studio\/[a-z]+\.js)"><\/script>/g,(_,file)=>

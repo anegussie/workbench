@@ -14959,14 +14959,32 @@ function dspRunSandbox(s,customIn){
     }
     return cur;
   };
-  let yFloat = x;
-  if(sb.target==='fir'||sb.target==='both') yFloat = runFir(yFloat, fir.h);
-  if(sb.target==='iir'||sb.target==='both') yFloat = runIir(yFloat, iir.sections);
+  const runCic = (inp, r, nSt) => {
+    let cur = Float64Array.from(inp), R = Math.max(2, Math.min(32, Math.round(r||4)));
+    for(let st=0;st<Math.min(4,Math.max(1,nSt||1));st++){
+      const out = new Float64Array(N); let sum=0;
+      for(let n=0;n<N;n++){ sum+=cur[n]; if(n>=R) sum-=cur[n-R]; out[n]=sum/R; }
+      cur = out;
+    }
+    return cur;
+  };
+  const applyChain = (inp, useQ) => {
+    let y = inp;
+    if(sb.target==='chain'){
+      if(s.chain.useCic) y = runCic(y, s.multi.r, s.multi.nStages);
+      if(s.chain.useFir) y = runFir(y, useQ ? fir.hq : fir.h);
+      if(s.chain.useIir) y = runIir(y, iir.sections);
+      return y;
+    }
+    if(sb.target==='fir'||sb.target==='both') y = runFir(y, useQ ? fir.hq : fir.h);
+    if(sb.target==='iir'||sb.target==='both') y = runIir(y, iir.sections);
+    return y;
+  };
+  let yFloat = applyChain(x, false);
   let yFixed = Float64Array.from(x), clips = 0;
   if(sb.quant){
     for(let i=0;i<N;i++){ const r=quantize(yFixed[i]); yFixed[i]=r.v; if(r.clipped) clips++; }
-    if(sb.target==='fir'||sb.target==='both') yFixed = runFir(yFixed, fir.hq);
-    if(sb.target==='iir'||sb.target==='both') yFixed = runIir(yFixed, iir.sections);
+    yFixed = applyChain(yFixed, true);
     for(let i=0;i<N;i++){ const r=quantize(yFixed[i]); yFixed[i]=r.v; if(r.clipped) clips++; }
   }else yFixed = yFloat;
   let maxErrLsb = 0;
@@ -14983,15 +15001,22 @@ function dspRunSandbox(s,customIn){
     spec.push({freq:k*fs/N, db, mag});
     if(k>=2 && mag>peakMag){ peakMag=mag; peakBin=k; }
   }
+  let harmP = 0;
   for(let k=2;k<=N/2;k++){
     const m = spec[k].mag;
     if(Math.abs(k-peakBin)<=2) sigP += m*m;
-    else { noiseP += m*m; if(m>secondMag) secondMag=m; }
+    else {
+      noiseP += m*m;
+      if(m>secondMag) secondMag=m;
+      for(let h=2;h<=5;h++) if(peakBin*h<=N/2 && Math.abs(k-peakBin*h)<=1){ harmP += m*m; break; }
+    }
   }
-  const snrMeas = 10*Math.log10(Math.max(1e-12, sigP)/Math.max(1e-12, noiseP));
+  const sinadMeas = 10*Math.log10(Math.max(1e-12, sigP)/Math.max(1e-12, noiseP));
+  const snrMeas = 10*Math.log10(Math.max(1e-12, sigP)/Math.max(1e-12, noiseP - harmP));
+  const thdMeas = 10*Math.log10(Math.max(1e-12, harmP)/Math.max(1e-12, sigP));
   const sfdrMeas = 20*Math.log10(Math.max(1e-9, peakMag)/Math.max(1e-9, secondMag));
-  const enobMeas = (snrMeas - 1.76) / 6.0206;
-  return {x,yFloat,yFixed,spec,clips,maxErrLsb,snrMeas,sfdrMeas,enobMeas};
+  const enobMeas = (sinadMeas - 1.76) / 6.0206;
+  return {x,yFloat,yFixed,spec,clips,maxErrLsb,snrMeas,sinadMeas,thdMeas,sfdrMeas,enobMeas};
 }
 function dspEvaluateChain(s){
   const ch = s.chain, fir = dspEvaluateFir(s), iir = dspEvaluateIir(s), mul = dspEvaluateMulti(s);
@@ -16005,7 +16030,7 @@ function renderDspSandbox(box,s){
     '<section class="ic-box"><h3>Live signal stimulus &amp; quantizer</h3>'+
       '<div class="pb-presets">'+
         '<label for="dspSbStim">Stimulus<select id="dspSbStim" aria-label="Test signal stimulus">'+icOption('dualtone','Dual-Tone + AWGN',sb.stim)+icOption('chirp','LFM Chirp',sb.stim)+icOption('impulse','Unit Impulse',sb.stim)+icOption('step','Unit Step',sb.stim)+'</select></label>'+
-        '<label for="dspSbTgt">Filter DUT<select id="dspSbTgt" aria-label="Filter device under test">'+icOption('fir','Active FIR',sb.target)+icOption('iir','Active IIR SOS',sb.target)+icOption('both','FIR + IIR Cascade',sb.target)+'</select></label>'+
+        '<label for="dspSbTgt">Filter DUT<select id="dspSbTgt" aria-label="Filter device under test">'+icOption('fir','Active FIR',sb.target)+icOption('iir','Active IIR SOS',sb.target)+icOption('both','FIR + IIR Cascade',sb.target)+icOption('chain','Full Pipeline (CIC→FIR→IIR)',sb.target)+'</select></label>'+
       '</div>'+
       '<div class="ic-fields">'+
         '<label>Tone 1 / fstart<span class="ic-input"><input type="number" step="any" min="1" aria-label="Tone 1 frequency Hz" data-sb="f1" value="'+sb.f1+'"><small>Hz</small></span></label>'+
@@ -16022,8 +16047,8 @@ function renderDspSandbox(box,s){
     '</section>'+
     '<section class="ic-box"><h3>Measured output, FFT &amp; 2D STFT spectrogram</h3>'+
       '<div class="pb-kpi-grid">'+
-        '<div class="pb-kpi"><small>Measured SNR / ENOB</small><strong>'+icFmt(ev.snrMeas)+' dB · '+icFmt(ev.enobMeas)+'b</strong></div>'+
-        '<div class="pb-kpi"><small>Measured SFDR</small><strong>'+icFmt(ev.sfdrMeas)+' dB</strong></div>'+
+        '<div class="pb-kpi"><small>SINAD / ENOB (IEEE-1241)</small><strong>'+icFmt(ev.sinadMeas)+' dB · '+icFmt(ev.enobMeas)+'b</strong></div>'+
+        '<div class="pb-kpi"><small>SFDR / THD</small><strong>'+icFmt(ev.sfdrMeas)+' / '+icFmt(ev.thdMeas)+' dB</strong></div>'+
         '<div class="pb-kpi"><small>Max Float-vs-Fixed Err</small><strong>'+icFmt(ev.maxErrLsb)+' LSB</strong></div>'+
         '<div class="pb-kpi"><small>Clipped Samples</small><strong>'+ev.clips+' '+boardBadge(ev.clips===0?'pass':'fail')+'</strong></div>'+
       '</div>'+waveSvg+dspMagSvg(ev.spec,null,s.fs,null)+
@@ -17334,8 +17359,23 @@ function renderAntSmith(box,s){
   ui('antSmSim').onclick=()=>SchematicStudio.openProject(StudioExport.buildFromAnt(s));
   box.querySelectorAll('[data-sm]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)){ sm[el.dataset.sm]=x; antSaveStorage(); renderAntSmith(box,s); } });
 }
+function antEvaluatePhaseNoise(s){
+  const mask=s.pnMask||(s.pnMask=[[1e3,-85],[1e4,-95],[1e5,-108],[1e6,-125],[1e7,-142]]);
+  let pSsb=0;
+  for(let i=0;i<mask.length-1;i++){
+    const [f1,l1]=mask[i],[f2,l2]=mask[i+1];
+    const p1=Math.pow(10,l1/10), p2=Math.pow(10,l2/10);
+    const m=Math.log10(p2/p1)/Math.log10(f2/f1);
+    pSsb += Math.abs(m+1)<1e-3 ? p1*f1*Math.log(f2/f1) : (p1/(m+1))*(f2*Math.pow(f2/f1,m)-f1);
+  }
+  const rmsRad=Math.sqrt(2*Math.max(1e-18,pSsb));
+  const rmsDeg=rmsRad*180/Math.PI;
+  const jitterFs=(rmsRad/(2*Math.PI*Math.max(1,s.fMhz)*1e6))*1e15;
+  const evmPct=rmsRad*100;
+  return {mask,pSsb,rmsRad,rmsDeg,jitterFs,evmPct};
+}
 function renderAntRfChain(box,s){
-  const ev=antEvaluateRfChain(s);
+  const ev=antEvaluateRfChain(s), pn=antEvaluatePhaseNoise(s);
   box.innerHTML='<section class="ic-box"><h3>Cascaded RF Front-End Budget (Friis NF, IIP3, MDS &amp; SFDR)</h3>'+
     '<div class="pb-kpi-grid">'+
       '<div class="pb-kpi"><small>Total Gain</small><strong>'+icFmt(ev.gainDb)+' dB</strong></div>'+
@@ -17350,8 +17390,20 @@ function renderAntRfChain(box,s){
         ['g','nf','iip3','p1'].map(k=>'<td class="num"><input type="number" step="0.5" data-rfc="'+i+':'+k+'" value="'+r[k]+'" style="width:64px;text-align:right"></td>').join('')+
         '<td class="num">'+icFmt(r.cumG)+' dB</td><td class="num">'+icFmt(r.cumNf)+' dB</td><td class="num">'+icFmt(r.cumIip3)+' dBm</td></tr>').join('')+
     '</tbody></table></div>'+
-    '<div class="ic-actions" style="margin-top:8px"><button id="antRfcPush">Push Cascaded NF ('+icFmt(ev.nfDb)+' dB) to Link Budget →</button></div></section>';
+    '<div class="ic-actions" style="margin-top:8px"><button id="antRfcPush">Push Cascaded NF ('+icFmt(ev.nfDb)+' dB) to Link Budget →</button></div></section>'+
+    '<section class="ic-box" style="margin-top:10px"><h3>PLL / LO Phase-Noise Mask → RMS Jitter &amp; EVM (@ '+icFmt(s.fMhz)+' MHz)</h3>'+
+    '<div class="pb-kpi-grid">'+
+      '<div class="pb-kpi"><small>Integrated RMS Phase</small><strong>'+icFmt(pn.rmsDeg)+'°</strong></div>'+
+      '<div class="pb-kpi"><small>Aperture Jitter (1k–10M)</small><strong>'+icFmt(pn.jitterFs)+' fs</strong></div>'+
+      '<div class="pb-kpi"><small>LO-Limited EVM Floor</small><strong>'+icFmt(pn.evmPct)+'%</strong></div>'+
+    '</div>'+
+    '<div class="ic-fields" style="margin-top:6px">'+
+      pn.mask.map(([f,l],i)=>'<label>L('+schFmt(f,'Hz')+')<span class="ic-input"><input type="number" step="1" max="-20" min="-180" data-pn="'+i+'" value="'+l+'"><small>dBc/Hz</small></span></label>').join('')+
+    '</div>'+
+    '<div class="ic-actions" style="margin-top:6px"><button id="antPnPush">Push '+icFmt(pn.rmsDeg)+'° Phase Noise to DSP Constellation →</button></div></section>';
   ui('antRfcPush').onclick=()=>{ s.link.nfDb=+ev.nfDb.toFixed(2); antSaveStorage(); antGo('link'); };
+  ui('antPnPush').onclick=()=>{ dspState.constell.pnDeg=+Math.max(0.05,pn.rmsDeg).toFixed(2); dspSaveStorage(); dspGo('constell'); };
+  box.querySelectorAll('[data-pn]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)){ s.pnMask[+el.dataset.pn][1]=x; antSaveStorage(); renderAntRfChain(box,s); } });
   box.querySelectorAll('[data-rfc]').forEach(el=>el.onchange=()=>{
     const [idx,k]=el.dataset.rfc.split(':'), x=el.valueAsNumber;
     if(Number.isFinite(x)){ s.rfchain[+idx][k]=x; antSaveStorage(); renderAntRfChain(box,s); }

@@ -80,6 +80,8 @@ def compact_css(match):
 
 html = re.sub(r'<style>([\s\S]*?)</style>', compact_css, html, count=1)
 prefix, script = html.split('<script>', 1)
+prefix = re.sub(r'<!--[\s\S]*?-->', '', prefix)
+prefix = '\n'.join(l.strip() for l in prefix.split('\n') if l.strip()) + '\n'
 body, suffix = script.split('</script>', 1)
 body = re.sub(r'(?ms)^[ \t]*/\*(?:(?!\*/).)*\*/[ \t]*$', '', body)
 html = prefix + '<script>\n' + compact(body) + '\n</script>' + suffix
