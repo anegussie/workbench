@@ -415,7 +415,47 @@ function icParseTrace(text){
       stepMetrics={slewVus:maxSlope/1e6,overshootPct:Math.max(0,100*Math.abs(peak-y1)/Math.abs(dy)),settleNs:settle*1e9};
     }
   }
-  return {head,rows,log,unity,pm,noiseVrms,stepMetrics};
+  let bgrMetrics=null, snmMetrics=null;
+  if(head[0]==='temp-sweep'){
+    const ys=rows.map(r=>r[1]), vMin=Math.min(...ys), vMax=Math.max(...ys), vMid=ys[Math.floor(ys.length/2)];
+    const tSpan=Math.max(1e-6,rows.at(-1)[0]-rows[0][0]);
+    bgrMetrics={vMid,dvMv:(vMax-vMin)*1e3,tcPpm:1e6*(vMax-vMin)/(Math.max(1e-6,Math.abs(vMid))*tSpan)};
+  }
+  if(head[0]==='v-sweep'&&rows[0][1]>rows.at(-1)[1]+0.2){
+    let hi=0, lo=0, vmV=rows[0][0];
+    for(const [vx,vy] of rows){
+      if(vy>vx) hi=Math.max(hi,(vy-vx)/Math.SQRT2);
+      else lo=Math.max(lo,(vx-vy)/Math.SQRT2);
+      if(Math.abs(vy-vx)<Math.abs(rows.find(r=>r[0]===vmV)[1]-vmV)) vmV=vx;
+    }
+    if(hi>0&&lo>0) snmMetrics={snmMv:Math.min(hi,lo)*1e3,vmV,mirror:rows.map(([vx,vy])=>[vy,vx]).sort((a,b)=>a[0]-b[0])};
+  }
+  return {head,rows,log,unity,pm,noiseVrms,stepMetrics,bgrMetrics,snmMetrics};
+}
+function icParseParasitics(text){
+  const nodes=new Map(); let totalR=0, totalC=0, count=0;
+  const val=s=>{const m=String(s).trim().toLowerCase().match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(meg|[fpnumk])?/);if(!m)return NaN;return +m[1]*({f:1e-15,p:1e-12,n:1e-9,u:1e-6,m:1e-3,k:1e3,meg:1e6}[m[2]]||1);};
+  for(const line of text.split(/\r?\n/)){
+    const t=line.trim();
+    if(!t||t[0]==='*'||t[0]==='.') continue;
+    const p=t.split(/\s+/);
+    if(p.length<4) continue;
+    const v=val(p[3]);
+    if(!Number.isFinite(v)||v<=0) continue;
+    if(/^c/i.test(p[0])){
+      totalC+=v; count++;
+      for(const n of [p[1],p[2]]) if(n!=='0'&&!/^gnd$/i.test(n)) nodes.set(n,(nodes.get(n)||0)+v);
+    }else if(/^r/i.test(p[0])){ totalR+=v; count++; }
+  }
+  if(!count) throw Error('No extracted R/C elements found. Load a Magic ext2spice .spice file.');
+  const list=[...nodes.entries()].sort((a,b)=>b[1]-a[1]).map(([node,cF])=>({node,cPf:cF*1e12}));
+  return {nodes:list,totalCPf:totalC*1e12,totalROhm:totalR,count};
+}
+function icSignoffBundleSh(s){
+  const decks=[['ota.cir',icSpiceNetlist(s,'ota')],['ota-stb.cir',icOtaStbDeck(s)],['ota-step.cir',icOtaStepDeck(s)],['ota-pvt.cir',icPvtSpiceTb(s,'ota')]];
+  return ['#!/usr/bin/env bash','set -euo pipefail','# Reproducible ngspice IC sign-off pack ('+s.meta.name+' '+s.meta.rev+')',
+    ...decks.flatMap(([f,txt])=>['cat <<\'EOF\' > '+f,txt.trimEnd(),'EOF','ngspice -b '+f+' > '+f.replace('.cir','.log')+' 2>&1','echo "OK '+f+'"']),
+    'echo "Sign-off complete. Import ic-wave.txt, ic-noise.txt, ota.log and ota-pvt.log into Results."',''].join('\n');
 }
 function icParsePvt(text){
   const rows=[]; let cur={};
@@ -523,8 +563,8 @@ function icPlot(node,trace,col,overlay=null){
 function icResultPanel(box,s){
   const store=icImported.get(s)||{};
   icImported.set(s,store);
-  box.innerHTML='<div class="pb-split"><section class="ic-box"><h3>Simulator trace, .op &amp; 45-corner PVT</h3><p>Open ic-wave.txt, ic-noise.txt, CSV, ngspice .op log, or 45-corner PVT log. Compare Simulated vs Post-layout or overlay analytical OTA Bode.</p>'+
-    '<div class="ic-actions"><select id="icStage" aria-label="Simulation stage"><option>Simulated</option><option>Post-layout</option></select><button id="icWaveLoad">Open trace</button><input id="icWaveFile" type="file" hidden><button id="icWave2Load">Compare 2nd</button><input id="icWave2File" type="file" hidden><button id="icOpLoad">Open .op log</button><input id="icOpFile" type="file" hidden><button id="icPvtLoad">Open PVT log</button><input id="icPvtFile" type="file" hidden><button id="icGetDeck">Testbenches →</button></div><div id="icTrace"></div><div id="icOpBox"></div><div id="icPvtBox"></div></section>'+
+  box.innerHTML='<div class="pb-split"><section class="ic-box"><h3>Simulator trace, .op, PVT &amp; parasitics</h3><p>Open ic-wave.txt, ic-noise.txt, CSV, .op log, 45-corner PVT log, or Magic ext2spice parasitics.</p>'+
+    '<div class="ic-actions"><select id="icStage" aria-label="Simulation stage"><option>Simulated</option><option>Post-layout</option></select><button id="icWaveLoad">Open trace</button><input id="icWaveFile" type="file" hidden><button id="icWave2Load">Compare 2nd</button><input id="icWave2File" type="file" hidden><button id="icOpLoad">Open .op log</button><input id="icOpFile" type="file" hidden><button id="icPvtLoad">Open PVT log</button><input id="icPvtFile" type="file" hidden><button id="icParLoad">Open R/C .spice</button><input id="icParFile" type="file" hidden><button id="icGetDeck">Testbenches →</button></div><div id="icTrace"></div><div id="icOpBox"></div><div id="icPvtBox"></div><div id="icParBox"></div></section>'+
     '<section class="ic-box"><h3>OpenSTA timing paths</h3><p>Load a report_checks text report. Choose the report time unit. Negative slack is a violation.</p><div class="ic-actions"><select id="icStaUnits" aria-label="Report time unit"><option>ns</option><option>ps</option></select><button id="icStaLoad">Open timing report</button><input id="icStaFile" type="file" hidden></div><div id="icPaths"></div></section></div><p role="status" id="icResultStatus"></p>';
   ui('icGetDeck').onclick=()=>icGoto('spice');
   function draw(){
@@ -537,7 +577,7 @@ function icResultPanel(box,s){
         else if(isAc&&ui('icOvOta')?.checked&&(t.head[col]==='gain_db'||t.head[col]==='phase_deg')){
           const bode=icOtaBodeAt(s,t.rows.map(r=>r[0]));
           ov={rows:bode.map(r=>[r[0],t.head[col]==='gain_db'?r[1]:r[2]]),label:'Analytical OTA'};
-        }
+        }else if(t.snmMetrics) ov={rows:t.snmMetrics.mirror,label:'Mirrored VTC (butterfly)'};
         icPlot(ui('icGraph'),t,col,ov);
       };
       const cmpRows=[];
@@ -552,6 +592,15 @@ function icResultPanel(box,s){
         cmpRows.push(['Slew Rate',icFmt(ev.srVus)+' V/µs',icFmt(t.stepMetrics.slewVus)+' V/µs',icFmt(t.stepMetrics.slewVus-ev.srVus)+' V/µs']);
         cmpRows.push(['Step Overshoot','—',icFmt(t.stepMetrics.overshootPct)+'%','—']);
         cmpRows.push(['1% Settling Time','—',icFmt(t.stepMetrics.settleNs)+' ns','—']);
+      }
+      if(t.bgrMetrics){
+        cmpRows.push(['Bandgap Midpoint Vref','—',icFmt(t.bgrMetrics.vMid)+' V','—']);
+        cmpRows.push(['Bandgap Spread (ΔV)','—',icFmt(t.bgrMetrics.dvMv)+' mV','—']);
+        cmpRows.push(['Box-Method Tempco','—',icFmt(t.bgrMetrics.tcPpm)+' ppm/°C','—']);
+      }
+      if(t.snmMetrics){
+        cmpRows.push(['6T SRAM Static Noise Margin','—',icFmt(t.snmMetrics.snmMv)+' mV','—']);
+        cmpRows.push(['Inverter Trip Point (VM)','—',icFmt(t.snmMetrics.vmV)+' V','—']);
       }
       ui('icTrace').innerHTML='<h4>'+esc(t.stage+' · '+t.name+' · '+t.rows.length+' points')+(t2?' vs '+esc(t2.stage+' · '+t2.name):'')+'</h4>'+
         '<div class="ic-actions"><label>Signal<select id="icSignal">'+t.head.slice(1).map((h,i)=>icOption(i+1,h,1)).join('')+'</select></label>'+
@@ -569,6 +618,13 @@ function icResultPanel(box,s){
       ui('icPvtBox').innerHTML='<h4>Simulated PVT · '+pr.length+' corners'+(minG?' · Min gain '+icFmt(minG.gain)+' dB ('+minG.corner+')':'')+(minU?' · Min UGF '+icFmt(minU.ugf)+' MHz ('+minU.corner+')':'')+'</h4>'+
         '<div style="max-height:300px;overflow:auto">'+icTable(['Corner','VDD (V)','Temp (°C)','DC Gain (dB)','UGF (MHz)'],pr.map(r=>[r.corner,icFmt(r.vdd),r.temp,r.gain!=null?icFmt(r.gain):'—',r.ugf!=null?icFmt(r.ugf):'—']))+'</div>';
     }
+    if(store.par){
+      const pa=store.par, outNode=pa.nodes.find(n=>/^out$/i.test(n.node))||pa.nodes[0];
+      ui('icParBox').innerHTML='<h4>Extracted parasitics · '+pa.count+' R/C · '+icFmt(pa.totalCPf)+' pF total · '+icFmt(pa.totalROhm)+' Ω</h4>'+
+        icTable(['Node','Extracted C (pF)'],pa.nodes.slice(0,12).map(n=>[n.node,icFmt(n.cPf)]))+
+        (outNode?'<button id="icApplyPar">Add '+icFmt(outNode.cPf)+' pF ('+esc(outNode.node)+') to OTA CL</button>':'');
+      if(ui('icApplyPar')) ui('icApplyPar').onclick=()=>{s.ota.cl=+(s.ota.cl+outNode.cPf).toPrecision(4);icSaveStorage();icGoto('ota');};
+    }
     if(store.paths){
       const rows=store.paths,unit=ui('icStaUnits').value,m=unit==='ps'?1:1000;
       ui('icPaths').innerHTML='<h4>'+esc(store.report)+' · '+rows.filter(x=>x.slack<0).length+' violations / '+rows.length+' paths</h4><p>Worst slack '+icFmt(rows[0].slack*m)+' ps · up to 200 worst paths shown</p><div style="max-height:440px;overflow:auto">'+icTable(['Path','Group','Start','End','Slack (ps)'],rows.slice(0,200).map(p=>[p['path type']||'—',p['path group']||'—',p.startpoint,p.endpoint,icFmt(p.slack*m)]))+'</div>';
@@ -576,7 +632,7 @@ function icResultPanel(box,s){
   }
   ui('icStaUnits').value=store.unit||'ns';
   ui('icStaUnits').onchange=e=>{store.unit=e.target.value;draw();};
-  for(const key of ['Wave','Wave2','Op','Pvt','Sta']){
+  for(const key of ['Wave','Wave2','Op','Pvt','Par','Sta']){
     const file=ui('ic'+key+'File');
     ui('ic'+key+'Load').onclick=()=>file.click();
     file.onchange=async()=>{
@@ -589,6 +645,7 @@ function icResultPanel(box,s){
         else if(key==='Wave2') store.trace2={...icParseTrace(text),name:f.name,stage:ui('icStage').value};
         else if(key==='Op') store.op=icParseOp(text);
         else if(key==='Pvt') store.pvt=icParsePvt(text);
+        else if(key==='Par') store.par=icParseParasitics(text);
         else {store.paths=icParseSta(text);store.report=f.name;}
         ui('icResultStatus').textContent=''; draw();
       }catch(err){ui('icResultStatus').textContent=err.message;}
@@ -678,14 +735,23 @@ function icPhysicsPanel(box,s){
 function icMagicExport(s,pattern='ABBA'){
   const lay=icLayoutPlan(s), nf=Math.max(2,lay.nf||4), wf=lay.wf||2, l=s.values.l;
   const dev=s.node==='sky130'?'sky130_fd_pr__nfet_01v8':s.node==='gf180'?'gf180mcu_fd_pr__nfet_03v3':'nfet';
+  const cell='matched_pair_'+pattern.toLowerCase();
   const seq=['D',...Array.from({length:nf},(_,i)=>pattern==='ABBA'?(i%4===0||i%4===3?'A':'B'):(i%2?'B':'A')),'D'];
-  return ['# Magic VLSI matched-pair layout script ('+pattern+', '+nf+' active fingers + 2 dummies)',
+  return ['# Magic VLSI matched-pair layout + DRC + parasitic extraction ('+pattern+', '+nf+' active fingers + 2 dummies)',
     '# Run: magic -dnull -noconsole -rcfile $PDK_ROOT/sky130A/libs.tech/magic/sky130A.magicrc < layout.tcl',
-    'cellname rename (UNNAMED) matched_pair_'+pattern.toLowerCase(),
+    'cellname rename (UNNAMED) '+cell,
     ...seq.map((tag,i)=>'box '+(i*120)+' 0 '+(i*120+80)+' '+Math.round(wf*100)+'; # '+tag+' ('+dev+' w='+wf+'u l='+l+'u)'),
     'magic::gencell '+dev+' M1_A w '+wf+' l '+l+' nf '+Math.ceil(nf/2)+' m 1 guard 1',
     'magic::gencell '+dev+' M2_B w '+wf+' l '+l+' nf '+Math.floor(nf/2)+' m 1 guard 1',
-    'save matched_pair_'+pattern.toLowerCase()+'.mag','quit -noprompt',''].join('\n');
+    'drc check','drc catchup','drc count total','extract all','ext2spice lvs','ext2spice cthresh 0.01','ext2spice -o '+cell+'_extracted.spice',
+    'save '+cell+'.mag','quit -noprompt',''].join('\n');
+}
+function icLvsScript(s,pattern='ABBA'){
+  const cell='matched_pair_'+pattern.toLowerCase();
+  const setup=s.node==='gf180'?'$PDK_ROOT/gf180mcuD/libs.tech/netgen/gf180mcuD_setup.tcl':'$PDK_ROOT/sky130A/libs.tech/netgen/sky130A_setup.tcl';
+  return ['#!/usr/bin/env bash','set -euo pipefail','# Netgen LVS verification script for '+cell,
+    'netgen -batch lvs "'+cell+'_extracted.spice '+cell+'" "schematic.spice '+cell+'" "'+setup+'" lvs_report.out',
+    'grep -E "Circuits match|Final result" lvs_report.out || true',''].join('\n');
 }
 function icFloorplanPanel(box,s){
   const pat=box.dataset.pat||'ABBA', lay=icLayoutPlan(s), nf=Math.max(2,Math.min(16,lay.nf||4));
@@ -696,11 +762,12 @@ function icFloorplanPanel(box,s){
     return '<rect x="'+x+'" y="22" width="28" height="72" rx="3" fill="'+col+'" opacity="'+(tag==='D'?.25:.75)+'" stroke="'+col+'"/><text x="'+(x+14)+'" y="63" text-anchor="middle" fill="var(--bg)" font-weight="700" font-size="13">'+tag+'</text>';
   }).join('');
   box.insertAdjacentHTML('beforeend','<section class="ic-box" style="margin-top:12px"><div class="ic-title"><h3>Matched-pair layout floorplan · '+pat+' ('+nf+' fingers × '+icFmt(lay.wf)+' µm + dummies)</h3>'+
-    '<div class="ic-actions"><select id="icPat" aria-label="Matching pattern">'+icOption('ABBA','Common-centroid (ABBA)',pat)+icOption('ABAB','Interdigitated (ABAB)',pat)+'</select><button id="icMagicDl">Magic (.tcl) ↓</button></div></div>'+
+    '<div class="ic-actions"><select id="icPat" aria-label="Matching pattern">'+icOption('ABBA','Common-centroid (ABBA)',pat)+icOption('ABAB','Interdigitated (ABAB)',pat)+'</select><button id="icMagicDl">Magic DRC/Ext (.tcl) ↓</button><button id="icLvsDl">Netgen LVS (.sh) ↓</button></div></div>'+
     '<svg viewBox="0 0 '+W+' 120" role="img" aria-label="Matched transistor finger array" style="width:100%;max-height:140px"><rect x="6" y="8" width="'+(W-12)+'" height="104" rx="8" fill="none" stroke="var(--border)" stroke-dasharray="6 4"/>'+rects+
     '<text x="'+(W/2)+'" y="108" text-anchor="middle" fill="var(--muted)" font-size="11">Guard ring · D = dummy poly · A/B = M1/M2 matched active fingers · L = '+icFmt(s.values.l)+' µm</text></svg></section>');
   ui('icPat').onchange=e=>{box.dataset.pat=e.target.value;icPhysicsPanel(box,s);};
   ui('icMagicDl').onclick=()=>downloadText('matched-pair-'+pat.toLowerCase()+'.tcl',icMagicExport(s,pat),'text/plain');
+  ui('icLvsDl').onclick=()=>downloadText('lvs-'+pat.toLowerCase()+'.sh',icLvsScript(s,pat),'text/plain');
 }
 // Each study exposes an editable first-order metric and a matching SPICE experiment.
 // The transfer sketches describe the model boundary, not a physical implementation.

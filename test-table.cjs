@@ -1673,17 +1673,26 @@ suite('IC design models and workspace', async () => {
       const op=icParseOp('@m1[id] = 4.0e-5\n@m1[gm] = 2.5e-4\n@m1[gds] = 1.0e-6\n@m1[vdsat] = 0.15\n@m1[vds] = 0.65\n');
       const aged=icApplyCorner({...s,corners:{...s.corners,ageVth:40,ageMu:10}},icLegacyCorners(s)[0]);
       const mosOk=['folded','telescope','mirror','cmos','ldo','sram','comparator','bandgap','flop','lc'].every(k=>icStudyDeck(k,icStudies[k][4],icStudies[k][7],s,'mos').includes('.model nch'));
-      const stb=icOtaStbDeck(s), stp=icOtaStepDeck(s), mag=icMagicExport(s,'ABBA');
+      const stb=icOtaStbDeck(s), stp=icOtaStepDeck(s), mag=icMagicExport(s,'ABBA'), lvs=icLvsScript(s,'ABBA'), sh=icSignoffBundleSh(s);
       const trStep=icParseTrace('time v_in v_out\n0 0.85 0.85\n1e-8 0.95 0.85\n2e-8 0.95 0.96\n5e-8 0.95 0.95\n');
+      const trBgr=icParseTrace('temp-sweep output_v\n-40 1.210\n25 1.215\n125 1.208\n');
+      const trSram=icParseTrace('v-sweep output_v\n0 1.8\n0.5 1.75\n0.9 0.9\n1.3 0.05\n1.8 0\n');
+      const par=icParseParasitics('* Magic ext2spice\nC0 out 0 0.45p\nC1 d2 0 120f\nR0 out n1 12.5\n');
+      const mil=StudioExport.buildFromIc(s,'ota_miller_mos'), milConn=StudioParts.connect(mil), milSol=StudioMath.calculate(mil,milConn);
       const pvtParsed=icParsePvt('dc_gain = 104.2\nugf = 1.4e8\nPVT TT VDD=1.8 TEMP=25\ndc_gain = 99.1\nugf = 1.1e8\nPVT SS VDD=1.62 TEMP=125\n');
       const modParsed=icParseSpiceModel('.model nfet_01v8 nmos (vth0=0.42 u0=350 toxe=4.1n)\n.model pfet_01v8 pmos (vth0=-0.46 kp=110u lambda=0.07)\n');
       return fDeck.includes('Folded-cascode OTA') && fDeck.includes('ic-noise.txt') && fDeck.includes('OP_BEGIN') &&
         pvtDeck.includes('45-Corner PVT Sweep') && pvtDeck.includes('altermod nch') &&
         stb.includes('Lfb out inp 1') && stp.includes('Vfb inp out 0') &&
         trStep.stepMetrics && trStep.stepMetrics.overshootPct>5 && trStep.stepMetrics.slewVus>0 &&
+        trBgr.bgrMetrics && trBgr.bgrMetrics.tcPpm>10 && trBgr.bgrMetrics.tcPpm<100 &&
+        trSram.snmMetrics && trSram.snmMetrics.snmMv>400 && trSram.snmMetrics.mirror.length===5 &&
+        par.count===3 && Math.abs(par.totalCPf-0.57)<1e-6 && par.totalROhm===12.5 &&
+        !milConn.faults.length && !!milSol?.bias && mil.parts.filter(p=>p.t==='M'||p.t==='F').length===7 &&
         pvtParsed.length===2 && pvtParsed[1].corner==='SS' && pvtParsed[1].ugf===110 &&
         modParsed.n.vth===0.42 && modParsed.n.k>200 && modParsed.p.vth===0.46 && Math.abs(modParsed.p.k-110)<1e-6 &&
-        mag.includes('magic::gencell sky130_fd_pr__nfet_01v8') &&
+        mag.includes('magic::gencell sky130_fd_pr__nfet_01v8') && mag.includes('ext2spice lvs') &&
+        lvs.includes('netgen -batch lvs') && sh.includes('ngspice -b ota-stb.cir') &&
         pdkSch.includes('sky130_fd_pr/nfet_01v8.sym') && pdkSch.includes('nf=') &&
         otaLut.gm1!==otaSq.gm1 && otaL1.ro1>otaSq.ro1 && otaPar.pmDeg<otaSq.pmDeg &&
         noise.noiseVrms>0 && op.length===1 && op[0].name==='M1' && op[0].id>0 &&

@@ -442,6 +442,28 @@ const StudioExport=(()=>{
       wire('V1.a','O1.ctrl'); wire('O1.a','O1.neg'); wire('O1.a','C1.a'); port('J1',456,192,'OUT','O1.a');
       return p;
     }
+    if(topo==='ota_miller_mos'){
+      const v=s.values, o=s.ota, kn=Math.max(1e-4,v.kn*1e-6*(o.w1/Math.max(0.05,o.l1))), kp1=Math.max(1e-4,(v.kp||90)*1e-6*(o.w1/Math.max(0.05,o.l1))), kp2=Math.max(1e-4,(v.kp||90)*1e-6*(o.w2/Math.max(0.05,o.l2)));
+      const {p,add,wire,gnd,port}=mkProj('IC Two-Stage Miller OTA ('+v.vdd+' V)','dc',{probes:['v:J1.a','i:M4','',''],layer:'icop'});
+      add('V','V1',72,216,v.vdd,1); add('V','V2',72,336,v.vdd*0.55,1); add('V','V3',72,444,v.vtn+0.25,1);
+      add('F','F1',240,132,kp1,0,{vt:v.vtp||0.48,w:o.w1,l:o.l1,kp:v.kp||90,lambda:v.lambda||0.08});
+      add('F','F2',384,132,kp1,0,{vt:v.vtp||0.48,w:o.w1,l:o.l1,kp:v.kp||90,lambda:v.lambda||0.08});
+      add('M','M1',240,276,kn,0,{vt:v.vtn,w:o.w1,l:o.l1,kp:v.kn,lambda:v.lambda||0.08});
+      add('M','M2',384,276,kn,0,{vt:v.vtn,w:o.w1,l:o.l1,kp:v.kn,lambda:v.lambda||0.08});
+      add('M','M3',312,408,kn,0,{vt:v.vtn,w:o.w1*2,l:o.l1,kp:v.kn,lambda:v.lambda||0.08});
+      add('F','F3',552,132,kp2,0,{vt:v.vtp||0.48,w:o.w2,l:o.l2,kp:v.kp||90,lambda:v.lambda||0.08});
+      add('M','M4',552,324,kn,0,{vt:v.vtn,w:o.w2,l:o.l2,kp:v.kn,lambda:v.lambda||0.08});
+      add('R','Rz',456,216,Math.max(10,o.rz*1000),0);
+      add('C','Cc',504,216,o.cc*1e-12,0);
+      add('C','Cl',636,276,o.cl*1e-12,1);
+      gnd('G1',72,276,'V1.b'); gnd('G2',72,396,'V2.b'); gnd('G3',72,504,'V3.b'); gnd('G4',312,480,'M3.b'); gnd('G5',552,396,'M4.b'); gnd('G6',636,348,'Cl.b');
+      wire('V1.a','F1.b'); wire('V1.a','F2.b'); wire('V1.a','F3.b');
+      wire('F1.a','F1.ctrl'); wire('F1.ctrl','F2.ctrl'); wire('F1.a','M1.a'); wire('F2.a','M2.a');
+      wire('M1.b','M3.a'); wire('M2.b','M3.a'); wire('V2.a','M1.ctrl'); wire('V2.a','M2.ctrl'); wire('V3.a','M3.ctrl'); wire('V3.a','M4.ctrl');
+      wire('M2.a','F3.ctrl'); wire('M2.a','Rz.a'); wire('Rz.b','Cc.a'); wire('Cc.b','F3.a');
+      wire('F3.a','M4.a'); wire('F3.a','Cl.a'); port('J1',696,216,'OUT','F3.a');
+      return p;
+    }
     if(topo==='ota_5t'){
       const v=s.values, o=s.ota, kn=Math.max(1e-4,v.kn*1e-6*(o.w1/Math.max(0.05,o.l1))), kp=Math.max(1e-4,(v.kp||90)*1e-6*(o.w2/Math.max(0.05,o.l2)));
       const {p,add,wire,gnd,port}=mkProj('IC 5T CMOS OTA ('+v.vdd+' V)','dc',{probes:['v:J1.a','i:M3','',''],layer:'icop'});

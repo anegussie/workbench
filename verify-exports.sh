@@ -30,6 +30,16 @@ if (!pw) throw new Error("Playwright not found");
       "fab-bom.csv": StudioExport.fabBomCsv(aaf),
       "board.kicad_dru": boardKicadDru(board),
       "ic_pdk.cir": icPdkSpiceTb(icState),
+      "ic_ota_miller.cir": icSpiceNetlist(icSkyOtaPreset(), "ota"),
+      "ic_ota_folded.cir": icSpiceNetlist({...icSkyOtaPreset(), ota:{...icSkyOtaPreset().ota, topo:"folded"}}, "ota"),
+      "ic_ota_stb.cir": icOtaStbDeck(icSkyOtaPreset()),
+      "ic_ota_step.cir": icOtaStepDeck(icSkyOtaPreset()),
+      "ic_ota_pvt.cir": icPvtSpiceTb(icSkyOtaPreset(), "ota"),
+      "ic_ota.sch": icXschemExport(icSkyOtaPreset(), "ota", false),
+      "ic_ota_pdk.sch": icXschemExport(icSkyOtaPreset(), "ota", true),
+      "ic_matched_pair.tcl": icMagicExport(icSkyOtaPreset(), "ABBA"),
+      ...Object.fromEntries(["folded","telescope","mirror","cmos","ldo","sram","comparator","bandgap","flop","lc"].map(k =>
+        [`ic_study_${k}_mos.cir`, icStudyDeck(k, icStudies[k][4], icStudies[k][7], icSkyOtaPreset(), "mos")])),
       "dsp_fir.sv": dspExportCode(dspState, "sv_rtl"),
       "dsp_iir.sv": dspExportCode(dspState, "sv_iir"),
       "dsp_cic.sv": dspExportCode(dspState, "sv_cic"),
@@ -66,6 +76,10 @@ fi
 if command -v ngspice >/dev/null 2>&1; then
   ngspice -b "$OUT/circuit.cir" >/dev/null
   echo "  ok  ngspice -b circuit.cir"
+  for cir in "$OUT"/ic_ota_*.cir "$OUT"/ic_study_*_mos.cir; do
+    (cd "$OUT" && ngspice -b "$(basename "$cir")" >/dev/null 2>&1)
+    echo "  ok  ngspice -b $(basename "$cir")"
+  done
 else
   echo "  skip ngspice (not installed)"
 fi

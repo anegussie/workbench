@@ -12142,7 +12142,7 @@ function renderIcSchematics(box,s){
         icOption('SS','PVT: SS (Slow/Hot)',corner)+icOption('FS','PVT: FS',corner)+icOption('SF','PVT: SF',corner)+
       '</select>'+
       '<button id="icSchAnnot" aria-pressed="'+annot+'">'+(annot?'✓ DC Badges':'DC Badges')+'</button>',
-    extraBtns:'<button id="icSchSim">Simulate in Studio →</button><button id="icSchOta5">Simulate 5T CMOS OTA →</button><button id="icSchEdit">Edit Sizing →</button>'+
+    extraBtns:'<button id="icSchSim">Simulate in Studio →</button><button id="icSchOta5">Simulate 5T CMOS OTA →</button><button id="icSchMiller">Simulate Miller OTA →</button><button id="icSchEdit">Edit Sizing →</button>'+
       '<button id="icSchXsch">xschem (.sch) ↓</button><button id="icSchCir">SPICE (.cir) ↓</button>',
     cols:['Instance','Device / Role','Sizing / Value','Operating Point'], rows:devices
   });
@@ -12151,6 +12151,7 @@ function renderIcSchematics(box,s){
   ui('icSchAnnot').onclick=()=>{ box.dataset.annot=annot?'0':'1'; renderIcSchematics(box,s); };
   ui('icSchSim').onclick=()=>SchematicStudio.openProject(StudioExport.buildFromIc(sc,topo));
   ui('icSchOta5').onclick=()=>SchematicStudio.openProject(StudioExport.buildFromIc(sc,'ota_5t'));
+  ui('icSchMiller').onclick=()=>SchematicStudio.openProject(StudioExport.buildFromIc(sc,'ota_miller_mos'));
   ui('icSchEdit').onclick=()=>icGoto(srcTask);
   if(!['ota_miller','ota_folded','mirror','pair'].includes(topo)){
     ui('icSchXsch').disabled=ui('icSchCir').disabled=true;
@@ -12180,13 +12181,14 @@ function renderIcSpice(box,s){
         icOption('ota',s.ota.topo==='folded'?'Folded-Cascode OTA':'Two-Stage Miller OTA',cur)+icOption('mirror','Current Mirror',cur)+
         icOption('pair','Differential Pair',cur)+icOption('mos','Single MOSFET',cur)+
         icOption('wire','RC Interconnect',cur)+'</select>'+
-      '<button id="icSpiceCopy">Copy</button><button id="icSpiceDl">Download '+ext+' ↓</button></div>'+
+      '<button id="icSpiceCopy">Copy</button><button id="icSpiceDl">Download '+ext+' ↓</button><button id="icSignoffSh">Sign-off pack (.sh) ↓</button></div>'+
     '<textarea id="icSpiceOut" aria-label="Generated SPICE or xschem output" readonly rows="18" style="width:100%;margin-top:10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;background:var(--bg);color:var(--cyan);padding:10px;border:var(--edge);border-radius:8px">'+esc(net)+'</textarea>'+
     '<p>Run <code>ngspice -b design.cir</code> in a working folder. It writes <code>ic-wave.txt</code> for Results. Set the local model path before running a PDK deck. Xschem uses standard four-terminal symbols and Level 1 models.</p></div>';
   ui('icSpiceFmt').onchange=e=>{ box.dataset.fmt=e.target.value; renderIcSpice(box,s); };
   ui('icSpiceSel').onchange=e=>{ box.dataset.circuit=e.target.value; renderIcSpice(box,s); };
   ui('icSpiceCopy').onclick=()=>{ navigator.clipboard?.writeText(net); ui('icSpiceCopy').textContent='Copied'; setTimeout(()=>{ if(ui('icSpiceCopy')) ui('icSpiceCopy').textContent='Copy'; },1200); };
   ui('icSpiceDl').onclick=()=>downloadText('ic-'+cur+ext,net,'text/plain');
+  ui('icSignoffSh').onclick=()=>downloadText('run-signoff.sh',icSignoffBundleSh(s),'text/plain');
 }
 
 function exportWorkbenchArchive(){

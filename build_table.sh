@@ -106,7 +106,7 @@ def inline_module(match):
         source = fh.read()
     if '</script' in source.lower():
         sys.exit('Cannot inline script: ' + path)
-    if match.group(1) == 'workbench/ic.js':
+    if match.group(1).startswith('workbench/'):
         source = re.sub(r'^function \w+\([^\n]*\{\n.*?^\}', pool_markup, source, flags=re.M | re.S)
     return '<script>\n' + compact(source.rstrip()) + '\n</script>'
 
