@@ -96,8 +96,7 @@ def pool_markup(block):
         return 'uiMarkup[%d]+' % fragments.setdefault(key, len(fragments))
     return re.sub(r"^[ \t]*'(<[^'\\\n]{40,})'\+", index, block[0], flags=re.M)
 
-body = re.sub(r'^function render\w+\([^\n]*\{\n.*?^\}', pool_markup, body, flags=re.M | re.S)
-markup = base64.b64encode(gzip.compress(json.dumps(list(fragments), ensure_ascii=False).encode(), mtime=0)).decode()
+body = re.sub(r'^function (?:render\w+|ic\w+(?:Panel|Svg|Report\w*)|sch\w+)\([^\n]*\{\n.*?^\}', pool_markup, body, flags=re.M | re.S)
 body = re.sub(r'(?ms)^[ \t]*/\*(?:(?!\*/).)*\*/[ \t]*$', '', body)
 html = prefix + '<script>\n' + compact(body) + '\n</script>' + suffix
 
@@ -107,9 +106,12 @@ def inline_module(match):
         source = fh.read()
     if '</script' in source.lower():
         sys.exit('Cannot inline script: ' + path)
+    if match.group(1) == 'workbench/ic.js':
+        source = re.sub(r'^function \w+\([^\n]*\{\n.*?^\}', pool_markup, source, flags=re.M | re.S)
     return '<script>\n' + compact(source.rstrip()) + '\n</script>'
 
 html = re.sub(r'<script src="((?:studio|workbench)/[a-z]+\.js)"></script>', inline_module, html)
+markup = base64.b64encode(gzip.compress(json.dumps(list(fragments), ensure_ascii=False).encode(), mtime=0)).decode()
 
 # Only data and styles are compressed. All executable code stays in plain script tags.
 prefix, rows = data.split('const ELEMENTS = [\n', 1)

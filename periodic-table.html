@@ -12170,12 +12170,12 @@ function renderIcSchematics(box,s){
 function renderIcSpice(box,s){
   const cur = box.dataset.circuit || 'ota';
   const fmt = box.dataset.fmt || 'cir';
-  const net = fmt==='xschem' ? icXschemExport(s,cur,false) : fmt==='xschem_pdk' ? icXschemExport(s,cur,true) : fmt==='pvt' ? icPvtSpiceTb(s,cur) : fmt==='pdk'?icPdkSpiceTb(s,cur):icSpiceNetlist(s,cur);
+  const net = fmt==='xschem' ? icXschemExport(s,cur,false) : fmt==='xschem_pdk' ? icXschemExport(s,cur,true) : fmt==='pvt' ? icPvtSpiceTb(s,cur) : fmt==='stb' ? icOtaStbDeck(s) : fmt==='step' ? icOtaStepDeck(s) : fmt==='pdk'?icPdkSpiceTb(s,cur):icSpiceNetlist(s,cur);
   const ext = fmt.startsWith('xschem') ? '.sch' : '.cir';
   box.innerHTML = '<div class="ic-box pb-wide">'+
     '<div class="ic-title"><h3>SPICE (.cir) &amp; xschem (.sch) exporter</h3>'+
       '<select id="icSpiceFmt" aria-label="IC export format" style="width:auto">'+
-        icOption('cir','Level 1 / ngspice (.cir)',fmt)+icOption('pdk','Process testbench (.cir)',fmt)+icOption('pvt','Multi-corner PVT (.cir)',fmt)+icOption('xschem','xschem Schematic (.sch)',fmt)+icOption('xschem_pdk','xschem PDK symbols (.sch)',fmt)+'</select>'+
+        icOption('cir','Level 1 / ngspice (.cir)',fmt)+icOption('pdk','Process testbench (.cir)',fmt)+icOption('pvt','Multi-corner PVT (.cir)',fmt)+icOption('stb','OTA closed-loop STB (.cir)',fmt)+icOption('step','OTA step settling (.cir)',fmt)+icOption('xschem','xschem Schematic (.sch)',fmt)+icOption('xschem_pdk','xschem PDK symbols (.sch)',fmt)+'</select>'+
       '<select id="icSpiceSel" aria-label="SPICE circuit template" style="width:auto">'+
         icOption('ota',s.ota.topo==='folded'?'Folded-Cascode OTA':'Two-Stage Miller OTA',cur)+icOption('mirror','Current Mirror',cur)+
         icOption('pair','Differential Pair',cur)+icOption('mos','Single MOSFET',cur)+
