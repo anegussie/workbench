@@ -1405,6 +1405,7 @@ suite('IC analog circuits and comparison', async () => {
       const lay=icLayoutPlan(icState), cmp=icEvaluateComp(icState), mc=icRunMonteCarlo(icState), pa=icPassiveArea(icState), pk=icEvaluatePkgPdn(icState);
       const sr=icEvaluateSram(icState), es=icEvaluateEsd(icState), ck=icEvaluateClockTree(icState);
       const cdc=icEvaluateCdc(icState), ir=icEvaluateIrGrid(icState), md=icSignoffReportMd(icState);
+      const le=icEvaluateLogEffort(icState), tw=icEvaluateThermalWafer(icState);
       return icState.values.vdd===0.9 && icState.values.vtn===0.28 &&
         document.querySelector('#ic-view').textContent.includes('Multi-L gm/ID Trade-Off') &&
         mir.parts.filter(p=>p.t==='M').length===2 && !m1.faults.length && !!StudioMath.calculate(mir,m1)?.bias &&
@@ -1413,7 +1414,8 @@ suite('IC analog circuits and comparison', async () => {
         lay.nf>=1 && lay.rgOhm>0 && cmp.tauPs>0 && cmp.tDecPs>0 && cmp.kbMv>0 &&
         mc.bins.length===16 && mc.pmMean>20 && pa.ccSide>0 && pa.indD>0 && pk.fResMhz>10 && pk.droopMv>0 &&
         sr.readOk && sr.writeOk && sr.snmMv>50 && es.bwTcoilGhz>es.bwRawGhz && ck.pClkMw>0 && ck.skewPs>0 &&
-        cdc.mtbfOk && cdc.fifoDepth>=8 && ir.irMv>0 && ir.viaCuts>=1 && md.includes('IC Tape-Out Sign-Off Report');
+        cdc.mtbfOk && cdc.fifoDepth>=8 && ir.irMv>0 && ir.viaCuts>=1 && md.includes('IC Tape-Out Sign-Off Report') &&
+        le.nOpt>=2 && le.fo4>1 && tw.tjC>25 && tw.dpw>1000 && tw.yieldPct>50;
     }));
     check('no analog workspace errors',!errs.length,errs.join('; '));
   }finally{await browser.close();}

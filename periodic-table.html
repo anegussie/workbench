@@ -10212,7 +10212,8 @@ function icSignoffReportMd(s){
     '- **200-Trial Monte Carlo**: OTA PM '+icFmt(mc.pmMean)+'° ± '+icFmt(mc.pm3Sig)+'° ('+icFmt(mc.pmYield)+'% yield) · Bandgap 3σ ±'+icFmt(mc.bgr3SigMv)+' mV · SAR INL yield '+icFmt(mc.inlYield)+'%',
     '- **Layout & Passives**: nf='+lay.nf+' × '+icFmt(lay.wf)+' µm (Rg='+icFmt(lay.rgOhm)+' Ω, AD='+icFmt(lay.adUm2)+' µm²) · Cc '+icFmt(pa.ccSide)+'×'+icFmt(pa.ccSide)+' µm · Spiral D='+icFmt(pa.indD)+' µm',
     '- **Mixed-Signal & Power**: StrongARM tdec='+icFmt(cmp.tDecPs)+' ps ('+(cmp.metaOk?'OK':'Metastable')+') · Bondwire droop '+icFmt(pk.droopMv)+' mV (fres='+icFmt(pk.fResMhz)+' MHz) · 2D IR drop '+icFmt(ir.irMv)+' mV ('+icFmt(ir.irPct)+'%)',
-    '- **Physical & Digital**: 6T SRAM CR='+icFmt(sr.cr)+' / PR='+icFmt(sr.pr)+' (SNM '+icFmt(sr.snmMv)+' mV) · ESD/T-Coil BW '+icFmt(es.bwRawGhz)+'→'+icFmt(es.bwTcoilGhz)+' GHz · H-Tree '+icFmt(ck.pClkMw)+' mW (±'+icFmt(ck.skewPs)+' ps) · CDC MTBF '+cdc.mtbfStr+' (FIFO ≥ '+cdc.fifoDepth+')','',
+    '- **Physical & Digital**: 6T SRAM CR='+icFmt(sr.cr)+' / PR='+icFmt(sr.pr)+' (SNM '+icFmt(sr.snmMv)+' mV) · ESD/T-Coil BW '+icFmt(es.bwRawGhz)+'→'+icFmt(es.bwTcoilGhz)+' GHz · H-Tree '+icFmt(ck.pClkMw)+' mW (±'+icFmt(ck.skewPs)+' ps) · CDC MTBF '+cdc.mtbfStr+' (FIFO ≥ '+cdc.fifoDepth+')',
+    '- **Datapath, Thermal & Wafer**: Logical Effort Nopt='+icEvaluateLogEffort(s).nOpt+' ('+icFmt(icEvaluateLogEffort(s).fo4)+' FO4) · Die TJ='+icFmt(icEvaluateThermalWafer(s).tjC)+' °C · '+icEvaluateThermalWafer(s).goodDpw+'/'+icEvaluateThermalWafer(s).dpw+' good dies/wafer ('+icFmt(icEvaluateThermalWafer(s).yieldPct)+'% yield)','',
     '## PVT Verification Checks','','| Check | Corner | Calculated | Target | Status |','|---|---|---:|---:|---|',
     ...rep.checks.map(c=>'| '+c.name+' | '+c.corner+' | '+c.calc+' | '+c.target+' | '+c.status.toUpperCase()+' |')
   ].join('\n')+'\n';
@@ -10724,7 +10725,28 @@ function renderIcEm(box,s){
               '</div><div class="pb-kpi-grid">'+
                 '<div class="pb-kpi"><small>Center Static IR Drop</small><strong>'+icFmt(ir.irMv)+' mV ('+icFmt(ir.irPct)+'%) '+boardBadge(ir.irOk?'pass':'fail')+'</strong></div>'+
                 '<div class="pb-kpi"><small>Min Via Cuts / Node</small><strong>'+ir.viaCuts+' vias</strong></div>'+
-              '</div></section></div>';
+              '</div></section></div>'+
+            (function(){
+              const le=icEvaluateLogEffort(s), tw=icEvaluateThermalWafer(s);
+              return '<div class="pb-split" style="margin-top:10px">'+
+                '<section class="ic-box"><h3>Logical Effort &amp; Multi-Stage Gate Sizing</h3>'+
+                  '<div class="ic-fields">'+
+                    '<label>Load / Input Cap<span class="ic-input"><input type="number" step="50" min="5" data-le="clFf" value="'+le.clFf+'" style="width:48%"><input type="number" step="1" min="1" data-le="cinFf" value="'+le.cinFf+'" style="width:48%"></span></label>'+
+                    '<label>Path G / Branch B<span class="ic-input"><input type="number" step="0.1" min="1" data-le="G" value="'+le.G+'" style="width:48%"><input type="number" step="0.2" min="1" data-le="B" value="'+le.B+'" style="width:48%"></span></label>'+
+                  '</div><div class="pb-kpi-grid">'+
+                    '<div class="pb-kpi"><small>Path Effort F = GBH</small><strong>'+icFmt(le.F)+'</strong></div>'+
+                    '<div class="pb-kpi"><small>Opt. Stages / Effort f̂</small><strong>'+le.nOpt+' stages · '+icFmt(le.fHat)+'</strong></div>'+
+                    '<div class="pb-kpi"><small>Min Delay (FO4)</small><strong>'+icFmt(le.fo4)+' FO4</strong></div>'+
+                  '</div></section>'+
+                '<section class="ic-box"><h3>Electro-Thermal TJ &amp; Wafer Yield (Murphy)</h3>'+
+                  '<div class="ic-fields">'+
+                    '<label>Tamb / θJA (°C/W)<span class="ic-input"><input type="number" step="5" min="-40" data-tw="tAmb" value="'+tw.tAmb+'" style="width:48%"><input type="number" step="5" min="2" data-tw="thetaJa" value="'+tw.thetaJa+'" style="width:48%"></span></label>'+
+                    '<label>Die mm² / D0 (/cm²)<span class="ic-input"><input type="number" step="1" min="0.5" data-tw="dieMm2" value="'+tw.dieMm2+'" style="width:48%"><input type="number" step="0.02" min="0.01" data-tw="d0" value="'+tw.d0+'" style="width:48%"></span></label>'+
+                  '</div><div class="pb-kpi-grid">'+
+                    '<div class="pb-kpi"><small>Total P / Die TJ</small><strong>'+icFmt(tw.pTotMw)+' mW · '+icFmt(tw.tjC)+' °C</strong></div>'+
+                    '<div class="pb-kpi"><small>300 mm Wafer Yield</small><strong>'+icFmt(tw.yieldPct)+'% ('+tw.goodDpw+'/'+tw.dpw+' dies)</strong></div>'+
+                  '</div><div class="ic-actions" style="margin-top:6px"><button id="icApplyTj">Apply TJ ('+Math.round(tw.tjC)+' °C) to Operating Temp →</button></div></section></div>';
+            })();
         })();
     })();
   ui('icEmJmax').onchange=e=>{ const x=e.target.valueAsNumber; if(Number.isFinite(x)&&x>0){ s.em.jmax[s.layer-1]=x; icSaveStorage(); renderIcEm(box,s); } };
@@ -10736,6 +10758,26 @@ function renderIcEm(box,s){
   box.querySelectorAll('[data-ck]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>0){ (s.clkTree||(s.clkTree={nFlops:10000,dieMm:4,fClkGhz:1.0}))[el.dataset.ck]=x; icSaveStorage(); renderIcEm(box,s); } });
   box.querySelectorAll('[data-cdc]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>=0){ (s.cdc||(s.cdc={fClkMhz:500,fDataMhz:50,nStages:2,tauPs:18,burst:64,ppm:100}))[el.dataset.cdc]=x; icSaveStorage(); renderIcEm(box,s); } });
   box.querySelectorAll('[data-ir]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>0){ (s.irGrid||(s.irGrid={jDie:250,bumpPitchUm:150,strapPitchUm:25,strapWUm:2.5}))[el.dataset.ir]=x; icSaveStorage(); renderIcEm(box,s); } });
+  box.querySelectorAll('[data-le]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>0){ (s.logEff||(s.logEff={clFf:500,cinFf:8,G:1.67,B:1.0}))[el.dataset.le]=x; icSaveStorage(); renderIcEm(box,s); } });
+  box.querySelectorAll('[data-tw]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)){ (s.thermW||(s.thermW={tAmb:25,thetaJa:45,dieMm2:16,d0:0.1}))[el.dataset.tw]=x; icSaveStorage(); renderIcEm(box,s); } });
+  ui('icApplyTj').onclick=()=>{ s.values.temp=Math.max(-40,Math.min(175,Math.round(icEvaluateThermalWafer(s).tjC))); icSaveStorage(); renderIC(); };
+}
+function icEvaluateLogEffort(s){
+  const l=s.logEff||{clFf:500,cinFf:8,G:1.67,B:1.0};
+  const H=l.clFf/Math.max(0.5,l.cinFf), F=Math.max(1,l.G*l.B*H);
+  const nOpt=Math.max(1,Math.round(Math.log(F)/Math.log(4)));
+  const fHat=Math.pow(F,1/nOpt), dTau=nOpt*fHat+nOpt, fo4=dTau/5;
+  return {...l,H,F,nOpt,fHat,fo4};
+}
+function icEvaluateThermalWafer(s){
+  const t=s.thermW||{tAmb:25,thetaJa:45,dieMm2:16,d0:0.1};
+  const pTotMw=icEvaluateClockTree(s).pClkMw + icEvaluateLdo(s).pdissMw + icEvaluateOta(s).powerUw/1000;
+  const tjC=t.tAmb+(pTotMw/1000)*t.thetaJa;
+  const dEff=294, A=Math.max(0.5,t.dieMm2);
+  const dpw=Math.max(1,Math.floor(Math.PI*dEff*dEff/(4*A)-Math.PI*dEff/Math.sqrt(2*A)));
+  const x=Math.max(1e-6,t.d0*(A/100));
+  const yieldPct=100*Math.pow((1-Math.exp(-x))/x,2);
+  return {...t,pTotMw,tjC,dpw,yieldPct,goodDpw:Math.round(dpw*yieldPct/100)};
 }
 function icEvaluateCdc(s){
   const c=s.cdc||{fClkMhz:500,fDataMhz:50,nStages:2,tauPs:18,burst:64,ppm:100};
