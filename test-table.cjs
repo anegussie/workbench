@@ -494,6 +494,8 @@ suite('DSP design models and workspace', async () => {
       dspExportCode(dspState,'sv_iir').includes('module iir_biquad_df2t') &&
       dspExportCode(dspState,'sv_cic').includes('module cic_decimator') &&
       dspExportCode(dspState,'sv_dds').includes('module nco_dds') &&
+      dspExportCode(dspState,'sv_ddc').includes('module ddc_iq_mixer') &&
+      dspExportCode(dspState,'sdc').includes('create_clock -name clk_dsp') &&
       dspExportCode(dspState,'c_iir').includes('iir_sos_f32') &&
       dspExportCode(dspState,'rust').includes('#![no_std]') &&
       dspExportCode(dspState,'matlab').includes('freqz(b_fir') &&

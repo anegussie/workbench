@@ -15853,6 +15853,50 @@ function dspExportCode(s,lang){
     const mask = (1 << b) - 1, u = (v < 0 ? (1 << b) + v : v) & mask;
     return u.toString(16).toUpperCase().padStart(Math.ceil(b/4),'0');
   };
+  if(lang==='sv_ddc'){
+    return `// Synthesizable Pipelined Complex IQ Mixer / DDC — ${s.meta.name}
+// Input: ${s.bitsIn}b real ADC, LO: ${s.bitsCoef}b cos/sin, Output: ${s.bitsIn}b I/Q
+module ddc_iq_mixer #(
+  parameter int W_IN=${s.bitsIn}, W_LO=${s.bitsCoef}, W_OUT=${s.bitsIn}
+)(
+  input  logic clk, rst_n, valid_in,
+  input  logic signed [W_IN-1:0]  x_in,
+  input  logic signed [W_LO-1:0]  lo_cos, lo_sin,
+  output logic valid_out,
+  output logic signed [W_OUT-1:0] i_out, q_out
+);
+  localparam int W_PROD = W_IN + W_LO;
+  logic signed [W_PROD-1:0] i_prod, q_prod;
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin i_prod<='0; q_prod<='0; i_out<='0; q_out<='0; valid_out<=1'b0; end
+    else begin
+      valid_out <= valid_in;
+      if (valid_in) begin
+        i_prod <= x_in * lo_cos;
+        q_prod <= -(x_in * lo_sin);
+        i_out  <= i_prod[W_PROD-2 -: W_OUT];
+        q_out  <= q_prod[W_PROD-2 -: W_OUT];
+      end
+    end
+  end
+endmodule\n`;
+  }
+  if(lang==='sdc'){
+    const tClk=(1000/Math.max(1,s.clkMhz)).toFixed(3), tIo=(200/Math.max(1,s.clkMhz)).toFixed(3), R=Math.max(2,s.multi.r);
+    return `# Synopsys Design Constraints (.sdc / .xdc) — ${s.meta.name} (${s.meta.rev})
+# DSP Clock = ${s.clkMhz} MHz (T = ${tClk} ns), Sample Rate = ${s.fs} Hz, CIC Decimation R = ${R}
+create_clock -name clk_dsp -period ${tClk} [get_ports clk]
+set_clock_uncertainty -setup 0.150 [get_clocks clk_dsp]
+set_clock_uncertainty -hold  0.050 [get_clocks clk_dsp]
+
+# Synchronous ADC/DAC I/O delay budget (~20% of Tclk)
+set_input_delay  -clock clk_dsp -max ${tIo} [get_ports {x_in[*] valid_in}]
+set_output_delay -clock clk_dsp -max ${tIo} [get_ports {y_out[*] valid_out}]
+
+# Multicycle path template for R=${R} decimated comb / FIR datapath
+# set_multicycle_path ${R} -setup -from [get_cells *comb*] -to [get_cells *fir*]
+# set_multicycle_path ${R-1} -hold  -from [get_cells *comb*] -to [get_cells *fir*]\n`;
+  }
   if(lang==='sv_dds'){
     const phBits=s.comms?.ddsBits||32, fOut=s.comms?.ddsFreq||Math.round(s.fs/16);
     const ftw=Math.round(fOut*Math.pow(2,phBits)/Math.max(1,s.fs));
@@ -16501,6 +16545,15 @@ function renderDspFixed(box,s){
         '<label>Target latency<span class="ic-input"><input type="number" step="0.1" min="0.001" aria-label="Target latency ms" data-fx="targetLatencyMs" value="'+fx.targetLatencyMs+'"><small>ms</small></span></label>'+
       '</div>'+
       '<label class="pb-inline-check" for="dspSigned"><input type="checkbox" id="dspSigned" aria-label="Signed two complement fixed point"'+(fx.signed?' checked':'')+'> Signed two’s complement</label>'+
+      (function(){
+        const tv=Number.isFinite(fx.testVal)?fx.testVal:0.707107;
+        const tot=Math.min(32,fx.intBits+fx.fracBits+(fx.signed?1:0)), sc=Math.pow(2,fx.fracBits);
+        const lo=fx.signed?-Math.pow(2,tot-1):0, hi=(fx.signed?Math.pow(2,tot-1):Math.pow(2,tot))-1;
+        const qi=Math.max(lo,Math.min(hi,Math.round(tv*sc))), qf=qi/sc, errLsb=Math.abs(tv-qf)*sc;
+        const hex='0x'+((qi<0?Math.pow(2,tot)+qi:qi)>>>0).toString(16).toUpperCase().padStart(Math.ceil(tot/4),'0');
+        return '<div class="ic-fields" style="margin-top:8px"><label>Q'+fx.intBits+'.'+fx.fracBits+' scratchpad<span class="ic-input"><input type="number" step="any" id="dspQTest" aria-label="Fixed point test value" value="'+tv+'"></span></label></div>'+
+          '<small id="dspQOut">Int <b>'+qi+'</b> · Hex <b>'+hex+'</b> · Quant <b>'+qf.toFixed(6)+'</b> · Err <b>'+errLsb.toFixed(2)+' LSB</b></small>';
+      })()+
       (par.minPassBits?'<div class="ic-actions"><button id="dspApplyOptB">Apply optimal '+par.minPassBits+'-bit coefs</button></div>':'')+
     '</section>'+
     '<section class="ic-box"><h3>Precision, headroom &amp; word-length Pareto</h3>'+
@@ -16514,6 +16567,7 @@ function renderDspFixed(box,s){
       '</div>'+parSvg+
     '</section></div>';
   ui('dspSigned').onchange=e=>{ fx.signed=e.target.checked; dspSaveStorage(); renderDspFixed(box,s); };
+  if(ui('dspQTest')) ui('dspQTest').onchange=e=>{ const x=e.target.valueAsNumber; if(Number.isFinite(x)){ fx.testVal=x; dspSaveStorage(); renderDspFixed(box,s); } };
   if(ui('dspApplyOptB')) ui('dspApplyOptB').onclick=()=>{ s.bitsCoef=par.minPassBits; dspSaveStorage(); renderDsp(); };
   box.querySelectorAll('[data-fx]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>=0){ fx[el.dataset.fx]=x; dspSaveStorage(); renderDspFixed(box,s); } });
 }
@@ -16664,7 +16718,7 @@ function renderDspSandbox(box,s){
         '<div class="pb-kpi"><small>SFDR / THD'+(ev.imd3Meas!=null?' / IMD3':'')+'</small><strong>'+icFmt(ev.sfdrMeas)+' / '+icFmt(ev.thdMeas)+(ev.imd3Meas!=null?' / '+icFmt(ev.imd3Meas):'')+' dB</strong></div>'+
         '<div class="pb-kpi"><small>Max Float-vs-Fixed Err</small><strong>'+icFmt(ev.maxErrLsb)+' LSB</strong></div>'+
         '<div class="pb-kpi"><small>Clipped Samples</small><strong>'+ev.clips+' '+boardBadge(ev.clips===0?'pass':'fail')+'</strong></div>'+
-      '</div>'+waveSvg+dspMagSvg(ev.spec,null,s.fs,null)+
+      '</div>'+waveSvg+dspMagSvg(ev.spec,null,s.fs,sb.quant?Math.min(98,6.0206*s.bitsIn+1.76+10*Math.log10(ev.x.length/2)):null)+
       (function(){
         const winN=64, hop=24, cols=Math.floor((ev.yFixed.length-winN)/hop)+1, rows=winN/2;
         const cw=452/Math.max(1,cols), ch=72/rows;
@@ -17202,15 +17256,15 @@ function renderDspSchematics(box,s){
 function renderDspExport(box,s){
   const lang = box.dataset.lang || 'c';
   const code = dspExportCode(s,lang);
-  const ext = {python:'py',matlab:'m',rust:'rs',verilog:'sv',sv_rtl:'sv',sv_iir:'sv',sv_cic:'sv',sv_dds:'sv',sv_csd:'sv',sv_tb:'sv',c_iir:'h',c_test:'c',coe:'coe',mif:'mif',hex:'hex'}[lang] || 'h';
+  const ext = {python:'py',matlab:'m',rust:'rs',sdc:'sdc',verilog:'sv',sv_rtl:'sv',sv_iir:'sv',sv_cic:'sv',sv_dds:'sv',sv_ddc:'sv',sv_csd:'sv',sv_tb:'sv',c_iir:'h',c_test:'c',coe:'coe',mif:'mif',hex:'hex'}[lang] || 'h';
   box.innerHTML = '<div class="ic-box pb-wide">'+
     '<div class="ic-title"><h3>Filter coefficient, RTL, memory &amp; testbench exporter</h3>'+
       '<select id="dspLangSel" aria-label="Export language" style="width:auto">'+
         icOption('c','C / CMSIS-DSP FIR (.h)',lang)+icOption('c_iir','C / CMSIS-DSP IIR Biquad (.h)',lang)+icOption('rust','Embedded Rust no_std FIR (.rs)',lang)+icOption('python','Python / SciPy (.py)',lang)+icOption('matlab','MATLAB / Octave (.m)',lang)+
         icOption('verilog','SystemVerilog ROM (.sv)',lang)+icOption('sv_rtl','Synthesizable AXI-Stream FIR RTL (.sv)',lang)+
         icOption('sv_iir','Synthesizable IIR Biquad RTL (.sv)',lang)+icOption('sv_cic','Synthesizable CIC Decimator RTL (.sv)',lang)+
-        icOption('sv_dds','Synthesizable NCO / DDS RTL (.sv)',lang)+
-        icOption('sv_csd','Multiplierless CSD Shift-Add RTL (.sv)',lang)+
+        icOption('sv_dds','Synthesizable NCO / DDS RTL (.sv)',lang)+icOption('sv_ddc','Synthesizable Complex IQ Mixer / DDC (.sv)',lang)+
+        icOption('sv_csd','Multiplierless CSD Shift-Add RTL (.sv)',lang)+icOption('sdc','FPGA / ASIC Timing Constraints (.sdc)',lang)+
         icOption('sv_tb','SystemVerilog Self-Checking TB (_tb.sv)',lang)+
         icOption('c_test','C99 Bit-Exact Regression Test (.c)',lang)+
         icOption('coe','Xilinx Vivado Memory (.coe)',lang)+icOption('mif','Intel Quartus Memory (.mif)',lang)+
