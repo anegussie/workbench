@@ -11928,12 +11928,42 @@ function renderIcSpice(box,s){
   ui('icSpiceDl').onclick=()=>downloadText('ic-'+cur+ext,net,'text/plain');
 }
 
+function icPdkSpiceTb(s){
+  const node=s.node||'sky130', v=s.values||{}, w=v.w||10, l=v.l||0.5, vdd=v.vdd||1.8, vgs=v.vgs||0.8, idUa=v.id||100;
+  const isGf=node==='gf180', isSky=node==='sky130'||!node;
+  const lib=isSky?'.lib "$PDK_ROOT/sky130A/libs.tech/ngspice/sky130.lib.spice" tt':isGf?'.lib "$PDK_ROOT/gf180mcuD/libs.tech/ngspice/sm141064.ngspice" typical':'* Generic BSIM4 / Level 1 model\n.model nch nmos level=1 vto='+(v.vth||0.45)+' kp='+(v.unCox||260)+'u lambda='+(v.lambda||0.08);
+  const dev=isSky?`XM1 drain gate 0 0 sky130_fd_pr__nfet_01v8 L=${l} W=${w} nf=1 m=1`:isGf?`XM1 drain gate 0 0 nfet_03v3 L=${l}u W=${w}u nf=1 m=1`:`M1 drain gate 0 0 nch L=${l}u W=${w}u`;
+  return `* Open-Source PDK ngspice Testbench — ${s.meta?.name||'IC Block'} (${node.toUpperCase()})\n${lib}\n\nVDD vdd 0 DC ${vdd}\nVGS gate 0 DC ${vgs} AC 1\nIbias vdd drain DC ${idUa}u\n${dev}\n\n.op\n.dc VGS 0 ${vdd} 0.02\n.control\n  op\n  print @${isSky||isGf?'m.xm1.msky130_fd_pr__nfet_01v8':'m1'}[gm] @${isSky||isGf?'m.xm1.msky130_fd_pr__nfet_01v8':'m1'}[gds] i(vdd)\n.endc\n.end\n`;
+}
+function exportWorkbenchArchive(){
+  return JSON.stringify({
+    format:'WORKBENCH-1', exportedAt:new Date().toISOString(),
+    ic:typeof icState!=='undefined'?icState:null,
+    pcb:typeof board!=='undefined'?board:null,
+    dsp:typeof dspState!=='undefined'?dspState:null,
+    analog:typeof anaState!=='undefined'?anaState:null,
+    rf:typeof antState!=='undefined'?antState:null,
+    studio:(()=>{try{return JSON.parse(localStorage.getItem('pt.studio.v2')||'null');}catch{return null;}})()
+  },null,2);
+}
+function importWorkbenchArchive(text){
+  const d=JSON.parse(String(text||''));
+  if(d?.format!=='WORKBENCH-1')throw Error('Expected WORKBENCH-1 archive JSON.');
+  if(d.ic&&typeof icValidate==='function'){icState=icValidate(d.ic);icSaveStorage();}
+  if(d.pcb&&typeof boardValidate==='function'){boardValidate(d.pcb);board=d.pcb;boardSaveStorage();}
+  if(d.dsp&&typeof dspValidate==='function'){dspState=dspValidate(d.dsp);dspSaveStorage();}
+  if(d.analog&&typeof anaValidate==='function'){anaState=anaValidate(d.analog);anaSaveStorage();}
+  if(d.rf&&typeof antValidate==='function'){antState=antValidate(d.rf);antSaveStorage();}
+  if(d.studio){try{localStorage.setItem('pt.studio.v2',JSON.stringify(d.studio));}catch{}}
+  return true;
+}
 function renderIC(){
   const v = ui('ic-view'), task = icTasks[icTask], s = icState;
   const device = ['mos','sizing','mirror','source','pair'].includes(icTask);
   const fields = task.fields.filter(k=>k!=='vias'||s.withVia);
   const projOptions = icProjects.map(pr=>icOption(pr.id,(pr.state.meta?.name||'Block')+' ('+(pr.state.meta?.rev||'Rev A')+')',icActiveProjId)).join('');
   v.innerHTML = '<div class="ic-title"><h2>IC Design Workbench</h2><span>PVT, analog &amp; physical estimates</span>'+
+    '<button id="icPdkSpice">PDK SPICE (.cir) ↓</button>'+
     '<button id="icSave">Export setup</button><button id="icRead">Import setup</button>'+
     '<input id="icFile" aria-label="Import IC setup JSON" type="file" accept=".json" hidden></div>'+
     '<div class="pb-proj-bar">'+
@@ -12033,6 +12063,7 @@ function renderIC(){
     s.profile = 'custom'; icSaveStorage(); renderIC(); ui('icEdit').click();
   };
   ui('icProcess').onchange = e => { s.profile = e.target.value; icSaveStorage(); renderIC(); };
+  ui('icPdkSpice').onclick = () => downloadText((s.meta?.name||'ic-block').toLowerCase().replace(/[^a-z0-9]+/g,'-')+'-pdk.cir',icPdkSpiceTb(s),'text/plain');
   ui('icSave').onclick = () => downloadText('ic-setup.json',JSON.stringify(icSetup(),null,2),'application/json');
   ui('icRead').onclick = () => ui('icFile').click();
   ui('icFile').onchange = async e => {

@@ -980,6 +980,79 @@ if __name__ == "__main__":
     return '(export (version "E")\n  (design (source '+JSON.stringify(s.name||'Schematic Studio')+') (tool "Schematic Studio"))\n  (components\n'+comps.join('\n')+'\n  )\n  (nets\n'+nets.join('\n')+'\n  )\n)\n';
   }
 
-  return {blocks,customBlocks,saveCustomBlock,insertBlock,insertSheet,pcbSummary,sendToPcb,kicadSch,kicadNetlist,xschemSch,ltspiceAsc,importLtspiceAsc,spice,pythonNgspice,bomCsv,fabBomCsv,touchstoneS2p,reportMd,projectJson,
+  function importKicadSch(text){
+    let src=String(text||'');
+    const ls=src.indexOf('(lib_symbols');
+    if(ls>=0){
+      let dep=0, end=ls;
+      for(let i=ls;i<src.length;i++){if(src[i]==='(')dep++;else if(src[i]===')'&&--dep===0){end=i+1;break;}}
+      src=src.slice(0,ls)+src.slice(end);
+    }
+    const un=v=>Math.round(v*12/1.27/12)*12;
+    const mapT=lib=>{
+      const m=/^Studio:([A-Z])(\d)/.exec(lib);
+      if(m&&types[m[1]])return [m[1],+m[2]%4];
+      const l=lib.toLowerCase();
+      if(l.includes('gnd'))return ['G',0];
+      if(l.includes('opamp')||l.includes('amplifier'))return ['O',0];
+      if(l.includes('nmos'))return ['M',0];
+      if(l.includes('pmos'))return ['F',0];
+      if(l.includes('npn'))return ['Q',0];
+      if(l.includes('pnp'))return ['P',0];
+      if(l.includes('zener'))return ['Z',0];
+      if(l.includes('diode')||l.endsWith(':d'))return ['D',0];
+      if(l.includes('vsource')||l.includes('vdc'))return ['V',1];
+      if(l.includes('isource')||l.includes('idc'))return ['I',1];
+      if(l.endsWith(':c')||l.includes('cap'))return ['C',0];
+      if(l.endsWith(':l')||l.includes('ind'))return ['L',0];
+      return ['R',0];
+    };
+    const parts=[], segs=[], labels=[];
+    for(const m of src.matchAll(/\(wire\s+\(pts\s+\(xy\s+([-\d.]+)\s+([-\d.]+)\)\s+\(xy\s+([-\d.]+)\s+([-\d.]+)\)\)/g)){
+      segs.push([[un(+m[1]),un(+m[2])],[un(+m[3]),un(+m[4])]]);
+    }
+    for(const m of src.matchAll(/\(label\s+"([^"]+)"\s+\(at\s+([-\d.]+)\s+([-\d.]+)/g)){
+      labels.push({name:m[1],x:un(+m[2]),y:un(+m[3])});
+    }
+    let idx=0;
+    while((idx=src.indexOf('(symbol ',idx))>=0){
+      let dep=0, end=idx;
+      for(let i=idx;i<src.length;i++){if(src[i]==='(')dep++;else if(src[i]===')'&&--dep===0){end=i+1;break;}}
+      const blk=src.slice(idx,end); idx=end;
+      const lib=/\(lib_id\s+"([^"]+)"\)/.exec(blk)?.[1], at=/\(at\s+([-\d.]+)\s+([-\d.]+)(?:\s+([-\d.]+))?\)/.exec(blk);
+      if(!lib||!at)continue;
+      const [pt,defRot]=mapT(lib);
+      const ref=/\(property\s+"Reference"\s+"([^"]+)"/.exec(blk)?.[1]||pt+(parts.length+1);
+      const valStr=/\(property\s+"Value"\s+"([^"]+)"/.exec(blk)?.[1]||'';
+      const nv=StudioDesign.parse(valStr.replace(/[ΩFHVAs°]/g,''));
+      const rot=lib.startsWith('Studio:')?defRot:Math.round((+(at[3]||0))/90)%4;
+      const p=create(pt,ref.replace(/[^A-Za-z0-9_]/g,'')||pt+(parts.length+1),un(+at[1]),un(+at[2]),Number.isFinite(nv)?nv:types[pt][2],rot);
+      parts.push(p);
+    }
+    if(!parts.length)throw Error('No KiCad (symbol ...) entries found in .kicad_sch text.');
+    let gi=1, ji=1;
+    for(const lb of labels){
+      if(lb.name==='0'||lb.name==='GND')parts.push(create('G','G'+(gi++),lb.x,lb.y,0,0));
+      else{const j=create('J','J'+(ji++),lb.x,lb.y,0,0);j.label=lb.name;parts.push(j);}
+    }
+    const par=new Map(), key=([x,y])=>x+','+y;
+    const find=k=>{if(!par.has(k))par.set(k,k);let r=k;while(par.get(r)!==r)r=par.get(r);while(par.get(k)!==r){const n=par.get(k);par.set(k,r);k=n;}return r;};
+    const uni=(a,b)=>par.set(find(a),find(b));
+    for(const [a,b] of segs)uni(key(a),key(b));
+    const groups=new Map();
+    for(const p of parts){
+      for(const [pk,xy] of Object.entries(StudioParts.pins(p))){
+        const r=find(key(xy));
+        if(!groups.has(r))groups.set(r,[]);
+        groups.get(r).push(p.id+'.'+pk);
+      }
+    }
+    const wires=[];
+    for(const g of groups.values())for(let i=1;i<g.length;i++)wires.push([g[0],g[i]]);
+    const drv=parts.find(p=>'VI'.includes(p.t))?.id||'';
+    return {name:'Imported KiCad',mode:'dc',duration:1e-3,start:10,end:1e6,points:61,drive:drv,tol:1e-3,trigger:'Free',active:0,threshold:0,layer:'off',probes:['','','',''],parts,wires,targets:[]};
+  }
+
+  return {blocks,customBlocks,saveCustomBlock,insertBlock,insertSheet,pcbSummary,sendToPcb,kicadSch,importKicadSch,kicadNetlist,xschemSch,ltspiceAsc,importLtspiceAsc,spice,pythonNgspice,bomCsv,fabBomCsv,touchstoneS2p,reportMd,projectJson,
     buildFromAnalog,buildFromIc,buildFromPcb,buildFromDsp,buildFromDspAaf,buildFromAnt,buildFromRfFilter,importSpice,simplifiedModels};
 })();
