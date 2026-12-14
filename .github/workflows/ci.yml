@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install EDA & browser tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ngspice verilator
+          npm install --no-save playwright
+          npx playwright install --with-deps chrome
+
+      - name: Run build, generator, AI/MCP, and browser regression suite
+        run: sh check.sh
+
+      - name: Verify all 33 external-tool exports (SPICE, KiCad, SystemVerilog, Python)
+        run: bash verify-exports.sh

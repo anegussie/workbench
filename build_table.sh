@@ -93,10 +93,10 @@ fragments = {}
 def pool_markup(block):
     def index(match):
         key = match[1]
-        return 'uiMarkup[%d]+' % fragments.setdefault(key, len(fragments))
-    return re.sub(r"^[ \t]*'(<[^'\\\n]{40,})'\+", index, block[0], flags=re.M)
+        return 'uiMarkup[%d]' % fragments.setdefault(key, len(fragments))
+    return re.sub(r"'(<[^'\\\n]{24,})'(?![ \t]*:)", index, block[0])
 
-body = re.sub(r'^function (?:render\w+|ic\w+(?:Panel|Svg|Report\w*)|sch\w+)\([^\n]*\{\n.*?^\}', pool_markup, body, flags=re.M | re.S)
+body = re.sub(r'^function (?:render\w+|(?:ic|sch|ana|ant|dsp|pcb|eng)\w+)\([^\n]*\{\n.*?^\}', pool_markup, body, flags=re.M | re.S)
 body = re.sub(r'(?ms)^[ \t]*/\*(?:(?!\*/).)*\*/[ \t]*$', '', body)
 html = prefix + '<script>\n' + compact(body) + '\n</script>' + suffix
 
@@ -106,8 +106,8 @@ def inline_module(match):
         source = fh.read()
     if '</script' in source.lower():
         sys.exit('Cannot inline script: ' + path)
-    if match.group(1).startswith('workbench/'):
-        source = re.sub(r'^function \w+\([^\n]*\{\n.*?^\}', pool_markup, source, flags=re.M | re.S)
+    if match.group(1).startswith(('workbench/', 'studio/')):
+        source = re.sub(r'^[ \t]*function \w+\([^\n]*\{\n.*?^[ \t]*\}', pool_markup, source, flags=re.M | re.S)
     return '<script>\n' + compact(source.rstrip()) + '\n</script>'
 
 html = re.sub(r'<script src="((?:studio|workbench)/[a-z]+\.js)"></script>', inline_module, html)

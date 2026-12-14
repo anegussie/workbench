@@ -19496,16 +19496,19 @@ function anaEvaluateAdc(s){
 
 function anaGenerateSpice(s, mode){
   if(mode==='tia'){
-    const r = anaEvaluateTia(s);
+    const r = anaEvaluateTia(s), fpHz = Math.max(1, (s.tia.gbwMhz*1e6)/1e5), cPole = (1/(2*Math.PI*1e8*fpHz)).toExponential(3);
     return '* Photodiode TIA — '+s.meta.name+'\n'+
       'Ipd 0 inv AC 1u\n'+
       'Cin inv 0 '+s.tia.cinPf+'p\n'+
       'Rf inv out '+s.tia.rfKohm+'k\n'+
       'Cf inv out '+r.cfOptPf.toFixed(2)+'p\n'+
-      '* Behavioral op-amp (GBW='+s.tia.gbwMhz+' MHz)\n'+
-      'Eop out 0 LAPLACE { -V(inv) } = { 1e5 / (1 + s/(2*3.14159*'+(s.tia.gbwMhz*10).toFixed(1)+')) }\n'+
-      '.ac dec 50 100 '+(r.bwKhz*10).toFixed(0)+'k\n'+
-      '.noise V(out) Ipd dec 25 100 '+(r.bwKhz*10).toFixed(0)+'k\n'+
+      '* 1-pole behavioral op-amp (A0=1e5, GBW='+s.tia.gbwMhz+' MHz)\n'+
+      'Gop 0 pole 0 inv 1m\n'+
+      'Rpole pole 0 1e8\n'+
+      'Cpole pole 0 '+cPole+'\n'+
+      'Eop out 0 pole 0 1\n'+
+      '.control\nac dec 50 100 '+(r.bwKhz*10).toFixed(0)+'k\n'+
+      'noise V(out) Ipd dec 25 100 '+(r.bwKhz*10).toFixed(0)+'k\nquit\n.endc\n'+
       '.end\n';
   }
   if(mode==='inamp'){
@@ -19516,11 +19519,12 @@ function anaGenerateSpice(s, mode){
       'Vdiffn cm inn DC '+(s.inamp.vdiffMv/2000).toFixed(5)+'\n'+
       'Rg g1 g2 '+r.rgSnapOhm.toFixed(1)+'\n'+
       'R1a a1 g1 '+s.inamp.r1Kohm+'k\nR1b a2 g2 '+s.inamp.r1Kohm+'k\n'+
+      'E1 a1 0 inp g1 1e5\nE2 a2 0 inn g2 1e5\n'+
       '* Target Gain G='+s.inamp.gain+' V/V, Vout='+r.vOut.toFixed(3)+' V\n'+
       '.op\n.end\n';
   }
   if(mode==='smps'){
-    const r = anaEvaluateSmps(s);
+    const r = anaEvaluateSmps(s), tStop = (50000/s.smps.fswKhz).toFixed(0), tStep = Math.max(0.05, 50/s.smps.fswKhz).toFixed(2);
     return '* SMPS '+s.smps.topo.toUpperCase()+' Power Stage — '+s.meta.name+'\n'+
       'Vin in 0 DC '+s.smps.vinV+'\n'+
       'Vsw sw 0 PULSE(0 '+s.smps.vinV+' 0 10n 10n '+(r.D/s.smps.fswKhz*1000).toFixed(2)+'u '+(1000/s.smps.fswKhz).toFixed(2)+'u)\n'+
@@ -19528,17 +19532,19 @@ function anaGenerateSpice(s, mode){
       'Resr out cesr '+s.smps.esrMohm+'m\n'+
       'Cout cesr 0 '+s.smps.coutUf+'u\n'+
       'Rload out 0 '+(s.smps.voutV/s.smps.ioutA).toFixed(2)+'\n'+
-      '.tran 0 '+(50000/s.smps.fswKhz).toFixed(0)+'u\n.end\n';
+      '.tran '+tStep+'u '+tStop+'u\n.print tran v(out)\n.end\n';
   }
   const f = anaEvaluateFilter(s), st = f.stages[0];
   return '* Active Filter ('+s.filter.topo+' '+s.filter.align+' '+s.filter.order+'-order) — '+s.meta.name+'\n'+
-    'Vin in 0 AC 1\n'+
+    'Vin in 0 DC 0 AC 1\n'+
     'R1 in n1 '+st.r1.toFixed(1)+'\n'+
     'R2 n1 inp '+st.r2.toFixed(1)+'\n'+
     'C1 n1 out '+st.c1Nf.toFixed(3)+'n\n'+
     'C2 inp 0 '+st.c2Nf.toFixed(3)+'n\n'+
-    'Eamp out 0 inp out 1e5\n'+
+    'Eamp nint 0 inp out 1e5\n'+
+    'Ro nint out 10\n'+
     '.ac dec 50 '+(s.filter.f0Hz*0.05).toFixed(1)+' '+(s.filter.f0Hz*20).toFixed(1)+'\n'+
+    '.print ac vdb(out)\n'+
     '.end\n';
 }
 

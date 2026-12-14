@@ -201,7 +201,7 @@ suite('Analog circuit design models and workspace', async () => {
     }));
     await task('spice');
     check('SPICE and KiCad .kicad_sch exporters generate valid decks',await page.evaluate(()=>
-      ui('anaSpOut').value.includes('.ac dec') && anaGenerateSpice(anaState,'tia').includes('.noise') &&
+      ui('anaSpOut').value.includes('.ac dec') && anaGenerateSpice(anaState,'tia').includes('noise V(out) Ipd') &&
       anaGenerateSpice(anaState,'smps').includes('.tran') && anaGenerateKicadSch(anaState,'filter').includes('(kicad_sch') &&
       anaGenerateKicadSch(anaState,'inamp').includes('Amplifier_Instrumentation:INA')));
     check('live topology schematics render SVGs for In-Amp, SMPS and Ref/LDO',await page.evaluate(()=>
