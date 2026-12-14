@@ -948,7 +948,7 @@ const SchematicStudio=(()=>{
     if(s.mode==='ac'){
       html+=pick('drive','Unit excitation',[['','Choose source'],...items.filter(([id])=>'VI'.includes(id[0]))],s.drive);
       n('start','Start · Hz',1e-12,1e18);n('end','End · Hz',1e-12,1e18);
-      html+=pick('phase','Display',[['mag','Magnitude'],['angle','Phase']],s.phase?'angle':'mag');
+      html+=pick('phase','Display',[['mag','Magnitude'],['angle','Phase'],['gd','Group delay']],s.phase==='gd'?'gd':s.phase?'angle':'mag');
     }
     if(s.mode==='sweep'){
       html+=pick('sweep','Sweep component',[['','Choose part'],...items],s.sweep);
@@ -977,7 +977,7 @@ const SchematicStudio=(()=>{
     for(const key of ['corner','trigger','active','drive','phase','sweep','math','stepPart','stepSpan'])if($(key))$(key).onchange=e=>{
       const v=e.target.value;
       edit(()=>{
-        s[key]=key==='phase'?v==='angle':key==='active'?+v:v;
+        s[key]=key==='phase'?(v==='gd'?'gd':v==='angle'):key==='active'?+v:v;
         if(key==='sweep'&&v){
           const x=m.parts.find(p=>p.id===v).v;
           s.lo=x>0?x/10:x*2;s.hi=x>0?x*2:1;

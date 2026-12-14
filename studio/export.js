@@ -773,6 +773,22 @@ const StudioExport=(()=>{
     return p;
   }
 
+  function buildFromDspAaf(dsp){
+    const fs=Math.max(100,dsp?.fs||48000),fc=Math.max(10,Math.min(fs*0.45,dsp?.fir?.fp||Math.round(fs/6)));
+    const R=1000,C1=Math.SQRT2/(2*Math.PI*fc*R),C2=1/(Math.SQRT2*2*Math.PI*fc*R);
+    const {p,add,wire,gnd,port}=mkProj('DSP AAF ('+schFmt(fc,'Hz')+' · fs='+schFmt(fs,'Hz')+')','ac',{
+      start:Math.max(1,fc*0.05),end:Math.max(fc*20,fs*2.5),points:81,drive:'V1',probes:['v:J1.a','v:V1.a','','']
+    });
+    add('V','V1',48,192,1,1);gnd('G1',48,264,'V1.b');
+    add('R','R1',144,144,R,0);add('R','R2',264,144,R,0);
+    add('C','C1',204,72,C1,0);add('C','C2',336,216,C2,1);gnd('G2',336,288,'C2.b');
+    add('O','O1',420,144,1e5,0);
+    wire('V1.a','R1.a');wire('R1.b','R2.a');wire('R1.b','C1.a');wire('C1.b','O1.a');
+    wire('R2.b','C2.a');wire('R2.b','O1.ctrl');wire('O1.a','O1.neg');
+    port('J1',504,144,'OUT','O1.a');
+    return p;
+  }
+
   function insertSheet(dest,src){
     const minX=Math.min(...src.parts.map(p=>p.x),0),minY=Math.min(...src.parts.map(p=>p.y),0);
     return insertBlock(dest,{
@@ -804,5 +820,5 @@ const StudioExport=(()=>{
   }
 
   return {blocks,customBlocks,saveCustomBlock,insertBlock,insertSheet,pcbSummary,sendToPcb,kicadSch,xschemSch,spice,bomCsv,reportMd,projectJson,
-    buildFromAnalog,buildFromIc,buildFromPcb,buildFromDsp,buildFromAnt,buildFromRfFilter,importSpice,simplifiedModels};
+    buildFromAnalog,buildFromIc,buildFromPcb,buildFromDsp,buildFromDspAaf,buildFromAnt,buildFromRfFilter,importSpice,simplifiedModels};
 })();

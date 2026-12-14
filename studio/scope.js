@@ -30,7 +30,18 @@ const StudioScope=(()=>{
     const log=x=>ac?Math.log(x):x;
     const xmin=log(pts[0].x),span=log(pts.at(-1).x)-xmin;
     const X=x=>80+824*(log(x)-xmin)/span;
-    const phase=ac&&s.phase;
+    const phase=ac&&s.phase===true,gdMode=ac&&s.phase==='gd';
+    const gdOf=cIdx=>{
+      const out=new Array(pts.length).fill(0);
+      for(let j=1;j<pts.length;j++){
+        const df=pts[j].x-pts[j-1].x;
+        const dph=((pts[j].values[cIdx][1]-pts[j-1].values[cIdx][1]+540)%360)-180;
+        out[j]=df>0?-(dph/360)/df:0;
+      }
+      if(pts.length>1)out[0]=out[1];
+      return out;
+    };
+    const gdCache=ac?Object.fromEntries(channels.map(c=>[c.i,gdOf(c.i)])):{};
     const ref=baseline&&baseline.mode===s.mode&&baseline.probes.join()===s.probes.join()&&baseline.points[0].x===pts[0].x&&baseline.points.at(-1).x===pts.at(-1).x?baseline.points:null;
     const mathMode=s.math||'off';
     const ch0=channels.find(c=>c.i===0),ch1=channels.find(c=>c.i===1);
@@ -63,14 +74,18 @@ const StudioScope=(()=>{
       const items=channels.filter(c=>c.unit===unit);
       if(!items.length)continue;
       let lo=Infinity,hi=-Infinity;
-      for(const c of items)for(const row of ref?pts.concat(ref):pts){
-        const y=row.values[c.i]?.[phase?1:0];
-        if(Number.isFinite(y)){lo=Math.min(lo,y);hi=Math.max(hi,y);}
+      for(const c of items){
+        const arr=gdMode?gdCache[c.i]:null;
+        const rows=ref&&!gdMode?pts.concat(ref):pts;
+        for(let j=0;j<rows.length;j++){
+          const y=gdMode?arr[j]:rows[j].values[c.i]?.[phase?1:0];
+          if(Number.isFinite(y)){lo=Math.min(lo,y);hi=Math.max(hi,y);}
+        }
       }
-      if(math&&math.sameAxis&&math.unit===unit){
+      if(math&&!gdMode&&math.sameAxis&&math.unit===unit){
         lo=Math.min(lo,math.low);hi=Math.max(hi,math.high);
       }
-      if(steps&&active.unit===unit){
+      if(steps&&!gdMode&&active.unit===unit){
         for(const tr of steps.traces)for(const row of tr.run.points){
           const y=row.values[active.i]?.[phase?1:0];
           if(Number.isFinite(y)){lo=Math.min(lo,y);hi=Math.max(hi,y);}
@@ -81,7 +96,7 @@ const StudioScope=(()=>{
       lim[unit]=v=>18+173*(hi-v)/(hi-lo);
       for(let j=0;j<=4;j++){
         const v=hi-j*(hi-lo)/4,right=unit==='A';
-        svg+='<text x="'+(right?916:69)+'" text-anchor="'+(right?'start':'end')+'" y="'+(22+j*43.25)+'">'+(phase?icFmt(v)+'°':schFmt(v,unit))+'</text>';
+        svg+='<text x="'+(right?916:69)+'" text-anchor="'+(right?'start':'end')+'" y="'+(22+j*43.25)+'">'+(phase?icFmt(v)+'°':gdMode?schFmt(v,'s'):schFmt(v,unit))+'</text>';
       }
     }
     for(let i=0;i<=4;i++){
@@ -98,14 +113,14 @@ const StudioScope=(()=>{
     }
     for(const c of channels){
       const {i,unit,name,low,high,rms}=c;
-      if(!(steps&&i===active.i)){
-        for(const rows of ref?[ref,pts]:[pts]){
-          const d=rows.map((row,j)=>(j?'L':'M')+X(row.x).toFixed(2)+' '+lim[unit](row.values[i][phase?1:0]).toFixed(2)).join(' ');
+      if(!(steps&&!gdMode&&i===active.i)){
+        for(const rows of ref&&!gdMode?[ref,pts]:[pts]){
+          const d=rows.map((row,j)=>(j?'L':'M')+X(row.x).toFixed(2)+' '+lim[unit](gdMode?gdCache[i][j]:row.values[i][phase?1:0]).toFixed(2)).join(' ');
           svg+='<path d="'+d+'" fill="none" stroke="'+colors[i]+'" stroke-width="2" '+(rows===ref?'stroke-dasharray="5 4" opacity=".55"':'')+'/>';
         }
       }
       legend+='<div style="color:'+colors[i]+'">CH'+(i+1)+' · '+esc(name)+' <b data-read="'+i+'"></b><small>'+
-        (time?'p-p '+schFmt(high-low,unit)+' · RMS '+schFmt(rms,unit):'Max '+schFmt(high,unit))+'</small></div>';
+        (time?'p-p '+schFmt(high-low,unit)+' · RMS '+schFmt(rms,unit):gdMode?'τ_g':('Max '+schFmt(high,unit)))+'</small></div>';
     }
     if(math){
       let yMap;
@@ -273,6 +288,20 @@ const StudioScope=(()=>{
       if(fLo&&fHi)chips.push(['BW',schFmt(fHi-fLo,'Hz')]);
       if(f0db!=null)chips.push(['f_c (0 dB)',schFmt(f0db,'Hz')],['PM',pm.toFixed(1)+'°']);
       if(f180!=null)chips.push(['GM',gm.toFixed(1)+' dB']);
+      const gd=gdCache[active.i];
+      if(gd?.length){
+        const pb=gd.filter((_,j)=>mags[j]>=cut);
+        chips.push(['τ_g',schFmt(gd[pkIdx],'s')]);
+        if(pb.length>1)chips.push(['Δτ_g',schFmt(Math.max(...pb)-Math.min(...pb),'s')]);
+      }
+      const fNyq=(typeof dspState!=='undefined'&&dspState?.fs>0?dspState.fs:48000)/2;
+      if(fNyq>=pts[0].x&&fNyq<=pts.at(-1).x){
+        const nx=X(fNyq).toFixed(1);
+        svg+='<path d="M'+nx+' 18V191" stroke="#38bdf8" stroke-dasharray="4 3" opacity=".65"/><text x="'+nx+'" y="14" text-anchor="middle" font-size="9" fill="#38bdf8">f_s/2</text>';
+        const idx=pts.findIndex(p=>p.x>=fNyq);
+        const mNyq=idx>0?mags[idx-1]+(mags[idx]-mags[idx-1])*(fNyq-pts[idx-1].x)/(pts[idx].x-pts[idx-1].x):mags[0];
+        chips.push(['Atten @ f_s/2',(20*Math.log10(Math.max(1e-15,pk/Math.max(1e-15,mNyq)))).toFixed(1)+' dB']);
+      }
       if(math?.mode==='diff'&&ch0&&ch1){
         let dPk=0;for(let j=1;j<math.vals.length;j++)if(math.vals[j]>math.vals[dPk])dPk=j;
         const [m1,p1]=pts[dPk].values[0],[m2,p2]=pts[dPk].values[1];
@@ -303,7 +332,8 @@ const StudioScope=(()=>{
       box.querySelector('[data-b]').setAttribute('d','M'+X(r.x)+' 18V191');
       box.querySelector('output').textContent='A '+fmt(l.x-trig)+' · B '+fmt(r.x-trig)+' · Δ '+fmt(dx)+(time&&dx?' · 1/Δt '+schFmt(Math.abs(1/dx),'Hz'):'');
       for(const {i,unit} of channels){
-        const y=l.values[i][phase?1:0],z=r.values[i][phase?1:0],show=v=>phase?icFmt(v)+'°':schFmt(v,unit);
+        const y=gdMode?gdCache[i][a.value]:l.values[i][phase?1:0],z=gdMode?gdCache[i][b.value]:r.values[i][phase?1:0];
+        const show=v=>phase?icFmt(v)+'°':gdMode?schFmt(v,'s'):schFmt(v,unit);
         box.querySelector('[data-read="'+i+'"]').textContent='A '+show(y)+' · Δ '+show(z-y);
       }
       if(math){

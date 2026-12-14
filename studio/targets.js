@@ -123,7 +123,7 @@ const StudioTargets=(()=>{
       const all=[...Object.entries(StudioExport.blocks).map(([id,b])=>({id,...b})),...StudioExport.customBlocks().map((b,i)=>({id:'custom_'+i,...b}))];
       body.innerHTML='<div class="sd-row">'+
         '<label>Save current circuit as block<input data-d="blkname" aria-label="Custom building block name" type="text" placeholder="e.g. Sensor Preamp"></label>'+
-        btn('blksave','Save custom block')+
+        btn('blksave','Save custom block')+btn('syncdsp','Sync AAF from DSP')+
         (sheets.length?pick('subsheet','Instantiate open sheet',sheets.map((sh,i)=>[i,sh.name+' ('+sh.proj.parts.length+' parts)']),0)+btn('inssheet','Insert sheet as subcircuit'):'')+'</div>'+
         table(['Category','Building Block','Description',''],all.map((b,i)=>[
           '<b>'+esc(b.cat)+'</b>',esc(b.name),esc(b.desc),btn('ins'+i,'Insert into schematic')
@@ -132,6 +132,10 @@ const StudioTargets=(()=>{
         const nm=q('blkname').value.trim();
         if(!nm)throw Error('Enter a name for the custom block.');
         StudioExport.saveCustomBlock(nm,s);render(box,s,m,api);
+      });
+      bind('syncdsp',()=>{
+        if(typeof Studio==='undefined'||!Studio.openProject)return;
+        Studio.openProject(StudioExport.buildFromDspAaf(typeof dspState!=='undefined'?dspState:null));
       });
       if(sheets.length)bind('inssheet',()=>{
         const src=sheets[+q('subsheet').value]?.proj;if(!src||!src.parts.length)throw Error('Selected sheet is empty.');
