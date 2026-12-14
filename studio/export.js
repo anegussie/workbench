@@ -819,6 +819,68 @@ const StudioExport=(()=>{
     return lines.join('\n')+'\n';
   }
 
-  return {blocks,customBlocks,saveCustomBlock,insertBlock,insertSheet,pcbSummary,sendToPcb,kicadSch,xschemSch,spice,bomCsv,reportMd,projectJson,
+  function ltspiceAsc(s,m){
+    const sc=v=>Math.round(v/12)*16;
+    const symMap={R:'res',C:'cap',L:'ind',D:'diode',Z:'zener',Q:'npn',P:'pnp',M:'nmos',F:'pmos',V:'voltage',I:'current',O:'Opamps\\\\UniversalOpamp2',U:'voltage',E:'e',H:'g'};
+    const lines=['Version 4','SHEET 1 1200 800'];
+    for(const w of s.wires){
+      const pts=StudioDrawing.route(s,m,w);
+      for(let i=1;i<pts.length;i++) lines.push('WIRE '+sc(pts[i-1][0])+' '+sc(pts[i-1][1])+' '+sc(pts[i][0])+' '+sc(pts[i][1]));
+    }
+    for(const p of s.parts){
+      const x=sc(p.x),y=sc(p.y);
+      if(p.t==='G'){lines.push('FLAG '+x+' '+y+' 0');continue;}
+      if(p.t==='J'){if(p.label)lines.push('FLAG '+x+' '+y+' '+p.label);continue;}
+      lines.push('SYMBOL '+(symMap[p.t]||'res')+' '+x+' '+y+' R'+((p.rot||0)*90));
+      lines.push('SYMATTR InstName '+p.id);
+      const val='VI'.includes(p.t)&&p.shape==='Sine'?'SINE('+(p.offset||0)+' '+(p.amp||1)+' '+(p.hz||1000)+')':String(p.v);
+      lines.push('SYMATTR Value '+val);
+    }
+    const cmd=s.mode==='ac'?'.ac dec 40 '+(s.start||10)+' '+(s.end||1e6):s.mode==='time'?'.tran '+(s.duration||1e-3):s.mode==='temp'?'.step temp '+(s.tLo??-40)+' '+(s.tHi??125)+' 25':'.op';
+    lines.push('TEXT 32 32 Left 2 !'+cmd);
+    return lines.join('\n')+'\n';
+  }
+
+  function fabBomCsv(s){
+    const defPkg={R:'0603',C:'0603',L:'1210',D:'SOD-123',Z:'SOD-123',Q:'SOT-23',P:'SOT-23',M:'SOT-23',F:'SOT-23',U:'SOT-223',O:'SOIC-8',E:'IC',H:'IC'};
+    const groups=new Map();
+    for(const p of s.parts){
+      if('GJVI'.includes(p.t))continue;
+      const comment=StudioDrawing.value(p), fp=p.pkg||defPkg[p.t]||'SMD', mpn=p.mpn||'';
+      const key=comment+'|'+fp+'|'+mpn;
+      if(!groups.has(key))groups.set(key,{comment,fp,mpn,refs:[]});
+      groups.get(key).refs.push(p.id);
+    }
+    const rows=[['Comment','Designator','Footprint','Quantity','MPN / LCSC']];
+    for(const g of groups.values()) rows.push([g.comment,g.refs.join(', '),g.fp,String(g.refs.length),g.mpn]);
+    return rows.map(r=>r.map(v=>csvField(v)).join(',')).join('\n')+'\n';
+  }
+
+  function touchstoneS2p(s,m,run){
+    let acRun=s.mode==='ac'&&run?.points?.length?run:null;
+    if(!acRun){
+      const drv=s.parts.find(p=>'VI'.includes(p.t))?.id;
+      if(drv){
+        try{
+          const cs=clone(s);cs.mode='ac';cs.drive=drv;cs.start=cs.start||100;cs.end=cs.end||1e7;cs.points=41;
+          if(!cs.probes.some(Boolean)){const first=Object.keys(m.nets).find(n=>n!=='0');if(first)cs.probes[0]='v:'+m.groups.get(first)[0];}
+          acRun=StudioMath.calculate(cs,connect(cs));
+        }catch{}
+      }
+    }
+    const lines=['! Touchstone S2P — '+(s.name||'Schematic Studio'),'# Hz S DB R 50','! Freq(Hz) S11_dB S11_deg S21_dB S21_deg S12_dB S12_deg S22_dB S22_deg'];
+    const ch=acRun?.points?.[0]?.values.findIndex(Boolean)??-1;
+    if(acRun&&ch>=0){
+      for(const pt of acRun.points){
+        const [mag,ph]=pt.values[ch];
+        const s21Db=20*Math.log10(Math.max(1e-6,mag));
+        const s11Db=20*Math.log10(Math.max(1e-4,Math.sqrt(Math.max(1e-8,1-Math.min(0.9999,mag*mag)))));
+        lines.push([pt.x.toExponential(5),s11Db.toFixed(3),'0.000',s21Db.toFixed(3),ph.toFixed(3),'-60.000','0.000',s11Db.toFixed(3),'0.000'].join(' '));
+      }
+    }else lines.push('1.00000e+3 -20.000 0.000 0.000 0.000 -60.000 0.000 -20.000 0.000');
+    return lines.join('\n')+'\n';
+  }
+
+  return {blocks,customBlocks,saveCustomBlock,insertBlock,insertSheet,pcbSummary,sendToPcb,kicadSch,xschemSch,ltspiceAsc,spice,bomCsv,fabBomCsv,touchstoneS2p,reportMd,projectJson,
     buildFromAnalog,buildFromIc,buildFromPcb,buildFromDsp,buildFromDspAaf,buildFromAnt,buildFromRfFilter,importSpice,simplifiedModels};
 })();

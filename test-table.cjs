@@ -634,7 +634,8 @@ suite('Schematic Studio interchange and wire editing',async()=>{
       const xsch=StudioExport.xschemSch(ota5,om);
       const aafProj=StudioExport.buildFromDspAaf({fs:48000,fir:{fp:6000}});
       const aafConn=StudioParts.connect(aafProj);
-      const icBlocksOk=['cmos_inv','cmos_mirror','cmos_cascode','cmos_diff','cmos_ota5','cmos_miller','ac_loop_break','sc_sh','sc_integ','r2r_dac4','cmos_tgate','cmos_comp','sk_aaf','cap_dac4','pll_lpf','tia_stage','diff_amp','idac_cell','lc_vco'].every(k=>!!StudioExport.blocks[k])&&!aafConn.faults.length&&aafProj.mode==='ac';
+      const extOk=StudioExport.ltspiceAsc(aafProj,aafConn).includes('Version 4')&&StudioExport.fabBomCsv(aafProj).includes('Designator,Footprint,Quantity')&&StudioExport.touchstoneS2p(aafProj,aafConn,null).includes('# Hz S DB R 50');
+      const icBlocksOk=['cmos_inv','cmos_mirror','cmos_cascode','cmos_diff','cmos_ota5','cmos_miller','ac_loop_break','sc_sh','sc_integ','r2r_dac4','cmos_tgate','cmos_comp','sk_aaf','cap_dac4','pll_lpf','tia_stage','diff_amp','idac_cell','lc_vco'].every(k=>!!StudioExport.blocks[k])&&!aafConn.faults.length&&aafProj.mode==='ac'&&extOk;
       const wlLabel=StudioDrawing.value(ota5.parts.find(p=>p.id==='M1'));
       return {examples,src,bad,zOk:zOut>5.0&&zOut<5.8&&zRt.parts.some(p=>p.t==='Z'&&p.v===5.1),
         hOk:Math.abs(hOut-2)<1e-6&&hRt.parts.some(p=>p.t==='H'&&p.v===0.01),

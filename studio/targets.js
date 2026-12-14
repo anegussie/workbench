@@ -168,21 +168,25 @@ const StudioTargets=(()=>{
       const base=(s.name||'schematic').toLowerCase().replace(/[^a-z0-9]+/g,'-');
       const simp=StudioExport.simplifiedModels(m);
       body.innerHTML='<div class="sd-row">'+
-        btn('exkicad','Wired KiCad (.kicad_sch) ↓')+btn('exxsch','xschem (.sch) ↓')+btn('exspice','SPICE Netlist (.cir) ↓')+
-        btn('exbom','BOM (.csv) ↓')+btn('exsvg','Printable SVG ↓')+
+        btn('exkicad','Wired KiCad (.kicad_sch) ↓')+btn('exasc','LTspice (.asc) ↓')+btn('exxsch','xschem (.sch) ↓')+btn('exspice','SPICE Netlist (.cir) ↓')+
+        btn('exs2p','Touchstone (.s2p) ↓')+btn('exbom','BOM (.csv) ↓')+btn('exfabbom','Fab BOM (.csv) ↓')+btn('exsvg','Printable SVG ↓')+
         btn('exmd','Design Report (.md) ↓')+btn('exjson','Export Project (.json) ↓')+
         btn('imjson','Import Project (.json)')+btn('imspice','Import SPICE (.cir)')+
         '<input data-d="imfile" aria-label="Import Schematic Studio project JSON" type="file" accept=".json" hidden>'+
         '<input data-d="imcir" aria-label="Import SPICE netlist file" type="file" accept=".cir,.sp,.net,.txt" hidden></div>'+
         (simp.length?'<div data-d="modelNote" class="sd-line" style="font-size:12px;color:#fbbf24">⚠ Simplified SPICE models: '+esc(simp.join(' · '))+'</div>':'')+
-        '<small>KiCad uses embedded logical symbols. Check footprints and pin assignments before layout. SPICE uses simplified device models, linear op amps and ideal regulator outputs. Save JSON for a complete Studio project. Paste a netlist below to import.</small>'+
-        '<div class="sd-row" style="margin-top:6px">'+btn('loadspice','Load SPICE from box below →')+'</div>'+
+        '<small>KiCad, LTspice (.asc), xschem, Touchstone (.s2p) and grouped Fab BOMs ready for external EDA &amp; assembly tools. Paste a SPICE netlist below to import.</small>'+
+        '<div class="sd-row" style="margin-top:6px">'+btn('excopy','Copy preview')+btn('loadspice','Load SPICE from box below →')+'</div>'+
         '<textarea data-d="expre" aria-label="Export preview or SPICE import box" rows="10" style="width:100%;margin-top:6px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;background:var(--bg);color:var(--cyan);padding:8px;border:var(--edge);border-radius:6px"></textarea>';
       try{q('expre').value=StudioExport.kicadSch(s,m);}catch(err){report(err);}
       bind('exkicad',()=>{const t=StudioExport.kicadSch(s,m);q('expre').value=t;downloadText(base+'.kicad_sch',t,'text/plain');});
+      bind('exasc',()=>{const t=StudioExport.ltspiceAsc(s,m);q('expre').value=t;downloadText(base+'.asc',t,'text/plain');});
       bind('exxsch',()=>{const t=StudioExport.xschemSch(s,m);q('expre').value=t;downloadText(base+'.sch',t,'text/plain');});
       bind('exspice',()=>{const t=StudioExport.spice(s,m);q('expre').value=t;downloadText(base+'.cir',t,'text/plain');});
+      bind('exs2p',()=>{const t=StudioExport.touchstoneS2p(s,m,api.run);q('expre').value=t;downloadText(base+'.s2p',t,'text/plain');});
       bind('exbom',()=>{const t=StudioExport.bomCsv(s,m,api.run);q('expre').value=t;downloadText(base+'-bom.csv',t,'text/csv');});
+      bind('exfabbom',()=>{const t=StudioExport.fabBomCsv(s);q('expre').value=t;downloadText(base+'-fab-bom.csv',t,'text/csv');});
+      bind('excopy',()=>{navigator.clipboard?.writeText(q('expre').value);q('excopy').textContent='Copied';setTimeout(()=>{if(q('excopy'))q('excopy').textContent='Copy preview';},1200);});
       bind('exsvg',()=>{const el=document.querySelector('#studio-view [data-st="canvas"]');if(el)downloadText(base+'.svg',el.outerHTML,'image/svg+xml');});
       bind('exmd',()=>{const t=StudioExport.reportMd(s,m,api.run);q('expre').value=t;downloadText(base+'-report.md',t,'text/markdown');});
       bind('exjson',()=>{const t=StudioExport.projectJson(s);q('expre').value=t;downloadText(base+'.studio.json',t,'application/json');});
