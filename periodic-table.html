@@ -15845,6 +15845,54 @@ function dspExportCode(s,lang){
     const mask = (1 << b) - 1, u = (v < 0 ? (1 << b) + v : v) & mask;
     return u.toString(16).toUpperCase().padStart(Math.ceil(b/4),'0');
   };
+  if(lang==='sv_iir'){
+    const q=s.bitsCoef-2, sc=1<<q;
+    const qi=v=>Math.round(v*sc);
+    const body=iir.sections.map((sec,i)=>`  // Section ${i+1} (Q${q}): b=[${sec.b.map(v=>v.toFixed(5)).join(', ')}], a=[1, ${sec.a[1].toFixed(5)}, ${sec.a[2].toFixed(5)}]
+  localparam signed [${s.bitsCoef-1}:0] S${i}_B0=${qi(sec.b[0])}, S${i}_B1=${qi(sec.b[1])}, S${i}_B2=${qi(sec.b[2])}, S${i}_A1=${qi(sec.a[1])}, S${i}_A2=${qi(sec.a[2])};`).join('\n');
+    return `// Synthesizable Transposed Direct-Form II IIR Biquad RTL — ${s.meta.name}
+// Fs = ${s.fs} Hz, ${iir.sections.length} SOS section(s), Q${q} coefficients, ${s.bitsAcc}-bit accumulator
+module iir_biquad_df2t #(
+  parameter int W_IN=${s.bitsIn}, W_COEF=${s.bitsCoef}, W_ACC=${s.bitsAcc}, FRAC=${q}
+)(
+  input  logic clk, rst_n, valid_in,
+  input  logic signed [W_IN-1:0]  x_in,
+  output logic valid_out,
+  output logic signed [W_IN-1:0]  y_out
+);
+${body}
+  logic signed [W_ACC-1:0] z1, z2, acc;
+  logic signed [W_IN-1:0]  y_s0;
+  always_comb begin
+    acc  = (x_in * S0_B0) + z1;
+    y_s0 = acc >>> FRAC;
+  end
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin z1 <= '0; z2 <= '0; y_out <= '0; valid_out <= 1'b0; end
+    else begin
+      valid_out <= valid_in;
+      if (valid_in) begin
+        z1    <= (x_in * S0_B1) - (y_s0 * S0_A1) + z2;
+        z2    <= (x_in * S0_B2) - (y_s0 * S0_A2);
+        y_out <= y_s0;
+      end
+    end
+  end
+endmodule\n`;
+  }
+  if(lang==='matlab'){
+    const sos=iir.sections.map(sec=>`  ${sec.b[0].toFixed(7)}, ${sec.b[1].toFixed(7)}, ${sec.b[2].toFixed(7)}, 1.0, ${sec.a[1].toFixed(7)}, ${sec.a[2].toFixed(7)}`).join(';\n');
+    return `% MATLAB / Octave Verification Script — ${s.meta.name}
+fs = ${s.fs};
+b_fir   = [${fir.h.map(v=>v.toExponential(6)).join(', ')}];
+b_fir_q = [${fir.hq.map(v=>v.toExponential(6)).join(', ')}];
+sos     = [\n${sos}\n];
+figure; subplot(2,1,1);
+[H,f] = freqz(b_fir, 1, 1024, fs); [Hq,~] = freqz(b_fir_q, 1, 1024, fs);
+plot(f, 20*log10(abs(H)+1e-12), f, 20*log10(abs(Hq)+1e-12), '--');
+grid on; xlabel('Hz'); ylabel('dB'); legend('Float FIR', 'Q${s.bitsCoef-1} FIR');
+subplot(2,1,2); grpdelay(b_fir, 1, 512, fs); grid on;\n`;
+  }
   if(lang==='coe'){
     return '; Xilinx Vivado Block Memory COE — '+s.meta.name+' ('+fir.N+'-tap Q'+(s.bitsCoef-1)+' FIR)\n'+
       'memory_initialization_radix=16;\nmemory_initialization_vector=\n'+
@@ -16048,6 +16096,43 @@ function dspGroupDelaySvg(fs,h,sections){
     '<text x="42" y="92" text-anchor="end" fill="var(--muted)" font-size="10">'+icFmt(lo)+' s</text>'+
     '<text x="274" y="108" text-anchor="middle" fill="#a78bfa" font-size="10">Group Delay τg (samples) · Range '+icFmt(lo)+'–'+icFmt(hi)+' samp ('+icFmt(hi*1e6/fs)+' µs peak)</text></svg>';
 }
+function dspImpulseStepSvg(h,sections){
+  const W=520, H=114;
+  let imp=[];
+  if(h){ imp=h.slice(0,64); }
+  else{
+    const N=48;
+    let x=Array.from({length:N},(_,i)=>i?0:1);
+    for(const sec of sections){
+      const y=new Array(N).fill(0);
+      for(let n=0;n<N;n++){
+        y[n]=sec.b[0]*x[n]+(n>0?sec.b[1]*x[n-1]-sec.a[1]*y[n-1]:0)+(n>1?sec.b[2]*x[n-2]-sec.a[2]*y[n-2]:0);
+      }
+      x=y;
+    }
+    imp=x;
+  }
+  const step=[]; let acc=0;
+  for(const v of imp){ acc+=v; step.push(acc); }
+  const all=imp.concat(step);
+  let lo=Math.min(0,...all), hi=Math.max(0.1,...all);
+  if(hi-lo<1e-6){ lo=-0.5; hi=1; }
+  const X=i=>48+452*(i/Math.max(1,imp.length-1)), Y=v=>12+76*(hi-v)/(hi-lo), y0=Y(0);
+  const pImp=imp.map((v,i)=>(i?'L':'M')+X(i).toFixed(1)+' '+Y(v).toFixed(1)).join(' ');
+  const pStep=step.map((v,i)=>(i?'L':'M')+X(i).toFixed(1)+' '+Y(v).toFixed(1)).join(' ');
+  const sEnd=step.at(-1), sMax=Math.max(...step);
+  const over=Math.abs(sEnd)>0.1&&sMax>sEnd?100*(sMax-sEnd)/Math.abs(sEnd):0;
+  return '<svg data-dsp-imp viewBox="0 0 '+W+' '+H+'" style="width:100%;display:block;margin-top:6px" role="img" aria-label="Filter impulse and step response">'+
+    '<rect x="48" y="12" width="452" height="76" fill="var(--bg)" stroke="var(--border)"/>'+
+    '<line x1="48" y1="'+y0.toFixed(1)+'" x2="500" y2="'+y0.toFixed(1)+'" stroke="var(--border)" stroke-dasharray="3 3"/>'+
+    '<path d="'+pImp+'" fill="none" stroke="var(--cyan)" stroke-width="1.7"/>'+
+    '<path d="'+pStep+'" fill="none" stroke="var(--orange)" stroke-width="1.8" stroke-dasharray="5 3"/>'+
+    '<text x="42" y="18" text-anchor="end" fill="var(--muted)" font-size="10">'+icFmt(hi)+'</text>'+
+    '<text x="42" y="88" text-anchor="end" fill="var(--muted)" font-size="10">'+icFmt(lo)+'</text>'+
+    '<text x="48" y="105" fill="var(--cyan)" font-size="10">— Impulse h[n]</text>'+
+    '<text x="148" y="105" fill="var(--orange)" font-size="10">-- Step s[n]'+(over>0.5?' (Over '+over.toFixed(1)+'%)':'')+'</text>'+
+    '<text x="500" y="105" text-anchor="end" fill="var(--muted)" font-size="10">0 … '+(imp.length-1)+' samp</text></svg>';
+}
 function dspZPlaneSvg(poles,zeros){
   const S=180, cx=90, cy=90, R=68;
   const px = p => cx + p.re*R, py = p => cy - p.im*R;
@@ -16118,7 +16203,7 @@ function renderDspFir(box,s){
         '<div class="pb-kpi"><small>Group Delay</small><strong>'+icFmt(ev.groupDelayMs)+' ms ('+(ev.N-1)/2+' samp)</strong></div>'+
         '<div class="pb-kpi"><small>L1 Gain / Non-Zero Taps</small><strong>'+icFmt(ev.l1)+' · '+ev.nonZeroTaps+'/'+ev.N+'</strong></div>'+
       '</div>'+
-      dspMagSvg(ev.resp,ev.respQ,s.fs,f.attenDb)+dspGroupDelaySvg(s.fs,ev.h,null)+
+      dspMagSvg(ev.resp,ev.respQ,s.fs,f.attenDb)+dspGroupDelaySvg(s.fs,ev.h,null)+dspImpulseStepSvg(ev.h,null)+
     '</section></div>';
   ui('dspFirType').onchange=e=>{ f.type=e.target.value; dspSaveStorage(); renderDspFir(box,s); };
   ui('dspFirWin').onchange=e=>{ f.win=e.target.value; dspSaveStorage(); renderDspFir(box,s); };
@@ -16145,7 +16230,7 @@ function renderDspIir(box,s){
       '<p style="text-align:center;margin-top:4px">× Poles · ○ Zeros · Float |p| = <b>'+icFmt(ev.maxPoleR)+'</b> · Q'+(s.bitsCoef-2)+' |p| = <b>'+icFmt(ev.maxPoleRQ)+'</b> '+boardBadge(ev.stableQ?(ev.maxPoleRQ>0.98?'warn':'pass'):'fail',ev.stableQ?'Stable':'Quant. Unstable')+'</p>'+
     '</section>'+
     '<section class="ic-box"><h3>Frequency response, Group Delay &amp; SOS</h3>'+
-      dspMagSvg(ev.resp,null,s.fs,null)+dspGroupDelaySvg(s.fs,null,ev.sections)+
+      dspMagSvg(ev.resp,null,s.fs,null)+dspGroupDelaySvg(s.fs,null,ev.sections)+dspImpulseStepSvg(null,ev.sections)+
       '<div class="scroll-x"><table class="pb-table"><thead><tr><th>SOS</th><th class="num">b0</th><th class="num">b1</th><th class="num">b2</th><th class="num">a1</th><th class="num">a2</th></tr></thead><tbody>'+
         ev.sections.map((sec,i)=>'<tr><td><b>S'+(i+1)+'</b></td>'+[sec.b[0],sec.b[1],sec.b[2],sec.a[1],sec.a[2]].map(v=>'<td class="num">'+icFmt(v)+'</td>').join('')+'</tr>').join('')+
       '</tbody></table></div>'+
@@ -16970,12 +17055,13 @@ function renderDspSchematics(box,s){
 function renderDspExport(box,s){
   const lang = box.dataset.lang || 'c';
   const code = dspExportCode(s,lang);
-  const ext = {python:'py',verilog:'sv',sv_rtl:'sv',sv_csd:'sv',sv_tb:'sv',c_test:'c',coe:'coe',mif:'mif',hex:'hex'}[lang] || 'h';
+  const ext = {python:'py',matlab:'m',verilog:'sv',sv_rtl:'sv',sv_iir:'sv',sv_csd:'sv',sv_tb:'sv',c_test:'c',coe:'coe',mif:'mif',hex:'hex'}[lang] || 'h';
   box.innerHTML = '<div class="ic-box pb-wide">'+
     '<div class="ic-title"><h3>Filter coefficient, RTL, memory &amp; testbench exporter</h3>'+
       '<select id="dspLangSel" aria-label="Export language" style="width:auto">'+
-        icOption('c','C / CMSIS-DSP (.h)',lang)+icOption('python','Python / SciPy (.py)',lang)+
+        icOption('c','C / CMSIS-DSP (.h)',lang)+icOption('python','Python / SciPy (.py)',lang)+icOption('matlab','MATLAB / Octave (.m)',lang)+
         icOption('verilog','SystemVerilog ROM (.sv)',lang)+icOption('sv_rtl','Synthesizable AXI-Stream FIR RTL (.sv)',lang)+
+        icOption('sv_iir','Synthesizable IIR Biquad RTL (.sv)',lang)+
         icOption('sv_csd','Multiplierless CSD Shift-Add RTL (.sv)',lang)+
         icOption('sv_tb','SystemVerilog Self-Checking TB (_tb.sv)',lang)+
         icOption('c_test','C99 Bit-Exact Regression Test (.c)',lang)+
@@ -16991,6 +17077,7 @@ function renderDsp(){
   const v = ui('dsp-view'), s = dspState;
   const projOpts = dspProjects.map(pr=>icOption(pr.id,(pr.state.meta?.name||'Pipeline')+' ('+(pr.state.meta?.rev||'Rev A')+')',dspActiveProjId)).join('');
   v.innerHTML = '<div class="ic-title"><h2>DSP Design Workbench</h2><span>Filters, fixed-point, FFT &amp; multirate</span>'+
+    '<button id="dspSimAaf">Simulate AAF in Studio →</button>'+
     '<button id="dspSave">Export setup</button><button id="dspRead">Import setup</button>'+
     '<input id="dspFile" aria-label="Import DSP setup JSON" type="file" accept=".json" hidden></div>'+
     '<div class="pb-proj-bar">'+
@@ -17018,6 +17105,7 @@ function renderDsp(){
   ui('dspProjNew').onclick=()=>dspCreateProject(dspDefaults);
   ui('dspProjSdr').onclick=()=>dspCreateProject(dspSdrPreset);
   ui('dspProjDel').onclick=()=>{ if(dspProjects.length<=1) return; dspProjects=dspProjects.filter(p=>p.id!==dspActiveProjId); dspSwitchProject(dspProjects[0].id); };
+  ui('dspSimAaf').onclick=()=>SchematicStudio.openProject(StudioExport.buildFromDspAaf(s));
   ui('dspSave').onclick=()=>downloadText('dsp-setup.json',JSON.stringify({format:'DSP-1',task:dspTask,state:s},null,2),'application/json');
   ui('dspRead').onclick=()=>ui('dspFile').click();
   ui('dspFile').onchange=async e=>{

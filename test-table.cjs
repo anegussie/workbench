@@ -490,7 +490,11 @@ suite('DSP design models and workspace', async () => {
     check('FPGA memory exporter generates Xilinx .coe, Intel .mif and Verilog .hex',await page.evaluate(()=>
       dspExportCode(dspState,'coe').includes('memory_initialization_radix=16') &&
       dspExportCode(dspState,'mif').includes('CONTENT BEGIN') &&
-      dspExportCode(dspState,'hex').includes('$readmemh')));
+      dspExportCode(dspState,'hex').includes('$readmemh') &&
+      dspExportCode(dspState,'sv_iir').includes('module iir_biquad_df2t') &&
+      dspExportCode(dspState,'matlab').includes('freqz(b_fir') &&
+      dspImpulseStepSvg([0.25,0.5,0.25],null).includes('Impulse h[n]') &&
+      !!document.getElementById('dspSimAaf')));
     await task('schematics');
     check('DSP Schematics view switches architectures including Digital AXI-Stream Skid Buffer',await page.evaluate(()=>{
       const ok1 = !!ui('dspSchTopo') && !!ui('dspSvgSch') && !!ui('dspCustom').querySelector('.sch-plot-wrap svg') && ui('dspCustom').querySelectorAll('.pb-kpi').length===4;
