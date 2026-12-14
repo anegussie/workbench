@@ -139,7 +139,8 @@ const StudioDrawing=(()=>{
         '<g transform="rotate('+(p.rot*90)+') scale('+(p.flip?-1:1)+' 1)" stroke="'+color+'" stroke-width="2.2" stroke-linejoin="round">'+
           (p.t==='J'&&/^(VDD|VCC|3V3|5V)/i.test(p.label||'')?path('M0 0V-14M-10 -14H10'):symbol(p.t,std))+'</g>'+
         (p.t==='G'||!label?'':txt(rx,ry,label,color,14,anchor,' data-label="ref" data-for="'+p.id+'"'))+
-        (small?'':txt(vx,vy,value(p),sel?(light?'#0a6e6a':'#93ebdc'):(light?'#475d73':'#acbed0'),12,anchor,' data-label="val" data-for="'+p.id+'"'))+'</g>';
+        (small?'':txt(vx,vy,value(p),sel?(light?'#0a6e6a':'#93ebdc'):(light?'#475d73':'#acbed0'),12,anchor,' data-label="val" data-for="'+p.id+'"'))+
+        (p.match?txt(x,side?30:50,'['+p.match+']','#c084fc',10.5,anchor):'')+'</g>';
       for(const [k,[px,py]] of Object.entries(pins(p))){
         const key=p.id+'.'+k,n=m.names[key],c=channel(key),deg=wireDeg.get(key)||0;
         const isJunction=(p.t==='J'&&deg>=3)||(p.t!=='J'&&deg>=2);

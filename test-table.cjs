@@ -606,6 +606,7 @@ suite('Schematic Studio interchange and wire editing',async()=>{
       const mop=StudioBench.mosOp(om.parts.find(p=>p.id==='M1'),oRun.bias);
       ota5.corner='FF'; const iFF=Math.abs(StudioMath.calculate(ota5,om).bias.i.M3[0]);
       ota5.corner='SS'; const iSS=Math.abs(StudioMath.calculate(ota5,om).bias.i.M3[0]);
+      ota5.parts.find(p=>p.id==='M1').match='DIFF_A';
       const xsch=StudioExport.xschemSch(ota5,om);
       const icBlocksOk=['cmos_inv','cmos_mirror','cmos_cascode','cmos_diff','cmos_ota5'].every(k=>!!StudioExport.blocks[k]);
       const wlLabel=StudioDrawing.value(ota5.parts.find(p=>p.id==='M1'));
@@ -614,7 +615,7 @@ suite('Schematic Studio interchange and wire editing',async()=>{
         pfOk:pRun.bias.v[connect(pnp).names['R1.a']][0]>1&&fRun.bias.v[connect(pmos).names['R1.a']][0]>1,
         tempOk:vHot>vCold&&Math.abs(vHot-vCold)>0.05,bridgesOk,sheetOk:baseSheet.parts.length>beforeN+3,
         icStudioOk:!!mop&&['SAT','TRI','CUT'].includes(mop.region)&&Number.isFinite(mop.ro)&&iFF>iSS&&
-          xsch.includes('xschem version')&&xsch.includes('devices/nmos4.sym')&&xsch.includes('W=')&&icBlocksOk&&wlLabel.includes('u/')};
+          xsch.includes('xschem version')&&xsch.includes('devices/nmos4.sym')&&xsch.includes('W=')&&xsch.includes('match=DIFF_A')&&icBlocksOk&&wlLabel.includes('u/')};
     });
     check('all example netlists preserve pin nets, device values and transient waveforms',report.examples.every(r=>r[1]),report.examples);
     check('KiCad sheets embed symbols, project instances and exact electrical connectivity',report.examples.every(r=>r[2]),report.examples);
@@ -666,6 +667,8 @@ suite('Schematic Studio interchange and wire editing',async()=>{
     await page.click('#studio-view [data-ov="off"]');
     await st('bomTab').click();
     check('docked BOM tab renders component table',await st('bom').isVisible()&&(await st('bom').textContent()).includes('R1'));
+    await st('icOpTab').click();
+    check('docked IC Op tab renders and PVT 3-corner step option exists',await st('icop').isVisible()&&await page.evaluate(()=>!!document.querySelector('#studio-view [data-st=stepPart] option[value="__PVT__"]')));
     await st('fftTab').click();
     check('docked FFT tab activates FFT spectrum and status bar shows zoom',await page.locator('[data-scope-fft]').count()===1&&(await st('statusbar').textContent()).includes('Zoom '));
     await st('more').click();await st('theme').selectOption('print');await st('symStd').selectOption('iec');await st('frame').click();

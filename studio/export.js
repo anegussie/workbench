@@ -746,7 +746,7 @@ const StudioExport=(()=>{
     for(const p of s.parts){
       const x=Math.round(p.x/12)*20, y=Math.round(p.y/12)*20, sym=symMap[p.t]||'devices/res.sym';
       const attr=p.t==='G'?'lab=GND':p.t==='J'?'lab='+(p.label||p.id):
-        'MF'.includes(p.t)?'name='+p.id+(p.w&&p.l?' W='+p.w+'u L='+p.l+'u m='+(p.mult||1):' value='+p.v):
+        'MF'.includes(p.t)?'name='+p.id+(p.w&&p.l?' W='+p.w+'u L='+p.l+'u m='+(p.mult||1):' value='+p.v)+(p.match?' match='+p.match:''):
         'name='+p.id+' value='+p.v;
       lines.push('C {'+sym+'} '+x+' '+y+' '+(p.rot||0)+' '+(p.flip?1:0)+' {'+attr+'}');
     }

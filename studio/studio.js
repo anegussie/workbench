@@ -148,9 +148,9 @@ const SchematicStudio=(()=>{
       '<section data-st="design"></section>'+
       '<div data-st="issues" aria-live="polite"></div>'+
       '<section class="st-analysis"><div class="st-tools">'+button('scope','Scope','aria-expanded="true"')+
-      button('dc','DC')+button('time','Transient')+button('ac','AC sweep')+button('sweep','Parameter sweep')+button('temp','Temp')+button('fftTab','FFT')+button('advanced','Measurements')+button('bomTab','BOM')+
+      button('dc','DC')+button('time','Transient')+button('ac','AC sweep')+button('sweep','Parameter sweep')+button('temp','Temp')+button('fftTab','FFT')+button('advanced','Measurements')+button('bomTab','BOM')+button('icOpTab','IC Op')+
       button('setup','Settings','aria-expanded="true"')+button('autoprobe','Auto-probe')+button('pin','Pin baseline')+button('csv','CSV ↓')+'</div>'+
-      '<div data-st="metrics" hidden></div><div data-st="bom" hidden></div><div data-st="analysis"><div data-st="plot"></div><div data-st="controls"><div data-st="channels"></div><div class="st-tools" data-st="settings"></div></div></div></section>'+
+      '<div data-st="metrics" hidden></div><div data-st="bom" hidden></div><div data-st="icop" hidden></div><div data-st="analysis"><div data-st="plot"></div><div data-st="controls"><div data-st="channels"></div><div class="st-tools" data-st="settings"></div></div></div></section>'+
       '<div class="st-statusbar" data-st="statusbar" role="status"></div>'+
       '<details class="st-notes"><summary>Controls and model limits</summary><p>Click a terminal then another terminal to wire. Click empty grid points for bends. Finish on a wire to create a junction. Crossings connect only at dots. Name junctions alike to connect them. Drag the background or hold Space + drag to pan. Drag part labels to reposition. Esc cancels, M move, W wire, R rotates, G ground, L/J label, P probe, F fit, Delete removes. Values use SI base units. The generator uses offset ± amplitude. Step goes from offset to offset + amplitude. DC and AC bias use the DC field. AC drives one source with unit amplitude. Click the plot for cursor A or Shift-click for B.</p>'+
       '<p>Models use an ideal voltage amplifier, a saturating op amp, a room-temperature diode, a simplified Ebers–Moll NPN and a square-law NMOS. Optional capacitor ESR and ESL, inductor DCR, NMOS gate capacitance and amplifier dynamics use entered values. Thermal estimates are steady-state only. Currents and power use the main output branch. Limits cover DC and sampled time or parameter sweeps. A limit of zero disables it. Transients use adaptive backward Euler. CSV contains the displayed probes.</p></details>';
@@ -253,7 +253,7 @@ const SchematicStudio=(()=>{
       };
     }
     $('scope').onclick=()=>{
-      if(!$('metrics').hidden||!$('bom').hidden){showScope();return;}
+      if(!$('metrics').hidden||!$('bom').hidden||!$('icop').hidden){showScope();return;}
       $('analysis').hidden=!$('analysis').hidden;$('scope').setAttribute('aria-expanded',String(!$('analysis').hidden));
     };
     $('undo').onclick=()=>restore(history,redo);$('redo').onclick=()=>restore(redo,history);
@@ -312,22 +312,28 @@ const SchematicStudio=(()=>{
     $('in').onclick=()=>zoom(.8);$('out').onclick=()=>zoom(1.25);
     $('advanced').onclick=()=>{
       const open=$('metrics').hidden;
-      $('metrics').hidden=!open;$('bom').hidden=true;$('analysis').hidden=open;
-      $('advanced').setAttribute('aria-pressed',String(open));$('bomTab').setAttribute('aria-pressed','false');$('scope').setAttribute('aria-expanded',String(!open));
+      $('metrics').hidden=!open;$('bom').hidden=true;$('icop').hidden=true;$('analysis').hidden=open;
+      $('advanced').setAttribute('aria-pressed',String(open));$('bomTab').setAttribute('aria-pressed','false');$('icOpTab').setAttribute('aria-pressed','false');$('scope').setAttribute('aria-expanded',String(!open));
       if(open)StudioMetrics.render($('metrics'),s,m,save);
     };
     $('bomTab').onclick=()=>{
       const open=$('bom').hidden;
-      $('bom').hidden=!open;$('metrics').hidden=true;$('analysis').hidden=open;
-      $('bomTab').setAttribute('aria-pressed',String(open));$('advanced').setAttribute('aria-pressed','false');$('scope').setAttribute('aria-expanded',String(!open));
+      $('bom').hidden=!open;$('metrics').hidden=true;$('icop').hidden=true;$('analysis').hidden=open;
+      $('bomTab').setAttribute('aria-pressed',String(open));$('advanced').setAttribute('aria-pressed','false');$('icOpTab').setAttribute('aria-pressed','false');$('scope').setAttribute('aria-expanded',String(!open));
       if(open)renderBom();
+    };
+    $('icOpTab').onclick=()=>{
+      const open=$('icop').hidden;
+      $('icop').hidden=!open;$('metrics').hidden=true;$('bom').hidden=true;$('analysis').hidden=open;
+      $('icOpTab').setAttribute('aria-pressed',String(open));$('advanced').setAttribute('aria-pressed','false');$('bomTab').setAttribute('aria-pressed','false');$('scope').setAttribute('aria-expanded',String(!open));
+      if(open)renderIcOp();
     };
     $('fftTab').onclick=()=>{
       showScope();s.mode='time';s.math=s.math==='fft'?'off':'fft';save();refresh();
     };
     function showScope(){
-      $('metrics').hidden=true;$('bom').hidden=true;$('analysis').hidden=false;
-      $('advanced').setAttribute('aria-pressed','false');$('bomTab').setAttribute('aria-pressed','false');$('scope').setAttribute('aria-expanded','true');
+      $('metrics').hidden=true;$('bom').hidden=true;$('icop').hidden=true;$('analysis').hidden=false;
+      $('advanced').setAttribute('aria-pressed','false');$('bomTab').setAttribute('aria-pressed','false');$('icOpTab').setAttribute('aria-pressed','false');$('scope').setAttribute('aria-expanded','true');
     }
     $('run').onclick=()=>{showScope();refresh();(run?$('plot'):$('issues')).scrollIntoView({block:'nearest'});};
     $('pin').onclick=()=>{baseline=baseline?null:{mode:s.mode,probes:s.probes.slice(),points:run.points};refresh();};
@@ -403,6 +409,23 @@ const SchematicStudio=(()=>{
         return '<tr><td><button data-bom-part="'+p.id+'">'+p.id+'</button></td><td>'+esc(types[p.t][0])+'</td><td>'+esc(StudioDrawing.value(p))+'</td><td>'+esc(p.pkg||pkg[p.t]||'SMD')+'</td><td>'+esc(rat)+'</td><td>'+(st?schFmt(st.v,'V'):'—')+'</td><td>'+(st?schFmt(st.i,'A'):'—')+'</td><td>'+(st?schFmt(st.heat,'W'):'—')+'</td></tr>';
       }).join('')+'</tbody></table></div>';
     bom.querySelectorAll('[data-bom-part]').forEach(el=>el.onclick=()=>{choose([el.dataset.bomPart]);inspector();paint();});
+  }
+  function renderIcOp(){
+    const el=$('icop');if(!el)return;
+    const mos=m.parts.filter(p=>'MF'.includes(p.t));
+    if(!mos.length){el.innerHTML='<small style="padding:8px">No NMOS or PMOS devices in this schematic. Insert a CMOS block or place M/F devices.</small>';return;}
+    el.innerHTML='<div class="scroll-x"><table class="pb-table"><thead><tr><th>Ref</th><th>Type</th><th>W/L</th><th>Region</th><th>Vgs</th><th>Vds</th><th>Vov</th><th>Vds−Vdsat</th><th>Id</th><th>gm</th><th>gm/ID</th><th>ro</th><th>gm·ro</th></tr></thead><tbody>'+
+      mos.map(p=>{
+        const op=run?.bias?StudioBench.mosOp(p,run.bias):null;
+        const col=op?.region==='SAT'?'#4ade80':op?.region==='TRI'?'#ffcc78':'#94a3b8';
+        return '<tr><td><button data-icop-part="'+p.id+'">'+p.id+'</button></td><td>'+(p.t==='F'?'PMOS':'NMOS')+'</td><td>'+esc(StudioDrawing.value(p))+'</td>'+
+          '<td style="color:'+col+';font-weight:700">'+(op?op.region:'—')+'</td>'+
+          '<td>'+(op?schFmt(op.vgs,'V'):'—')+'</td><td>'+(op?schFmt(op.vds,'V'):'—')+'</td><td>'+(op?schFmt(op.vov,'V'):'—')+'</td>'+
+          '<td>'+(op?schFmt(op.headroom,'V'):'—')+'</td><td>'+(op?schFmt(op.id,'A'):'—')+'</td>'+
+          '<td>'+(op?schFmt(op.gm,'S'):'—')+'</td><td>'+(op?icFmt(op.gmid)+' V⁻¹':'—')+'</td>'+
+          '<td>'+(op&&Number.isFinite(op.ro)?schFmt(op.ro,'Ω'):'∞')+'</td><td>'+(op&&Number.isFinite(op.gmro)?icFmt(op.gmro)+'×':'∞')+'</td></tr>';
+      }).join('')+'</tbody></table></div>';
+    el.querySelectorAll('[data-icop-part]').forEach(b=>b.onclick=()=>{choose([b.dataset.icopPart]);inspector();paint();});
   }
   function add(t,x,y){
     let i=1;while(s.parts.some(p=>p.id===t+i))i++;
@@ -756,6 +779,7 @@ const SchematicStudio=(()=>{
           input('icW','Width W · µm',p.w||0,0,1e5)+input('icL','Length L · µm',p.l||0.5,0.01,1e4)+
           input('icMult','Multiplier m',p.mult||1,1,1000)+input('icKp','µCox · µA/V²',p.kp||(p.t==='F'?95:260),1,5000)+
           input('icLam','Modulation λ · 1/V',p.lambda||0,0,5)+
+          textField('matchGrp','Match group (layout)',p.match||'')+
           '<small>Setting W > 0 updates K = µCox · m · (W/L). λ > 0 enables finite ro = 1/(λ·ID).</small></details>';
       }
       if(p.t==='O')number('sat','Output swing · ±V',.001);
@@ -864,6 +888,7 @@ const SchematicStudio=(()=>{
       const w=+$('icW').value, l=Math.max(0.01,+$('icL').value||0.5), mlt=Math.max(1,Math.round(+$('icMult').value||1)), kp=Math.max(1,+$('icKp').value||(p.t==='F'?95:260)), lam=Math.max(0,+$('icLam').value||0);
       edit(()=>{ p.w=w>0?w:0; p.l=l; p.mult=mlt; p.kp=kp; p.lambda=lam; if(w>0) p.v=+(kp*1e-6*mlt*(w/l)).toPrecision(5); });
     };
+    if($('matchGrp'))$('matchGrp').onchange=e=>edit(()=>p.match=e.target.value.trim().slice(0,16));
     for(const k of keys)numberChange(k,p);
   }
   function numberChange(k,obj){
@@ -925,9 +950,9 @@ const SchematicStudio=(()=>{
     }
     if(s.mode==='time'||s.mode==='ac'){
       const steppable=m.parts.filter(p=>'RCLVI'.includes(p.t)&&Number.isFinite(p.v)&&p.v!==0);
-      const validStep=steppable.some(p=>p.id===s.stepPart)?s.stepPart:'';
-      html+=pick('stepPart','.step part',[['','Off'],...steppable.map(p=>[p.id,p.id+' ('+schFmt(p.v,types[p.t][1])+')'])],validStep);
-      if(validStep)html+=pick('stepSpan','.step values',[['3','0.5× · 1× · 2×'],['5','0.5× · 0.75× · 1× · 1.5× · 2×'],['dec','0.1× · 1× · 10×']],s.stepSpan||'3');
+      const validStep=s.stepPart==='__PVT__'?'__PVT__':steppable.some(p=>p.id===s.stepPart)?s.stepPart:'';
+      html+=pick('stepPart','.step part',[['','Off'],['__PVT__','PVT (TT · FF · SS)'],...steppable.map(p=>[p.id,p.id+' ('+schFmt(p.v,types[p.t][1])+')'])],validStep);
+      if(validStep&&validStep!=='__PVT__')html+=pick('stepSpan','.step values',[['3','0.5× · 1× · 2×'],['5','0.5× · 0.75× · 1× · 1.5× · 2×'],['dec','0.1× · 1× · 10×']],s.stepSpan||'3');
     }
     $('settings').innerHTML=html;
     if($('points'))$('points').step='1';
@@ -964,6 +989,16 @@ const SchematicStudio=(()=>{
   }
   function computeStepRuns(){
     if((s.mode!=='time'&&s.mode!=='ac')||!s.stepPart||!run)return null;
+    if(s.stepPart==='__PVT__'){
+      const traces=[];
+      for(const cor of ['TT','FF','SS']){
+        try{
+          const cs=clone(s);cs.corner=cor;const cm=connect(cs);
+          if(!cm.faults.length){const crun=StudioMath.calculate(cs,cm);if(crun?.points?.length)traces.push({mult:cor==='TT'?1:0,value:0,label:cor,run:crun});}
+        }catch{}
+      }
+      return traces.length>1?{partId:'PVT',unit:'',traces}:null;
+    }
     const target=s.parts.find(p=>p.id===s.stepPart);
     if(!target||!Number.isFinite(target.v)||target.v===0)return null;
     const mults=s.stepSpan==='5'?[.5,.75,1,1.5,2]:s.stepSpan==='dec'?[.1,1,10]:[.5,1,2];
@@ -1009,6 +1044,7 @@ const SchematicStudio=(()=>{
     inspector();settings();paint();
     if(!$('metrics').hidden)StudioMetrics.render($('metrics'),s,m,save);
     if(!$('bom').hidden)renderBom();
+    if(!$('icop').hidden)renderIcOp();
     StudioTargets.render($('design'),s,m,{edit,activate,save,run,focus:id=>{choose([id]);inspector();paint();},refresh,sheets:()=>library.projects.map((p,i)=>({name:p.name,proj:p,index:i}))});
     const errors=m.faults.concat(run?.issues||[]);
     const rev=StudioBench.review(s,m,run,null,null);
