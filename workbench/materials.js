@@ -93,7 +93,9 @@ function renderMaterials(){
     if(q) rows = rows.filter(m => (m[0]+' '+m[1]+' '+m[2]+' '+m[7]).toLowerCase().includes(q));
     plotGrades(rows);
     rows = rows.map(m => ({m, idx: rank[2](m)}));
-    rows.sort((a, b) => (b.idx === null ? -1e9 : b.idx) - (a.idx === null ? -1e9 : a.idx));
+    const strengthSort=rank===MAT_RANKS[0];
+    if(strengthSort) ui('rankFormula').textContent+=' Ranked separately by strength basis.';
+    rows.sort((a,b)=>(strengthSort && strengthBasis(a.m).localeCompare(strengthBasis(b.m))) || (b.idx === null ? -1e9 : b.idx) - (a.idx === null ? -1e9 : a.idx));
     const us = state.units === 'US';
     const fR = v => us ? (v*62.4305).toFixed(2) : v.toFixed(2);            /* g/cm3 -> lb/ft3 */
     const fE = v => us ? Math.round(v*145.038).toLocaleString() : String(+v.toPrecision(4)); /* GPa -> ksi */
@@ -123,6 +125,10 @@ function renderMaterials(){
   const drawCmp = () => {
     const out = document.getElementById('matCmpOut');
     const mats = [0,1,2].map(i => MATERIALS.find(m => m[0] === document.getElementById('matCmp'+i).value)).filter(Boolean);
+    if(new Set(mats).size!==mats.length){
+      out.innerHTML='<p class="warn-note">Choose different grades. Duplicate selections cannot be scored.</p>';
+      return;
+    }
     if(mats.length < 2){ out.innerHTML = '<span class="warn-note">Pick at least two materials to compare.</span>'; return; }
     const us = state.units === 'US';
     const rows = [
@@ -146,21 +152,27 @@ function renderMaterials(){
       ['Cheapest tie rod (cost x rho / strength)', m => isNum(m[8]) && isNum(m[3]) && isNum(m[5]) ? (m[8]*m[3]/m[5]).toFixed(3) : null, m => isNum(m[8]) && isNum(m[3]) && isNum(m[5]) ? m[8]*m[3]/m[5] : null, 'min'],
       ['Notes', m => m[7], () => null, '']
     ];
+    const bases=new Set(mats.filter(m=>isNum(m[5])).map(strengthBasis));
+    const mixed=bases.size!==1 || bases.has('Unspecified');
     const wins = mats.map(() => 0);
     let dirRows = 0;
     const body = rows.map(r => {
       const raws = mats.map(r[2]);
       const vals = raws.filter(v => v !== null);
-      let best = -1;
-      if(r[3] && vals.length > 1){
-        const bi = vals.indexOf(r[3] === 'max' ? Math.max(...vals) : Math.min(...vals));
-        best = raws.indexOf(vals[bi]);
-      }
-      if(best >= 0){ wins[best]++; dirRows++; }
-      return '<tr><td>'+r[0]+'</td>'+mats.map((m, i) => '<td>'+(r[1](m) === null ? '-' : (i === best ? '<b>'+r[1](m)+'</b>' : r[1](m)))+'</td>').join('')+'</tr>';
+      const blocked=mixed && /strength/i.test(r[0]);
+      const score=r[3] && !blocked && vals.length===mats.length;
+      const optimum=score ? Math[r[3]](...vals) : null;
+      const tied=score && vals.filter(n=>n===optimum).length>1;
+      const best=score && !tied ? raws.indexOf(optimum) : -1;
+      if(best>=0){wins[best]++;dirRows++}
+      const note=blocked?' · different or unknown basis':tied?' · tie':'';
+      return '<tr><td>'+r[0]+note+'</td>'+mats.map((m,i)=>{
+        const value=r[1](m)??'—';
+        return '<td>'+(best===i?'<b>'+value+'</b>':value)+'</td>';
+      }).join('')+'</tr>';
     }).join('');
     const winRow = dirRows > 1 ? '<tr><td>Wins</td>'+mats.map((m, i) => '<td>'+(wins[i] === Math.max(...wins) ? '<b>'+wins[i]+'</b> of '+dirRows : String(wins[i])+' of '+dirRows)+'</td>').join('')+'</tr>' : '';
-    out.innerHTML = '<div class="scroll-x"><table class="qr-table"><thead><tr><th>Property</th>'+mats.map(m => '<th>'+esc(m[0])+'</th>').join('')+'</tr></thead><tbody>'+body+winRow+'</tbody></table></div>';
+    out.innerHTML = '<p class="wb-note">Wins count unique leaders with complete data. Ties and incompatible strength measurements are excluded.</p><div class="scroll-x"><table class="qr-table"><thead><tr><th>Property</th>'+mats.map(m => '<th>'+esc(m[0])+'</th>').join('')+'</tr></thead><tbody>'+body+winRow+'</tbody></table></div>';
   };
   [0,1,2].forEach(i => document.getElementById('matCmp'+i).addEventListener('change', drawCmp));
   restore();
@@ -209,17 +221,17 @@ function plotGrades(rows){
 }
 const builtInGrades=MATERIALS.length;
 const gradeFields=['Grade','Source / condition','Density (g/cm³)','Young’s modulus (GPa)','Strength (MPa)','k (W/m·K)'];
-function validGrade(values){
+function validGrade(values,importing=false){
   return Array.isArray(values) && values.length===6 &&
     values.slice(0,2).every(s=>typeof s==='string' && /^[A-Za-z0-9][A-Za-z0-9 ._()/+-]{0,70}$/.test(s)) &&
     values.slice(2).every(n=>Number.isFinite(n) && n>=1e-6 && n<=1e6) &&
-    !MATERIALS.some(m=>m[0].toLowerCase()===values[0].toLowerCase());
+    !MATERIALS.slice(0,importing?builtInGrades:MATERIALS.length).some(m=>m[0].toLowerCase()===values[0].toLowerCase());
 }
 function appendGrade([name,source,rho,E,strength,k]){
   MATERIALS.push([name,'custom','User grade',rho,E,strength,null,source,null,k,'Unspecified','Unspecified']);
 }
 try{
-  const stored=JSON.parse(localStorage.getItem('pt.library.v1')||'[]');
+  const stored=JSON.parse(projectFiles.getItem('pt.library.v1')||'[]');
   if(Array.isArray(stored)) for(const item of stored.slice(0,100)) if(validGrade(item)) appendGrade(item);
 }catch{}
 function mountLibrary(){
@@ -236,7 +248,7 @@ function mountLibrary(){
     if(!validGrade(values)){msg.textContent='Use a unique grade and a plain text source starting with a letter or digit.';return}
     const stored=MATERIALS.slice(builtInGrades).map(m=>[m[0],m[7],m[3],m[4],m[5],m[9]]);
     if(stored.length>=100){msg.textContent='The library holds 100 grades.';return}
-    try{localStorage.setItem('pt.library.v1',JSON.stringify([...stored,values]))}
+    try{projectFiles.setItem('pt.library.v1',JSON.stringify([...stored,values]))}
     catch{msg.textContent='Could not save to browser storage.';return}
     appendGrade(values);
     renderMaterials();

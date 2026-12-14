@@ -10,7 +10,7 @@ const comparisonPrefs={mode:'All',base:0,diff:false,complete:false,custom:['rho'
 function saveReference(title,inputs,notes,study){
   const projects=projectChoices();
   const project=projects.find(p=>p.key===materialStudy.project) || projects[0];
-  logDesign({project:project.key,study,title:project.name+' · '+title,at:new Date().toLocaleString(),cls:'ok',verdict:'Reference',inputs,notes});
+  return logDesign({project:project.key,study,title:project.name+' · '+title,at:new Date().toLocaleString(),cls:'ok',verdict:'Reference',inputs,notes});
 }
 function renderCompare(){
   updateHash();
@@ -93,9 +93,9 @@ function renderCompare(){
   cc.querySelector('.study-project').onchange=e=>materialStudy.project=e.target.value;
   ui('cmpSave').onclick=()=>{
     materialStudy.project=cc.querySelector('.study-project').value;
-    saveReference('Comparison · '+els.map(e=>e.s).join(' / '),prefs.mode+' · baseline '+baseline.s,
+    const ok=saveReference('Comparison · '+els.map(e=>e.s).join(' / '),prefs.mode+' · baseline '+baseline.s+' · '+prefs.goal+' '+(available.length?propLabel(available[0]):''),
       [...info.map(([label,read])=>label+' · '+els.map(e=>e.s+' '+(read(e)||'—')).join(', ')),...available.map(k=>propLabel(k)+' · '+els.map(e=>e.s+' '+fmtVal(k,e[k])).join(', '))].join(' | '));
-    ui('cmpSave').textContent='Saved to design sheet';
+    ui('cmpSave').textContent=ok?'Saved to design sheet':'Save failed · check browser storage';
   };
   document.getElementById('cmpExport').addEventListener('click', () => {
     const rows = [['Property', ...els.flatMap(e => [e.s,e.s+' unit'])]];
@@ -109,6 +109,10 @@ function renderCompare(){
         return [grouped ? String(Math.round(e[k])) : number,unit];
       })]);
     }
+    const metadata=Array(els.length*2+1).fill('');
+    metadata[0]='Baseline';metadata[1]=baseline.s;
+    rows.push(metadata);
+    rows.push(['Objective',prefs.goal,available.length?propLabel(available[0]):'',...metadata.slice(3)]);
     downloadText('compare-'+els.map(e => e.s).join('-')+'.csv',
       rows.map(row => row.map(csvField).join(',')).join('\n'));
   });

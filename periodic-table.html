@@ -901,8 +901,9 @@ button.legend-item:hover,button.legend-item[aria-pressed=true]{border-color:var(
   .st-tools>*,.st-layout>*{flex-shrink:0}
 }
 /* Schematic workspace */
-body.studio-compact .main{padding:8px 12px 18px}
-#studio-view{--left:156px;--right:222px;--work:clamp(340px,48vh,560px)}
+body.studio-compact main{padding:8px 12px 18px}
+body.studio-compact #workbar{padding-bottom:4px;margin-bottom:5px}
+#studio-view{--left:156px;--right:222px;--work:clamp(330px,45vh,560px)}
 #studio-view .st-title,#studio-view .st-tools,#studio-view .st-layout,#studio-view .sd-nav{align-items:center;gap:5px;margin:0 0 5px}
 #studio-view .st-title{flex-wrap:nowrap}
 #studio-view .st-title h2{font-size:15px;flex:none;margin-right:6px;width:auto}
@@ -1167,6 +1168,71 @@ body.studio-compact .main{padding:8px 12px 18px}
   .wb-checks td:nth-child(3):before{content:'Target'}
   .wb-checks td:nth-child(4):before{content:'Margin'}
 }
+body{--left:214px;--right:280px}
+body:not(.collapsed){--rail:var(--left)}
+#workbar,#openViews,#openViews span,.pj-line{display:flex;align-items:center;gap:7px;min-width:0}
+#workbar{border-bottom:1px solid var(--border);padding-bottom:8px;margin-bottom:14px}
+#workbar button{font-size:12px;white-space:nowrap;padding:6px 9px}
+#projectHome{color:var(--cyan);max-width:25%;overflow:hidden;text-overflow:ellipsis}
+#openViews{flex:1;overflow:auto;position:relative;scrollbar-width:thin}
+#openViews span{flex:none;gap:0;border-radius:6px;background:var(--bg2)}
+#openViews button{background:transparent;border:0;color:var(--muted)}
+#openViews span:has([aria-current]){background:color-mix(in srgb,var(--cyan) 15%,var(--bg))}
+#openViews button:is([aria-current],:hover){color:var(--cyan)}
+#projectStatus:not(:empty),.project-panel [role=status]{color:var(--orange);padding:6px}
+#projectStatus:not(:empty){position:sticky;top:var(--bar);background:var(--bg2);z-index:24}
+.project-panel,#projectPanel{background:var(--bg2);border:1px solid var(--border);padding:16px;font-size:13px;overflow-wrap:anywhere}
+.project-panel{border-radius:10px;margin:14px 0}
+.pj-line{flex-wrap:wrap;margin-bottom:12px}
+.pj-line b{font-size:17px}
+.pj-line span{color:var(--cyan);margin-right:auto}
+.project-panel label,#projectPanel label{color:var(--muted);min-width:0}
+.project-panel :is(input,select,textarea),#projectPanel select{margin-left:7px;max-width:96%}
+.project-panel textarea{display:block;width:100%;max-width:100%;background:var(--bg);color:var(--text);padding:8px;margin:5px 0;border-radius:6px;border:1px solid var(--border);resize:vertical;font:inherit}
+.project-panel details{margin:12px 0}
+.project-panel p,#projectPanel p{color:var(--muted);line-height:1.55;margin:7px 0}
+#projectPanel{width:var(--right);position:sticky;top:var(--bar);height:calc(100dvh - var(--bar));overflow:auto;z-index:36}
+#projectPanel h3{margin:16px 0 10px;color:var(--cyan);font-size:14px}
+#panelClose{float:right}
+#projectPanel label{display:flex;align-items:center;justify-content:space-between;margin:6px 0}
+#projectPanel button{margin:2px 0;text-align:left}
+#panelTools button{display:block;width:100%}
+#navGrip,#panelGrip{position:absolute;top:0;bottom:0;width:7px;right:0;cursor:ew-resize;touch-action:none;z-index:2}
+#panelGrip{left:0}
+#navGrip:hover,#panelGrip:hover{background:var(--cyan)}
+.collapsed #navGrip{display:none}
+@media(min-width:1180px){.panel-open .workspace{grid-template-columns:var(--rail) minmax(0,1fr) var(--right)}}
+@media(max-width:1179px){#projectPanel{position:fixed;right:0;width:min(320px,100vw);z-index:65;box-shadow:-12px 0 36px #0004}#panelGrip{display:none}}
+@media(max-width:900px){#navGrip{display:none}}
+@media(max-width:680px){#workbar{margin-bottom:8px;gap:4px}#workbar button{padding:6px;font-size:11px}.project-panel{padding:10px}.pj-line label :is(input,select){margin:4px 0;display:block}}
+@media print{#workbar,#projectPanel,#projectStatus{display:none!important}}
+body.dense :is(.tab,.qr-table td,.qr-table th,.pb-table td,.pb-table th){padding-block:4px}
+body.dense main{padding-block:9px}
+body[data-theme=contrast]{--bg:#000;--bg2:#080808;--bg3:#171717;--muted:#fff;--text:#fff;--border:#aaa;--cyan:#59ffed;--blue:#94daff}
+body[data-theme=light]{color-scheme:light;--bg:#f6f9fc;--bg2:#fff;--bg3:#e7eef5;--border:#bacad7;--text:#142839;--muted:#465e73;--cyan:#006c65;--blue:#185da5;--orange:#924300;--green:#116331;--red:#ad2231;--yellow:#754300;--purple:#67419c}
+body[data-theme=light] :is(.primary,#compareBtn){color:white}
+body[data-theme=light] :is(.cell,.tab.active,button.on,.pb-badge,.flag){color:#f7fbff}
+body[data-theme=light] #dataTable tr:has(input:checked) td{background:#c9f4ee}
+#tableTools{container-type:inline-size}
+@container (max-width:1050px){
+  #tableTools .controls{display:grid;grid-template-columns:minmax(164px,1.1fr) repeat(3,minmax(0,1fr)) auto auto;gap:7px;align-items:end}
+  #tableTools .controls>.cg{align-items:stretch;flex-direction:column;gap:4px;min-width:0}
+  #tableTools .controls select{width:100%;max-width:none;min-width:0}
+  #tableTools .element-query{grid-column:auto}
+}
+@container (max-width:770px){
+  #tableTools .controls{grid-template-columns:repeat(3,minmax(0,1fr)) auto auto}
+  #tableTools .element-query{grid-column:1/-1}
+}
+@container (max-width:560px){
+  #tableTools .controls{grid-template-columns:repeat(3,minmax(0,1fr))}
+  #filterMenu{grid-column:span 2}
+}
+body[data-theme=light] :is(.tab.active,button.on){color:#a5fff4}
+body[data-theme=light] .flag{color:var(--text)}
+#projectPanel button:disabled{opacity:.55;cursor:default}
+#projectPanel select{max-width:62%}
+.sheet-stale{color:var(--orange);font-weight:600}
 </style>
 </head>
 <body>
@@ -1215,6 +1281,7 @@ body.studio-compact .main{padding:8px 12px 18px}
 </header>
 <div class="workspace">
 <div class="tabs" role="tablist" aria-label="Workspaces" aria-orientation="vertical" id="navigation">
+  <div id="navGrip" role="separator" aria-label="Navigation width" aria-orientation="vertical" tabindex="0"></div>
   <div class="tab" role="tab" aria-selected="false" tabindex="-1" data-tab="home" title="Home" aria-label="Home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10L12 3L21 10V21H15V14H9V21H3Z"/></svg><span>Home</span></div>
   <div class="tab" role="tab" aria-selected="false" tabindex="-1" data-tab="projects" title="Projects" aria-label="Projects"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6H10L12 8H21V20H3ZM3 11H21"/></svg><span>Projects</span></div>
   <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="tools" title="Calculators" aria-label="Calculators"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2h14v20H5z M8 6h8v3H8z M9 13h.1 M15 13h.1 M9 17h.1 M15 17h.1"/></svg><span>Calculators</span></div>
@@ -1248,6 +1315,12 @@ body.studio-compact .main{padding:8px 12px 18px}
 </div>
 
 <main>
+<div id="workbar">
+  <button id="projectHome" aria-label="Manage projects">Projects</button>
+  <nav id="openViews" aria-label="Open workspaces"></nav>
+  <button id="showProjectPanel" aria-controls="projectPanel" aria-expanded="false" title="Project and display settings">Workspace ⚙</button>
+</div>
+<div id="projectStatus" role="status"></div>
 <div class="view" id="home-view" style="display:none"></div>
 <div class="view" id="projects-view" style="display:none"></div>
 <section id="tableTools">
@@ -1356,10 +1429,28 @@ body.studio-compact .main{padding:8px 12px 18px}
   <div id="cc"></div>
 </section>
 </main>
+<aside id="projectPanel" aria-label="Workspace settings" hidden>
+  <div id="panelGrip" role="separator" aria-label="Workspace panel width" aria-orientation="vertical" tabindex="0"></div>
+  <button id="panelClose" aria-label="Close workspace settings">×</button>
+  <h3 id="projectSummary"></h3>
+  <p id="projectNotes"></p><p id="projectParams"></p>
+  <button id="panelProject">Project settings</button>
+  <button id="showRecords">Design sheet</button>
+  <h3>Input history</h3>
+  <button id="editUndo">Undo</button> <button id="editRedo">Redo</button>
+  <p>Numeric edits in calculators, material studies and database filters.</p>
+  <h3>Display</h3>
+  <label>Theme<select data-appearance="theme" aria-label="Theme"><option value="dark">Dark</option><option value="light">Light</option><option value="contrast">High contrast</option></select></label>
+  <label>Size<select data-appearance="scale" aria-label="Interface size"><option value="90">90%</option><option value="100" selected>100%</option><option value="110">110%</option><option value="120">120%</option></select></label>
+  <label>Density<select data-appearance="density" aria-label="Interface density"><option value="normal">Standard</option><option value="compact">Compact</option></select></label>
+  <h3>Recent calculators</h3><div id="panelTools"></div>
+</aside>
 </div>
 <div id="tt" role="tooltip"></div>
 <div id="dp" role="dialog" aria-modal="true" aria-label="Element dossier"><div id="dc"><button class="cb" id="closeDetail" title="Close dossier" aria-label="Close dossier">&times;</button><div id="db"></div></div></div>
 <script src="elements.js"></script>
+<script src="workbench/projects.js"></script>
+<script src="workbench/layout.js"></script>
 <script src="studio/parts.js"></script>
 <script src="studio/solver.js"></script>
 <script src="studio/drawing.js"></script>
@@ -3114,7 +3205,13 @@ function updateHash(){
   if(state.cellValue !== 'en') h.v = state.cellValue;
   if(state.tempUnit !== 'K') h.T = state.tempUnit;
   if(state.units !== 'SI') h.U = state.units;
-  if(state.compare.length) h.cp = state.compare.join('-');
+  if(state.compare.length){
+    h.cp=state.compare.join('-');
+    if(state.compare.length>1) h.compare=JSON.stringify(comparisonPrefs);
+  }
+  if(state.tab==='data' && typeof dataPrefs!=='undefined') h.db=JSON.stringify({view:dataPrefs.preset,
+    cols:dataPrefs.preset==='Custom'?dataPrefs.columns:undefined,filters:dataPrefs.filters,
+    picked:[...dataPrefs.picked],sort:sortCol,dir:sortDir});
   if(state.selected) h.sel = state.selected;
   if(state.trendProp !== 'en') h.tr = state.trendProp;
   if(state.trendMode !== 'grid') h.tm = state.trendMode;
@@ -3204,6 +3301,8 @@ function restoreHash(){
     ? h.cp.split(/[-,]/).map(Number).filter(z => BY_Z.has(z)).slice(0, 4)
     : [];
   state.tab = TABS.includes(h.t) ? h.t : 'table';
+  state.compare=[...new Set(state.compare)];
+  restoreEngineeringViews(h);
   ui('table-view').dataset.mode = ui('tableMode').value = ['list','large','compact'].includes(h.mode) ? h.mode : 'grid';
   focusedTool = toolTitles.includes(h.tool) ? h.tool : '';
   secondTool = focusedTool && h.pair !== focusedTool && toolTitles.includes(h.pair) ? h.pair : '';
@@ -3290,7 +3389,7 @@ function setInspector(open){
   adaptInspector();
   ui('inspectBtn').classList.toggle('on',open);
   ui('inspectBtn').setAttribute('aria-expanded',String(open));
-  if(open){ hideTT(); renderProperties(); }
+  if(open){ if(!ui('projectPanel').hidden)ui('panelClose').click(); hideTT(); renderProperties(); }
 }
 function onElementClick(el,e){
   hideTT();
@@ -5494,7 +5593,7 @@ let toolsSaved = {};
 let toolsSaveTimer = null;
 function loadToolsState(){
   try {
-    const raw = JSON.parse(localStorage.getItem(TOOLS_KEY) || '{}');
+    const raw = JSON.parse(projectFiles.getItem(TOOLS_KEY) || '{}');
     toolsSaved = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
   } catch(e){ toolsSaved = {}; }
 }
@@ -5507,7 +5606,7 @@ function toolsSnapshot(){
 }
 function saveToolsState(){
   if(!document.querySelector('#tools-view .calc-grid')) return;
-  try { localStorage.setItem(TOOLS_KEY, JSON.stringify(toolsSnapshot())); } catch(e) {}
+  try { projectFiles.setItem(TOOLS_KEY, JSON.stringify(toolsSnapshot())); } catch(e) {}
 }
 function queueToolsSave(){
   if(toolsSaveTimer) clearTimeout(toolsSaveTimer);
@@ -5613,24 +5712,36 @@ function captureVerdicts(){
   return n;
 }
 function loadSheet(){
-  try { designSheet = JSON.parse(localStorage.getItem(SHEET_KEY) || '[]'); } catch(e){ designSheet = []; }
+  try { designSheet = JSON.parse(projectFiles.getItem(SHEET_KEY) || '[]'); } catch(e){ designSheet = []; }
   if(!Array.isArray(designSheet)) designSheet = [];
   renderSheet();
 }
 function saveSheet(){
-  try { localStorage.setItem(SHEET_KEY, JSON.stringify(designSheet)); } catch(e) {}
+  try{
+    projectFiles.setItem(SHEET_KEY,JSON.stringify(designSheet));
+  }catch{
+    loadSheet();
+    return false;
+  }
   renderSheet();
+  return true;
 }
 function logDesign(entry){
   designSheet.unshift(entry);
   if(designSheet.length > 200) designSheet.length = 200;
-  saveSheet();
+  return saveSheet();
 }
 function clearSheet(){ designSheet = []; saveSheet(); }
+function recordTitle(entry){
+  if(!entry.study) return entry.title;
+  const shared=projectFiles.meta().shared;
+  const stale=['length','area'].some(k=>shared[k]!=null && entry.study.values[k]!==shared[k]);
+  return (stale?'Review geometry · ':'')+entry.title;
+}
 function sheetCSV(){
   const q = s => '"'+String(s).replace(/"/g, '""')+'"';
   const lines = ['title,when,verdict,inputs,notes'];
-  for(const e of designSheet) lines.push([q(e.title), q(e.at || ''), q(e.verdict), q(e.inputs), q(e.notes)].join(','));
+  for(const e of designSheet) lines.push([q(recordTitle(e)), q(e.at || ''), q(e.verdict), q(e.inputs), q(e.notes)].join(','));
   return lines.join('\n');
 }
 function renderSheet(){
@@ -5642,7 +5753,7 @@ function renderSheet(){
     return;
   }
   box.innerHTML = designSheet.map((e, i) => '<div class="sheet-row"><div class="sheet-head">'+
-    '<b>'+esc(e.title)+'</b><span class="flag '+esc(e.cls)+'">'+esc(e.verdict)+'</span>'+((e.at) ? '<span class="fine">'+esc(e.at)+'</span>' : '')+'</div>'+
+    '<b>'+esc(recordTitle(e))+'</b><span class="flag '+esc(e.cls)+'">'+esc(e.verdict)+'</span>'+((e.at) ? '<span class="fine">'+esc(e.at)+'</span>' : '')+'</div>'+
     '<div class="fine">'+esc(e.inputs)+'</div><div class="fine">'+esc(e.notes)+'</div>'+
     '<button class="sheet-del" data-i="'+i+'" aria-label="Remove entry">remove</button></div>').join('');
   box.querySelectorAll('.sheet-del').forEach(b => b.addEventListener('click', () => { designSheet.splice(+b.dataset.i, 1); saveSheet(); }));
@@ -9418,7 +9529,7 @@ function renderTools(){
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   });
   ui('sheetReport').onclick=()=>{
-    const sections=designSheet.map(e=>[e.title,e.at,e.verdict,e.inputs,e.notes].join('\n'));
+    const sections=designSheet.map(e=>[recordTitle(e),e.at,e.verdict,e.inputs,e.notes].join('\n'));
     downloadText('engineering-report.txt',['Engineering design sheet',new Date().toLocaleString(),...sections].join('\n\n'),'text/plain');
   };
   document.getElementById('sheetClear').addEventListener('click', clearSheet);
@@ -10155,14 +10266,14 @@ function icEvaluate(task,s,p=s.values){
 
 const icStorage = 'ptIcDesign1', icProjKey = 'ptIcProjects1';
 function icLoad(){
-  try{ return icValidate(JSON.parse(localStorage.getItem(icStorage))); }
+  try{ return icValidate(JSON.parse(projectFiles.getItem(icStorage))); }
   catch{ return icDefaults(); }
 }
 let icState = icLoad(), icTask = 'dashboard', icPinned = null, icMetric = 0;
 let icProjects = [], icActiveProjId = null;
 (function initIcProjects(){
   try{
-    const saved = JSON.parse(localStorage.getItem(icProjKey));
+    const saved = JSON.parse(projectFiles.getItem(icProjKey));
     if(saved && Array.isArray(saved.projects) && saved.projects.length){
       icProjects = saved.projects.filter(pr=>{ try{ icValidate(pr.state); return true; }catch{ return false; } });
       icActiveProjId = saved.activeId;
@@ -10180,13 +10291,13 @@ let icProjects = [], icActiveProjId = null;
 })();
 function icSaveStorage(){
   try{
-    localStorage.setItem(icStorage,JSON.stringify(icState));
+    projectFiles.setItem(icStorage,JSON.stringify(icState));
     const idx = icProjects.findIndex(p=>p.id===icActiveProjId);
     if(idx>=0){
       icProjects[idx].state = JSON.parse(JSON.stringify(icState));
       icProjects[idx].pinned = icPinned ? JSON.parse(JSON.stringify(icPinned)) : null;
     }
-    localStorage.setItem(icProjKey,JSON.stringify({activeId:icActiveProjId,projects:icProjects}));
+    projectFiles.setItem(icProjKey,JSON.stringify({activeId:icActiveProjId,projects:icProjects}));
     return true;
   }catch{ return false; }
 }
@@ -12109,19 +12220,8 @@ function exportWorkbenchArchive(){
     dsp:typeof dspState!=='undefined'?dspState:null,
     analog:typeof anaState!=='undefined'?anaState:null,
     rf:typeof antState!=='undefined'?antState:null,
-    studio:(()=>{try{return JSON.parse(localStorage.getItem('pt.studio.v2')||'null');}catch{return null;}})()
+    studio:SchematicStudio.snapshot()
   },null,2);
-}
-function importWorkbenchArchive(text){
-  const d=JSON.parse(String(text||''));
-  if(d?.format!=='WORKBENCH-1')throw Error('Expected WORKBENCH-1 archive JSON.');
-  if(d.ic&&typeof icValidate==='function'){icState=icValidate(d.ic);icSaveStorage();}
-  if(d.pcb&&typeof boardValidate==='function'){boardValidate(d.pcb);board=d.pcb;boardSaveStorage();}
-  if(d.dsp&&typeof dspValidate==='function'){dspState=dspValidate(d.dsp);dspSaveStorage();}
-  if(d.analog&&typeof anaValidate==='function'){anaState=anaValidate(d.analog);anaSaveStorage();}
-  if(d.rf&&typeof antValidate==='function'){antState=antValidate(d.rf);antSaveStorage();}
-  if(d.studio){try{localStorage.setItem('pt.studio.v2',JSON.stringify(d.studio));}catch{}}
-  return true;
 }
 function renderIC(){
   const v = ui('ic-view'), task = icTasks[icTask], s = icState;
@@ -13251,10 +13351,10 @@ function boardEvaluate(task,s,raw=s.values){
 const boardKey='ptBoard1', boardProjKey='ptBoardProjects1', boardViews=new Map();
 let board=boardDefaults(), boardBase=null, boardTask='dashboard', boardMetric=0;
 let boardProjects=[], boardActiveProjId=null;
-try{ board=boardValidate(JSON.parse(localStorage.getItem(boardKey))); }catch{}
+try{ board=boardValidate(JSON.parse(projectFiles.getItem(boardKey))); }catch{}
 (function initBoardProjects(){
   try{
-    const saved = JSON.parse(localStorage.getItem(boardProjKey));
+    const saved = JSON.parse(projectFiles.getItem(boardProjKey));
     if(saved && Array.isArray(saved.projects) && saved.projects.length){
       boardProjects = saved.projects.filter(pr=>{ try{ boardValidate(pr.board); return true; }catch{ return false; } });
       boardActiveProjId = saved.activeId;
@@ -13291,13 +13391,13 @@ function boardSelectSupply(s,i){
 function boardSaveStorage(){
   boardSaveBank(board);
   try{
-    localStorage.setItem(boardKey,JSON.stringify(board));
+    projectFiles.setItem(boardKey,JSON.stringify(board));
     const idx = boardProjects.findIndex(p=>p.id===boardActiveProjId);
     if(idx>=0){
       boardProjects[idx].board = JSON.parse(JSON.stringify(board));
       boardProjects[idx].baseline = boardBase ? JSON.parse(JSON.stringify(boardBase)) : null;
     }
-    localStorage.setItem(boardProjKey,JSON.stringify({activeId:boardActiveProjId,projects:boardProjects}));
+    projectFiles.setItem(boardProjKey,JSON.stringify({activeId:boardActiveProjId,projects:boardProjects}));
     return true;
   }catch{ return false; }
 }
@@ -16341,10 +16441,10 @@ subplot(2,1,2); grpdelay(b_fir, 1, 512, fs); grid on;\n`;
 
 const dspKey='ptDsp1', dspProjKey='ptDspProjects1';
 let dspState = dspDefaults(), dspTask = 'dashboard', dspProjects = [], dspActiveProjId = null;
-try{ dspState = dspValidate(JSON.parse(localStorage.getItem(dspKey))); }catch{}
+try{ dspState = dspValidate(JSON.parse(projectFiles.getItem(dspKey))); }catch{}
 (function initDspProjects(){
   try{
-    const saved = JSON.parse(localStorage.getItem(dspProjKey));
+    const saved = JSON.parse(projectFiles.getItem(dspProjKey));
     if(saved && Array.isArray(saved.projects) && saved.projects.length){
       dspProjects = saved.projects.filter(pr=>{ try{ dspValidate(pr.state); return true; }catch{ return false; } });
       dspActiveProjId = saved.activeId;
@@ -16362,10 +16462,10 @@ try{ dspState = dspValidate(JSON.parse(localStorage.getItem(dspKey))); }catch{}
 })();
 function dspSaveStorage(){
   try{
-    localStorage.setItem(dspKey,JSON.stringify(dspState));
+    projectFiles.setItem(dspKey,JSON.stringify(dspState));
     const idx = dspProjects.findIndex(p=>p.id===dspActiveProjId);
     if(idx>=0) dspProjects[idx].state = JSON.parse(JSON.stringify(dspState));
-    localStorage.setItem(dspProjKey,JSON.stringify({activeId:dspActiveProjId,projects:dspProjects}));
+    projectFiles.setItem(dspProjKey,JSON.stringify({activeId:dspActiveProjId,projects:dspProjects}));
     return true;
   }catch{ return false; }
 }
@@ -18032,10 +18132,10 @@ function antExport(s,fmt){
 
 const antKey='ptAnt1', antProjKey='ptAntProjects1';
 let antState = antDefaults(), antTask = 'dashboard', antProjects = [], antActiveProjId = null;
-try{ antState = antValidate(JSON.parse(localStorage.getItem(antKey))); }catch{}
+try{ antState = antValidate(JSON.parse(projectFiles.getItem(antKey))); }catch{}
 (function initAntProjects(){
   try{
-    const saved = JSON.parse(localStorage.getItem(antProjKey));
+    const saved = JSON.parse(projectFiles.getItem(antProjKey));
     if(saved && Array.isArray(saved.projects) && saved.projects.length){
       antProjects = saved.projects.filter(pr=>{ try{ antValidate(pr.state); return true; }catch{ return false; } });
       antActiveProjId = saved.activeId;
@@ -18052,10 +18152,10 @@ try{ antState = antValidate(JSON.parse(localStorage.getItem(antKey))); }catch{}
 })();
 function antSaveStorage(){
   try{
-    localStorage.setItem(antKey,JSON.stringify(antState));
+    projectFiles.setItem(antKey,JSON.stringify(antState));
     const idx = antProjects.findIndex(p=>p.id===antActiveProjId);
     if(idx>=0) antProjects[idx].state = JSON.parse(JSON.stringify(antState));
-    localStorage.setItem(antProjKey,JSON.stringify({activeId:antActiveProjId,projects:antProjects}));
+    projectFiles.setItem(antProjKey,JSON.stringify({activeId:antActiveProjId,projects:antProjects}));
     return true;
   }catch{ return false; }
 }
@@ -18873,8 +18973,8 @@ function anaValidate(s){
   };
 }
 let anaTask = 'dashboard';
-let anaState = (()=>{ try{ const r=localStorage.getItem('pt.ana.v1'); if(r) return anaValidate(JSON.parse(r)); }catch{} return anaDefaults(); })();
-function anaSaveStorage(){ try{ localStorage.setItem('pt.ana.v1',JSON.stringify(anaState)); }catch{} }
+let anaState = (()=>{ try{ const r=projectFiles.getItem('pt.ana.v1'); if(r) return anaValidate(JSON.parse(r)); }catch{} return anaDefaults(); })();
+function anaSaveStorage(){ try{ projectFiles.setItem('pt.ana.v1',JSON.stringify(anaState)); }catch{} }
 function anaGoto(t){
   anaTask = anaTasks[t] ? t : 'dashboard';
   if(state.tab!=='ana') switchTab('ana');
@@ -20232,6 +20332,7 @@ function switchTab(tab){
   if(tab === 'tools') renderTools();
   if(tab === 'learn') renderLearn();
   if(tab === 'data') renderData();
+  workLayout.render(tab);
   wrapWideTables(document.getElementById(tab + '-view'));
   updateHash();
 }
@@ -20421,11 +20522,15 @@ function renderLanding(tab){
   const calc = title=>({label:title,icon:'tools',note:CALC_DOMAIN_OF.get(title),action:()=>launchCalc(title)});
   const projects = projectList();
   if(!home){
+    const panel=document.createElement('section');
+    panel.className='project-panel';
+    view.append(panel);
+    projectFiles.display(panel);
     const refs=designSheet.filter(e=>e.project);
     if(refs.length){
       const section=document.createElement('details');
       section.innerHTML='<summary>Saved references & revisions ('+refs.length+')</summary>'+
-        refs.map(e=>'<p class="wb-note"><b>'+esc(e.title)+'</b><br>'+esc(e.at)+' · '+esc(e.inputs)+'<br>'+esc(e.notes)+'</p>').join('');
+        refs.map(e=>'<p class="wb-note"><b>'+esc(recordTitle(e))+'</b><br>'+esc(e.at)+' · '+esc(e.inputs)+'<br>'+esc(e.notes)+'</p>').join('');
       view.append(section);
     }
   }
@@ -20667,6 +20772,7 @@ function init(){
   buildPresets();
   loadSaved();
   loadSheet();
+  restoreLastStudy();
   loadToolsState();
   /* One delegated pair of listeners covers every calculator field, because
      renderTools() replaces the markup but the container element survives. The
@@ -20719,6 +20825,7 @@ function init(){
     });
   });
   bindWorkspace();
+  workLayout.bind();
   ui('tableTools').addEventListener('change',e=>{
     if(['tableMode','colorBy','cellValue'].includes(e.target.id)) rememberTable();
   });

@@ -21,34 +21,66 @@ and open reports or the design sheet. In
 **Calculators**, choose a discipline and a calculator, then optionally
 select a second one alongside it. **Show all** opens every calculator.
 
+## Named projects
+
+Open **Projects**, enter a name and revision, and choose **Create from
+current**. This takes a copy of the current PCB, IC, analog, DSP, RF and
+schematic workspaces, calculator inputs, design sheet and custom grades.
+The original **Local workspace** remains available from the project picker.
+Each browser tab remembers its active project for that session.
+
+- Use **Apply changes** to update a named project's requirements, revision
+  or geometry. To keep an earlier revision as a separate working copy,
+  change the revision and choose **Create from current**.
+- Shared geometry is optional. Length in millimetres feeds the wire
+  calculator in metres and heat loss in millimetres. Cross section in
+  square millimetres feeds heat loss in square metres. Both become the
+  initial dimensions in material studies. Prior results with conflicting
+  dimensions carry a **Review geometry** label.
+- **Export JSON** downloads a WORKBENCH-2 project. **Import copy** validates
+  that format and creates a new project. Use the Projects page for transfers.
+  The older command palette WORKBENCH-1 archive contains only design data.
+  Browser storage has a quota. Keep a JSON backup before clearing it.
+- Use the workspace tabs above the page to switch views. Closing a tab
+  removes its shortcut and keeps the design. **Workspace** opens the right
+  panel with project information, recent calculators and display settings.
+  Drag either sidebar divider on a desktop, or focus it and use arrow keys.
+  Undo and redo cover completed number edits in calculators, database
+  conditions and material studies while their input controls remain mounted.
+  Schematic Studio retains its own drawing history.
+
 ## Engineering workflows
 
 - **Compare elements.** Select Thermal conductivity from the property map,
   filter for `Fe Ni Cu`, then choose **Compare**. Pick a baseline and set
   **First property** to **Maximize**. The bars compare magnitudes. Percentage
   changes use the absolute baseline as the denominator and kelvin for
-  temperatures. Missing and zero baselines have no percentage.
+  temperatures. Missing and zero baselines have no percentage. Copy view
+  link preserves the preset, baseline, objective and comparison filters.
 - **Screen candidates.** In **Element database**, choose a discipline or
   search the column list. Add conditions such as conductivity above a
   threshold and density below a limit. Conditions apply together with
   any periodic table filter. Select rows by atomic number and use **Export
   selected** for the visible columns. The table uses source units except
   for temperature. The header menu still exports all original data.
+  Copy view link retains the selected columns, conditions, rows and sort.
 - **Inspect a grade.** Open **Material database**. Select a grade by name
   or from the property map to calculate thermal resistance. Melting and
   continuous service temperatures have separate columns and rankings.
   Values with an unknown temperature basis are excluded from both rankings.
-  Strength classifications follow the dataset conventions. Confirm the
+  Duplicate grades are rejected. Ties, incomplete comparisons and mixed
+  strength bases are excluded from the win count. Confirm the
   property, test conditions and grade against a supplier datasheet.
 - **Explore a conductor.** Select copper, open **Resistance & sweeps**,
   and select an electrical sweep. The default temperature coefficient
   is zero. Enter a coefficient for the selected material to model linear
-  change around 20 °C. The interval reflects length tolerance alone.
+  change around 20 °C. Coefficients are specific to the material and
+  selected project. The interval reflects length tolerance alone.
   The wire calculator receives the conductor and length and uses its own
   AWG and reference resistivity. Heat loss receives the grade, thickness
   and area. The Academy heat conduction lesson transfers its example.
 - **Save work.** Choose a project before saving an element, comparison or
-  study. **Save revision** stores the current study inputs for that project
+  study. **Save revision** stores the material, sweep axis and inputs
   and records changes from the previous result for the same material and
   quantity. Open **Projects** to review saved references, or **Design sheet**
   to download a text report or CSV. The sheet keeps up to 200 entries.
@@ -77,7 +109,7 @@ and successful quick checks are saved in local browser storage when available.
 | Path | Role |
 |---|---|
 | `periodic-table.html` | Main app, navigation, styles and engineering workspaces. |
-| `workbench/` | Material studies and library, comparisons and column selection. |
+| `workbench/` | Project storage, workspace layout, material studies and library, comparisons and column selection. |
 | `studio/` | Circuit topology, shared solver, interactive drawing, scope and editor. |
 | `elements.js` | Element data (generated - do not hand-edit). |
 | `gen_data.py` | Data generator: `data/*.json` -> `elements.js`. |

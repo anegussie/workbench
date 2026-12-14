@@ -145,9 +145,39 @@ function renderData(){
     e.stopPropagation();
     const z=+box.closest('tr').dataset.z;
     if(box.checked) prefs.picked.add(z); else prefs.picked.delete(z);
+    updateHash();
     status();
   });
   attachRowLinks(result);
   wrapWideTables(result);
   result.querySelector('.scroll-x').scrollLeft=left;
+  if(state.tab==='data') updateHash();
+}
+
+// Link data is untrusted. Only known columns, modes, elements and operators
+// can enter the UI. Old links without these options retain their defaults.
+function restoreEngineeringViews(h){
+  const object=text=>{
+    try{const x=JSON.parse(text);return x && typeof x==='object'?x:{}}catch{return {}}
+  };
+  const list=a=>Array.isArray(a)?[...new Set(a)]:[];
+  const view=x=>['All','Custom',...Object.keys(propertySets)].includes(x)?x:'All';
+  const cmp=object(h.compare);
+  Object.assign(comparisonPrefs,{
+    mode:view(cmp.mode),base:state.compare.includes(cmp.base)?cmp.base:0,
+    diff:cmp.diff===true,complete:cmp.complete===true,
+    goal:['max','min'].includes(cmp.goal)?cmp.goal:'none',
+    custom:list(cmp.custom??['rho','tc','cond','res']).filter(k=>typeof k==='string' && Object.hasOwn(PROPS,k))
+  });
+  if(state.tab!=='data') return;
+  const d=object(h.db),preset=view(d.view);
+  const keys=preset==='All'?DATA_COLS:preset==='Custom'?list(d.cols):propertySets[preset];
+  const columns=[...new Set(['z','s','n',...keys.filter(k=>DATA_COLS.includes(k))])];
+  const filters=list(d.filters).filter(f=>f && DATA_COLS.includes(f.key) && PROPS[f.key] &&
+    ['gt','lt','ge','le','eq'].includes(f.op) && typeof f.value==='string' &&
+    Number.isFinite(+f.value)).map(f=>({key:f.key,op:f.op,value:f.value,unit:state.tempUnit}));
+  Object.assign(dataPrefs,{preset,columns,filters,picked:new Set(list(d.picked).filter(z=>BY_Z.has(z)))});
+  sortCol=columns.includes(d.sort)?d.sort:'z';
+  sortDir=d.dir===-1?-1:1;
+  delete ui('data-view').dataset.unit;
 }

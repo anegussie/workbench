@@ -6,7 +6,7 @@ const studyFields=[
   ['alpha','Resistivity coefficient (1/K)',0],['span','Temperature span (± K)',20]
 ];
 function projectChoices(){
-  return [{key:'sheet',name:'Design sheet'},...projectList().map(p=>({
+  return [{key:'sheet',name:projectFiles.active()?projectFiles.meta().name:'Design sheet'},...projectList().map(p=>({
     key:p.tab+'-'+(p.id??p.name),name:tabName(p.tab)+' · '+p.name
   }))];
 }
@@ -17,7 +17,7 @@ function projectPicker(){
     '<option value="'+esc(p.key)+'"'+(p.key===materialStudy.project?' selected':'')+'>'+esc(p.name)+'</option>').join('')+'</select></label>';
 }
 function openMaterialStudy(el){
-  materialStudy.key='e'+el.z;
+  materialStudy.requested='e'+el.z;
   materialStudy.open=true;
   switchTab('mats');
   ui('studyPick').focus();
@@ -60,15 +60,28 @@ function inspectorActions(el){
   box.querySelector('.study-project').onchange=e=>materialStudy.project=e.target.value;
   link('Save element',e=>{
     materialStudy.project=box.querySelector('.study-project').value;
-    saveReference(el.n+' · '+el.s,'Element '+el.z+' · '+el.src,
+    const ok=saveReference(el.n+' · '+el.s,'Element '+el.z+' · '+el.src,
       ['rho','tc','res','young'].filter(k=>isNum(el[k])).map(k=>propLabel(k)+' '+fmtVal(k,el[k])).join(' | '));
-    e.target.textContent='Saved to design sheet';
+    e.target.textContent=ok?'Saved to design sheet':'Save failed · check browser storage';
   });
 }
+// Keep geometry at project scope. Coefficients belong to a specific conductor.
 const studyDrafts=new Map();
+function lastStudy(project=materialStudy.project){
+  return designSheet.find(e=>e.project===project && e.study?.values)?.study;
+}
 function readStudyInputs(){
-  if(studyDrafts.has(materialStudy.project)) return studyDrafts.get(materialStudy.project);
-  try{return JSON.parse(localStorage.getItem('pt.study.'+materialStudy.project))||{}}catch{return {}}
+  const draft=studyDrafts.get(materialStudy.project);
+  if(draft) return draft.values;
+  if(lastStudy()) return lastStudy().values;
+  try{return JSON.parse(projectFiles.getItem('pt.study.'+materialStudy.project))||{}}catch{return {}}
+}
+function restoreLastStudy(){
+  const recent=designSheet.find(e=>e.study?.values && e.project);
+  if(recent){
+    materialStudy.project=recent.project;
+    materialStudy.open=true;
+  }
 }
 function studyPlot(points,unit,label){
   const low=Math.min(...points.map(p=>p.y)),high=Math.max(...points.map(p=>p.y));
@@ -99,12 +112,23 @@ function mountStudy(){
     '<button id="studySave" class="primary">Save revision</button></div>'+
     '<div id="studyResult" aria-live="polite"></div>';
   const pick=ui('studyPick'), axis=ui('studyAxis'), out=ui('studyResult');
-  pick.value=st.key;
-  axis.value=st.axis;
   const inputs=[...host.querySelectorAll('[data-study]')];
+  const alphaField=inputs.find(i=>i.dataset.study==='alpha');
+  function setCoefficient(){
+    const selected=choices.find(m=>m.id===pick.value);
+    const draft=studyDrafts.get(st.project);
+    const entry=designSheet.find(e=>e.project===st.project && e.study?.name===selected.name);
+    const value=draft?.coefficients.get(selected.name)??entry?.study.values.alpha;
+    alphaField.value=isNum(value)?value:0;
+    alphaField.disabled=!(selected.r>0);
+  }
   function populate(){
-    const saved=readStudyInputs();
+    const saved={...readStudyInputs(),...projectFiles.meta().shared}, record=studyDrafts.get(st.project)||lastStudy();
+    pick.value=st.requested || choices.find(m=>m.name===record?.name)?.id || 'e29';
+    delete st.requested;
+    axis.value=['length','wire','temperature'].includes(record?.axis)?record.axis:'length';
     inputs.forEach((input,i)=>input.value=isNum(saved[input.dataset.study])?saved[input.dataset.study]:studyFields[i][2]);
+    setCoefficient();
     draw();
   }
   function draw(){
@@ -112,11 +136,13 @@ function mountStudy(){
     st.key=m.id;
     const v=Object.fromEntries(inputs.map(input=>[input.dataset.study,input.valueAsNumber]));
     const {length,area,tolerance,temp,alpha,span}=v;
-    studyDrafts.set(st.project,v);
+    const coefficients=studyDrafts.get(st.project)?.coefficients || new Map();
+    coefficients.set(m.name,alpha);
     axis.options[0].disabled=!(m.k>0);
     axis.options[1].disabled=axis.options[2].disabled=!(m.r>0);
     if(axis.selectedOptions[0].disabled) axis.value=m.k>0?'length':'wire';
     st.axis=axis.value;
+    studyDrafts.set(st.project,{values:v,axis:st.axis,name:m.name,coefficients});
     const thermal=st.axis==='length', heat=st.axis==='temperature';
     const el=!m.grade && elByZ(+m.id.slice(1));
     ui('studyHeat').hidden=!m.grade || !(m.k>0);
@@ -154,14 +180,14 @@ function mountStudy(){
       const before=designSheet.find(e=>e.project===st.project && e.study?.name===m.name && e.study.unit===unit);
       const changes=before?studyFields.filter(([k])=>before.study.values[k]!==v[k]).map(([k,label])=>label+' '+before.study.values[k]+' → '+v[k]):[];
       const diff=before?' · Δ '+(y-before.study.result).toPrecision(4)+' '+unit+(changes.length?' · '+changes.join(', '):''):'';
-      try{localStorage.setItem('pt.study.'+st.project,JSON.stringify(v))}catch{}
-      saveReference(m.name+' · '+y.toPrecision(5)+' '+unit+diff,
-        studyFields.map(([k,label])=>label+' '+v[k]).join(', '),model+' · '+summary+' · '+m.source,
-        {name:m.name,result:y,unit,values:v});
-      ui('studySave').textContent='Revision saved';
+      const ok=saveReference(m.name+' · '+y.toPrecision(5)+' '+unit+diff,
+        axis.selectedOptions[0].text+' · '+studyFields.map(([k,label])=>label+' '+v[k]).join(', '),model+' · '+summary+' · '+m.source,
+        {name:m.name,result:y,unit,values:v,axis:st.axis});
+      ui('studySave').textContent=ok?'Revision saved':'Save failed · check browser storage';
     };
   }
   host.querySelector('.study-project').onchange=e=>{st.project=e.target.value;populate()};
-  pick.onchange=axis.onchange=ui('studyInputs').oninput=draw;
+  pick.onchange=()=>{setCoefficient();draw()};
+  axis.onchange=ui('studyInputs').oninput=draw;
   populate();
 }

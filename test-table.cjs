@@ -1946,6 +1946,99 @@ suite('engineering workspace', async () => {
   } finally { await browser.close(); }
 });
 
+suite('project files and reproducible views',async()=>{
+  const {browser,page:p,errs}=await launch(TARGET);
+  p.setDefaultTimeout(6000);
+  const reload=async()=>{await p.evaluate(()=>commitHash());await reloadWorkbench(p)};
+  const use=tab=>p.evaluate(tab=>switchTab(tab),tab);
+  const study=k=>'#studyInputs [data-study="'+k+'"]';
+  try{
+    await p.fill('#elementFilter','Fe Ni Cu');
+    await p.click('#matchedElements .primary');
+    await p.selectOption('#cmpMode','Thermal');
+    await p.selectOption('#cmpGoal','max');
+    await p.selectOption('#cmpBase','29');
+    await reload();
+    check('comparison link restores baseline, preset and objective',await p.evaluate(()=>
+      ui('cmpMode').value==='Thermal' && ui('cmpGoal').value==='max' && ui('cmpBase').value==='29'));
+    await use('data');
+    await p.selectOption('#dbPreset','Thermal');
+    await p.click('#dbAdd');
+    await p.fill('#dbRules input','150');
+    await p.click('#dataTable input');
+    await p.click('#dataTable th[data-col=tc]');
+    await reload();
+    check('data link restores conditions, selected rows, preset and sort',await p.evaluate(()=>
+      ui('dbPreset').value==='Thermal' && ui('dataTable').rows.length===2 && ui('dataTable').rows[1].dataset.z==='29'
+      && ui('dataTable').querySelector('input').checked && sortCol==='tc'));
+    await use('mats');
+    await p.selectOption('#matCmp0','Al 6061-T6');
+    check('duplicates cannot score',await p.evaluate(()=>ui('matCmpOut').textContent.includes('Duplicate')&&!ui('matCmpOut').querySelector('table')));
+    await p.selectOption('#matCmp1','CFRP, unidirectional');
+    check('mixed strength measures have no winner',await p.evaluate(()=>[...ui('matCmpOut').querySelectorAll('tr')].some(r=>
+      r.cells[0].textContent.includes('different or unknown basis') && !r.querySelector('b'))));
+    await p.selectOption('#matCmp1','304 stainless');
+    await p.selectOption('#matCmp2','');
+    check('equal prices cannot earn a win',await p.evaluate(()=>[...ui('matCmpOut').querySelectorAll('tr')].some(r=>
+      r.cells[0].textContent.includes('tie') && !r.querySelector('b'))));
+    await p.click('#materialStudy summary');
+    await p.selectOption('#studyAxis','temperature');
+    await p.fill(study('alpha'),'0.004');
+    await p.selectOption('#studyPick','e13');
+    check('coefficient is unique to the conductor',await p.inputValue(study('alpha'))==='0');
+    await p.fill(study('alpha'),'0.003');
+    await p.click('#studySave');
+    await reload();
+    check('last study restores material, model and coefficient',await p.evaluate(()=>ui('studyPick').value==='e13'&&
+      ui('studyAxis').value==='temperature'&&ui('studyInputs').querySelector('[data-study=alpha]').value==='0.003'));
+    await p.click('#showProjectPanel');
+    await p.fill(study('length'),'223');await p.press(study('length'),'Tab');
+    await p.click('#editUndo');const undone=await p.inputValue(study('length'));
+    await p.click('#editRedo');
+    check('workspace undo and redo recompute the study',undone==='100'&&await p.inputValue(study('length'))==='223');
+    await p.selectOption('[data-appearance=theme]','contrast');
+    await p.click('#panelClose');
+    await p.click('#projectHome');
+    const legacy=await p.evaluate(()=>localStorage.getItem(SHEET_KEY));
+    await p.fill('[data-name]','Project 7');
+    await p.fill('[data-notes]','Measure voltage drop');
+    await p.click('.project-panel summary');
+    await p.fill('[data-param=length]','777');
+    await p.click('[data-act=copy]');
+    await p.waitForFunction(()=>document.querySelector('#projectHome')?.textContent==='Project 7 · A');
+    check('named project restores appearance and flags prior geometry',await p.evaluate(()=>document.body.dataset.theme==='contrast' &&
+      ui('projects-view').textContent.includes('Review geometry') && projectFiles.meta().requirements==='Measure voltage drop'));
+    await use('tools');
+    check('shared project geometry reaches calculator inputs',await p.evaluate(()=>+tools.wireL===0.777&&+tools.insD===777));
+    await use('mats');
+    await p.click('#studySave');
+    await use('projects');
+    const pending=p.waitForEvent('download');
+    await p.click('[data-act=export]');
+    const buffer=fs.readFileSync(await (await pending).path());
+    const file=JSON.parse(buffer);
+    check('all six workspaces and two records exported',file.data.ptStudio1.projects.length>0 &&
+      ['ptIcDesign1','ptBoard1','ptDsp1','ptAnt1','pt.ana.v1'].every(k=>file.data[k])&&file.data.ptDesignSheet.length===2);
+    const upload=buffer=>p.locator('[data-archive]').setInputFiles({name:'project.json',mimeType:'application/json',buffer});
+    await upload(Buffer.from('{"format":"WORKBENCH-2","data":{}}'));
+    await p.waitForFunction(()=>document.querySelector('.project-panel [role=status]').textContent.includes('Invalid'));
+    check('invalid archive leaves active design untouched',await p.evaluate(()=>projectFiles.meta().name==='Project 7'&&designSheet.length===2));
+    await upload(buffer);
+    await p.waitForFunction(()=>document.querySelector('#projectHome')?.textContent.includes('(import)'));
+    check('import opens an independent copy and preserves local work',await p.evaluate(old=>
+      designSheet.length===2 && projectFiles.meta().shared.length===777 && localStorage.getItem(SHEET_KEY)===old &&
+      document.querySelector('[data-open]').options.length===3,legacy));
+    await p.selectOption('[data-open]','');await p.click('[data-act=open]');
+    await p.waitForFunction(()=>document.querySelector('#projectHome')?.textContent==='Local workspace');
+    await use('mats');
+    await p.evaluate(()=>{Storage.prototype.setItem=()=>{throw new DOMException('full','QuotaExceededError')}});
+    await p.click('#studySave');
+    check('rejected saves report the error and restore previous records',await p.evaluate(()=>
+      ui('studySave').textContent.includes('failed')&&designSheet.length===1));
+    check('no project page errors',!errs.length,errs.join(' | '));
+  }finally{await browser.close()}
+});
+
 suite('engineering workflow and material studies', async () => {
   const {browser,page:p,errs}=await launch(TARGET);
   p.setDefaultTimeout(5000);

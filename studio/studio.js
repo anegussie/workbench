@@ -6,7 +6,7 @@ const SchematicStudio=(()=>{
   const storage='ptStudio1';
   let library={active:0,projects:[StudioParts.example('clip')]};
   try{
-    const data=JSON.parse(localStorage.getItem(storage));
+    const data=JSON.parse(projectFiles.getItem(storage));
     if(data?.projects?.[data.active]&&data.projects.every(s=>s.parts&&s.wires&&s.probes&&connect(s)))library=data;
   }catch{}
   let s=library.projects[library.active],box,svg,m,run,selected='R1',pending=null,placement=null,probe=null;
@@ -22,7 +22,7 @@ const SchematicStudio=(()=>{
   const snap=n=>Math.round(n/12)*12;
   const save=()=>{
     library.projects[library.active]=s;
-    try{localStorage.setItem(storage,JSON.stringify(library));notice='';}
+    try{projectFiles.setItem(storage,JSON.stringify(library));notice='';}
     catch{notice='Local save failed. Check browser storage.';}
   };
   function chosen(){return s.parts.filter(p=>p.id===selected||group.has(p.id));}
@@ -1106,5 +1106,5 @@ const SchematicStudio=(()=>{
   function projects(){
     return library.projects.map((p,i)=>({name:p.name,active:library.active===i}));
   }
-  return {render,importLab,openProject,projects};
+  return {render,importLab,openProject,projects,snapshot:()=>clone(library)};
 })();
