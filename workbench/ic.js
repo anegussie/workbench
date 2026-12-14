@@ -13,15 +13,30 @@ function icSpecs(s){
 }
 function icLutDevice(s,type,idUa,wUm,lUm){
   const list=(s.curves||[]).filter(c=>c.type===type);
-  const pick=list.length?list.reduce((a,b)=>Math.abs(b.l-lUm)+Math.abs(b.temp-s.values.temp)/200<Math.abs(a.l-lUm)+Math.abs(a.temp-s.values.temp)/200?b:a).rows:s.lut;
-  if(!pick||pick.length<2) return null;
-  const target=idUa/Math.max(1e-6,wUm);
-  const byIdw=pick.slice().sort((a,b)=>a[1]-b[1]);
-  let row=byIdw[0];
-  if(target>=byIdw.at(-1)[1]) row=byIdw.at(-1);
-  else if(target>byIdw[0][1]){
-    const i=byIdw.findIndex(r=>r[1]>=target), a=byIdw[i-1], b=byIdw[i], t=(target-a[1])/Math.max(1e-12,b[1]-a[1]);
-    row=[0,1,2,3].map(j=>a[j]+t*(b[j]-a[j]));
+  const evalRows=rows=>{
+    const target=idUa/Math.max(1e-6,wUm), byIdw=rows.slice().sort((a,b)=>a[1]-b[1]);
+    let row=byIdw[0];
+    if(target>=byIdw.at(-1)[1]) row=byIdw.at(-1);
+    else if(target>byIdw[0][1]){
+      const i=byIdw.findIndex(r=>r[1]>=target), a=byIdw[i-1], b=byIdw[i], t=(target-a[1])/Math.max(1e-12,b[1]-a[1]);
+      row=[0,1,2,3].map(j=>a[j]+t*(b[j]-a[j]));
+    }
+    return row;
+  };
+  let row;
+  if(list.length>1){
+    // Multi-dimensional inverse-distance surrogate across (L, VDS, Temp)
+    let wSum=0; row=[0,0,0,0];
+    for(const c of list){
+      const dL=(c.l-lUm)/Math.max(0.05,lUm), dV=(c.vds-s.values.drain)/Math.max(0.2,s.values.vdd), dT=(c.temp-s.values.temp)/100;
+      const w=1/(dL*dL+0.5*dV*dV+0.5*dT*dT+1e-4), r=evalRows(c.rows);
+      wSum+=w; for(let j=0;j<4;j++) row[j]+=w*r[j];
+    }
+    row=row.map(x=>x/wSum);
+  }else{
+    const pick=list.length?list[0].rows:s.lut;
+    if(!pick||pick.length<2) return null;
+    row=evalRows(pick);
   }
   const gm=row[0]*idUa;
   return {gm,ro:row[2]/Math.max(1e-6,gm)*1000,ft:row[3]};
@@ -48,13 +63,127 @@ function icMarginRows(s,rep){
     return row;
   });
 }
+function icFixAdvisor(s,rep){
+  const o=s.ota, params=o.topo==='folded'?['w1','l1','w2','l2','itail','i2']:['w1','l1','w2','l2','itail','i2','cc','rz'];
+  const units={w1:'µm',l1:'µm',w2:'µm',l2:'µm',itail:'µA',i2:'µA',cc:'pF',rz:'kΩ'};
+  const fixes=[];
+  for(const [label,k,target,unit,dir=1] of icSpecs(s)){
+    const worst=rep.otaCorners.reduce((x,y)=>dir*y.r[k]<dir*x.r[k]?y:x);
+    const margin=dir*(worst.r[k]-target);
+    if(margin>=0) continue;
+    const cs=icApplyCorner(s,worst.c);
+    let best=null;
+    for(const pk of params){
+      const base=o[pk], step=Math.max(pk==='rz'?0.1:0.05,base*0.15);
+      const rUp=icEvaluateOta({...cs,ota:{...o,[pk]:base+step}}), sens=(rUp[k]-worst.r[k])/step;
+      if(Math.abs(sens)<1e-6) continue;
+      const need=dir*(target-worst.r[k])*1.15/(dir*sens);
+      const next=Math.max(pk.startsWith('l')?0.06:pk.startsWith('w')?0.4:pk==='rz'?0:0.05,Math.min(base*3,base+Math.max(-base*0.6,Math.min(base*2,need))));
+      const cand={...o,[pk]:+next.toPrecision(4)};
+      const gain=dir*(icEvaluateOta({...cs,ota:cand})[k]-worst.r[k]);
+      if(gain>0&&(!best||gain>best.gain)) best={spec:label,limiting:icCondition(worst.c),margin,unit,param:pk,from:base,to:cand[pk],pUnit:units[pk],sens,gain,ota:cand};
+    }
+    if(best) fixes.push(best);
+  }
+  return fixes;
+}
+function icParseSpecPrompt(text,s){
+  const t=text.toLowerCase(), applied=[];
+  const next=structuredClone(s);
+  if(/sky130|130\s*nm/.test(t)){icApplyNode(next,'sky130');applied.push('Node: SKY130');}
+  else if(/gf180|180\s*nm/.test(t)){icApplyNode(next,'gf180');applied.push('Node: GF180MCU');}
+  else if(/65\s*nm/.test(t)){icApplyNode(next,'n65');applied.push('Node: 65 nm LP');}
+  else if(/28\s*nm/.test(t)){icApplyNode(next,'n28');applied.push('Node: 28 nm Bulk');}
+  if(/folded/.test(t)){next.ota.topo='folded';applied.push('Topo: Folded-Cascode');}
+  else if(/miller|two[- ]?stage/.test(t)){next.ota.topo='miller';applied.push('Topo: Miller');}
+  const num=(re,scale=1)=>{const m=t.match(re);return m?+m[1]*scale:null;};
+  const g=num(/(\d+(?:\.\d+)?)\s*db/), bw=num(/(\d+(?:\.\d+)?)\s*mhz/), pm=num(/(?:pm|phase(?:\s+margin)?)\D{0,12}(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:deg|°)/);
+  const pwU=num(/(\d+(?:\.\d+)?)\s*(?:µw|uw)/), pwM=num(/(\d+(?:\.\d+)?)\s*mw/,1000), cl=num(/(\d+(?:\.\d+)?)\s*pf/);
+  const pmMatch=t.match(/(?:pm|phase(?:\s+margin)?)\D{0,12}(\d+(?:\.\d+)?)/)||t.match(/(\d+(?:\.\d+)?)\s*(?:deg|°)/);
+  if(g){next.ota.targetGain=g;applied.push('Gain ≥ '+g+' dB');}
+  if(bw){next.ota.targetGbw=bw;applied.push('GBW ≥ '+bw+' MHz');}
+  if(pmMatch){next.ota.targetPm=+pmMatch[1];applied.push('PM ≥ '+pmMatch[1]+'°');}
+  if(pwU||pwM){next.ota.targetPower=pwU||pwM;applied.push('Power ≤ '+(pwU||pwM)+' µW');}
+  if(cl){next.ota.cl=cl;applied.push('CL = '+cl+' pF');}
+  const tr=t.match(/(-?\d+)\s*(?:°c|c)?\s*(?:to|–|-)\s*(\d+)\s*(?:°c|c)/);
+  if(tr&&+tr[1]<+tr[2]){next.corners.tMin=+tr[1];next.corners.tMax=+tr[2];applied.push('Temp '+tr[1]+'..'+tr[2]+' °C');}
+  if(!applied.length) throw Error('No recognized IC specs found. Include values like "SKY130 Miller OTA 65 dB 40 MHz 60 deg 3 pF 300 uW".');
+  return {state:icValidate(next),applied};
+}
+function icAiBrief(s){
+  const rep=icCheckAll(s), mc=icRunMonteCarlo(s), fixes=icFixAdvisor(s,rep), tr=icImported.get(s)?.trace;
+  return ['# IC Engineering Design Brief — '+s.meta.name+' ('+s.meta.rev+')',
+    '- **Process**: '+(s.kit?.name||icNodePresets[s.node]?.name||'Custom')+' · **Model**: '+s.deviceModel.toUpperCase()+' · **VDD**: '+s.values.vdd+' V · **Temp**: '+s.values.temp+' °C',
+    '- **OTA ('+s.ota.topo+')**: W1/L1='+s.ota.w1+'/'+s.ota.l1+' µm, W2/L2='+s.ota.w2+'/'+s.ota.l2+' µm, Itail='+s.ota.itail+' µA, I2='+s.ota.i2+' µA, CC='+s.ota.cc+' pF, RZ='+s.ota.rz+' kΩ, CL='+s.ota.cl+' pF',
+    '- **45-Corner PVT Margins**:',
+    ...icMarginRows(s,rep).map(r=>'  - '+r[0]+': target '+r[1]+', nominal '+r[2]+', worst '+r[3]+' (margin '+r[4]+' at '+r[5]+')'),
+    '- **Monte Carlo ('+s.corners.trials+' trials, '+s.corners.variation+')**: PM yield '+icFmt(mc.pmYield)+'%, joint 5-spec yield '+icFmt(mc.joint)+'%',
+    ...(fixes.length?['- **Sensitivity Fix Suggestions**:',...fixes.map(f=>'  - '+f.spec+' ('+f.limiting+'): change '+f.param+' '+f.from+' → '+f.to+' '+f.pUnit+' (∂/∂'+f.param+' = '+icFmt(f.sens)+')')]:['- **All 5 OTA specs pass across all 45 PVT corners.**']),
+    ...(tr?['- **Imported Trace ('+tr.stage+' · '+tr.name+')**: '+(tr.unity?'UGF '+icFmt(tr.unity/1e6)+' MHz':'')+(tr.pm!=null?' · PM '+icFmt(tr.pm)+'°':'')+(tr.noiseVrms!=null?' · Noise '+icFmt(tr.noiseVrms*1e6)+' µVrms':'')]:[]),
+    '','```json',JSON.stringify({node:s.node,deviceModel:s.deviceModel,ota:s.ota,corners:s.corners},null,2),'```',''].join('\n');
+}
+function icParetoOta(s){
+  const o=s.ota, cases=icCornerList(s).map(c=>icApplyCorner(s,c)), minW=0.4, pts=[];
+  let seed=1337; const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)+0.5)/4294967296;
+  const cands=[o];
+  for(let i=0;i<96;i++){
+    const f=(lo,hi)=>lo+rand()*(hi-lo);
+    cands.push({...o,w1:+(Math.max(minW,o.w1*f(0.4,2.4))).toPrecision(3),w2:+(Math.max(minW,o.w2*f(0.4,2.4))).toPrecision(3),
+      itail:+(Math.max(5,o.itail*f(0.35,2.2))).toPrecision(3),i2:+(Math.max(5,o.i2*f(0.35,2.2))).toPrecision(3),
+      cc:o.topo==='folded'?o.cc:+(Math.max(0.1,o.cc*f(0.5,2.2))).toPrecision(3),rz:o.topo==='folded'?o.rz:+(Math.max(0.1,o.rz*f(0.4,2.4))).toPrecision(3)});
+  }
+  for(const ota of cands){
+    let wGbw=Infinity, wPm=Infinity, wGain=Infinity, wPwr=0;
+    for(const cs of cases){
+      const r=icEvaluateOta({...cs,ota});
+      if(r.gbwMhz<wGbw)wGbw=r.gbwMhz; if(r.pmDeg<wPm)wPm=r.pmDeg; if(r.gainDb<wGain)wGain=r.gainDb; if(r.powerUw>wPwr)wPwr=r.powerUw;
+    }
+    const nom=icEvaluateOta({...s,ota});
+    if(wPm>=o.targetPm-5&&wGain>=o.targetGain-6) pts.push({ota,power:nom.powerUw,wPwr,wGbw,wPm,wGain,noise:nom.noiseUv,pass:wPm>=o.targetPm&&wGain>=o.targetGain&&wGbw>=o.targetGbw&&wPwr<=o.targetPower});
+  }
+  const front=pts.filter(a=>!pts.some(b=>b!==a&&b.power<=a.power&&b.wGbw>=a.wGbw&&b.noise<=a.noise&&(b.power<a.power||b.wGbw>a.wGbw))).sort((a,b)=>a.power-b.power);
+  return {all:pts,front:front.slice(0,18)};
+}
 function icMarginPanel(box,s,rep){
-  const tr=icImported.get(s)?.trace, hasSim=!!(tr&&tr.log&&tr.head.includes('gain_db'));
+  const tr=icImported.get(s)?.trace, hasSim=!!(tr&&tr.log&&tr.head.includes('gain_db')), fixes=icFixAdvisor(s,rep);
   const head=['Spec','Target','Nominal','Worst','Margin','Limiting case',icPinned?'Pinned · '+icPinned.meta.rev:'Pinned',...(hasSim?[tr.stage]:[])];
-  box.insertAdjacentHTML('afterbegin','<section class="ic-box" style="margin-bottom:12px"><div class="ic-title"><h3>OTA margins · 45 estimated cases'+(s.corners.ageVth||s.corners.ageMu?' (incl. aging)':'')+'</h3><button id="icReview">Simulation results →</button></div>'+
-    icTable(head,icMarginRows(s,rep))+
-    '<p>Positive margins meet target. OTA uses '+(s.deviceModel==='lut'?'imported gm/ID LUT':s.deviceModel==='ekv'?'EKV':'square-law')+' estimates'+(s.ota.parasitics?' with layout parasitics':'')+'. Verify with foundry models before layout.</p></section>');
+  const fixHtml=fixes.length?'<div style="margin-top:8px"><strong>Sensitivity Fix Advisor</strong>'+fixes.map((f,i)=>
+    '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:4px;font-size:13px"><span>'+esc(f.spec)+' ('+esc(f.limiting)+', margin '+icFmt(f.margin)+' '+f.unit+'): adjust <b>'+f.param+'</b> '+f.from+' → '+f.to+' '+f.pUnit+' (∂/∂'+f.param+' = '+icFmt(f.sens)+')</span><button data-fix="'+i+'">Apply fix</button></div>').join('')+'</div>':'';
+  box.insertAdjacentHTML('afterbegin','<section class="ic-box" style="margin-bottom:12px"><div class="ic-title"><h3>OTA margins · 45 estimated cases'+(s.corners.ageVth||s.corners.ageMu?' (incl. aging)':'')+'</h3><div class="ic-actions"><button id="icCopyBrief">Copy AI brief</button><button id="icReview">Simulation results →</button></div></div>'+
+    icTable(head,icMarginRows(s,rep))+fixHtml+
+    '<details style="margin-top:10px"><summary>AI Spec-to-Design &amp; Optional Local LLM Copilot</summary>'+
+    '<div style="margin-top:8px"><label>Natural-language design specification (runs offline)<input id="icNlSpec" aria-label="Natural-language design specification" type="text" placeholder="e.g. SKY130 Miller OTA 65 dB 40 MHz 60 deg 3 pF 350 uW -40 to 125 C" style="width:100%"></label>'+
+    '<div class="ic-actions" style="margin-top:6px"><button id="icNlApply">Parse &amp; optimize</button><span id="icNlStatus" role="status"></span></div>'+
+    '<div class="ic-fields" style="margin-top:8px"><label>Local LLM endpoint (opt-in)<input id="icLlmUrl" aria-label="Local LLM endpoint" type="url" value="http://localhost:11434/api/chat" placeholder="http://localhost:11434/api/chat"></label>'+
+    '<label>Model<input id="icLlmModel" aria-label="Local LLM model" type="text" value="qwen2.5-coder:7b"></label><label>API key (optional, memory only)<input id="icLlmKey" aria-label="Local LLM API key" type="password" placeholder="optional"></label></div>'+
+    '<div class="ic-actions" style="margin-top:6px"><input id="icLlmQ" aria-label="Question for local LLM" type="text" placeholder="Ask about PVT failures, compensation, or SPICE triage..." style="flex:1;min-width:220px"><button id="icLlmAsk">Ask local LLM</button></div>'+
+    '<pre id="icLlmReply" style="white-space:pre-wrap;max-height:220px;overflow:auto;margin-top:6px">Offline until you click Ask local LLM.</pre></div></details>'+
+    '<p>Positive margins meet target. OTA uses '+(s.deviceModel==='lut'?'imported gm/ID surrogate':s.deviceModel==='ekv'?'EKV':'square-law')+' estimates'+(s.ota.parasitics?' with layout parasitics':'')+'. Verify with foundry models before layout.</p></section>');
   ui('icReview').onclick=()=>icGoto('results');
+  ui('icCopyBrief').onclick=()=>{navigator.clipboard?.writeText(icAiBrief(s));ui('icCopyBrief').textContent='Copied';setTimeout(()=>{if(ui('icCopyBrief'))ui('icCopyBrief').textContent='Copy AI brief';},1200);};
+  box.querySelectorAll('[data-fix]').forEach(btn=>btn.onclick=()=>{
+    icPinned=structuredClone(s); s.ota=fixes[+btn.dataset.fix].ota; icSaveStorage(); renderIcDashboard(box,s);
+  });
+  ui('icNlApply').onclick=()=>{
+    try{
+      const {state,applied}=icParseSpecPrompt(ui('icNlSpec').value,s);
+      icPinned=structuredClone(s); Object.assign(s,state); s.ota=icOptimize(s).ota; icSaveStorage();
+      ui('icNlStatus').textContent='Applied: '+applied.join(' · '); renderIcDashboard(box,s);
+    }catch(err){ui('icNlStatus').textContent=err.message;}
+  };
+  ui('icLlmAsk').onclick=async()=>{
+    const q=ui('icLlmQ').value.trim(), url=ui('icLlmUrl').value.trim(), model=ui('icLlmModel').value.trim(), key=ui('icLlmKey').value.trim();
+    if(!q||!url){ui('icLlmReply').textContent='Enter a question and local LLM endpoint.';return;}
+    ui('icLlmReply').textContent='Querying '+url+' ...';
+    try{
+      const isOllama=/\/api\/chat/i.test(url), headers={'Content-Type':'application/json',...(key?{Authorization:'Bearer '+key}:{})};
+      const msgs=[{role:'system',content:'You are an IC design assistant. Use only the provided verified numbers.\n'+icAiBrief(s)},{role:'user',content:q}];
+      const res=await fetch(url,{method:'POST',headers,body:JSON.stringify(isOllama?{model,messages:msgs,stream:false}:{model,messages:msgs})});
+      if(!res.ok) throw Error('HTTP '+res.status);
+      const data=await res.json();
+      ui('icLlmReply').textContent=data.message?.content||data.choices?.[0]?.message?.content||JSON.stringify(data,null,2);
+    }catch(err){ui('icLlmReply').textContent='Local LLM unavailable ('+err.message+'). Use Copy AI brief for external assistants.';}
+  };
 }
 function icTargetInputs(o){
   return icNumber('ota','targetPm','Minimum PM','°',o.targetPm,1,179)+icNumber('ota','targetGain','Minimum gain','dB',o.targetGain,0,250)+icNumber('ota','targetPower','Power budget','µW',o.targetPower,0.01);
@@ -134,7 +263,7 @@ function icOptimize(s){
   return best;
 }
 function icOptimizer(box,s){
-  box.insertAdjacentHTML('beforeend','<section class="ic-box"><div class="ic-title"><h3>Corner optimization</h3><button id="icOptimize">Search sizing grid</button></div><p>Minimize the largest relative target miss across 45 cases, then minimize nominal power. Verify device geometry against your process rules.</p><div id="icCandidate" role="status"></div></section>');
+  box.insertAdjacentHTML('beforeend','<section class="ic-box"><div class="ic-title"><h3>Corner optimization &amp; Pareto frontier</h3><div class="ic-actions"><button id="icOptimize">Search sizing grid</button><button id="icPareto">Pareto front (Power vs GBW)</button></div></div><p>Minimize worst-case miss across 45 cases, or explore the multi-objective Power vs. GBW Pareto frontier.</p><div id="icCandidate" role="status"></div></section>');
   ui('icOtaAuto').disabled=s.ota.topo==='folded';
   ui('icOptimize').onclick=()=>{
     const {ota,gap}=icOptimize(s), target={...s,ota};
@@ -143,6 +272,21 @@ function icOptimizer(box,s){
       icTable(['Spec','Target','Nominal','Worst','Margin','Limiting case'],icMarginRows(target,icCheckAll(target)).map(r=>r.slice(0,6)))+
       '<button id="icApplyCandidate">Pin current design &amp; apply</button>';
     ui('icApplyCandidate').onclick=()=>{icPinned=structuredClone(s);s.ota=ota;icSaveStorage();renderIcOta(box,s);};
+  };
+  ui('icPareto').onclick=()=>{
+    const {front}=icParetoOta(s);
+    if(!front.length){ui('icCandidate').textContent='No near-passing Pareto points found. Relax targets or widen initial sizing.';return;}
+    const minP=Math.min(...front.map(x=>x.power)), maxP=Math.max(...front.map(x=>x.power)), minG=Math.min(...front.map(x=>x.wGbw)), maxG=Math.max(...front.map(x=>x.wGbw));
+    const px=p=>70+540*(p-minP)/Math.max(1e-6,maxP-minP), py=g=>185-155*(g-minG)/Math.max(1e-6,maxG-minG);
+    const svg='<svg viewBox="0 0 640 220" role="img" aria-label="Power vs GBW Pareto frontier" style="width:100%;max-height:240px">'+
+      '<polyline points="'+front.map(c=>px(c.power).toFixed(1)+','+py(c.wGbw).toFixed(1)).join(' ')+'" fill="none" stroke="var(--cyan)" stroke-width="2"/>'+
+      front.map((c,i)=>'<circle data-pidx="'+i+'" cx="'+px(c.power).toFixed(1)+'" cy="'+py(c.wGbw).toFixed(1)+'" r="6" fill="'+(c.pass?'var(--green,#4ade80)':'var(--orange)')+'" style="cursor:pointer"><title>Power '+icFmt(c.power)+' µW · Worst GBW '+icFmt(c.wGbw)+' MHz · PM '+icFmt(c.wPm)+'°</title></circle>').join('')+
+      '<g fill="var(--muted)" font-size="12"><text x="70" y="210">'+icFmt(minP)+' µW</text><text x="340" y="210" text-anchor="middle">Nominal Power (µW) · click any Pareto point to apply</text><text x="610" y="210" text-anchor="end">'+icFmt(maxP)+' µW</text><text x="60" y="34" text-anchor="end">'+icFmt(maxG)+' MHz</text><text x="60" y="188" text-anchor="end">'+icFmt(minG)+' MHz</text></g></svg>';
+    ui('icCandidate').innerHTML=svg+icTable(['#','Power (µW)','Worst GBW (MHz)','Worst PM (°)','Worst Gain (dB)','Noise (µVrms)','Status'],
+      front.map((c,i)=>['P'+(i+1),icFmt(c.power),icFmt(c.wGbw),icFmt(c.wPm),icFmt(c.wGain),icFmt(c.noise),c.pass?'Pass':'Near']));
+    ui('icCandidate').querySelectorAll('[data-pidx]').forEach(el=>el.onclick=()=>{
+      icPinned=structuredClone(s); s.ota=front[+el.dataset.pidx].ota; icSaveStorage(); renderIcOta(box,s);
+    });
   };
 }
 

@@ -1698,6 +1698,19 @@ suite('IC design models and workspace', async () => {
         noise.noiseVrms>0 && op.length===1 && op[0].name==='M1' && op[0].id>0 &&
         aged.values.vtn>s.values.vtn && aged.values.kn<s.values.kn && mosOk;
     }));
+    check('AI features: Sensitivity Fix Advisor, NL Spec Parser, AI Brief, Pareto Front, and Multi-D LUT Surrogate',await page.evaluate(()=>{
+      const base=icDefaults();
+      const parsed=icParseSpecPrompt('SKY130 Miller OTA 65 dB 40 MHz 60 deg 3 pF 350 uW -40 to 125 C',base);
+      const rep=icCheckAll(parsed.state), fixes=icFixAdvisor(parsed.state,rep);
+      const brief=icAiBrief(parsed.state), pareto=icParetoOta(parsed.state);
+      const sLut=icDefaults();
+      icLoadCurves(sLut,'type,l,vds,vsb,temp,gmid,idw,gmgds,ft\nn,0.18,0.9,0,25,10,30,30,30\nn,0.18,0.9,0,25,16,5,55,10\nn,0.5,0.9,0,25,10,12,70,12\nn,0.5,0.9,0,25,16,2,110,4\n','multi.csv');
+      const surMid=icLutDevice(sLut,'n',50,10,0.34), surLo=icLutDevice(sLut,'n',50,10,0.18), surHi=icLutDevice(sLut,'n',50,10,0.5);
+      return parsed.state.node==='sky130' && parsed.state.ota.targetGain===65 && parsed.state.ota.cl===3 &&
+        fixes.length>=1 && fixes.some(f=>f.spec==='PM'&&f.gain>0) &&
+        brief.includes('IC Engineering Design Brief') && brief.includes('45-Corner PVT Margins') &&
+        pareto.front.length>=2 && surMid.ro>surLo.ro && surMid.ro<surHi.ro;
+    }));
     check('IC workspace ran without exceptions',!errs.length,errs.join('; '));
   }finally{await browser.close();}
 });
