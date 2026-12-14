@@ -1683,7 +1683,7 @@ suite('IC design models and workspace', async () => {
       const modParsed=icParseSpiceModel('.model nfet_01v8 nmos (vth0=0.42 u0=350 toxe=4.1n)\n.model pfet_01v8 pmos (vth0=-0.46 kp=110u lambda=0.07)\n');
       return fDeck.includes('Folded-cascode OTA') && fDeck.includes('ic-noise.txt') && fDeck.includes('OP_BEGIN') &&
         pvtDeck.includes('45-Corner PVT Sweep') && pvtDeck.includes('altermod nch') &&
-        stb.includes('Lfb out inp 1') && stp.includes('Vfb inp out 0') &&
+        stb.includes('Lfb out inp 1e6') && stp.includes('Vfb inp out 0') &&
         trStep.stepMetrics && trStep.stepMetrics.overshootPct>5 && trStep.stepMetrics.slewVus>0 &&
         trBgr.bgrMetrics && trBgr.bgrMetrics.tcPpm>10 && trBgr.bgrMetrics.tcPpm<100 &&
         trSram.snmMetrics && trSram.snmMetrics.snmMv>400 && trSram.snmMetrics.mirror.length===5 &&

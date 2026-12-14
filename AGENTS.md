@@ -1,0 +1,61 @@
+# Engineering Workbench — AI Agent Guide (`AGENTS.md`)
+
+This repository contains a local-first, single-file periodic table & multi-domain hardware engineering workbench (`periodic-table.html` + `workbench/` + `studio/`) with headless CLI and MCP tooling for AI agents.
+
+## Verification Invariants
+
+Always run before committing:
+
+```sh
+sh check.sh            # Builds dist/periodic-table-standalone.html (< 1.80 MB guard), runs test_gen_data.py and full Chrome regression suite (test-table.cjs)
+bash verify-exports.sh # Extracts 33 external-tool artifacts (SPICE, Xschem, Magic, KiCad, Touchstone, SystemVerilog) and validates syntax/ngspice
+```
+
+- **Standalone bundle limit**: `dist/periodic-table-standalone.html` must remain `< 1,800,000` bytes with all executable JS uncompressed in plain `<script>` tags.
+- **No external runtime dependencies**: The browser app must remain 100% offline-capable; Local LLM features are strictly opt-in and dormant by default.
+
+## Headless CLI (`scripts/ic-cli.cjs`)
+
+Run verified physics & IC sizing calculations directly from Node (zero browser required):
+
+```sh
+node scripts/ic-cli.cjs evaluate --spec "SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 400 uW"
+node scripts/ic-cli.cjs pvt --spec "SKY130 Miller OTA 65 dB 40 MHz 60 deg 3 pF 350 uW"
+node scripts/ic-cli.cjs optimize --spec "GF180 Folded OTA 60 dB 35 MHz 60 deg 2 pF 900 uW"
+node scripts/ic-cli.cjs spice --circuit stb --node sky130 --raw > ota_stb.cir
+node scripts/ic-cli.cjs element --symbol Cu
+node scripts/ic-cli.cjs silicon --node sky130
+node scripts/ic-cli.cjs pcb-z0 --w 0.2 --h 0.1 --er 4.2
+node scripts/ic-cli.cjs rf-patch --fGhz 2.45 --er 4.4 --hMm 1.6
+```
+
+## Closed-Loop `ngspice` Agents, Synthesis, Co-Design, Diagnostics & Eval
+
+```sh
+node scripts/ic-agent.cjs --spec "SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 400 uW" --ngspice $(which ngspice)
+node scripts/ic-signoff-agent.cjs --spec "SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 400 uW" --ngspice $(which ngspice)
+node scripts/ic-review.cjs --spec "28 nm OTA 50 dB 100 MHz 60 deg 1 pF 250 uW"
+node scripts/studio-ai.cjs --spec "2nd-order Sallen-Key low-pass filter at 10 kHz"
+node scripts/sys-agent.cjs --spec "12-bit 48 kS/s sensor node, 6 kHz AAF, 50 ohm FR-4, 2.45 GHz patch"
+node scripts/diagnose.cjs --kind ngspice --text "doAnalyses: TRAN: Timestep too small"
+node scripts/ic-bench.cjs
+node scripts/ic-dataset.cjs --count 20 --out /tmp/ic-dataset.jsonl
+node scripts/llm-eval.cjs --dry-run
+```
+
+## Local MCP Server (`scripts/ic-mcp.cjs`)
+
+Register as a stdio MCP server in Antigravity, Claude Desktop, Cursor, or Codex:
+
+```json
+{
+  "mcpServers": {
+    "ic-design-workbench": {
+      "command": "node",
+      "args": ["scripts/ic-mcp.cjs"]
+    }
+  }
+}
+```
+
+Exposed tools (16): `evaluate_ota`, `run_pvt_45`, `optimize_ota`, `run_monte_carlo`, `export_spice`, `parse_simulator_output`, `closed_loop_simulate_and_size`, `run_ngspice_pvt_signoff`, `select_topology`, `lookup_element`, `silicon_and_interconnects`, `pcb_microstrip_z0`, `rf_patch_antenna`, `diagnose_hardware_log`, `synthesize_circuit`, `codesign_system`.

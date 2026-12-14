@@ -157,7 +157,7 @@ function icMarginPanel(box,s,rep){
     '<div class="ic-fields" style="margin-top:8px"><label>Local LLM endpoint (opt-in)<input id="icLlmUrl" aria-label="Local LLM endpoint" type="url" value="http://localhost:11434/api/chat" placeholder="http://localhost:11434/api/chat"></label>'+
     '<label>Model<input id="icLlmModel" aria-label="Local LLM model" type="text" value="qwen2.5-coder:7b"></label><label>API key (optional, memory only)<input id="icLlmKey" aria-label="Local LLM API key" type="password" placeholder="optional"></label></div>'+
     '<div class="ic-actions" style="margin-top:6px"><input id="icLlmQ" aria-label="Question for local LLM" type="text" placeholder="Ask about PVT failures, compensation, or SPICE triage..." style="flex:1;min-width:220px"><button id="icLlmAsk">Ask local LLM</button></div>'+
-    '<pre id="icLlmReply" style="white-space:pre-wrap;max-height:220px;overflow:auto;margin-top:6px">Offline until you click Ask local LLM.</pre></div></details>'+
+    '<pre id="icLlmReply" style="white-space:pre-wrap;max-height:220px;overflow:auto;margin-top:6px">Offline until you click Ask local LLM.</pre><div id="icLlmProp"></div></div></details>'+
     '<p>Positive margins meet target. OTA uses '+(s.deviceModel==='lut'?'imported gm/ID surrogate':s.deviceModel==='ekv'?'EKV':'square-law')+' estimates'+(s.ota.parasitics?' with layout parasitics':'')+'. Verify with foundry models before layout.</p></section>');
   ui('icReview').onclick=()=>icGoto('results');
   ui('icCopyBrief').onclick=()=>{navigator.clipboard?.writeText(icAiBrief(s));ui('icCopyBrief').textContent='Copied';setTimeout(()=>{if(ui('icCopyBrief'))ui('icCopyBrief').textContent='Copy AI brief';},1200);};
@@ -171,17 +171,29 @@ function icMarginPanel(box,s,rep){
       ui('icNlStatus').textContent='Applied: '+applied.join(' · '); renderIcDashboard(box,s);
     }catch(err){ui('icNlStatus').textContent=err.message;}
   };
+  const showProposal=reply=>{
+    const m=reply.match(/```json\s*([\s\S]*?)```/i);
+    if(!m||!ui('icLlmProp')) return;
+    try{
+      const raw=JSON.parse(m[1]), cand=icValidate({...structuredClone(s),ota:{...s.ota,...(raw.ota||raw)}});
+      ui('icLlmProp').innerHTML='<h4>Validated AI Proposal (45-corner preview)</h4>'+
+        icTable(['Spec','Target','Nominal','Worst','Margin','Limiting case'],icMarginRows(cand,icCheckAll(cand)).map(r=>r.slice(0,6)))+
+        '<button id="icLlmApply">Pin current &amp; apply AI proposal</button>';
+      ui('icLlmApply').onclick=()=>{icPinned=structuredClone(s);s.ota=cand.ota;icSaveStorage();renderIcDashboard(box,s);};
+    }catch{ui('icLlmProp').textContent='JSON block in reply did not pass IC validation and was blocked.';}
+  };
   ui('icLlmAsk').onclick=async()=>{
     const q=ui('icLlmQ').value.trim(), url=ui('icLlmUrl').value.trim(), model=ui('icLlmModel').value.trim(), key=ui('icLlmKey').value.trim();
     if(!q||!url){ui('icLlmReply').textContent='Enter a question and local LLM endpoint.';return;}
-    ui('icLlmReply').textContent='Querying '+url+' ...';
+    ui('icLlmReply').textContent='Querying '+url+' ...'; ui('icLlmProp').innerHTML='';
     try{
       const isOllama=/\/api\/chat/i.test(url), headers={'Content-Type':'application/json',...(key?{Authorization:'Bearer '+key}:{})};
-      const msgs=[{role:'system',content:'You are an IC design assistant. Use only the provided verified numbers.\n'+icAiBrief(s)},{role:'user',content:q}];
+      const msgs=[{role:'system',content:'You are an IC design assistant. Use only the provided verified numbers. If proposing OTA sizing changes, include a ```json {"ota":{...}} ``` block.\n'+icAiBrief(s)},{role:'user',content:q}];
       const res=await fetch(url,{method:'POST',headers,body:JSON.stringify(isOllama?{model,messages:msgs,stream:false}:{model,messages:msgs})});
       if(!res.ok) throw Error('HTTP '+res.status);
       const data=await res.json();
-      ui('icLlmReply').textContent=data.message?.content||data.choices?.[0]?.message?.content||JSON.stringify(data,null,2);
+      const txt=data.message?.content||data.choices?.[0]?.message?.content||JSON.stringify(data,null,2);
+      ui('icLlmReply').textContent=txt; showProposal(txt);
     }catch(err){ui('icLlmReply').textContent='Local LLM unavailable ('+err.message+'). Use Copy AI brief for external assistants.';}
   };
 }
@@ -436,7 +448,7 @@ function icSpiceNetlist(s,circuit){
 }
 function icOtaStbDeck(s){
   const base=icReferenceDeck(s,'ota'), fold=s.ota.topo==='folded';
-  const fb=fold?'Vref inp vcm dc 0\nLfb out inn 1\nCinj inn acsrc 1\nVac acsrc 0 ac 1':'Vref inn vcm dc 0\nLfb out inp 1\nCinj inp acsrc 1\nVac acsrc 0 ac 1';
+  const fb=fold?'Vref inp vcm dc 0\nLfb out inn 1e6\nCinj inn acsrc 1e6\nVac acsrc 0 ac 1':'Vref inn vcm dc 0\nLfb out inp 1e6\nCinj inp acsrc 1e6\nVac acsrc 0 ac 1';
   const probe=fold?'-v(out)/v(inn)':'-v(out)/v(inp)';
   return '* Closed-loop DC-feedback AC stability (STB) testbench\n'+
     base.replace(/^Vin .*\nVref .*$/m,fb).replace(/\.end\s*$/,'.control\nset wr_singlescale\nset wr_vecnames\nop\nac dec 20 10 1g\nlet loop_t = '+probe+'\nlet gain_db = db(loop_t)\nlet phase_deg = 180/pi*ph(loop_t)\nwrdata ic-wave.txt gain_db phase_deg\nquit\n.endc\n.end\n');

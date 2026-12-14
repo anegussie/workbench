@@ -36,7 +36,7 @@ function loadIcRuntime() {
   const fEnd = script.indexOf('};', fStart) + 2;
   if (fStart >= 0) vm.runInContext(script.slice(fStart, fEnd).replace('const icFields =', 'globalThis.icFields ='), ctx);
   vm.runInContext(icCore, ctx);
-  vm.runInContext(icExt, ctx);
+  vm.runInContext(icExt + '\n;globalThis.icFabFields=icFabFields;globalThis.icStudies=icStudies;', ctx);
   return ctx;
 }
 
@@ -69,7 +69,8 @@ function runCommand(cmd, opts = {}) {
     };
   }
   if (cmd === 'optimize') {
-    const best = ctx.icOptimize(s);
+    const { optimizeContinuous } = require('./ic-opt.cjs');
+    const best = optimizeContinuous(ctx, s);
     const next = { ...s, ota: best.ota };
     const rep = ctx.icCheckAll(next);
     const pareto = ctx.icParetoOta(next).front.map(({ ota, ...rest }) => rest);
@@ -90,6 +91,38 @@ function runCommand(cmd, opts = {}) {
     return { format: 'cir', deck: ctx.icSpiceNetlist(s, c) };
   }
   if (cmd === 'brief') return { brief: ctx.icAiBrief(s) };
+  if (cmd === 'element') {
+    const q = String(opts.symbol || opts.query || opts.file || 'Si').trim().toLowerCase();
+    const el = ctx.ELEMENTS.find(e => e.s.toLowerCase() === q || e.n.toLowerCase() === q || String(e.z) === q);
+    if (!el) throw new Error('Element not found: ' + q);
+    return el;
+  }
+  if (cmd === 'silicon') {
+    const fab = ctx.icStudyDefaults(ctx.icFabFields, opts.fab || {});
+    const si = ctx.icSilicon(s, fab);
+    const metals = ['Cu', 'Al', 'Co', 'Ru'].map(sym => {
+      const e = ctx.ELEMENTS.find(x => x.s === sym);
+      return { symbol: sym, name: e.n, bulkRhoNm: e.res * 1e9, ...ctx.icThinFilmRes(sym, e.res, s.values.width, fab.thick, s.values.length, fab.liner) };
+    });
+    return { tempC: s.values.temp, silicon: si, interconnects: metals };
+  }
+  if (cmd === 'pcb-z0') {
+    const w = +(opts.w || 0.2), h = +(opts.h || 0.1), t = +(opts.t || 0.035), er = +(opts.er || 4.2);
+    const weff = w + (t / Math.PI) * (1 + Math.log(2 * h / Math.max(1e-6, t)));
+    const u = weff / h;
+    const ereff = (er + 1) / 2 + ((er - 1) / 2) / Math.sqrt(1 + 12 / Math.max(1e-6, u));
+    const z0 = u <= 1 ? (60 / Math.sqrt(ereff)) * Math.log(8 / u + u / 4) : 120 * Math.PI / (Math.sqrt(ereff) * (u + 1.393 + 0.667 * Math.log(u + 1.444)));
+    return { wMm: w, hMm: h, tMm: t, er, erEff: ereff, z0Ohm: z0 };
+  }
+  if (cmd === 'rf-patch') {
+    const fGhz = +(opts.fGhz || 2.45), er = +(opts.er || 4.4), hMm = +(opts.hMm || 1.6);
+    const c = 299792458, f = fGhz * 1e9;
+    const wMm = (c / (2 * f)) * Math.sqrt(2 / (er + 1)) * 1e3;
+    const ereff = (er + 1) / 2 + ((er - 1) / 2) / Math.sqrt(1 + 12 * hMm / wMm);
+    const dL = 0.412 * hMm * ((ereff + 0.3) * (wMm / hMm + 0.264)) / ((ereff - 0.258) * (wMm / hMm + 0.8));
+    const lMm = (c / (2 * f * Math.sqrt(ereff))) * 1e3 - 2 * dL;
+    return { fGhz, er, hMm, erEff: ereff, widthMm: wMm, lengthMm: lMm };
+  }
   throw new Error('Unknown command: ' + cmd);
 }
 
