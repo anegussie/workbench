@@ -20617,10 +20617,43 @@ function init(){
   });
 }
 
+const learnSymbols = [
+  {track:'IC',name:'NMOS Transistor (M)',pins:'G (Gate) · D (Drain) · S (Source)',eq:'ID = ½·μnCox·(W/L)·(Vgs−Vth)²·(1+λVds)',
+    desc:'Arrow points outward at Source. Conducts when Vgs > Vth; stays in saturation (high ro) when Vds ≥ Vgs − Vth. Used in diff pairs, current mirrors, and pull-down networks.',
+    svg:'<svg viewBox="0 0 120 68" width="120" height="68" stroke="var(--cyan)" fill="none" stroke-width="2"><path d="M18 34H42M42 18V50M50 18V50M50 22H76V8M50 46H76V60"/><path d="M62 42L70 46L62 50" fill="var(--cyan)"/><text x="8" y="38" fill="var(--text)" stroke="none" font-size="10">G</text><text x="82" y="16" fill="var(--text)" stroke="none" font-size="10">D</text><text x="82" y="60" fill="var(--text)" stroke="none" font-size="10">S</text></svg>'},
+  {track:'IC',name:'PMOS Transistor (F)',pins:'G (Gate) · S (Source → VDD) · D (Drain)',eq:'ID = ½·μpCox·(W/L)·(Vsg−|Vthp|)²',
+    desc:'Bubble on Gate (or arrow inward at Source). Source connects to VDD rail; conducts when Gate pulls below VDD − |Vthp|. Used as active loads and pull-up devices.',
+    svg:'<svg viewBox="0 0 120 68" width="120" height="68" stroke="#a78bfa" fill="none" stroke-width="2"><path d="M18 34H36M42 18V50M50 18V50M50 22H76V8M50 46H76V60"/><circle cx="39" cy="34" r="3"/><path d="M60 18L52 22L60 26" fill="#a78bfa"/><text x="8" y="38" fill="var(--text)" stroke="none" font-size="10">G</text><text x="82" y="16" fill="var(--text)" stroke="none" font-size="10">S</text><text x="82" y="60" fill="var(--text)" stroke="none" font-size="10">D</text></svg>'},
+  {track:'IC',name:'CMOS Current Mirror',pins:'IREF (Diode-Connected) · IOUT (Mirrored)',eq:'IOUT / IREF = (W/L)₂ / (W/L)₁',
+    desc:'Shorting Drain to Gate on M1 sets Vgs for IREF; sharing that Gate voltage with matched M2 copies the current. Add cascode devices to boost output resistance ro.',
+    svg:'<svg viewBox="0 0 120 68" width="120" height="68" stroke="var(--cyan)" fill="none" stroke-width="1.8"><path d="M28 10V56M36 24V44M36 34H84M84 24V44M92 10V56M28 24H36M28 44H36M84 24H92M84 44H92M28 18H44V34"/><circle cx="44" cy="34" r="2.2" fill="var(--cyan)"/><text x="12" y="16" fill="var(--text)" stroke="none" font-size="9">IREF</text><text x="96" y="16" fill="var(--text)" stroke="none" font-size="9">IOUT</text></svg>'},
+  {track:'Analog',name:'Operational Amplifier (O)',pins:'+ (Non-Inv) · − (Inv) · OUT',eq:'Vout = Aol·(V+ − V−)  →  V+ ≈ V− (in neg. feedback)',
+    desc:'High open-loop gain triangle. In negative feedback, it drives OUT to keep V+ and V− equal up to the closed-loop bandwidth (GBW / Noise Gain).',
+    svg:'<svg viewBox="0 0 120 68" width="120" height="68" stroke="#fbbf24" fill="none" stroke-width="2"><path d="M32 12L88 34L32 56Z M12 24H32M12 44H32M88 34H110"/><text x="38" y="28" fill="var(--text)" stroke="none" font-size="12">+</text><text x="38" y="48" fill="var(--text)" stroke="none" font-size="12">−</text></svg>'},
+  {track:'Analog',name:'Passive Trio (R · C · L)',pins:'2-Terminal Linear Elements',eq:'ZR = R  |  ZC = 1/(jωC)  |  ZL = jωL',
+    desc:'Resistor sets gain/bias and adds √4kTR noise; Capacitor stores charge, blocks DC, and sets √kT/C sampling noise; Inductor resists current changes and forms LC filters/tanks.',
+    svg:'<svg viewBox="0 0 120 68" width="120" height="68" stroke="#fbbf24" fill="none" stroke-width="1.8"><path d="M6 16H18L21 10L27 22L33 10L39 22L42 16H52"/><path d="M62 16H78M78 7V25M84 7V25M84 16H104"/><path d="M18 52H30Q34 38 38 52Q42 38 46 52Q50 38 54 52Q58 38 62 52H76"/><text x="26" y="34" fill="var(--muted)" stroke="none" font-size="9">R</text><text x="79" y="34" fill="var(--muted)" stroke="none" font-size="9">C</text><text x="86" y="56" fill="var(--muted)" stroke="none" font-size="9">L</text></svg>'},
+  {track:'Analog',name:'Diode (D) & Zener (Z)',pins:'Anode (Triangle) → Cathode (Bar)',eq:'ID = IS·(e^(VD/nVT) − 1)  |  Zener: Vrev ≈ Vz',
+    desc:'Conventional current flows in the arrow direction when forward-biased (~0.7 V for Si). Zener diodes have bent cathode wings and intentionally clamp in reverse breakdown at Vz.',
+    svg:'<svg viewBox="0 0 120 68" width="120" height="68" stroke="#fbbf24" fill="none" stroke-width="2"><path d="M12 20H36M36 10L54 20L36 30Z M54 10V30M54 20H78"/><path d="M12 50H36M36 40L54 50L36 60Z M49 40H54V60H59M54 50H78"/><text x="84" y="24" fill="var(--muted)" stroke="none" font-size="9">Diode</text><text x="84" y="54" fill="var(--muted)" stroke="none" font-size="9">Zener</text></svg>'},
+  {track:'Analog',name:'Ground (GND) & Net Labels',pins:'0 V Reference · Named Global Nets',eq:'V(GND) ≡ 0 V  |  Matching labels connect',
+    desc:'Ground establishes the 0 V reference node required by every SPICE solver. Matching net labels (VDD, IN, OUT) form an electrical connection without drawing long crossing wires.',
+    svg:'<svg viewBox="0 0 120 68" width="120" height="68" stroke="var(--cyan)" fill="none" stroke-width="2"><path d="M30 12V34M16 34H44M21 41H39M26 48H34"/><path d="M70 34H96M96 26L110 34L96 42Z"/><text x="19" y="62" fill="var(--muted)" stroke="none" font-size="9">GND</text><text x="72" y="22" fill="var(--text)" stroke="none" font-size="9">VDD</text></svg>'},
+  {track:'DSP',name:'Unit Delay (z⁻¹)',pins:'x[n] → y[n] = x[n−1]',eq:'H(z) = z⁻¹ = e^(−jωTs)  (1 sample = 1/fs)',
+    desc:'A single clock-cycle D flip-flop register. Chaining z⁻¹ blocks creates FIR tap delay lines; feeding z⁻¹ outputs back into summers creates recursive IIR poles.',
+    svg:'<svg viewBox="0 0 120 68" width="120" height="68" stroke="#38bdf8" fill="none" stroke-width="2"><path d="M12 34H38M82 34H108"/><rect x="38" y="16" width="44" height="36" rx="5"/><text x="60" y="39" text-anchor="middle" fill="var(--text)" stroke="none" font-size="14" font-weight="700">z⁻¹</text></svg>'},
+  {track:'DSP',name:'Summer (Σ) & Multiplier (×)',pins:'Accumulator Node · Coefficient Gain',eq:'W_prod = W_in + W_coef  |  W_acc ≥ W_prod + guard',
+    desc:'Circle with + sums fixed-point paths (requires guard bits + saturation to prevent wrap-around). Triangle/circle with × scales a sample by quantized coefficient b_k or a_k.',
+    svg:'<svg viewBox="0 0 120 68" width="120" height="68" stroke="#38bdf8" fill="none" stroke-width="2"><circle cx="34" cy="34" r="14"/><path d="M10 34H20M34 10V20M48 34H60"/><text x="34" y="39" text-anchor="middle" fill="var(--text)" stroke="none" font-size="15">+</text><path d="M68 18L100 34L68 50Z M100 34H112"/><text x="77" y="38" fill="var(--text)" stroke="none" font-size="11">bₖ</text></svg>'},
+  {track:'DSP',name:'Decimator (↓R) & Interpolator (↑L)',pins:'Rate Change by Integer R or L',eq:'fs,out = fs / R (decim.)  |  fs,out = L·fs (interp.)',
+    desc:'Downsampler ↓R keeps every R-th sample (must follow an anti-aliasing LPF or CIC). Upsampler ↑L inserts L−1 zeros between samples (must precede an anti-imaging LPF).',
+    svg:'<svg viewBox="0 0 120 68" width="120" height="68" stroke="#38bdf8" fill="none" stroke-width="2"><rect x="14" y="16" width="38" height="36" rx="5"/><text x="33" y="39" text-anchor="middle" fill="var(--text)" stroke="none" font-size="13" font-weight="700">↓R</text><rect x="68" y="16" width="38" height="36" rx="5"/><text x="87" y="39" text-anchor="middle" fill="var(--text)" stroke="none" font-size="13" font-weight="700">↑L</text><path d="M4 34H14M52 34H68M106 34H116"/></svg>'}
+];
 const learnLessons = [
   {id:'ic-gmid',track:'IC',title:'gm/ID Methodology & Inversion Regions',
     summary:'Size MOSFETs directly from normalized transconductance efficiency (gm/ID) instead of fragile square-law mobility guesses. High gm/ID (16–24 V⁻¹) gives weak-inversion power efficiency and high gm·ro; low gm/ID (6–10 V⁻¹) maximizes fT and voltage headroom.',
     eq:'gm/ID = 2 / Vov (strong inv.)  |  gm/ID ≈ 1 / (n·VT) ≈ 28 V⁻¹ (weak inv.)  |  Av = (gm/ID)·VA',
+    sym:'gm = transconductance (S) · ID = drain current (A) · Vov = Vgs−Vth (V) · VT = kT/q ≈ 25.8 mV · VA = Early voltage = 1/λ',
     pitfall:'Choosing minimum L for an analog current mirror or OTA input pair crushes ro and intrinsic gain gm·ro due to DIBL/CLM; use 2×–5× Lmin for analog gain stages.',
     q:'Which gm/ID region maximizes transition frequency fT at the cost of higher Vdsat?',
     opts:['Weak inversion (gm/ID ≈ 22 V⁻¹)','Strong inversion (gm/ID ≈ 7 V⁻¹)','Subthreshold cutoff'],ans:1,
@@ -20629,6 +20662,7 @@ const learnLessons = [
   {id:'ic-miller',track:'IC',title:'2-Stage Miller OTA Compensation & RHP Zero',
     summary:'Connecting Cc across the second stage splits the poles: p1 moves down by Miller multiplication (1 + gm2·Ro2), while p2 moves up toward gm2/CL. However, direct feedforward through Cc creates a right-half-plane (RHP) zero that adds −90° phase lag.',
     eq:'UGBW ≈ gm1 / (2π·Cc)  |  p2 ≈ gm2 / (2π·CL)  |  z1 = 1 / [2π·Cc·(1/gm2 − Rz)]',
+    sym:'Cc = Miller comp. cap · CL = load cap · Rz = nulling resistor · UGBW = unity-gain bandwidth · RHP = right-half s-plane',
     pitfall:'Leaving Rz = 0 lets the RHP zero destroy phase margin before UGBW. Setting Rz ≈ (1 + CL/Cc)/gm2 moves the zero to the LHP to cancel p2.',
     q:'What happens when nulling resistor Rz is increased slightly above 1/gm2?',
     opts:['The RHP zero moves into the LHP and boosts phase margin','DC gain drops by 20 dB','Input offset doubles'],ans:0,
@@ -20637,6 +20671,7 @@ const learnLessons = [
   {id:'ic-mismatch',track:'IC',title:'Pelgrom Mismatch & Common-Centroid Layout',
     summary:'Random dopant fluctuations cause threshold mismatch σ(ΔVth) inversely proportional to √(W·L). Matching-critical pairs (diff pairs, current mirrors, DAC cells) need large gate area, identical orientation, dummy fingers, and common-centroid (ABBA) placement.',
     eq:'σ(ΔVth) = AVT / √(W·L)  |  σ(ΔID/ID) = √[ (gm/ID · σΔVth)² + (σΔβ/β)² ]',
+    sym:'AVT = Pelgrom Vth mismatch coeff (mV·µm) · W, L = gate width/length (µm) · β = μCox(W/L) · σ = 1-sigma std. dev.',
     pitfall:'Using a single wide finger increases gate resistance Rg (adding thermal noise) and exposes devices to linear oxide/stress gradients across the die.',
     q:'To cut a differential pair’s 1-sigma random offset voltage in half, how much must gate area (W·L) increase?',
     opts:['2×','4×','8×'],ans:1,
@@ -20645,6 +20680,7 @@ const learnLessons = [
   {id:'ic-pvt',track:'IC',title:'PVT Corners, Hold Violations & Electromigration',
     summary:'Silicon varies across Process (SS/TT/FF), Voltage (±10%), and Temperature (−40 to 125 °C). Setup time is worst at SS/low-VDD/hot, while hold time is worst at FF/high-VDD/cold. High DC current density in thin lower metals triggers electromigration (EM) voids.',
     eq:'Setup: Tclk ≥ Tcq + Tcomb + Tsetup − Tskew  |  Hold: Tcq + Tcomb ≥ Thold + Tskew',
+    sym:'Tcq = clock-to-Q delay · Tcomb = logic path delay · Tskew = clock arrival skew · SS/TT/FF = Slow/Typical/Fast silicon',
     pitfall:'A hold violation cannot be fixed by slowing the clock frequency—it is a dead-silicon failure unless buffers or skew adjustments are inserted before tape-out.',
     q:'Which PVT corner typically produces the worst-case hold-time violation?',
     opts:['SS · Low VDD · Hot','TT · Nominal','FF · High VDD · Cold'],ans:2,
@@ -20653,6 +20689,7 @@ const learnLessons = [
   {id:'dsp-nyquist',track:'DSP',title:'Nyquist Sampling, Aliasing & Anti-Aliasing Margin',
     summary:'Any energy above fs/2 folds back into the first Nyquist zone and becomes indistinguishable from in-band signal. The analog anti-aliasing filter (AAF) must attenuate fs − fp down to the ADC’s noise floor before sampling.',
     eq:'f_alias = |f_in − k·fs| ≤ fs/2  |  Target AAF Atten @ fs/2 ≥ 6.02·ENOB + 1.76 dB',
+    sym:'fs = sample rate (Hz) · fs/2 = Nyquist frequency · fp = passband edge · ENOB = effective number of bits',
     pitfall:'Setting the AAF cutoff too close to fs/2 forces a high-order analog filter with severe passband group-delay ripple; oversampling by 2×–4× relaxes analog filter order dramatically.',
     q:'With fs = 48 kHz, where does an unattenuated 34 kHz interferer alias?',
     opts:['14 kHz','24 kHz','10 kHz'],ans:0,
@@ -20661,6 +20698,7 @@ const learnLessons = [
   {id:'dsp-firiir',track:'DSP',title:'FIR Linear Phase vs. IIR Poles & H∞ Guard Bits',
     summary:'Symmetric FIR filters guarantee exact linear phase (constant group delay (N−1)/2 samples) and unconditional stability. IIR biquads achieve sharp roll-off with far fewer MACs, but require Z-plane pole verification (|p| < 1) and internal H∞ headroom.',
     eq:'FIR τg = (N − 1) / (2·fs)  |  IIR Guard Bits ≥ ⌈log2(maxω |Hk(e^jω)|)⌉',
+    sym:'N = FIR tap count · τg = group delay (−dφ/dω) · H∞ = peak section gain · |p| = Z-plane pole radius (<1 for stability)',
     pitfall:'High-Q narrowband IIR biquads can have internal state gain H∞ > 20× even when overall passband gain is 0 dB—causing catastrophic wrap-around unless guard bits and saturation are added.',
     q:'Why do fixed-point IIR biquads often fail when implemented as a single high-order direct-form polynomial?',
     opts:['Quantizing high-order denominator coefficients shifts poles outside |z|=1','FIR taps are slower','IIR cannot be low-pass'],ans:0,
@@ -20669,6 +20707,7 @@ const learnLessons = [
   {id:'dsp-fixed',track:'DSP',title:'Fixed-Point Qm.n, SQNR & CIC Hogenauer Growth',
     summary:'Each added bit of linear quantization lowers noise floor by 6.02 dB. In multiplierless CIC decimators, modulo two’s-complement wrap-around works seamlessly ONLY if the integrator/comb registers have full Hogenauer bit width.',
     eq:'SQNR = 6.02·B + 1.76 dB  |  CIC W_acc = W_in + N·⌈log2(R·M)⌉',
+    sym:'Qm.n = m integer + n fractional bits · SQNR = signal-to-quantization-noise ratio · R = decimation · M = comb delay · N = stages',
     pitfall:'Truncating LSBs without rounding introduces a −0.5 LSB DC bias; always use round-to-nearest-even (RNE) and symmetric saturation at the output.',
     q:'For a 3-stage (N=3) CIC decimator with R=16, M=1 and 12-bit input, what is the exact accumulator width?',
     opts:['16 bits','24 bits','32 bits'],ans:1,
@@ -20677,6 +20716,7 @@ const learnLessons = [
   {id:'dsp-fft',track:'DSP',title:'Coherent Sampling, Windowing & IEEE-1241 Metrics',
     summary:'Non-integer cycles in an FFT window cause spectral leakage that masks harmonics and spurs. Picking an odd-prime bin M (fin = M·fs/N) guarantees coherent capture; otherwise apply a Hann/Blackman-Harris window and account for ENBW.',
     eq:'f_in,coh = (M_prime / N_FFT)·fs  |  ENOB = (SINAD − 1.76) / 6.02',
+    sym:'M = prime cycle count · N_FFT = FFT length · ENBW = equivalent noise bandwidth · SINAD = signal-to-noise-and-distortion',
     pitfall:'Using a rectangular window on a non-coherent tone spreads fundamental energy across every bin, making SNDR/SFDR readings meaningless.',
     q:'Why should the coherent bin number M be an odd prime (coprime to power-of-2 N_FFT)?',
     opts:['It ensures every ADC code phase is sampled uniformly without repeating phases','It doubles the FFT speed','It eliminates DC offset'],ans:0,
@@ -20685,6 +20725,7 @@ const learnLessons = [
   {id:'ana-noise',track:'Analog',title:'Op-Amp Noise Budget (RTI/RTO) & kT/C Floor',
     summary:'Total output noise combines op-amp voltage noise (en), current noise (in·Req), and resistor Johnson noise (√4kTR) integrated over the effective noise bandwidth (1.57× f−3dB for a 1st-order LPF). Noise-free bits are ~2.7 bits below ENOB.',
     eq:'vn,R = √(4·kB·T·R) (1 kΩ ≈ 4.07 nV/√Hz)  |  vn,cap = √(kB·T / C)  |  NFB ≈ ENOB − 2.7',
+    sym:'kB = 1.38×10⁻²³ J/K · T = temp (K) · RTI/RTO = referred to input/output · NFB = peak-to-peak noise-free bits',
     pitfall:'Using 100 kΩ feedback resistors around a 1 nV/√Hz low-noise op-amp wastes the op-amp—the resistors alone generate 40 nV/√Hz!',
     q:'At 25 °C, what is the approximate spot thermal noise of a 1 kΩ resistor?',
     opts:['0.4 nV/√Hz','4.07 nV/√Hz','40.7 nV/√Hz'],ans:1,
@@ -20693,6 +20734,7 @@ const learnLessons = [
   {id:'ana-stab',track:'Analog',title:'Capacitive-Load Instability & Riso Compensation',
     summary:'An op-amp’s open-loop output resistance Ro forms a pole with load capacitance CL inside the feedback loop. When this pole sits near crossover, phase margin collapses and the step response rings or oscillates.',
     eq:'fp,load = 1 / (2π·Ro·CL)  |  In-loop Riso adds zero fz = 1 / (2π·Riso·CL)',
+    sym:'Ro = open-loop output impedance · CL = capacitive load · Riso = series isolation resistor · PM = phase margin (deg)',
     pitfall:'Probing an op-amp output directly with a 100 pF coax cable without an isolation resistor often turns a unity-gain buffer into an oscillator.',
     q:'What is the primary role of a series isolation resistor Riso between an op-amp output and a heavy capacitive load?',
     opts:['It decouples CL from the feedback loop and adds a stabilizing zero','It increases DC open-loop gain','It reduces input bias current'],ans:0,
@@ -20701,6 +20743,7 @@ const learnLessons = [
   {id:'ana-adc',track:'Analog',title:'SAR ADC Charge-Kickback & Half-LSB Settling',
     summary:'When a SAR ADC closes its internal sampling switch, its uncharged C_SH pulls a sharp current spike from the driver. An external RC reservoir (Cflt ≥ 20·C_SH) supplies the instantaneous charge while Rflt isolates the op-amp.',
     eq:'t_settle (N-bit, 0.5 LSB) = (N + 1)·ln(2)·τ  |  12-bit ≈ 9.01·τ  |  16-bit ≈ 11.78·τ',
+    sym:'C_SH = ADC sample-and-hold cap · Cflt/Rflt = kickback RC filter · τ = Rflt·Cflt · LSB = Vfs / 2^N',
     pitfall:'Using a high-K X5R/Y5V ceramic for Cflt introduces severe voltage-coefficient distortion (THD); always use C0G/NP0 ceramics on precision ADC inputs.',
     q:'How many RC time constants τ are required for a first-order RC filter to settle within 0.5 LSB of a 12-bit ADC?',
     opts:['3.0 τ','6.9 τ','9.01 τ'],ans:2,
@@ -20709,33 +20752,33 @@ const learnLessons = [
   {id:'ana-smps',track:'Analog',title:'Buck SMPS Loop Compensation & ESR Zero',
     summary:'A voltage-mode Buck LC output filter creates a resonant double pole (−180° phase shift) at fLC. Output capacitor ESR creates a stabilizing zero at fESR; low-ESR MLCCs push fESR high, requiring a Type-III compensator for >45° phase margin.',
     eq:'fLC = 1 / (2π·√(L·C))  |  fESR = 1 / (2π·RESR·C)  |  D = Vout / Vin (CCM Buck)',
+    sym:'fLC = LC double-pole freq · RESR = cap equivalent series resistance · D = duty cycle · CCM = continuous conduction mode',
     pitfall:'Swapping a tantalum output cap for a low-ESR ceramic without re-compensating a Type-II loop often causes subharmonic oscillation.',
     q:'Why does replacing a high-ESR electrolytic cap with a low-ESR MLCC often reduce phase margin in a voltage-mode Buck?',
     opts:['It pushes the stabilizing ESR zero to a much higher frequency','It halves the switching frequency','It increases inductor DCR'],ans:0,
     why:'Lower ESR raises fESR = 1/(2π·RESR·C) past crossover, removing the phase boost that was countering the LC double pole.',
     cta:'Open SMPS Designer →',go:()=>anaGoto('smps')}
 ];
-const learnState = {track:'All', q:'', done:{}};
+const learnState = {view:'lessons', track:'All', q:'', done:(()=>{try{return JSON.parse(localStorage.getItem('pt.learn.done.v1')||'{}');}catch{return {};}})()};
 function renderLearn(){
   const v=ui('learn-view'); if(!v)return;
   const doneCount=Object.values(learnState.done).filter(Boolean).length;
   const toks=learnState.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const shown=learnLessons.filter(l=>(learnState.track==='All'||l.track===learnState.track)&&toks.every(t=>(l.track+' '+l.title+' '+l.summary+' '+l.eq+' '+l.pitfall).toLowerCase().includes(t)));
-  v.innerHTML='<div class="ic-title"><h2>Engineering Academy</h2><span>Interactive IC · DSP · Analog guides &amp; live labs</span>'+
-    '<span style="margin-left:auto;font-size:12px;color:var(--cyan)"><b>'+doneCount+' / '+learnLessons.length+'</b> quick-checks mastered</span></div>'+
-    '<div class="ic-bar" style="align-items:center">'+
-      ['All','IC','DSP','Analog'].map(tr=>'<button type="button" data-ltrack="'+tr+'" aria-pressed="'+(learnState.track===tr)+'">'+(tr==='All'?'All ('+learnLessons.length+')':tr+' Design')+'</button>').join('')+
-      '<input id="learnSearch" type="search" placeholder="Filter topics (e.g. Miller, kT/C, CIC, Nyquist, Pelgrom)…" aria-label="Filter Academy lessons" value="'+esc(learnState.q)+'" style="flex:1;min-width:180px;padding:6px 10px;border:var(--edge);border-radius:6px;background:var(--bg);color:var(--text)">'+
-    '</div>'+
-    '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:12px;margin-top:10px">'+
-    shown.map(l=>{
+  const badgeOf=tr=>tr==='IC'?'#a78bfa':tr==='DSP'?'#38bdf8':'#fbbf24';
+  const shownL=learnLessons.filter(l=>(learnState.track==='All'||l.track===learnState.track)&&toks.every(t=>(l.track+' '+l.title+' '+l.summary+' '+l.eq+' '+l.sym+' '+l.pitfall).toLowerCase().includes(t)));
+  const shownS=learnSymbols.filter(s=>(learnState.track==='All'||s.track===learnState.track)&&toks.every(t=>(s.track+' '+s.name+' '+s.pins+' '+s.eq+' '+s.desc).toLowerCase().includes(t)));
+  const cards=learnState.view==='symbols'?shownS.map(s=>'<article class="ic-box" data-symcard style="display:flex;flex-direction:column;gap:8px">'+
+      '<div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:11px;font-weight:700;color:'+badgeOf(s.track)+'">'+s.track+' SYMBOL</span><small style="color:var(--muted)">'+esc(s.pins)+'</small></div>'+
+      '<div style="display:flex;align-items:center;gap:12px"><div style="flex:0 0 auto;background:var(--bg);border:var(--edge);border-radius:8px;padding:4px">'+s.svg+'</div><div><h3 style="margin:0 0 4px">'+esc(s.name)+'</h3><p style="margin:0;font-size:12.5px;line-height:1.4">'+esc(s.desc)+'</p></div></div>'+
+      '<pre style="margin:0;padding:6px 8px;border-radius:6px;background:var(--bg);border:var(--edge);color:var(--cyan);font-size:11.5px;white-space:pre-wrap">'+esc(s.eq)+'</pre>'+
+    '</article>').join(''):shownL.map(l=>{
       const pick=learnState.done[l.id];
-      const badgeCol=l.track==='IC'?'#a78bfa':l.track==='DSP'?'#38bdf8':'#fbbf24';
       return '<article class="ic-box" data-lesson="'+l.id+'" style="display:flex;flex-direction:column;gap:8px">'+
-        '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span style="font-size:11px;font-weight:700;color:'+badgeCol+'">'+l.track+' DESIGN</span>'+(pick?'<span style="font-size:11px;color:#4ade80">✓ Mastered</span>':'')+'</div>'+
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span style="font-size:11px;font-weight:700;color:'+badgeOf(l.track)+'">'+l.track+' DESIGN</span>'+(pick?'<span style="font-size:11px;color:#4ade80">✓ Mastered</span>':'')+'</div>'+
         '<h3 style="margin:0">'+esc(l.title)+'</h3>'+
         '<p style="margin:0;font-size:13px;line-height:1.45">'+esc(l.summary)+'</p>'+
         '<pre style="margin:0;padding:7px 9px;border-radius:6px;background:var(--bg);border:var(--edge);color:var(--cyan);font-size:11.5px;white-space:pre-wrap">'+esc(l.eq)+'</pre>'+
+        '<div style="font-size:11.5px;color:var(--muted)"><b>Symbols:</b> '+esc(l.sym)+'</div>'+
         '<div style="font-size:12px;color:#ffcc78"><b>Watch out:</b> '+esc(l.pitfall)+'</div>'+
         '<details style="font-size:12px;border-top:1px solid var(--border);padding-top:6px"><summary style="cursor:pointer;font-weight:600">Quick Check: '+esc(l.q)+'</summary>'+
           '<div style="display:flex;flex-direction:column;gap:4px;margin-top:6px">'+
@@ -20743,14 +20786,24 @@ function renderLearn(){
           '</div><div data-lfb="'+l.id+'" style="margin-top:6px;font-size:12px">'+(pick?'<span style="color:#4ade80">✓ '+esc(l.why)+'</span>':'')+'</div></details>'+
         '<div style="margin-top:auto;padding-top:4px"><button type="button" data-lgo="'+l.id+'">'+esc(l.cta)+'</button></div>'+
       '</article>';
-    }).join('')+'</div>';
+    }).join('');
+  v.innerHTML='<div class="ic-title"><h2>Engineering Academy</h2><span>Interactive IC · DSP · Analog guides, symbol atlas &amp; live labs</span>'+
+    '<span style="margin-left:auto;font-size:12px;color:var(--cyan)"><b>'+doneCount+' / '+learnLessons.length+'</b> quick-checks mastered</span></div>'+
+    '<div class="ic-bar" style="align-items:center">'+
+      '<button type="button" data-lview="lessons" aria-pressed="'+(learnState.view==='lessons')+'">Lessons ('+learnLessons.length+')</button>'+
+      '<button type="button" data-lview="symbols" aria-pressed="'+(learnState.view==='symbols')+'">Symbol Atlas ('+learnSymbols.length+')</button>'+
+      ['All','IC','DSP','Analog'].map(tr=>'<button type="button" data-ltrack="'+tr+'" aria-pressed="'+(learnState.track===tr)+'">'+(tr==='All'?'All Tracks':tr)+'</button>').join('')+
+      '<input id="learnSearch" type="search" placeholder="Filter topics or symbols (e.g. NMOS, z⁻¹, Miller, kT/C, Zener)…" aria-label="Filter Academy lessons and symbols" value="'+esc(learnState.q)+'" style="flex:1;min-width:180px;padding:6px 10px;border:var(--edge);border-radius:6px;background:var(--bg);color:var(--text)">'+
+    '</div>'+
+    '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:12px;margin-top:10px">'+cards+'</div>';
+  v.querySelectorAll('[data-lview]').forEach(b=>b.onclick=()=>{learnState.view=b.dataset.lview;renderLearn();});
   v.querySelectorAll('[data-ltrack]').forEach(b=>b.onclick=()=>{learnState.track=b.dataset.ltrack;renderLearn();});
   if(ui('learnSearch')) ui('learnSearch').oninput=e=>{learnState.q=e.target.value;renderLearn();ui('learnSearch')?.focus();};
   v.querySelectorAll('[data-lgo]').forEach(b=>b.onclick=()=>{const l=learnLessons.find(x=>x.id===b.dataset.lgo);if(l)l.go();});
   v.querySelectorAll('[data-lq]').forEach(b=>b.onclick=()=>{
     const l=learnLessons.find(x=>x.id===b.dataset.lq), ok=+b.dataset.lo===l.ans;
     const fb=v.querySelector('[data-lfb="'+l.id+'"]');
-    if(ok){learnState.done[l.id]=true;if(fb)fb.innerHTML='<span style="color:#4ade80">✓ Correct — '+esc(l.why)+'</span>';}
+    if(ok){learnState.done[l.id]=true;try{localStorage.setItem('pt.learn.done.v1',JSON.stringify(learnState.done));}catch{}if(fb)fb.innerHTML='<span style="color:#4ade80">✓ Correct — '+esc(l.why)+'</span>';}
     else if(fb)fb.innerHTML='<span style="color:#ff8e73">✗ Not quite — '+esc(l.why)+'</span>';
   });
 }

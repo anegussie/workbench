@@ -640,7 +640,7 @@ suite('Schematic Studio interchange and wire editing',async()=>{
       const kicadRe=StudioExport.importKicadSch(kicadTxt);
       const archTxt=exportWorkbenchArchive();
       openCommandPalette('Miller');
-      const palOk=ui('cmdPal').open&&ui('cmdPalList').textContent.includes('Miller')&&!!ui('cmdJumpBtn')&&!!ui('keysBtn')&&!!ui('keysDlg')&&learnLessons.length===12;
+      const palOk=ui('cmdPal').open&&ui('cmdPalList').textContent.includes('Miller')&&!!ui('cmdJumpBtn')&&!!ui('keysBtn')&&!!ui('keysDlg')&&learnLessons.length===12&&learnSymbols.length===10;
       ui('cmdPal').close();
       const extOk=palOk&&ascTxt.includes('Version 4')&&ascRe.parts.length>=6&&kicadRe.parts.length>=6&&StudioExport.kicadNetlist(aafProj,aafConn).includes('(export (version "E")')&&StudioExport.pythonNgspice(aafProj,aafConn).includes('ngspice')&&StudioExport.fabBomCsv(aafProj).includes('Designator,Footprint,Quantity')&&StudioExport.touchstoneS2p(aafProj,aafConn,null).includes('# Hz S DB R 50')&&boardKicadDru(board).includes('(version 1)')&&Math.abs(antTouchstoneToZl('# MHz S RI R 50\n2450 0.3333 0.0\n',2450,50).rl-100)<1&&icPdkSpiceTb(icState).includes('ngspice')&&archTxt.includes('WORKBENCH-1');
       const icBlocksOk=['cmos_inv','cmos_mirror','cmos_cascode','cmos_diff','cmos_ota5','cmos_miller','ac_loop_break','sc_sh','sc_integ','r2r_dac4','cmos_tgate','cmos_comp','sk_aaf','cap_dac4','pll_lpf','tia_stage','diff_amp','idac_cell','lc_vco'].every(k=>!!StudioExport.blocks[k])&&!aafConn.faults.length&&aafProj.mode==='ac'&&extOk;
