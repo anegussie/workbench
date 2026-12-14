@@ -309,6 +309,18 @@ suite('Antenna design models and workspace', async () => {
       const ev=antEvaluateEmc(antState);
       return Number.isFinite(ev.afDbm) && ev.sMwCm2>0 && ev.minSepCm>0;
     }));
+    await task('rfchain');
+    check('RF Front-End Chain computes cascaded Friis NF, IIP3, MDS and SFDR and pushes NF to Link Budget',await page.evaluate(()=>{
+      const ev=antEvaluateRfChain(antState);
+      const ok=ev.rows.length===5 && ev.gainDb>15 && ev.nfDb>2 && ev.nfDb<6 && ev.sfdrDb>40 && ev.mdsDbm<-80;
+      ui('antRfcPush').click();
+      return ok && Math.abs(antState.link.nfDb-ev.nfDb)<0.05;
+    }));
+    await task('smith');
+    check('Smith Chart computes Pi/T match networks and swept S11 bandwidth SVG',await page.evaluate(()=>{
+      const ev=antEvaluateSmith(antState);
+      return ev.piC1Pf>0 && ev.piLNh>0 && ev.tCPf>0 && ev.sweep.length===41 && ui('antCustom').querySelectorAll('svg').length>=2;
+    }));
     await task('schematics');
     check('Antenna Schematics view switches RF feed/patch/stub/array topologies',await page.evaluate(()=>{
       const ok1 = !!ui('antSchTopo') && !!ui('antSvgSch');
@@ -478,6 +490,14 @@ suite('DSP design models and workspace', async () => {
       ui('dspSchTopo').value = 'dig_axi'; ui('dspSchTopo').dispatchEvent(new Event('change'));
       return ok1 && ui('dspSvgSch').outerHTML.includes('Skid Buffer');
     }));
+    await task('fir');
+    check('FIR and IIR render Group Delay SVG and hand off to Analog Anti-Aliasing Filter',await page.evaluate(()=>{
+      const firOk=ui('dspCustom').textContent.includes('Group Delay τg') && !!ui('dspToAna');
+      ui('dspToAna').click();
+      return firOk && state.tab==='ana' && anaTask==='filter' && !!ui('anaToDsp');
+    }));
+    await page.click('#anaToDsp');
+    check('Analog Active Filter hands off cutoff and ENOB back to DSP',await page.evaluate(()=>state.tab==='dsp' && dspTask==='fir' && dspState.bitsIn>=8));
     check('no DSP workspace errors',!errs.length,errs.join('; '));
   }finally{await browser.close();}
 });

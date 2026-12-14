@@ -15629,6 +15629,44 @@ function dspMagSvg(resp,respQ,fs,targetAtten){
     (respQ?'<text x="274" y="176" text-anchor="middle" fill="var(--muted)" font-size="10.5">Cyan: Float · Orange: Quantized</text>':'')+
     '</svg>';
 }
+function dspGroupDelaySvg(fs,h,sections){
+  const W=520, H=118, nyq=fs/2, pts=[];
+  const evalPh=w=>{
+    if(h){
+      let re=0,im=0,nre=0,nim=0;
+      for(let n=0;n<h.length;n++){const c=Math.cos(w*n),sn=-Math.sin(w*n);re+=h[n]*c;im+=h[n]*sn;nre+=n*h[n]*c;nim+=n*h[n]*sn;}
+      const d=re*re+im*im;
+      return d>1e-12?(nre*re+nim*im)/d:0;
+    }
+    const Hw=ww=>{
+      let ph=0;
+      for(const sec of sections){
+        const c1=Math.cos(ww),s1=-Math.sin(ww),c2=Math.cos(2*ww),s2=-Math.sin(2*ww);
+        const nr=sec.b[0]+sec.b[1]*c1+sec.b[2]*c2,ni=sec.b[1]*s1+sec.b[2]*s2;
+        const dr=1+sec.a[1]*c1+sec.a[2]*c2,di=sec.a[1]*s1+sec.a[2]*s2;
+        ph+=Math.atan2(ni,nr)-Math.atan2(di,dr);
+      }
+      return ph;
+    };
+    const dw=1e-4; let dp=Hw(w+dw)-Hw(w-dw);
+    while(dp>Math.PI)dp-=2*Math.PI; while(dp<-Math.PI)dp+=2*Math.PI;
+    return -dp/(2*dw);
+  };
+  for(let i=0;i<=60;i++){
+    const w=Math.PI*(i+0.5)/61, gd=Math.max(-5,Math.min(200,evalPh(w)));
+    pts.push({f:nyq*(i+0.5)/61, gd});
+  }
+  let lo=Math.min(...pts.map(p=>p.gd)), hi=Math.max(...pts.map(p=>p.gd));
+  if(hi-lo<1){lo=Math.max(0,lo-1);hi=lo+2;}
+  const X=f=>48+452*(f/nyq), Y=v=>12+80*(hi-v)/(hi-lo);
+  const path=pts.map((p,i)=>(i?'L':'M')+X(p.f).toFixed(1)+' '+Y(p.gd).toFixed(1)).join(' ');
+  return '<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;display:block;margin-top:6px" role="img" aria-label="Filter group delay in samples">'+
+    '<rect x="48" y="12" width="452" height="80" fill="var(--bg)" stroke="var(--border)"/>'+
+    '<path d="'+path+'" fill="none" stroke="#a78bfa" stroke-width="1.9"/>'+
+    '<text x="42" y="18" text-anchor="end" fill="var(--muted)" font-size="10">'+icFmt(hi)+' s</text>'+
+    '<text x="42" y="92" text-anchor="end" fill="var(--muted)" font-size="10">'+icFmt(lo)+' s</text>'+
+    '<text x="274" y="108" text-anchor="middle" fill="#a78bfa" font-size="10">Group Delay τg (samples) · Range '+icFmt(lo)+'–'+icFmt(hi)+' samp ('+icFmt(hi*1e6/fs)+' µs peak)</text></svg>';
+}
 function dspZPlaneSvg(poles,zeros){
   const S=180, cx=90, cy=90, R=68;
   const px = p => cx + p.re*R, py = p => cy - p.im*R;
@@ -15689,20 +15727,22 @@ function renderDspFir(box,s){
         '<label>Kaiser β<span class="ic-input"><input type="number" step="0.2" min="0" max="15" aria-label="Kaiser beta parameter" data-fir="beta" value="'+f.beta+'"></span></label>'+
       '</div>'+
       '<div class="ic-actions"><button id="dspKaiserAuto">Auto-size Kaiser (N='+ev.kTaps+', β='+icFmt(ev.kBeta)+')</button>'+
+        '<button id="dspToAna">Design Anti-Aliasing Filter →</button>'+
         '<label class="pb-inline-check" for="dspMinPh" style="margin:0"><input type="checkbox" id="dspMinPh" aria-label="Convert to minimum phase FIR"'+(f.minPhase?' checked':'')+'> Minimum-Phase (~50% latency)</label></div>'+
     '</section>'+
-    '<section class="ic-box"><h3>Magnitude response (Float vs Q'+(s.bitsCoef-1)+')</h3>'+
+    '<section class="ic-box"><h3>Magnitude &amp; Group Delay (Float vs Q'+(s.bitsCoef-1)+')</h3>'+
       '<div class="pb-kpi-grid">'+
         '<div class="pb-kpi"><small>Stopband (Float / Quant)</small><strong>'+icFmt(ev.minStopDb)+' / '+icFmt(ev.minStopQDb)+' dB</strong></div>'+
         '<div class="pb-kpi"><small>Passband Ripple</small><strong>±'+icFmt(ev.maxPassRip)+' dB</strong></div>'+
         '<div class="pb-kpi"><small>Group Delay</small><strong>'+icFmt(ev.groupDelayMs)+' ms ('+(ev.N-1)/2+' samp)</strong></div>'+
         '<div class="pb-kpi"><small>L1 Gain / Non-Zero Taps</small><strong>'+icFmt(ev.l1)+' · '+ev.nonZeroTaps+'/'+ev.N+'</strong></div>'+
       '</div>'+
-      dspMagSvg(ev.resp,ev.respQ,s.fs,f.attenDb)+
+      dspMagSvg(ev.resp,ev.respQ,s.fs,f.attenDb)+dspGroupDelaySvg(s.fs,ev.h,null)+
     '</section></div>';
   ui('dspFirType').onchange=e=>{ f.type=e.target.value; dspSaveStorage(); renderDspFir(box,s); };
   ui('dspFirWin').onchange=e=>{ f.win=e.target.value; dspSaveStorage(); renderDspFir(box,s); };
   ui('dspKaiserAuto').onclick=()=>{ f.win='kaiser'; f.taps=ev.kTaps; f.beta=+ev.kBeta.toPrecision(3); dspSaveStorage(); renderDspFir(box,s); };
+  ui('dspToAna').onclick=()=>{ anaState.filter.f0Hz=Math.max(10,f.fp); anaSaveStorage(); anaGoto('filter'); };
   ui('dspMinPh').onchange=e=>{ f.minPhase=e.target.checked; dspSaveStorage(); renderDspFir(box,s); };
   box.querySelectorAll('[data-fir]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>=0){ f[el.dataset.fir]=x; dspSaveStorage(); renderDspFir(box,s); } });
 }
@@ -15723,8 +15763,8 @@ function renderDspIir(box,s){
       dspZPlaneSvg(ev.poles,ev.zeros)+
       '<p style="text-align:center;margin-top:4px">× Poles · ○ Zeros · Float |p| = <b>'+icFmt(ev.maxPoleR)+'</b> · Q'+(s.bitsCoef-2)+' |p| = <b>'+icFmt(ev.maxPoleRQ)+'</b> '+boardBadge(ev.stableQ?(ev.maxPoleRQ>0.98?'warn':'pass'):'fail',ev.stableQ?'Stable':'Quant. Unstable')+'</p>'+
     '</section>'+
-    '<section class="ic-box"><h3>Frequency response &amp; SOS coefficients</h3>'+
-      dspMagSvg(ev.resp,null,s.fs,null)+
+    '<section class="ic-box"><h3>Frequency response, Group Delay &amp; SOS</h3>'+
+      dspMagSvg(ev.resp,null,s.fs,null)+dspGroupDelaySvg(s.fs,null,ev.sections)+
       '<div class="scroll-x"><table class="pb-table"><thead><tr><th>SOS</th><th class="num">b0</th><th class="num">b1</th><th class="num">b2</th><th class="num">a1</th><th class="num">a2</th></tr></thead><tbody>'+
         ev.sections.map((sec,i)=>'<tr><td><b>S'+(i+1)+'</b></td>'+[sec.b[0],sec.b[1],sec.b[2],sec.a[1],sec.a[2]].map(v=>'<td class="num">'+icFmt(v)+'</td>').join('')+'</tr>').join('')+
       '</tbody></table></div>'+
@@ -16627,7 +16667,7 @@ const antNavGroups = [
   {group:'Overview',tasks:['dashboard','schematics']},
   {group:'Antennas',tasks:['patch','wire','aperture']},
   {group:'Matching & VNA',tasks:['smith','feed','vna','sparam']},
-  {group:'Arrays, Links & EMC',tasks:['array','link','emc']},
+  {group:'Arrays, Links & EMC',tasks:['array','link','rfchain','emc']},
   {group:'Export',tasks:['export']}
 ];
 const antTasks = {
@@ -16642,6 +16682,7 @@ const antTasks = {
   sparam:{label:'S-Param & Far-Field',title:'S11 / VSWR / mismatch converter & Fraunhofer far-field'},
   array:{label:'Phased Array',title:'Planar M×N phased array & polar radiation pattern'},
   link:{label:'Link Budget & Fresnel',title:'Friis / Two-Ray / Urban link budget & Fresnel zone'},
+  rfchain:{label:'RF Front-End Chain',title:'Cascaded Friis Noise Figure, IIP3, MDS, P1dB & SFDR budget'},
   emc:{label:'EMC & MPE Safety',title:'Antenna factor, field strength & FCC/ICNIRP RF exposure'},
   export:{label:'CAD & EM Export',title:'KiCad .kicad_mod, Touchstone .s1p, NEC2 & openEMS Python'}
 };
@@ -16658,7 +16699,7 @@ function antDefaults(){
     fMhz:2450, z0:50,
     patch:{sub:'ro4350b',er:3.48,tand:0.0037,hMm:1.524,cuUm:35,targetBwPct:3.4},
     wire:{type:'dipole',wireDiaMm:1.5,turns:8,pitchDeg:12.5,yagiElems:5},
-    smith:{rl:25,xl:35},
+    smith:{rl:25,xl:35,q:3},
     sparam:{s11Db:-15,aperMm:50},
     array:{m:8,n:8,dx:0.5,dy:0.5,steer:20,taper:'hann',qElem:1.5,psBits:5},
     link:{model:'friis',ptxDbm:20,gtxDbi:6.2,grxDbi:2.1,lossDb:2.0,distM:250,bwKhz:1000,nfDb:6,reqSnrDb:10,hTx:3,hRx:1.5,nExp:3.0,obsM:2.0},
@@ -16749,8 +16790,71 @@ function antEvaluateSmith(s){
   let dLam = Math.atan(t)/(2*Math.PI); if(dLam<0) dLam += 0.5;
   const bStub = (rn*rn*t - (1 - xn*t)*(xn + t)) / Math.max(1e-6, rn*rn + (xn + t)**2);
   let lStubLam = Math.atan(-bStub)/(2*Math.PI); if(lStubLam<0) lStubLam += 0.5;
+  // Pi & T matching networks (for user-chosen loaded Q)
+  const rHi=Math.max(z0,Math.max(0.5,rl)), rLo=Math.min(z0,Math.max(0.5,rl));
+  const qMin=Math.sqrt(Math.max(0.05, rHi/rLo - 1));
+  const qUse=Math.max(qMin+0.4, sm.q||3);
+  const rvPi=rHi/(1+qUse*qUse), qPi2=Math.sqrt(Math.max(0.05, rLo/rvPi - 1));
+  const piC1Pf=(qUse/(w*rHi))*1e12, piC2Pf=(qPi2/(w*rLo))*1e12, piLNh=((rvPi*(qUse+qPi2))/w)*1e9;
+  const rvT=rLo*(1+qUse*qUse), qT2=Math.sqrt(Math.max(0.05, rvT/rHi - 1));
+  const tL1Nh=(qUse*rLo/w)*1e9, tL2Nh=(qT2*rHi/w)*1e9, tCPf=((qUse+qT2)/(w*rvT))*1e12;
+  // Swept S11(f) for L-match from 0.5*f0 to 1.5*f0
+  const f0=s.fMhz*1e6, sweep=[], qL=s.feed?.qL||40, qC=s.feed?.qC||200;
+  let bwStart=null, bwEnd=null;
+  const lXser=rl<z0?Math.sqrt(z0/Math.max(0.1,rl)-1)*rl-xl:Math.sqrt((rl*rl+xl*xl)/(z0*Math.max(0.1,rl))-1)*z0;
+  const lBsh=rl<z0?Math.sqrt(z0/Math.max(0.1,rl)-1)/z0:(xl+Math.sqrt(rl/z0)*Math.sqrt(Math.max(0,rl*rl+xl*xl-z0*rl)))/Math.max(1e-6,rl*rl+xl*xl);
+  for(let i=0;i<=40;i++){
+    const ratio=0.5+i/40, ff=f0*ratio;
+    const xs=lXser>=0?lXser*ratio:lXser/ratio, rs=Math.abs(xs)/(lXser>=0?qL:qC);
+    const bs=lBsh>=0?lBsh*ratio:lBsh/ratio, gs=Math.abs(bs)/(lBsh>=0?qC:qL);
+    let zr,zi;
+    if(rl<z0){
+      const ar=rl+rs, ai=xl*ratio+xs, d=ar*ar+ai*ai;
+      const yr=ar/d+gs, yi=-ai/d+bs, yd=yr*yr+yi*yi;
+      zr=yr/yd; zi=-yi/yd;
+    }else{
+      const d=rl*rl+(xl*ratio)**2, yr=rl/d+gs, yi=-(xl*ratio)/d+bs, yd=yr*yr+yi*yi;
+      zr=yr/yd+rs; zi=-yi/yd+xs;
+    }
+    const rdr=zr-z0, rdi=zi, rnr=zr+z0, rni=zi, rden=rnr*rnr+rni*rni;
+    const gm=Math.min(0.9999,Math.hypot((rdr*rnr+rdi*rni)/rden,(rdi*rnr-rdr*rni)/rden));
+    const db=20*Math.log10(Math.max(1e-5,gm));
+    sweep.push({fMhz:ff/1e6,db});
+    if(db<=-10){if(bwStart==null)bwStart=ff/1e6;bwEnd=ff/1e6;}
+  }
+  const matchBwPct=bwStart!=null&&bwEnd!=null?100*(bwEnd-bwStart)/s.fMhz:0;
   const pEv = antEvaluatePatch(s), lamG = pEv.lam0Mm / Math.sqrt(pEv.eEff);
-  return {gr,gi,gMag,gDeg,s11Db,vswr,misLossDb,reflPct,lTopo,elem1,elem2,dLam,lStubLam,dMm:dLam*lamG,lStubMm:lStubLam*lamG};
+  return {gr,gi,gMag,gDeg,s11Db,vswr,misLossDb,reflPct,lTopo,elem1,elem2,dLam,lStubLam,dMm:dLam*lamG,lStubMm:lStubLam*lamG,
+    qUse,piC1Pf,piLNh,piC2Pf,tL1Nh,tCPf,tL2Nh,sweep,matchBwPct};
+}
+function antEvaluateRfChain(s){
+  const stages=s.rfchain||(s.rfchain=[
+    {name:'BPF / Switch',g:-1.8,nf:1.8,iip3:45,p1:35},
+    {name:'LNA',g:16.0,nf:1.2,iip3:-4,p1:-14},
+    {name:'Image Filter',g:-2.5,nf:2.5,iip3:45,p1:35},
+    {name:'Mixer',g:-6.5,nf:7.5,iip3:12,p1:2},
+    {name:'IF VGA',g:14.0,nf:5.5,iip3:10,p1:0}
+  ]);
+  let gLin=1, fTot=0, invIip3=0, invP1=0;
+  const rows=stages.map((st,i)=>{
+    const gl=Math.pow(10,st.g/10), fl=Math.pow(10,st.nf/10);
+    const i3mw=Math.pow(10,st.iip3/10), p1mw=Math.pow(10,st.p1/10);
+    fTot += i===0 ? fl : (fl-1)/Math.max(1e-12,gLin);
+    invIip3 += gLin/Math.max(1e-12,i3mw);
+    invP1 += gLin/Math.max(1e-12,p1mw);
+    gLin *= gl;
+    return {...st, cumG:10*Math.log10(Math.max(1e-12,gLin)), cumNf:10*Math.log10(Math.max(1,fTot)),
+      cumIip3:10*Math.log10(1/Math.max(1e-15,invIip3))};
+  });
+  const gainDb=10*Math.log10(Math.max(1e-12,gLin));
+  const nfDb=10*Math.log10(Math.max(1,fTot));
+  const iip3Dbm=10*Math.log10(1/Math.max(1e-15,invIip3));
+  const oip3Dbm=iip3Dbm+gainDb;
+  const p1Dbm=10*Math.log10(1/Math.max(1e-15,invP1));
+  const bwHz=Math.max(1000,(s.link?.bwKhz||1000)*1000);
+  const mdsDbm=-174+10*Math.log10(bwHz)+nfDb;
+  const sfdrDb=(2/3)*(iip3Dbm-mdsDbm);
+  return {rows,gainDb,nfDb,iip3Dbm,oip3Dbm,p1Dbm,mdsDbm,sfdrDb};
 }
 function antEvaluateWire(s){
   const w = s.wire, c = 299792458, lamMm = (c / (s.fMhz*1e6))*1000;
@@ -17192,11 +17296,25 @@ function renderAntPatch(box,s){
 }
 function renderAntSmith(box,s){
   const sm = s.smith, ev = antEvaluateSmith(s);
+  const swW=460, swH=124, fMin=ev.sweep[0].fMhz, fMax=ev.sweep.at(-1).fMhz;
+  const sx=f=>44+400*(f-fMin)/Math.max(1e-6,fMax-fMin), sy=db=>12+92*(0-Math.max(-35,Math.min(0,db)))/35;
+  const swPath=ev.sweep.map((p,i)=>(i?'L':'M')+sx(p.fMhz).toFixed(1)+' '+sy(p.db).toFixed(1)).join(' ');
+  const swSvg='<svg viewBox="0 0 '+swW+' '+swH+'" style="width:100%;display:block;margin-top:8px" role="img" aria-label="Matched S11 frequency sweep">'+
+    '<rect x="44" y="12" width="400" height="92" fill="var(--bg)" stroke="var(--border)"/>'+
+    '<line x1="44" y1="'+sy(-10).toFixed(1)+'" x2="444" y2="'+sy(-10).toFixed(1)+'" stroke="var(--orange)" stroke-dasharray="4 3"/>'+
+    '<path d="'+swPath+'" fill="none" stroke="var(--cyan)" stroke-width="2"/>'+
+    '<text x="38" y="18" text-anchor="end" fill="var(--muted)" font-size="10">0 dB</text>'+
+    '<text x="38" y="'+(sy(-10)+3).toFixed(1)+'" text-anchor="end" fill="var(--orange)" font-size="10">−10</text>'+
+    '<text x="38" y="104" text-anchor="end" fill="var(--muted)" font-size="10">−35 dB</text>'+
+    '<text x="44" y="118" fill="var(--muted)" font-size="10">'+icFmt(fMin)+' MHz</text>'+
+    '<text x="244" y="118" text-anchor="middle" fill="var(--cyan)" font-size="10">−10 dB BW: '+icFmt(ev.matchBwPct)+'%</text>'+
+    '<text x="444" y="118" text-anchor="end" fill="var(--muted)" font-size="10">'+icFmt(fMax)+' MHz</text></svg>';
   box.innerHTML = '<div class="pb-split">'+
     '<section class="ic-box"><h3>Complex load impedance ZL</h3>'+
       '<div class="ic-fields">'+
         '<label>Load Resistance RL<span class="ic-input"><input type="number" step="1" min="0.5" aria-label="Load resistance Ohm" data-sm="rl" value="'+sm.rl+'"><small>Ω</small></span></label>'+
         '<label>Load Reactance XL<span class="ic-input"><input type="number" step="1" aria-label="Load reactance Ohm" data-sm="xl" value="'+sm.xl+'"><small>jΩ</small></span></label>'+
+        '<label>Pi / T Loaded Q<span class="ic-input"><input type="number" step="0.5" min="1.2" max="20" aria-label="Pi and T network loaded Q" data-sm="q" value="'+(sm.q||3)+'"></span></label>'+
       '</div>'+antSmithSvg(ev)+
     '</section>'+
     '<section class="ic-box"><h3>S11, VSWR &amp; matching solutions</h3>'+
@@ -17207,10 +17325,37 @@ function renderAntSmith(box,s){
       '</div>'+
       '<div class="pb-warn-list">'+
         '<div class="pb-warn-item pass"><b>L-Network ('+ev.lTopo+'):</b> '+ev.elem1+' + '+ev.elem2+'</div>'+
+        '<div class="pb-warn-item pass"><b>Pi-Network (Q='+icFmt(ev.qUse)+'):</b> Shunt C1 '+icFmt(ev.piC1Pf)+' pF · Series L '+icFmt(ev.piLNh)+' nH · Shunt C2 '+icFmt(ev.piC2Pf)+' pF</div>'+
+        '<div class="pb-warn-item info"><b>T-Network (Q='+icFmt(ev.qUse)+'):</b> Series L1 '+icFmt(ev.tL1Nh)+' nH · Shunt C '+icFmt(ev.tCPf)+' pF · Series L2 '+icFmt(ev.tL2Nh)+' nH</div>'+
         '<div class="pb-warn-item info"><b>Single Shunt Open Stub:</b> Distance d = '+icFmt(ev.dLam)+'λ ('+icFmt(ev.dMm)+' mm) · Stub length l = '+icFmt(ev.lStubLam)+'λ ('+icFmt(ev.lStubMm)+' mm)</div>'+
-      '</div>'+
+      '</div>'+swSvg+
+      '<div class="ic-actions" style="margin-top:6px"><button id="antSmSim">Simulate Match in Studio →</button></div>'+
     '</section></div>';
+  ui('antSmSim').onclick=()=>SchematicStudio.openProject(StudioExport.buildFromAnt(s));
   box.querySelectorAll('[data-sm]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)){ sm[el.dataset.sm]=x; antSaveStorage(); renderAntSmith(box,s); } });
+}
+function renderAntRfChain(box,s){
+  const ev=antEvaluateRfChain(s);
+  box.innerHTML='<section class="ic-box"><h3>Cascaded RF Front-End Budget (Friis NF, IIP3, MDS &amp; SFDR)</h3>'+
+    '<div class="pb-kpi-grid">'+
+      '<div class="pb-kpi"><small>Total Gain</small><strong>'+icFmt(ev.gainDb)+' dB</strong></div>'+
+      '<div class="pb-kpi"><small>Cascaded Friis NF</small><strong>'+icFmt(ev.nfDb)+' dB</strong></div>'+
+      '<div class="pb-kpi"><small>Cascaded IIP3 / OIP3</small><strong>'+icFmt(ev.iip3Dbm)+' / '+icFmt(ev.oip3Dbm)+' dBm</strong></div>'+
+      '<div class="pb-kpi"><small>Input P1dB</small><strong>'+icFmt(ev.p1Dbm)+' dBm</strong></div>'+
+      '<div class="pb-kpi"><small>MDS (BW '+icFmt(s.link.bwKhz)+' kHz)</small><strong>'+icFmt(ev.mdsDbm)+' dBm</strong></div>'+
+      '<div class="pb-kpi"><small>SFDR</small><strong>'+icFmt(ev.sfdrDb)+' dB</strong></div>'+
+    '</div>'+
+    '<div class="scroll-x" style="margin-top:8px"><table class="pb-table"><thead><tr><th>Stage</th><th class="num">Gain (dB)</th><th class="num">NF (dB)</th><th class="num">IIP3 (dBm)</th><th class="num">P1dB (dBm)</th><th class="num">Cum. Gain</th><th class="num">Cum. NF</th><th class="num">Cum. IIP3</th></tr></thead><tbody>'+
+      ev.rows.map((r,i)=>'<tr><td><b>'+esc(r.name)+'</b></td>'+
+        ['g','nf','iip3','p1'].map(k=>'<td class="num"><input type="number" step="0.5" data-rfc="'+i+':'+k+'" value="'+r[k]+'" style="width:64px;text-align:right"></td>').join('')+
+        '<td class="num">'+icFmt(r.cumG)+' dB</td><td class="num">'+icFmt(r.cumNf)+' dB</td><td class="num">'+icFmt(r.cumIip3)+' dBm</td></tr>').join('')+
+    '</tbody></table></div>'+
+    '<div class="ic-actions" style="margin-top:8px"><button id="antRfcPush">Push Cascaded NF ('+icFmt(ev.nfDb)+' dB) to Link Budget →</button></div></section>';
+  ui('antRfcPush').onclick=()=>{ s.link.nfDb=+ev.nfDb.toFixed(2); antSaveStorage(); antGo('link'); };
+  box.querySelectorAll('[data-rfc]').forEach(el=>el.onchange=()=>{
+    const [idx,k]=el.dataset.rfc.split(':'), x=el.valueAsNumber;
+    if(Number.isFinite(x)){ s.rfchain[+idx][k]=x; antSaveStorage(); renderAntRfChain(box,s); }
+  });
 }
 function renderAntWire(box,s){
   const w = s.wire, ev = antEvaluateWire(s);
@@ -17603,6 +17748,7 @@ function renderAnt(){
     else if(antTask==='sparam') renderAntSparam(box,s);
     else if(antTask==='array') renderAntArray(box,s);
     else if(antTask==='link') renderAntLink(box,s);
+    else if(antTask==='rfchain') renderAntRfChain(box,s);
     else if(antTask==='emc') renderAntEmc(box,s);
     else if(antTask==='export') renderAntExport(box,s);
   };
@@ -18386,6 +18532,7 @@ function renderAnaFilter(box,s){
       '<label>Op-Amp GBW<span class="ic-input"><input type="number" step="1" aria-label="Op-amp gain-bandwidth product MHz" data-af="gbwMhz" value="'+f.gbwMhz+'"><small>MHz</small></span></label>'+
     '</div>'+
     '<div class="pb-warn-list"><div class="pb-warn-item '+(r.pass?'pass':'fail')+'">Required op-amp GBW: '+r.reqGbwMhz.toFixed(2)+' MHz (available '+f.gbwMhz+' MHz → '+r.gbwMargin.toFixed(1)+'× margin)'+(isRes?' · -3 dB BW = '+icFmt(r.bwHz)+' Hz':'')+'.</div></div>'+
+    '<div class="ic-actions" style="margin-top:6px"><button id="anaToDsp">Send Cutoff &amp; ENOB to DSP →</button></div>'+
     '</section>'+
     '<section class="ic-box"><h3>Synthesized E96/E12 stages &amp; Bode plot</h3>'+
       '<svg viewBox="0 0 '+w+' '+h+'" role="img" aria-label="Active filter Bode magnitude and phase plot" style="width:100%;max-height:175px;background:var(--bg);border:var(--edge);border-radius:8px">'+
@@ -18399,6 +18546,13 @@ function renderAnaFilter(box,s){
       '</tbody></table>'+
       anaFilterSchematicSvg(f, r.stages[0])+
     '</section></div>';
+  ui('anaToDsp').onclick=()=>{
+    const b=anaEvaluateBudget(s);
+    dspState.fir.fp=Math.max(10,f.f0Hz); dspState.iir.fc=Math.max(10,f.f0Hz);
+    dspState.fs=Math.max(dspState.fs,Math.round(f.f0Hz*4));
+    dspState.bitsIn=Math.max(8,Math.min(24,Math.round(b.enob)));
+    dspSaveStorage(); dspGo('fir');
+  };
   box.querySelectorAll('[data-af]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>0){ f[el.dataset.af]=x; anaSaveStorage(); renderAnaFilter(box,s); } });
   box.querySelectorAll('[data-af-str]').forEach(el=>el.onchange=()=>{ f[el.dataset.afStr]=el.value; anaSaveStorage(); renderAnaFilter(box,s); });
   box.querySelectorAll('[data-af-num]').forEach(el=>el.onchange=()=>{ f[el.dataset.afNum]=+el.value; anaSaveStorage(); renderAnaFilter(box,s); });
