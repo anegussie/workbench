@@ -11,7 +11,16 @@ const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
 const { runPvtSignoffAgent } = require('./ic-signoff-agent.cjs');
 const { codesignSystem } = require('./sys-agent.cjs');
-const { runFlow, discoverLibraries } = require('./eda-flow.cjs');
+const { runFlow, runFormal, discoverLibraries } = require('./eda-flow.cjs');
+// Full simulation traces are kept server-side and paged by the browser;
+// diagnostic logs stay capped and never carry WBTRACE frames.
+const traceStore = new Map(); let traceSeq = 0;
+function storeTrace(frames) {
+  const id = 't' + (++traceSeq) + '-' + Date.now().toString(36);
+  traceStore.set(id, frames);
+  while (traceStore.size > 8) traceStore.delete(traceStore.keys().next().value);
+  return id;
+}
 
 function findBin(name, explicit) {
   if (explicit && fs.existsSync(explicit)) return explicit;
@@ -52,7 +61,19 @@ function createBridgeServer(opts = {}) {
     try {
       if (req.method === 'GET' && req.url === '/health') {
         return send(200, { ok: true, service: 'wb-bridge', ngspice: !!ngspiceBin, iverilog: !!(iverilogBin && vvpBin), verilator: !!verilatorBin,
-          yosys: !!yosysBin, sta: !!staBin, libraries: libraries.map(({ id, name, demo }) => ({ id, name, demo: !!demo })) });
+          yosys: !!yosysBin, sta: !!staBin, formal: !!yosysBin,
+          libraries: libraries.map(({ id, name, demo }) => ({ id, name, demo: !!demo })) });
+      }
+      if (req.method === 'GET' && req.url.startsWith('/trace')) {
+        const q = new URL(req.url, 'http://127.0.0.1').searchParams;
+        const frames = traceStore.get(q.get('id') || '');
+        if (!frames) return send(404, { error: 'Unknown or expired trace id (bridge keeps the last 8 runs)' });
+        const from = Math.max(0, q.get('from') | 0), to = Math.min(frames.length, Math.max(from, q.get('to') | 0 || from + 1000), from + 2000);
+        return send(200, { id: q.get('id'), from, to, total: frames.length, frames: frames.slice(from, to) });
+      }
+      if (req.method === 'POST' && req.url === '/formal') {
+        const body = await readJson(req);
+        return send(200, runFormal(body, { yosys: yosysBin, timeout: opts.timeout }));
       }
       if (req.method === 'POST' && req.url === '/synth') {
         const body = await readJson(req);
@@ -67,7 +88,7 @@ function createBridgeServer(opts = {}) {
         const sha=text=>require('node:crypto').createHash('sha256').update(text).digest('hex');
         const stages={};
         function check(id,bin,commands,required){
-          const opts={cwd:dir,encoding:'utf8',timeout:30000,maxBuffer:1024*1024};
+          const opts={cwd:dir,encoding:'utf8',timeout:30000,maxBuffer:id==='simulation'?64*1024*1024:1024*1024};
           const stage=stages[id]={status:'skipped',tool:id==='lint'?'Verilator':'Icarus Verilog'};
           if(!bin)return;
           const version=spawnSync(bin,[id==='lint'?'--version':'-V'],opts);
@@ -76,6 +97,12 @@ function createBridgeServer(opts = {}) {
           for(const [file,args] of commands){
             const r=spawnSync(file,args,opts);
             log+=(r.stdout||'')+(r.stderr||'')+(r.error?.message||'');
+            if(file===vvpBin){
+              const frames=[];
+              for(const line of log.split('\n')){ if(line.startsWith('WBTRACE ')){ const [,c,...bus]=line.trim().split(/\s+/); frames.push({cycle:+c,bus}); } }
+              if(frames.length){ stage.traceId=storeTrace(frames); stage.traceFrames=frames.length; }
+              log=log.replace(/^WBTRACE .*\n?/gm,'');
+            }
             stage.log=log.slice(-16000);
             if(r.status!==0){stage.status='fail';return;}
             if(file===vvpBin&&required&&!/^PASS\s+\S+/m.test(r.stdout)){
@@ -143,4 +170,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createBridgeServer };
+module.exports = { createBridgeServer, _traceStore: traceStore, _storeTrace: storeTrace };

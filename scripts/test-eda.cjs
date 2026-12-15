@@ -8,7 +8,7 @@ const path = require('node:path');
 const zlib = require('node:zlib');
 const {spawnSync} = require('node:child_process');
 const eda = require('./eda-flow.cjs');
-const {createBridgeServer} = require('./wb-bridge.cjs');
+const {createBridgeServer, _storeTrace} = require('./wb-bridge.cjs');
 
 let passed = 0, failed = 0;
 function check(label, ok, detail) {
@@ -104,6 +104,12 @@ function fakeTools(dir) {
   fs.writeFileSync(yosys, `#!/usr/bin/env node
 const fs=require('fs');const a=process.argv.slice(2);
 if(a[0]==='-V'){console.log('Yosys 0.99 (fixture)');process.exit(0);}
+if(a[0]==='-p'){
+  const src=fs.readFileSync('design.sv','utf8');
+  if(src.includes('MODEL_FAIL')){console.log('ERROR: Assertion failed in rv32i_core (design.sv:3:1)');console.log('Counterexample:');console.log('  0: rst_n = 0');console.log('  1: rst_n = 1 commit_valid = 1 rf0 = 7');}
+  else {console.log('Executing SAT...');console.log('SUCCESS!');}
+  process.exit(0);
+}
 const fx=JSON.parse(fs.readFileSync(${JSON.stringify(fx)},'utf8'));
 const script=fs.readFileSync(a[a.indexOf('-s')+1],'utf8');
 fs.writeFileSync('script.seen',script);
@@ -206,6 +212,22 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(log)},'utf8'));`);
     try { eda.runFlow({sv, library: 'nope'}, env); } catch { threw = true; }
     check('unknown library ids are rejected', threw);
 
+    console.log('\nformal-flow parser and runner');
+    const fsv = '`ifdef FORMAL\nalways @* if (rst_n) begin\nassert(rf[0]==0);\nassert(pc[1:0]==0);\nassert(!(commit_valid && |trap));\nend\n`endif\nmodule rv32i_core(input clk, input rst_n); endmodule\n';
+    const props = eda.formalProperties(fsv);
+    check('formal properties are labelled with RTL lines from the FORMAL block',
+      props.length === 3 && props[0].label === 'x0 remains zero' && props[0].line === 3 && props[2].line === 5 && props[2].label.includes('trap'));
+    const okLog = eda.parseFormalLog('Executing SAT...\nSUCCESS!', props);
+    check('formal SUCCESS marks every property pass', okLog.success && okLog.properties.every(p => p.status === 'pass'));
+    const badLog = eda.parseFormalLog('ERROR: Assertion failed in rv32i_core (design.sv:3:1)\nCounterexample:\n  0: rst_n = 0\n  2: rf0 = 7', props);
+    check('formal failure identifies the property, others stay unknown, steps parse',
+      !badLog.success && badLog.properties[0].status === 'fail' && badLog.properties[1].status === 'unknown' && badLog.steps.length === 2 && badLog.steps[1].cycle === 2);
+    const fr = eda.runFormal({sv: fsv, depth: 4}, bins);
+    check('runFormal fixture pass carries bounded depth and identity', fr.ok && fr.success && fr.bounded && fr.depth === 4 && fr.rtlSha256.length === 64 && fr.reports['formal.ys'].includes('-prove-asserts'));
+    const frBad = eda.runFormal({sv: fsv + '// MODEL_FAIL x0\n'}, bins);
+    check('runFormal fixture failure maps line 3 property with counterexample steps', frBad.ok && !frBad.success && frBad.properties[0].status === 'fail' && frBad.properties[1].status === 'unknown' && frBad.counterexample.length === 2);
+    check('missing Yosys formal is reported, not thrown', eda.runFormal({sv: fsv}, {}).error === 'Yosys not found on PATH');
+
     const srv = createBridgeServer({yosys: bins.yosys, sta: bins.sta, liberty: gz});
     await new Promise(r => srv.listen(0, '127.0.0.1', r));
     try {
@@ -216,6 +238,14 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(log)},'utf8'));`);
       check('bridge advertises Yosys, OpenSTA and libraries without file paths',
         health.yosys && health.sta && health.libraries.length === 2 && !JSON.stringify(health).includes(dir));
       check('bridge /synth runs the demo library flow', res.ok && res.library.demo && res.timing.violating === 2);
+      const fres = await (await fetch(base + '/formal', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({sv: fsv, depth: 6})})).json();
+      check('bridge /formal returns bounded property results', fres.ok && fres.success && fres.properties.length === 3 && fres.depth === 6);
+      const frames = Array.from({length: 4500}, (_, i) => ({cycle: i + 1, bus: ['1', '0']}));
+      const tid = _storeTrace(frames);
+      const page1 = await (await fetch(base + '/trace?id=' + tid + '&from=4000&to=9999')).json();
+      const page2 = await (await fetch(base + '/trace?id=nope')).json();
+      check('bridge /trace pages stored frames and follows the requested window', page1.total === 4500 && page1.frames.length === 500 && page1.frames[0].cycle === 4001 && page2.error);
+      check('health advertises formal capability', health.formal === true);
     } finally { srv.close(); }
 
     // Real tools, when installed, must accept the generated scripts and demo library.

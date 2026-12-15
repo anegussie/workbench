@@ -1984,11 +1984,14 @@ suite('CPU RTL editor and regression workbench',async()=>{
       const cycles=+tb.match(/cycles=(\d+)/)[1];
       const fail=result==='fail',syntax=result==='syntax';
       const log=syntax?'design.sv:4: syntax error':
+        result==='paged'?'PASS mock':
         fail?'WBTRACE 4 0 0 0 0 0 0 0 0 0\nWBTRACE 5 1 0 1 0 0 0 0 0 0\nFATAL: bench.sv:27: Mismatch cycle 5 PC 00000000':
         'WBTRACE '+cycles+' 1 0 0 0 0 0 0 0 0\nPASS mock';
+      const simStage={status:syntax||fail?'fail':'pass',tool:'Icarus Verilog',log};
+      if(result==='paged'){simStage.traceId='mock-trace';simStage.traceFrames=2500;}
       return route.fulfill({json:{time:'fixture',rtlSha256:'rtl-'+calls.length,benchSha256:'tb-'+cycles,stages:{
         lint:{status:syntax?'fail':'pass',tool:'Verilator',log:syntax?'%Error: design.sv:4:3: unexpected name':''},
-        simulation:{status:syntax||fail?'fail':'pass',tool:'Icarus Verilog',log}
+        simulation:simStage
       }}});
     });
     const run=async(id='Verify')=>{await click(id);await page.waitForSelector('#rtVerify:enabled');};
@@ -2063,6 +2066,30 @@ suite('CPU RTL editor and regression workbench',async()=>{
     await page.locator('[data-synthline="120"]').first().click();
     check('timing cross-probe navigates to the originating RTL line',await ed.evaluate(e=>e.value.slice(0,e.selectionStart).split('\n').length===120));
     check('synthesis history persists for revision comparison',await page.evaluate(()=>JSON.parse(projectFiles.getItem('pt.cpu.rtl.1.synth')).length===1));
+    const traceCalls=[];
+    await page.route('http://127.0.0.1:8765/trace**',route=>{
+      const u=new URL(route.request().url()),from=+u.searchParams.get('from'),to=+u.searchParams.get('to');
+      traceCalls.push([from,to]);
+      const frames=Array.from({length:Math.max(0,Math.min(to,2500)-from)},(_,i)=>({cycle:from+i+1,bus:['1','0','0','0','0','0','0','0','0']}));
+      return route.fulfill({json:{id:'mock-trace',from,to:from+frames.length,total:2500,frames}});
+    });
+    result='paged';await run();
+    check('paged trace fetches every bridge page instead of parsing a truncated log',traceCalls.length===3&&traceCalls[0][0]===0&&traceCalls[2][0]===2000);
+    const formalCalls=[];
+    await page.route('http://127.0.0.1:8765/formal',route=>{
+      formalCalls.push(route.request().postDataJSON());
+      return route.fulfill({json:{ok:true,top:'rv32i_core',bounded:true,depth:6,success:false,summary:'ERROR: Assertion failed x0',rtlSha256:'formal-rtl-1',
+        properties:[{label:'x0 remains zero',expr:'rf[0]==0',line:213,status:'fail'},{label:'PC stays aligned',expr:'pc[1:0]==0',line:214,status:'unknown'}],
+        counterexample:[{cycle:0,text:'rst_n = 0'},{cycle:2,text:'rf0 = 7'}],reports:{'formal.log':'ERROR fixture'}}});
+    });
+    await click('formal');
+    await click('RunFormal');
+    await page.waitForSelector('#rtFormalEvidence');
+    check('formal tab posts active RTL with bounded depth',formalCalls.length===1&&formalCalls[0].depth===6&&formalCalls[0].sv.includes('module rv32i_core'));
+    check('formal results label bounded failure, unknown properties and counterexample',/FAILURE/.test(await page.innerText('#rtPanel'))&&/x0 remains zero/.test(await page.innerText('#rtPanel'))&&/UNKNOWN/.test(await page.innerText('#rtPanel'))&&/rf0 = 7/.test(await page.innerText('#rtPanel'))&&/not a complete proof/.test(await page.innerText('#rtPanel')));
+    await page.evaluate(()=>document.querySelector('[data-formalline="213"]').click());
+    check('formal property navigates to its RTL assertion line',await ed.evaluate(e=>e.value.slice(0,e.selectionStart).split('\n').length===213)||await ed.evaluate(e=>e.value.slice(0,e.selectionStart).split('\n').length)>200);
+    check('formal history persists',await page.evaluate(()=>JSON.parse(projectFiles.getItem('pt.cpu.rtl.1.formal')).length===1));
     check('project archive preserves working copy, saved cases and run history',await page.evaluate(()=>{
       const saved=projectFiles.parse(JSON.stringify(projectFiles.capture())).data;
       const key='pt.cpu.rtl.1';

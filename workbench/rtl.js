@@ -6,6 +6,9 @@ const RtlStudio=(()=>{
   let cases=[],mode='reference',draft,history=[],runs=[],busy=false,redraw,chosen=0,view='tests';
   const synthKey=key+'.synth';
   let synth=null,synthBusy=false,libs=null,libErr='',synthSdc='',synthPath=0,synthLib='',synthTiming=true,synthHistory=[];
+  const formalKey=key+'.formal';
+  let formal=null,formalBusy=false,formalDepth=6,formalHistory=[];
+  try{formalHistory=JSON.parse(projectFiles.getItem(formalKey))||[];}catch{}
   try{synthHistory=JSON.parse(projectFiles.getItem(synthKey))||[];}catch{}
   try{
     cases=JSON.parse(projectFiles.getItem(casesKey))||[];
@@ -106,6 +109,19 @@ const RtlStudio=(()=>{
     const prev=row.data?.benchSha256&&history.find(p=>p.mode===row.mode&&p.bench===row.data.benchSha256&&p.status==='pass');
     row.baseline=prev?.rtl;
     row.before=prev?.status;
+    const simStage=row.data?.stages?.simulation;
+    if(simStage?.traceId){
+      try{
+        const id=simStage.traceId,total=simStage.traceFrames||0,frames=[];
+        for(let from=0;from<total&&frames.length<50000;from+=1000){
+          const page=await(await fetch('http://127.0.0.1:8765/trace?id='+encodeURIComponent(id)+'&from='+from+'&to='+(from+1000))).json();
+          if(!page.frames?.length)break;
+          frames.push(...page.frames);
+        }
+        if(frames.length)row.frames=frames;
+        row.traceTotal=total;
+      }catch{}
+    }
     history.unshift({name:row.name,mode:row.mode,status:row.status,time:new Date().toISOString(),
       rtl:row.data?.rtlSha256,bench:row.data?.benchSha256});
     history.length=Math.min(history.length,30);
@@ -142,7 +158,7 @@ const RtlStudio=(()=>{
       '<div class="rt-editor"><pre id="rtLines" aria-hidden="true"></pre><pre id="rtInk" aria-hidden="true"></pre>'+
       '<textarea id="cpuExpOut" wrap="off" spellcheck="false" autocorrect="off" autocapitalize="off" aria-label="RTL source"></textarea></div>'+
       '<pre id="rtCompare" hidden></pre><div class="rt-foot"><small id="rtPosition"></small><output id="cpuExpError" role="alert"></output></div></div>'+
-      '<aside><div class="ic-actions rt-tabs">'+Object.entries({tests:'Tests',issues:'Problems',coverage:'Coverage',history:'History',synth:'Synthesis'}).map(([k,v])=>btn(k,v)).join('')+'</div>'+
+      '<aside><div class="ic-actions rt-tabs">'+Object.entries({tests:'Tests',issues:'Problems',coverage:'Coverage',history:'History',synth:'Synthesis',formal:'Formal'}).map(([k,v])=>btn(k,v)).join('')+'</div>'+
       '<div id="rtPanel"></div></aside></div>'+
       '<details><summary>Local tools &amp; export commands</summary><p>Verify SV runs the active RTL and current program. Run suite checks selected programs against that same RTL. Start the local bridge with <code>node scripts/wb-bridge.cjs</code>. Only simulate trusted code.</p>'+
       '<pre class="scroll-x">iverilog -g2012 -o cpu.vvp rv32i_core.sv tb_rv32i.sv &amp;&amp; vvp cpu.vvp</pre>'+
@@ -267,7 +283,7 @@ const RtlStudio=(()=>{
       hideBusy();
       const row=runs[chosen],issues=runs.flatMap((r,i)=>diagnostics(r.stages).map(p=>({...p,i})));
       el('issues').textContent='Problems · '+issues.length;
-      for(const id of ['tests','issues','coverage','history','synth'])el(id).setAttribute('aria-pressed',id===view);
+      for(const id of ['tests','issues','coverage','history','synth','formal'])el(id).setAttribute('aria-pressed',id===view);
       const stale=row&&(sv!==row.sv||mode!==row.mode||row.config!==config(s));
       let out=stale?'<p class="rt-del">Stale · source or configuration changed</p>':'';
       if(view==='tests'){
@@ -285,11 +301,13 @@ const RtlStudio=(()=>{
         }
       }else if(view==='issues'){
         out+=issues.map((p,i)=>'<button class="rt-issue" data-issue="'+i+'"><small>'+esc(runs[p.i].name+' · '+p.tool)+'</small><br>'+esc(p.text)+'</button>').join('')||'<p>No source diagnostics recorded.</p>';
-      }else if(view==='synth')out+=synthPanel();
+      }else if(view==='formal')out+=formalPanel();
+      else if(view==='synth')out+=synthPanel();
       else if(view==='coverage')out+=coverage(runs,s);
       else out+=history.map(h=>'<p><b>'+esc(h.status.toUpperCase()+' · '+h.name)+'</b><br>'+esc(sources[h.mode]+' · '+new Date(h.time).toLocaleString())+'<br><small>RTL '+esc(h.rtl?.slice(0,12)||'—')+' · TB '+esc(h.bench?.slice(0,12)||'—')+'</small></p>').join('')||'<p>No checks yet.</p>';
       panel.innerHTML=out;
       if(view==='synth')bindSynth();
+      if(view==='formal')bindFormal();
       on('Add',()=>{
         const name=prompt('Test name')?.trim();
         if(!name)return;
@@ -309,7 +327,7 @@ const RtlStudio=(()=>{
       });
       on('Replay',()=>{
         const last=row.frames.length-1;
-        el('Trace').innerHTML='<p>Recorded RTL · hex · last '+(last+1)+' cycles</p><div class="ic-actions">'+btn('Earlier','◀')+
+        el('Trace').innerHTML='<p>Recorded RTL · hex · last '+(last+1)+' cycles'+(row.traceTotal>frames.length?' · loaded '+frames.length+' of '+row.traceTotal+' frames':'')+'</p><div class="ic-actions">'+btn('Earlier','◀')+
           '<input id="rtStep" type="range" aria-label="Recorded RTL cycle" min="0" max="'+last+'" value="'+last+'">'+btn('Later','▶')+'</div><div id="rtSignals"></div>';
         replay(row);el('Trace').scrollIntoView({block:'nearest'});
       });
@@ -318,6 +336,7 @@ const RtlStudio=(()=>{
     }
     const num=v=>v==null?'—':(+v).toPrecision(4).replace(/\.0+$|\.(\d*?)0+$/,'$1');
     const delta=(a,b)=>a==null||b==null||!b?'—':((a-b)/Math.abs(b)*100).toFixed(1)+'%';
+    const rawTable=(head,rows)=>'<div class="scroll-x"><table class="pb-table"><thead><tr>'+head.map(x=>'<th>'+esc(x)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
     function loadLibs(){
       if(libs)return;
       fetch('http://127.0.0.1:8765/health').then(r=>r.json()).then(h=>{libs=h;render();}).catch(()=>{libErr='Local bridge unreachable · start node scripts/wb-bridge.cjs';render();});
@@ -354,7 +373,7 @@ const RtlStudio=(()=>{
         const xs=Object.entries(synth.xref?.lines||{}).sort((a,b)=>b[1].n-a[1].n).slice(0,10);
         if(xs.length)out+='<h4>RTL cross-probe · busiest lines</h4><p>'+xs.map(([ln,v])=>'<button data-synthline="'+ln+'">L'+ln+' · '+v.n+' cells</button>').join(' ')+'</p>';
         const fan=synth.xref?.fanout||[];
-        if(fan.length)out+='<details><summary>Highest-fanout nets</summary>'+icTable(['Net','Fanout','RTL line'],fan.slice(0,8).map(f=>[esc(f.net),f.fanout,f.line==null?'—':'<button data-synthline="'+f.line+'">L'+f.line+'</button>']))+'</details>';
+        if(fan.length)out+='<details><summary>Highest-fanout nets</summary>'+rawTable(['Net','Fanout','RTL line'],fan.slice(0,8).map(f=>[esc(f.net),f.fanout,f.line==null?'—':'<button data-synthline="'+f.line+'">L'+f.line+'</button>']))+'</details>';
         if(synth.diagnostics?.length)out+='<h4>Synthesis diagnostics</h4>'+synth.diagnostics.slice(0,20).map(d=>'<button class="rt-issue" data-synthdiag="'+esc(JSON.stringify([d.line||0,d.col||1]))+'">'+esc(d.kind)+' · L'+(d.line??'—')+' · '+esc(d.text)+'</button>').join('');
         if(t){
           const slack=v=>v==null?'—':(v>0?'+':'')+v.toFixed(2)+' ns';
@@ -371,7 +390,7 @@ const RtlStudio=(()=>{
           if(paths.length){
             out+='<label>Critical path<select id="rtPathSel">'+paths.map((p,i)=>'<option value="'+i+'"'+(i===synthPath?' selected':'')+'>#'+(i+1)+' '+esc(p.slack==null?'':p.slack.toFixed(2)+' ns ')+esc(p.start)+' → '+esc(p.end)+'</option>').join('')+'</select></label>';
             const p=paths[Math.min(synthPath,paths.length-1)];
-            out+=icTable(['Pin / cell','Delay','Arrival','Slew','RTL'],p.points.map(pt=>[esc(pt.pin)+' ('+esc(pt.cell)+')'+(pt.net?' · '+esc(pt.net):''),pt.incr==null?'—':pt.incr.toFixed(3),pt.time==null?'—':pt.time.toFixed(3),pt.slew==null?'—':pt.slew.toFixed(3),pt.line==null?'—':'<button data-synthline="'+pt.line+'">L'+pt.line+'</button>']));
+            out+=rawTable(['Pin / cell','Delay','Arrival','Slew','RTL'],p.points.map(pt=>[esc(pt.pin)+' ('+esc(pt.cell)+')'+(pt.net?' · '+esc(pt.net):''),pt.incr==null?'—':pt.incr.toFixed(3),pt.time==null?'—':pt.time.toFixed(3),pt.slew==null?'—':pt.slew.toFixed(3),pt.line==null?'—':'<button data-synthline="'+pt.line+'">L'+pt.line+'</button>']));
             out+='<p><small>Arrival '+num(p.arrival)+' ns · required '+num(p.required)+' ns · slack '+slack(p.slack)+' · setup '+num(p.setup)+' ns · uncertainty '+num(p.uncertainty)+' ns</small></p>';
           }
           if(t.issues?.length)out+='<p class="rt-fail">'+t.issues.map(i=>esc(i.text)).join('<br>')+'</p>';
@@ -418,6 +437,51 @@ const RtlStudio=(()=>{
       on('DlMapped',()=>downloadText('mapped.v',synth.reports['mapped.v'],'text/plain'));
       on('DlLog',()=>downloadText('synthesis.log',synth.reports['synthesis.log'],'text/plain'));
     }
+    function formalPanel(){
+      let out='<h4>Formal verification · bounded Yosys SAT</h4>';
+      if(libErr)out+='<p class="rt-fail">'+esc(libErr)+'</p>';
+      out+='<p><small>Yosys '+(libs?(libs.yosys?'available':'missing'):'status unknown')+' · proves the `ifdef FORMAL assertions in the active RTL to a bounded depth. A pass is a bounded result, not a complete proof.</small></p>'+
+        '<div class="ic-grid"><label>Proof depth (cycles)<input id="rtDepth" type="number" min="1" max="12" value="'+formalDepth+'"></label></div>'+
+        '<div class="ic-actions">'+btn('RunFormal',formalBusy?'Proving…':'Run formal')+'</div>';
+      if(formalBusy)out+='<p>Running Yosys SAT on the local bridge…</p>';
+      if(formal&&!formal.ok)out+='<p class="rt-fail">'+esc(formal.error||'Formal run failed')+'</p>';
+      if(formal?.ok){
+        const stale=formalSentSv&&formalSentSv!==sv;
+        out+='<p><b>'+esc(formal.top)+'</b> · depth '+formal.depth+' · '+(formal.success?'<span class="rt-pass">SUCCESS</span>':'<span class="rt-fail">FAILURE</span>')+'<br><small>'+esc(formal.summary)+' · RTL '+esc((formal.rtlSha256||'').slice(0,12))+(stale?' · <span class="rt-del">stale - RTL changed since this run</span>':'')+'</small></p>';
+        out+=rawTable(['Property','Assertion','RTL','Result'],(formal.properties||[]).map(p=>['<strong>'+esc(p.label)+'</strong>','<code>'+esc(p.expr)+'</code>','<button data-formalline="'+p.line+'">L'+p.line+'</button>',p.status==='pass'?'<span class="rt-pass">PASS</span>':p.status==='fail'?'<span class="rt-fail">FAIL</span>':'UNKNOWN (proof stopped earlier)']));
+        const steps=formal.counterexample||[];
+        if(steps.length)out+='<h4>Counterexample</h4>'+rawTable(['Cycle','Signals'],steps.map(s2=>[s2.cycle,'<code>'+esc(s2.text)+'</code>']));
+        else if(!formal.success)out+='<p class="rt-fail">'+esc(formal.summary)+'</p>';
+        out+='<div class="ic-actions">'+btn('FormalEvidence','Evidence JSON')+'</div>'+
+          '<details><summary>formal.log</summary><pre>'+esc(formal.reports?.['formal.log']||'')+'</pre></details>';
+      }
+      if(formalHistory.length)out+='<details><summary>Formal history ('+formalHistory.length+')</summary>'+formalHistory.map(h2=>'<p><small>'+esc(new Date(h2.time).toLocaleString())+' · depth '+h2.depth+' · '+(h2.success?'SUCCESS':'FAILURE')+' · RTL '+esc((h2.rtl||'').slice(0,12))+'</small></p>').join('')+'</details>';
+      return out;
+    }
+    let formalSentSv='';
+    function bindFormal(){
+      const d=el('Depth');if(d)d.onchange=()=>{formalDepth=Math.max(1,Math.min(12,d.valueAsNumber||6));};
+      panel.querySelectorAll('[data-formalline]').forEach(b=>b.onclick=()=>locate({sv,name:'Formal'},{file:'design',line:+b.dataset.formalline,col:1}));
+      const run=el('RunFormal');
+      if(run)run.onclick=async()=>{
+        if(formalBusy||!sv.trim())return;
+        formalBusy=true;render();
+        try{
+          const r=await fetch('http://127.0.0.1:8765/formal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sv,depth:formalDepth})});
+          formal=await r.json();
+          if(!r.ok)formal={ok:false,error:formal.error||'Bridge error'};
+        }catch(e){formal={ok:false,error:e.message+' · Start node scripts/wb-bridge.cjs'};}
+        formalBusy=false;
+        if(formal.ok){
+          formalSentSv=sv;
+          formalHistory.unshift({time:new Date().toISOString(),rtl:formal.rtlSha256,depth:formal.depth,success:formal.success});
+          formalHistory.length=Math.min(formalHistory.length,10);
+          try{projectFiles.setItem(formalKey,JSON.stringify(formalHistory));}catch{}
+        }
+        render();
+      };
+      on('FormalEvidence',()=>downloadText('formal.json',JSON.stringify(formal),'application/json'));
+    }
     let synthPathCount=10;
     function config(s){
       return JSON.stringify([s.isa,s.stages,s.forwarding,s.targetMhz,cpuSource(s)]);
@@ -453,7 +517,7 @@ const RtlStudio=(()=>{
     }
     on('Verify',()=>start(['current']));
     on('Suite',()=>start([...selected]));
-    for(const id of ['tests','issues','coverage','history','synth'])on(id,()=>{view=id;render();if(view==='synth')loadLibs();});
+    for(const id of ['tests','issues','coverage','history','synth','formal'])on(id,()=>{view=id;render();if(view==='synth'||view==='formal')loadLibs();});
     redraw=render;load();
   }
   return {open,verify,schematic(){mode='schematic';cpuState.exportFmt='sv_core';cpuGo('rtl');}};

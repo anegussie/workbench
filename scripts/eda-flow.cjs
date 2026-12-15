@@ -384,5 +384,60 @@ function runFlow(req, env) {
   }
 }
 
-module.exports = {runFlow, discoverLibraries, demoLiberty, libertyInfo, parseStat, inferred, parseDepth, crossReference,
+// ---- Bounded formal verification (Yosys SAT over `ifdef FORMAL assertions) ----
+const FORMAL_LABELS = [
+  [/rf\[0\]==0/, 'x0 remains zero'], [/pc\[1:0\]==0/, 'PC stays aligned'],
+  [/commit_valid && \|trap/, 'No commit on a trap cycle'], [/dmem_we/, 'Store only from MEM, in range, no trap'],
+];
+function formalProperties(sv) {
+  const block = (sv.match(/`ifdef FORMAL[\s\S]*?`endif/) || [sv])[0];
+  const rows = [];
+  for (const m of block.matchAll(/assert\s*\(([^;]*?)\)\s*;/g)) {
+    const expr = m[1].trim().replace(/\s+/g, ' ');
+    const offset = block === sv ? m.index : sv.indexOf(block) + m.index;
+    rows.push({label: (FORMAL_LABELS.find(([re]) => re.test(expr)) || [,'Assertion ' + (rows.length + 1)])[1], expr,
+      line: sv.slice(0, offset).split('\n').length});
+  }
+  return rows;
+}
+function parseFormalLog(log, props) {
+  const text = String(log || '');
+  const success = /SUCCESS/.test(text);
+  const failLines = [...text.matchAll(/design\.sv:(\d+)/g)].map(m => +m[1]);
+  const failedLines = new Set(failLines);
+  const properties = props.map(p => ({...p, status: success ? 'pass' : (failedLines.has(p.line) ? 'fail' : 'unknown')}));
+  const steps = [];
+  const cexAt = text.search(/counterexample/i);
+  if (cexAt >= 0) for (const line of text.slice(cexAt).split('\n')) {
+    const m = line.match(/^\s*(\d+)\s*:\s*(.+)$/);
+    if (m) steps.push({cycle: +m[1], text: m[2].trim()});
+  }
+  const errorLine = (text.match(/^(?:ERROR:.*)$/m) || [])[0] || null;
+  return {success, properties, steps, errorLine,
+    summary: success ? 'SUCCESS - all assertions proved within the bound' : (errorLine || 'Assertion failure (see log)')};
+}
+function runFormal(req, env) {
+  const {sv} = req;
+  if (typeof sv !== 'string' || !sv.trim()) throw Error('Missing SystemVerilog source');
+  if (!env.yosys) return {ok: false, error: 'Yosys not found on PATH', tools: {yosys: null}};
+  const top = req.top && /^[A-Za-z_]\w*$/.test(req.top) ? req.top : topOf(sv);
+  if (!top) throw Error('No module found');
+  const depth = Math.max(1, Math.min(12, req.depth | 0 || 6));
+  const props = formalProperties(sv);
+  const reset = /rst_n/.test(sv) ? ' -set-at 1 rst_n 0 -set rst_n 1' : '';
+  const script = 'read_verilog -formal -sv design.sv; prep -top ' + top + ' -flatten; memory_map; opt; chformal -lower; sat -verify -seq ' + depth + reset + ' -prove-asserts';
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-formal-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'design.sv'), sv);
+    const r = spawnSync(env.yosys, ['-p', script], {cwd: dir, encoding: 'utf8', timeout: env.timeout || 300000, maxBuffer: 64 * 1024 * 1024});
+    const log = (r.stdout || '') + (r.stderr || '') + (r.error ? '\n' + r.error.message : '');
+    const parsed = parseFormalLog(log, props);
+    return {ok: true, top, bounded: true, depth, properties: parsed.properties, success: parsed.success,
+      summary: parsed.summary, counterexample: parsed.steps, rtlSha256: sha256(sv),
+      tools: {yosys: version(env.yosys, ['-V'])}, time: new Date().toISOString(),
+      reports: {'formal.log': log.slice(-REPORT_LIMIT), 'formal.ys': script}, exitStatus: r.status};
+  } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+}
+
+module.exports = {runFlow, runFormal, formalProperties, parseFormalLog, discoverLibraries, demoLiberty, libertyInfo, parseStat, inferred, parseDepth, crossReference,
   nameIndex, parsePaths, parseEndpoints, parseTiming, diagnostics, srcLines, yosysScript, staScript, topOf};
