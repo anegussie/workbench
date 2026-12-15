@@ -26,5 +26,5 @@ jobs:
       - name: Run build, generator, AI/MCP, and browser regression suite
         run: sh check.sh
 
-      - name: Verify all 40 external-tool exports (SPICE, KiCad, SystemVerilog, Python)
+      - name: Verify all 44 external-tool exports (SPICE, KiCad, SystemVerilog, Python, CPU RTL)
         run: bash verify-exports.sh

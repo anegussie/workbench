@@ -337,26 +337,26 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 
 
 /* Shared IC and PCB workspaces */
-:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view){--edge:1px solid var(--border);max-width:1530px;margin:auto;line-height:1.45}
-:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view) button{line-height:1.35}
-:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view) :disabled{cursor:default;opacity:.46}
-:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view) h2,:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view) h3{margin:0 auto 0 0;color:var(--text)}
+:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view){--edge:1px solid var(--border);max-width:1530px;margin:auto;line-height:1.45}
+:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) button{line-height:1.35}
+:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) :disabled{cursor:default;opacity:.46}
+:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) h2,:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) h3{margin:0 auto 0 0;color:var(--text)}
 .ic-title,.ic-tabs,.ic-pair,.ic-bar,.ic-cursor{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .ic-title span{color:var(--cyan);margin-right:8px}
 .ic-bar,.ic-box,#icModel{background:var(--bg2);border:var(--edge);padding:15px;border-radius:10px}
 .ic-bar{margin:12px 0 0;align-items:flex-end;gap:12px}
 .ic-bar label{flex:1 1 117px;min-width:0}
 .ic-bar label:first-child{flex:1.5 1 175px}
-:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view) label{display:block;color:var(--muted);font-size:12px}
-:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view) input:not([type=checkbox]),:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view) select{width:100%;background:var(--bg);font-size:14px;padding:8px;margin-top:4px;font-variant-numeric:tabular-nums}
-:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view) select{height:36px}
-:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view) input[type=number]{min-width:0}
+:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) label{display:block;color:var(--muted);font-size:12px}
+:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) input:not([type=checkbox]),:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) select{width:100%;background:var(--bg);font-size:14px;padding:8px;margin-top:4px;font-variant-numeric:tabular-nums}
+:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) select{height:36px}
+:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) input[type=number]{min-width:0}
 .ic-input{display:flex;align-items:center;gap:5px}
 .ic-input small{font-size:12px;white-space:nowrap}
 .ic-tabs{margin:15px 0 12px;gap:5px}
 .ic-tabs button,.ic-pair button{background:transparent;border-color:transparent;color:var(--muted);font-weight:550}
-:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view) button[aria-pressed=true]{border-color:#338a82;background:#143834;color:#71ebd7}
-:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view) button:hover:not(:disabled){border-color:var(--cyan)}
+:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) button[aria-pressed=true]{border-color:#338a82;background:#143834;color:#71ebd7}
+:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) button:hover:not(:disabled){border-color:var(--cyan)}
 .ic-layout{display:grid;grid-template-columns:minmax(315px,0.85fr) minmax(0,1.45fr);gap:12px}
 .ic-box{min-width:0}
 .ic-fields,.ic-range,:is(#icMetrics,#pbMetrics){display:grid;gap:12px;margin-top:14px;grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -370,8 +370,8 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 .ic-actions button{padding:5px 8px}
 @media(min-width:1081px) and (max-width:1279px){.ic-range{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .ic-range label{min-width:0}
-:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view) p{font-size:13px;line-height:1.55;color:var(--muted);margin-top:11px}
-:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view) a{color:var(--blue)}
+:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) p{font-size:13px;line-height:1.55;color:var(--muted);margin-top:11px}
+:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) a{color:var(--blue)}
 .ic-pair,#icApply,#icModel,#icCopy,.ic-stack{margin-top:12px}
 #icModel .ic-fields{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
 #icModel>label{display:inline-block;margin-left:10px}
@@ -562,8 +562,8 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
   .ic-bar>button{grid-column:1/-1}
   .ic-box .ic-fields,:is(#icMetrics,#pbMetrics){grid-template-columns:repeat(2,minmax(0,1fr))}
   .ic-range{gap:5px;grid-template-columns:repeat(2,minmax(0,1fr))}
-  :is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view) h2{font-size:19px}
-  :is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view) button{padding:7px;font-size:12px}
+  :is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) h2{font-size:19px}
+  :is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) button{padding:7px;font-size:12px}
   :is(#icGraph,#pbGraph){font-size:16px}
 }
 @media print{.ic-title button,.ic-tabs,:is(#icCursor,#pbCursor),#icEdit{display:none}.ic-layout{display:block}.ic-box{break-inside:avoid}}
@@ -1305,6 +1305,7 @@ body[data-theme=light] .flag{color:var(--text)}
     <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="studio" title="Schematic Studio" aria-label="Schematic Studio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h4l2-3 4 6 2-3h4v7M15 13h9m-9 4h9m-4 0v4H4V6"/><circle cx="4" cy="13" r="3"/></svg><span>Schematic Studio</span></div>
     <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="ana" title="Analog design" aria-label="Analog design"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5l15 7-15 7V5zM7 9.5h3M8.5 8v3M7 14.5h3M19 12h3"/></svg><span>Analog design</span></div>
     <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="ic" title="IC Design" aria-label="IC Design"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5z M9 9h6v6H9z M8 2v3m4-3v3m4-3v3M8 19v3m4-3v3m4-3v3M2 8h3m-3 4h3m-3 4h3M19 8h3m-3 4h3m-3 4h3"/></svg><span>IC Design</span></div>
+    <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="cpu" title="CPU Design" aria-label="CPU Design"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 9h6v6H9z M9 2v4m6-4v4M9 18v4m6-4v4M2 9h4m-4 6h4M18 9h4m-4 6h4"/></svg><span>CPU Design</span></div>
     <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="pcb" title="PCB Design" aria-label="PCB Design"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M2 9h5l3 3h5M22 16h-6l-2 2H9M14 3v4"/><circle cx="16" cy="12" r="1.6"/><circle cx="14" cy="8" r="1.4"/><circle cx="7" cy="18" r="1.5"/></svg><span>PCB Design</span></div>
   </div>
   <button class="nav-label" aria-controls="nav-signals" aria-expanded="true">Signals & RF</button>
@@ -1412,6 +1413,7 @@ body[data-theme=light] .flag{color:var(--text)}
 <div id="chem-view" class="view" style="display:none"></div>
 <div id="eng-view" class="view" style="display:none"></div>
 <div id="ic-view" class="view" style="display:none"></div>
+<div id="cpu-view" class="view" style="display:none"></div>
 <div id="pcb-view" class="view" style="display:none"></div>
 <div id="dsp-view" class="view" style="display:none"></div>
 <div id="ant-view" class="view" style="display:none"></div>
@@ -1450,6 +1452,7 @@ body[data-theme=light] .flag{color:var(--text)}
 <div id="dp" role="dialog" aria-modal="true" aria-label="Element dossier"><div id="dc"><button class="cb" id="closeDetail" title="Close dossier" aria-label="Close dossier">&times;</button><div id="db"></div></div></div>
 <script src="elements.js"></script>
 <script src="workbench/ic.js"></script>
+<script src="workbench/cpu.js"></script>
 <script src="workbench/projects.js"></script>
 <script src="workbench/layout.js"></script>
 <script src="studio/parts.js"></script>
@@ -1480,7 +1483,7 @@ const BY_Z = new Map(), BY_S = new Map();
 function ELEMENTS_SAFE(){ return (typeof ELEMENTS === 'undefined' || !ELEMENTS) ? [] : ELEMENTS; }
 function PROPS_SAFE(){ return (typeof PROPS === 'undefined' || !PROPS) ? {} : PROPS; }
 function elByZ(z){ return BY_Z.get(z); }
-const TABS = ['home', 'projects', 'tools', 'learn', 'table', 'trends', 'chem', 'phys', 'data', 'mats', 'eng', 'shop', 'studio', 'ana', 'ic', 'pcb', 'dsp', 'ant'];
+const TABS = ['home', 'projects', 'tools', 'learn', 'table', 'trends', 'chem', 'phys', 'data', 'mats', 'eng', 'shop', 'studio', 'ana', 'ic', 'cpu', 'pcb', 'dsp', 'ant'];
 const CAT_COLORS = {
   'alkali':'#ff746b','alkaline':'#ffb647','transition':'#729bff','post-transition':'#56ced7',
   'metalloid':'#66d995','nonmetal':'#48dfc3','halogen':'#b18aff','noble':'#eb8bff',
@@ -3196,6 +3199,7 @@ function updateHash(){
   }
   if(topicNames[state.tab]) h.topic = topicKeys[state.tab] || 'all';
   if(state.tab === 'ic') h.ic = icTask;
+  if(state.tab === 'cpu' && typeof cpuTask !== 'undefined') h.cpu = cpuTask;
   if(state.tab === 'pcb') h.pcb = boardTask;
   if(state.tab === 'dsp') h.dsp = dspTask;
   if(state.tab === 'ant') h.ant = antTask;
@@ -3315,6 +3319,7 @@ function restoreHash(){
   if(state.tab === 'ant') antTask = Object.keys(antTasks).includes(h.ant) ? h.ant : 'dashboard';
   if(state.tab === 'ana') anaTask = Object.keys(anaTasks).includes(h.ana) ? h.ana : 'dashboard';
   if(state.tab === 'ic'){ icTask = Object.keys(icTasks).includes(h.ic) ? h.ic : 'dashboard'; icMetric = 0; }
+  if(state.tab === 'cpu' && typeof cpuTasks !== 'undefined') cpuTask = Object.keys(cpuTasks).includes(h.cpu) ? h.cpu : 'dashboard';
   state.selEl = typeof h.sel === 'string' && BY_Z.has(+h.sel) ? +h.sel : null;
 }
 /* open the dossier named by the link, if any */
@@ -20322,6 +20327,7 @@ function switchTab(tab){
   if(tab === 'chem') renderChemistry();
   if(tab === 'eng') renderEngineering();
   if(tab === 'ic') renderIC();
+  if(tab === 'cpu' && typeof renderCpu === 'function') renderCpu();
   if(tab === 'pcb') renderBoard();
   if(tab === 'dsp') renderDsp();
   if(tab === 'ant') renderAnt();

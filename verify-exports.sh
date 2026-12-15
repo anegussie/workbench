@@ -52,7 +52,11 @@ if (!pw) throw new Error("Playwright not found");
       "dsp_cic.sv": dspExportCode(dspState, "sv_cic"),
       "dsp_nco.sv": dspExportCode(dspState, "sv_dds"),
       "dsp_ddc.sv": dspExportCode(dspState, "sv_ddc"),
-      "dsp.sdc": dspExportCode(dspState, "sdc")
+      "dsp.sdc": dspExportCode(dspState, "sdc"),
+      "cpu_rv32i_core.sv": cpuExportCode(cpuState, "sv_core"),
+      "cpu_tb_rv32i.sv": cpuExportCode(cpuState, "sv_tb"),
+      "cpu_rv32i.sdc": cpuExportCode(cpuState, "sdc"),
+      "cpu_librelane.json": cpuExportCode(cpuState, "librelane")
     };
   });
   await browser.close();
@@ -71,6 +75,8 @@ if (!pw) throw new Error("Playwright not found");
     if (d !== 0 || inStr) throw new Error("Unbalanced S-expr in " + f + " (depth=" + d + ")");
     console.log("  ok  S-expr balanced:", f);
   }
+  JSON.parse(files["cpu_librelane.json"]);
+  console.log("  ok  JSON valid: cpu_librelane.json");
   console.log("  ok  extracted", Object.keys(files).length, "external-tool artifacts");
 })().catch(e => { console.error(e); process.exit(1); });
 ' "$OUT" "$ROOT"
@@ -120,7 +126,7 @@ else
 fi
 
 if command -v verilator >/dev/null 2>&1; then
-  for sv in "$OUT"/dsp_*.sv; do
+  for sv in "$OUT"/dsp_*.sv "$OUT"/cpu_rv32i_core.sv; do
     verilator --lint-only -Wno-DECLFILENAME -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-UNUSEDPARAM -Wno-UNUSEDSIGNAL -Wno-BLKSEQ "$sv"
     echo "  ok  verilator --lint-only $(basename "$sv")"
   done
@@ -175,6 +181,9 @@ EOF
   iverilog -g2012 -o "$OUT/tb_ddc.vvp" "$OUT/dsp_ddc.sv" "$OUT/tb_ddc.sv"
   vvp "$OUT/tb_ddc.vvp" | grep -q "PASS DDC"
   echo "  ok  iverilog functional sim dsp_ddc.sv"
+  iverilog -g2012 -o "$OUT/tb_rv32i.vvp" "$OUT/cpu_rv32i_core.sv" "$OUT/cpu_tb_rv32i.sv"
+  vvp "$OUT/tb_rv32i.vvp" | grep -q "PASS RV32I x3=55 dmem0=55"
+  echo "  ok  iverilog functional sim cpu_rv32i_core.sv (sum 1..10 = 55)"
 else
   echo "  skip iverilog (not installed)"
 fi

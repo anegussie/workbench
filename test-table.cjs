@@ -124,7 +124,7 @@ async function reloadWorkbench(page){
 }
 async function closeSharedBrowser(){ if(SHARED_BROWSER){ await SHARED_BROWSER.close(); SHARED_BROWSER = null; } }
 
-const TABS = ['home', 'projects', 'table', 'tools', 'learn', 'trends', 'eng', 'ic', 'pcb', 'dsp', 'ant', 'ana', 'studio', 'mats', 'shop', 'data', 'chem', 'phys'];
+const TABS = ['home', 'projects', 'table', 'tools', 'learn', 'trends', 'eng', 'ic', 'cpu', 'pcb', 'dsp', 'ant', 'ana', 'studio', 'mats', 'shop', 'data', 'chem', 'phys'];
 
 async function visitTab(page,key){
   const tab = page.locator('[data-tab="'+key+'"]');
@@ -1713,6 +1713,51 @@ suite('IC design models and workspace', async () => {
     }));
     check('IC workspace ran without exceptions',!errs.length,errs.join('; '));
   }finally{await browser.close();}
+});
+
+suite('CPU & Digital Processor workspace', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  page.setDefaultTimeout(5000);
+  try {
+    await visitTab(page, 'cpu');
+    check('CPU dashboard renders FO4 timing SVG and PPA metrics', await page.evaluate(() => {
+      const ev = cpuEvaluate(cpuState);
+      return !!document.querySelector('#cpu-view svg') &&
+        ev.fmaxMhz > 100 && ev.cpi > 1 && ev.totalAreaMm2 > 0 && ev.totalMw > 0;
+    }));
+    check('Cache & SRAM view computes Tag/Index/Offset and AMAT', await page.evaluate(() => {
+      cpuGo('cache');
+      const ev = cpuEvaluate(cpuState);
+      return ev.ic.sets === 64 && ev.ic.offsetBits === 5 && ev.ic.indexBits === 6 && ev.ic.amat > 1 &&
+        document.querySelector('#cpuBody').textContent.includes('OpenRAM');
+    }));
+    check('RV32I pipeline stepper runs sum10, fib8, and hazard forwarding demo', await page.evaluate(() => {
+      cpuGo('sim');
+      const run = (asm, fwd) => {
+        const sim = cpuCreateSim(asm, fwd);
+        for (let i = 0; i < 200 && !sim.done; i++) cpuStepSim(sim);
+        return sim;
+      };
+      const sSum = run(cpuSimPrograms.sum10.asm, true);
+      const sFib = run(cpuSimPrograms.fib8.asm, true);
+      const sFwd = run(cpuSimPrograms.hazard.asm, true);
+      const sNoFwd = run(cpuSimPrograms.hazard.asm, false);
+      return sSum.regs[3] === 55 && sSum.mem[0] === 55 &&
+        sFib.regs[3] === 21 &&
+        sFwd.regs[5] === 24 && sNoFwd.regs[5] === 24 &&
+        sNoFwd.stalls > sFwd.stalls;
+    }));
+    check('RTL, testbench, SDC, and LibreLane exporters generate valid artifacts', await page.evaluate(() => {
+      cpuGo('rtl');
+      const rtl = cpuExportCode(cpuState, 'sv_core');
+      const tb = cpuExportCode(cpuState, 'sv_tb');
+      const sdc = cpuExportCode(cpuState, 'sdc');
+      const ll = JSON.parse(cpuExportCode(cpuState, 'librelane'));
+      return rtl.includes('module rv32i_core') && tb.includes('PASS RV32I') &&
+        sdc.includes('create_clock') && ll.DESIGN_NAME === 'rv32i_core' && ll.PDK === 'sky130A';
+    }));
+    check('CPU workspace ran without exceptions', !errs.length, errs.join('; '));
+  } finally { await browser.close(); }
 });
 
 suite('Academy lessons, labs and progress',async()=>{
