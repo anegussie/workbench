@@ -50,7 +50,7 @@ const projectFiles=(()=>{
   }
   function capture(){
     const data={};
-    for(const k of [icStorage,icProjKey,boardKey,boardProjKey,dspKey,dspProjKey,antKey,antProjKey,'pt.ana.v1','ptStudio1','pt.cpu.sheets.1',SHEET_KEY,TOOLS_KEY,'pt.library.v1']){
+    for(const k of [icStorage,icProjKey,boardKey,boardProjKey,dspKey,dspProjKey,antKey,antProjKey,'pt.ana.v1','ptStudio1','pt.cpu.sheets.1','pt.cpu.rtl.1','pt.cpu.rtl.1.programs','pt.cpu.rtl.1.runs',SHEET_KEY,TOOLS_KEY,'pt.library.v1']){
       const raw=getItem(k);
       if(raw!==null) data[k]=JSON.parse(raw);
     }
@@ -127,6 +127,24 @@ const projectFiles=(()=>{
     data.ptStudio1=studio;
     if(d['pt.cpu.sheets.1']!=null){
       if(typeof Digital!=='undefined') data['pt.cpu.sheets.1']=Digital.validate(d['pt.cpu.sheets.1']);
+    }
+    // RTL is plain editor text. Imported copies are never selected or run on load.
+    const rtl='pt.cpu.rtl.1',copy=d[rtl],programs=d[rtl+'.programs'],runs=d[rtl+'.runs'];
+    if(copy!=null){
+      if(!['reference','schematic'].includes(copy.origin)||typeof copy.base!=='string'||typeof copy.text!=='string')invalid();
+      data[rtl]=copy;
+    }
+    if(programs!=null){
+      if(!Array.isArray(programs)||!programs.every(c=>typeof c?.id==='string'&&/^case-\d+$/.test(c.id)&&
+          typeof c.name==='string'&&typeof c.asm==='string'&&['RV32I','RV32IM'].includes(c.isa))||
+          new Set(programs.map(c=>c.id)).size!==programs.length)invalid();
+      data[rtl+'.programs']=programs;
+    }
+    if(runs!=null){
+      if(!Array.isArray(runs)||runs.length>30||!runs.every(h=>typeof h?.name==='string'&&typeof h.time==='string'&&
+          ['reference','schematic','draft'].includes(h.mode)&&['pass','fail','skipped'].includes(h.status)&&
+          [h.rtl,h.bench].every(v=>v==null||typeof v==='string')))invalid();
+      data[rtl+'.runs']=runs;
     }
     const sheet=d[SHEET_KEY];
     if(!Array.isArray(sheet)||sheet.length>200)invalid();

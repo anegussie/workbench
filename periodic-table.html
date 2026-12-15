@@ -344,6 +344,52 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 
 #cpu-view textarea{display:block;width:100%;margin:12px 0;padding:12px;font:13px/1.5 ui-monospace,monospace;color:var(--text);background:var(--bg);border:var(--edge);border-radius:8px;resize:vertical}
 #cpu-view .ic-box{min-width:0}
+#cpu-view:has(#rtStudio) .ic-title{display:none}
+#rtStudio{padding:12px;--editor-h:clamp(375px,100dvh - 340px,820px)}
+#rtStudio .ic-actions{margin:0;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#rtStudio :is(button,select){font-size:12px;margin:0;padding:6px 8px}
+#rtStudio button[hidden]{display:none}
+#rtStudio .rt-top{border-bottom:var(--edge);padding-bottom:10px}
+.rt-top small{margin-right:auto}
+#rtStudio #rtVerify{background:var(--cyan);color:var(--bg);font-weight:700}
+.rt-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(340px,33%);gap:12px;margin:10px 0}
+.rt-split :is(aside,.rt-code){min-width:0;display:flex;flex-direction:column;gap:8px}
+#rtStudio .rt-tabs{height:37px;flex-wrap:nowrap;overflow:auto}
+#rtStudio .rt-tabs button{white-space:nowrap;flex:none}
+.rt-editor{position:relative;height:var(--editor-h);border-radius:6px;border:var(--edge);background:var(--bg);overflow:hidden}
+.rt-editor:focus-within{border-color:var(--cyan)}
+#rtStudio .rt-editor :is(pre,textarea){position:absolute;inset:0 0 0 56px;width:calc(100% - 56px);height:100%;font:13px/20px ui-monospace,monospace;font-variant-ligatures:none;white-space:pre;overflow:hidden;tab-size:2;word-break:normal;overflow-wrap:normal;margin:0;border:0;padding:10px 12px 30px;border-radius:0;background:transparent;color:var(--text)}
+#rtStudio .rt-editor #rtLines{left:0;width:56px;color:var(--muted);background:var(--bg2);text-align:right;padding-right:8px;border-right:var(--edge);user-select:none}
+#rtStudio .rt-editor textarea{overflow:auto;color:transparent;caret-color:var(--text);resize:none;outline:none}
+#rtStudio textarea::selection{background:color-mix(in srgb,var(--cyan) 36%,transparent);color:transparent}
+#rtStudio .rt-comment,#rtStudio small{color:var(--muted)}
+.rt-kw,.rt-pass,.rt-add{color:var(--cyan)}
+.rt-lit,.rt-skipped{color:var(--orange)}
+.rt-fail,.rt-del,#cpuExpError{color:#ef767e}
+.rt-foot{display:flex;justify-content:space-between;font-size:12px;gap:10px}
+#rtCompare,#rtPanel{height:var(--editor-h);overflow:auto;margin:0;font-size:13px;overscroll-behavior:contain}
+#rtCompare{height:170px;white-space:pre;padding:8px;background:var(--bg);font:12px/19px ui-monospace,monospace}
+#rtPanel{padding:0 3px 16px}
+#rtPanel :is(p,h4,details,.ic-actions){margin:9px 0}
+#rtPanel :is(p,pre){overflow-wrap:anywhere;white-space:pre-wrap;font-size:12px}
+#rtPanel small{font-size:11px}
+#rtPanel .rt-checks>div{display:flex;justify-content:space-between;align-items:center}
+#rtPanel .rt-checks label{display:flex;align-items:center;gap:8px;padding:5px 4px}
+#rtPanel input[type=checkbox]{margin:0;width:15px;accent-color:var(--cyan)}
+#rtPanel .rt-row,#rtPanel .rt-issue{display:block;width:100%;text-align:left;margin-bottom:4px;white-space:normal;overflow-wrap:anywhere}
+#rtPanel .rt-row{display:flex;gap:6px;justify-content:space-between}
+#rtPanel progress{width:100%;accent-color:var(--cyan)}
+#rtStep{flex:1;min-width:50px;accent-color:var(--cyan)}
+#rtSignals table{width:100%;font:12px ui-monospace,monospace}
+@media(max-width:1000px){
+  .rt-split{grid-template-columns:minmax(0,1fr)}
+  #rtStudio{--editor-h:clamp(240px,40dvh,450px)}
+  #rtPanel{height:auto;max-height:70dvh}
+  #rtStudio .rt-editor :is(pre,textarea){font-size:12px}
+  #rtPanel{overscroll-behavior:auto}
+  #rtStudio .rt-top small{max-width:100%;overflow-wrap:anywhere}
+}
+
 #cpu-view .cpu-status{padding:10px 14px;background:var(--panel);border:var(--edge);border-radius:8px;margin-bottom:12px;font-size:13px}
 #cpu-view .cpu-status strong,#cpu-view output{color:var(--cyan)}
 #cpu-view [role=alert]{color:#f59e0b}
@@ -1693,6 +1739,7 @@ body[data-theme=light] .flag{color:var(--text)}
 <script src="workbench/cpudraw.js"></script>
 <script src="workbench/cpu.js"></script>
 <script src="workbench/projects.js"></script>
+<script src="workbench/rtl.js"></script>
 <script src="workbench/hub.js"></script>
 <script src="workbench/layout.js"></script>
 <script src="studio/parts.js"></script>

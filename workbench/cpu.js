@@ -497,30 +497,8 @@ function cpuDiagram(sim,s) {
 
 function cpuExports(body,s) {
   const files={sv_core:'rv32i_core.sv',sv_tb:'tb_rv32i.sv',hex:'program.hex',asm:'program.s',sdc:'rv32i_core.sdc',librelane:'config.json'};
-  body.innerHTML='<section class="ic-box"><h3>RTL &amp; verification</h3><div class="ic-actions"><select id="cpuExpFmt" aria-label="CPU export format">'+
-    Object.entries(files).map(([k,v])=>icOption(k,v,s.exportFmt||'sv_core')).join('')+
-    '</select><button id="cpuExpCopy">Copy</button><button id="cpuExpDl">Download</button></div>'+
-    '<p id="cpuExpError" role="alert"></p><textarea id="cpuExpOut" aria-label="Generated file" readonly rows="17"></textarea>'+
-    '<p>The testbench checks each cycle against your program, including stores, register writes and traps. Run locally with Icarus Verilog.</p>'+
-    '<pre class="scroll-x">iverilog -g2012 -o cpu.vvp rv32i_core.sv tb_rv32i.sv &amp;&amp; vvp cpu.vvp</pre>'+
-    '<p>For differential testing, synthesis and bounded assertions, save program.s and run from the repository.</p><pre class="scroll-x" id="cpuCmd"></pre></section>';
+  RtlStudio.open(body,s,files);
   ui('cpuCmd').textContent='node scripts/cpu-cli.cjs --file program.s --stages '+s.stages+(s.stages===5&&!s.forwarding?' --no-forwarding':'')+' --isa '+s.isa+' --adder '+s.adder+' --multiplier '+s.multiplier+' --shifter '+s.shifter+
     ' --compare --icache '+s.icacheKb+' --dcache '+s.dcacheKb+' --ways '+s.ways+' --line '+s.lineBytes+
     ' --penalty '+s.missPenalty+' --bus '+s.busBytes+' --replacement '+s.replacement+' --mhz '+s.targetMhz+' --node '+s.node+' --out cpu-build --verify --synth --formal';
-  const select=ui('cpuExpFmt');
-  select.onchange=()=>{
-    const fmt=s.exportFmt=select.value;
-    let code='',error='';
-    try { code=cpuExportCode(s,fmt); } catch(e) { error=e.message; }
-    ui('cpuExpOut').value=code;
-    ui('cpuExpError').textContent=error;
-    const copy=ui('cpuExpCopy'), dl=ui('cpuExpDl');
-    dl.disabled=copy.disabled=!!error;
-    dl.textContent='Download '+files[fmt];
-    dl.onclick=()=>downloadText(files[fmt],code,'text/plain');
-    copy.onclick=async()=>{ try { await navigator.clipboard.writeText(code); copy.textContent='Copied'; }
-      catch { ui('cpuExpOut').select(); copy.textContent='Select & copy'; } };
-    copy.textContent='Copy';
-  };
-  select.onchange();
 }

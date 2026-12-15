@@ -1117,9 +1117,7 @@ const CpuDraw=(()=>{
     try{
       const sv=svCode(),tb=tbCode();
       showPanel('checks');
-      const r=await fetch('http://127.0.0.1:8765/verify-sv',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sv,tb})});
-      const data=await r.json();
-      if(!r.ok||!data.stages)throw Error(data.error||'Update the local bridge');
+      const data=await RtlStudio.verify(sv,tb);
       report={input,data,sv,tb};
       const saved=JSON.stringify(report);
       try{
@@ -1843,6 +1841,7 @@ const CpuDraw=(()=>{
     bind('Rtl',()=>downloadText((sheet?'sheet_'+sheet:'rv32i_core')+'.sv',svCode(),'text/plain'));
     bind('Tb',()=>{try{downloadText(sheet?'tb_sheet.sv':'tb_rv32i.sv',tbCode(),'text/plain');}catch(e){say(e.message);}});
     bind('Vcd',()=>downloadText(cpuMode()?'schematic.vcd':s.name+'.vcd',cpuMode()?cpuVcd(run.waves,run.sim.cycle-run.waves.length+1):D.vcd(unit,sheetWaves),'text/plain'));
+    bind('Workbench',()=>RtlStudio.schematic());
     bind('Bridge',()=>verify(svCode,tbCode));
     bind('JumpErr',()=>showPanel('diff'));
     if(sheet)inspector();
@@ -1888,7 +1887,7 @@ const CpuDraw=(()=>{
       '<div class="dg-line dg-tools">'+button('New','New')+'<select aria-label="Starter template" id="dgTpl">'+tpls+'</select>'+
       button('Undo','Undo',!undo.length)+button('Redo','Redo',!redo.length)+button('Save','Save')+button('Import','Import')+'<input hidden type="file" id="dgFile" accept=".json">'+
       button('Json','JSON')+button('Svg','SVG')+button('Rtl','SV',!!fault)+button('Tb',top?'Golden TB':'Testbench',!!fault||!!live)+
-      button('Bridge',busy?'Checking…':'Verify SV',!!fault||busy||!!live)+button('Vcd','VCD',cpuMode()?!run?.sim.cycle:!sheetWaves.length)+
+      button('Bridge',busy?'Checking…':'Verify SV',!!fault||busy||!!live)+(top?button('Workbench','Schematic RTL ↗',!!fault):'')+button('Vcd','VCD',cpuMode()?!run?.sim.cycle:!sheetWaves.length)+
       (cpuMode()?button('Program','Program')+'<input id="dgBrk" aria-label="Breakpoint" title="Before EX at PC, or stall, branch, trap" placeholder="Break PC / event" value="'+esc(settings.breakPc||'')+'">'+
         watchSelect()+
         '<input id="dgWatchByte" aria-label="Watch byte" placeholder="Byte" value="'+esc(settings.watch||'')+'">':'')+'</div>'+
@@ -1915,6 +1914,7 @@ const CpuDraw=(()=>{
   }
   return {
     back:'sim',
+    rtl(s){return cpuRtl(s,{alu:D.arithmetic(d),branch:D.branch(d),hazard:D.hazard(d),immgen:D.immgen(d),fullAlu:D.fullAlu(d)});},
     watchSelect,
     trace(box,update){pipeline(box,at=>{moveCpu(at);update(0);});},
     program(s,count,instruction){

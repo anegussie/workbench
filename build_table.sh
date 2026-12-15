@@ -53,8 +53,7 @@ for line in data.split('\n')[:6]:
 note = ('<!-- elements.js inlined by build_table.sh on build; edit gen_data.py, '
         'not this file. -->')
 
-# Preserve line boundaries, data and literal contents. Our scripts have no
-# multiline strings. Skip punctuation compaction on lines with regexes.
+# Skip punctuation compaction on lines with regexes or template delimiters.
 # Slashes inside quoted HTML are safe. Keep spacing around + and - so
 # adjacent unary and binary operators never become increments or decrements.
 literal = re.compile(r''''(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"''')
@@ -80,6 +79,19 @@ def compact(body):
 def pack(raw):
     data = gzip.compress(raw, compresslevel=9, mtime=0)
     return base64.b85encode(data).translate(bytes.maketrans(b'&<>', b',.:')).decode()
+
+# Fold only explicit statement/list boundaries. Leave line comments intact
+# and stop at the first possible multiline template (e.g. generated HDL).
+def fold(body):
+    out = []
+    safe = True
+    for line in body.split('\n'):
+        if line.count(chr(96)) % 2:
+            safe = False
+        out.append(line)
+        if not (safe and line.endswith((';', ',', '{')) and '//' not in literal.sub('', line)):
+            out.append('\n')
+    return ''.join(out).rstrip('\n')
 
 def compact_css(match):
     css = re.sub(r'/\*(?:(?!\*/).)*\*/', '', match.group(1), flags=re.S)
@@ -116,6 +128,9 @@ for _m in re.finditer(r'<script src="((?:studio|workbench)/[a-z]+\.js)"></script
     _count_freq(open(os.path.join(os.path.dirname(src_path), _m.group(1)), encoding='utf-8').read())
 
 def pool_render_text(block):
+    # Defaults can run before the asynchronous markup pool is ready.
+    if re.match(r'\s*function \w*Default\w*\(', block[0]):
+        return block[0]
     out = []
     for line in block[0].split('\n'):
         if '`' not in line:
@@ -143,7 +158,7 @@ def pool_course(match):
 
 body = re.sub(r'^function (?:prepareAcademy|extendAcademy)\(\)\{.*?(?=^function binPower|^const learnViews)',
               pool_course, compact(body), flags=re.M | re.S)
-html = prefix + '<script>\n' + body + '\n</script>' + suffix
+html = prefix + '<script>\n' + fold(body) + '\n</script>' + suffix
 
 def inline_module(match):
     path = os.path.join(os.path.dirname(src_path), match.group(1))
@@ -153,7 +168,7 @@ def inline_module(match):
         sys.exit('Cannot inline script: ' + path)
     if match.group(1).startswith(('workbench/', 'studio/')):
         source = re.sub(r'^([ \t]*)function \w+\([^\n]*\{(?:\n.*?\n\1\}|[^\n]+\})', pool_render_text, source, flags=re.M | re.S)
-    return '<script>\n' + compact(source.rstrip()) + '\n</script>'
+    return '<script>\n' + fold(compact(source.rstrip())) + '\n</script>'
 
 html = re.sub(r'<script src="((?:studio|workbench)/[a-z]+\.js)"></script>', inline_module, html)
 # Assign lowest indices to the most frequently referenced fragments to shorten uiMarkup[N].

@@ -223,7 +223,8 @@ endmodule
 ${(()=>{const seen=new Set();return [adder,edited,u.immgen,u.branch,pipe?u.hazard:null].filter(Boolean).flatMap(m=>m.rtl().split(/(?=^module sheet_)/m)).filter(b=>{const k=b.match(/^module (sheet_\d+)/)?.[1];if(!k||seen.has(k))return false;seen.add(k);return true;}).join('');})()}`;
 }
 
-function cpuBench(s,asm) {
+// Record expected commit and store values alongside the optional Icarus trace.
+function cpuBench(s,asm,audit) {
   const sim=cpuCreateSim(asm,s.forwarding,s.stages,s.isa);
   const hex=n=>"32'h"+cpuHex(n);
   const checks=[];
@@ -239,6 +240,12 @@ function cpuBench(s,asm) {
     if (m?.f==='S'&&!m.trap) {
       const shift=m.addr&3, mask=((1<<m.size)-1)<<shift;
       store=` || we!==1 || strb!==4'd${mask} || da!==${hex(m.addr)} || wd!==${hex(m.b<<(shift*8))}`;
+    }
+    if(audit){
+      const storeValid=m?.f==='S'&&!m.trap,shift=m?.addr&3;
+      audit.push({op:c?.op,values:[+!!(c&&!c.trap),c?.pc,c&&!c.trap?c.rd:null,c&&!c.trap&&c.rd?c.val:null,
+        c?traps.indexOf(c.trap):0,+storeValid,storeValid?m.addr:null,storeValid?m.b<<(shift*8):null,
+        storeValid?((1<<m.size)-1)<<shift:null]});
     }
     checks.push(`${sim.cycle}: if (${test}${store}) $fatal(1,"Mismatch cycle %0d PC %h",cycle,dut.commit_pc);`);
   }
@@ -267,6 +274,7 @@ ${sim.prog.map(e=>`imem[${e.pc/4}]=${hex(e.word)};`).join('\n')}
 @(negedge clk); rst_n=1;
 for(cycle=1;cycle<=${sim.cycle};cycle=cycle+1) begin
 @(posedge clk);
+${audit?'$display("WBTRACE %0d %h %h %h %h %h %h %h %h %h",cycle,valid,dut.commit_pc,dut.commit_rd,dut.commit_data,trap,we,da,wd,strb);\nif (dut.rf[0]!==0) $fatal(1,"Assertion x0 cycle %0d",cycle);\nif (ia[1:0]!==0) $fatal(1,"Assertion PC alignment cycle %0d",cycle);\nif (valid && |trap) $fatal(1,"Assertion retire on trap cycle %0d",cycle);':''}
 case(cycle)
 ${checks.join('\n')}
 endcase

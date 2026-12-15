@@ -1969,6 +1969,91 @@ suite('CPU schematic Studio and shared simulation',async()=>{
   }finally{await browser.close();}
 });
 
+suite('CPU RTL editor and regression workbench',async()=>{
+  const {browser,page,errs}=await launch(TARGET);
+  page.setDefaultTimeout(4500);
+  const click=id=>page.click('#rt'+id);
+  const ed=page.locator('#cpuExpOut');
+  const calls=[];
+  let result='pass';
+  try{
+    await page.route('http://127.0.0.1:8765/verify-sv',route=>{
+      const {sv,tb}=route.request().postDataJSON();
+      calls.push({sv,tb});
+      if(result==='offline')return route.abort();
+      const cycles=+tb.match(/cycles=(\d+)/)[1];
+      const fail=result==='fail',syntax=result==='syntax';
+      const log=syntax?'design.sv:4: syntax error':
+        fail?'WBTRACE 4 0 0 0 0 0 0 0 0 0\nWBTRACE 5 1 0 1 0 0 0 0 0 0\nFATAL: bench.sv:27: Mismatch cycle 5 PC 00000000':
+        'WBTRACE '+cycles+' 1 0 0 0 0 0 0 0 0\nPASS mock';
+      return route.fulfill({json:{time:'fixture',rtlSha256:'rtl-'+calls.length,benchSha256:'tb-'+cycles,stages:{
+        lint:{status:syntax?'fail':'pass',tool:'Verilator',log:syntax?'%Error: design.sv:4:3: unexpected name':''},
+        simulation:{status:syntax||fail?'fail':'pass',tool:'Icarus Verilog',log}
+      }}});
+    });
+    const run=async(id='Verify')=>{await click(id);await page.waitForSelector('#rtVerify:enabled');};
+    await visitTab(page,'cpu');await page.evaluate(()=>cpuGo('rtl'));
+    const ref=await ed.inputValue();
+    check('reference RTL is highlighted, numbered and read-only',ref.includes('module rv32i_core')&&await ed.evaluate(e=>e.readOnly)&&
+      await page.locator('#rtInk .rt-kw').count()>20&&/1\n2\n3/.test(await page.innerText('#rtLines')));
+    await page.evaluate(()=>cpuGo('schematic'));await page.click('#dgWorkbench');
+    const sheet=await ed.inputValue();
+    check('schematic export opens with the edited sheet modules',await page.inputValue('#rtSource')==='schematic'&&sheet!==ref&&/module sheet_/.test(sheet));
+    await click('Edit');
+    const edited=sheet.replace('assign commit_data=wy;','assign commit_data=0;');
+    await ed.fill(edited);await click('Diff');
+    check('working copy highlights additions and deletions',await page.inputValue('#rtSource')==='draft'&&
+      await page.locator('#rtCompare .rt-del').count()===1&&await page.locator('#rtCompare .rt-add').count()===1);
+    await page.selectOption('#cpuExpFmt','sv_tb');
+    check('instrumented bench contains trace and assertion checks',/WBTRACE/.test(await ed.inputValue())&&/Assertion x0/.test(await ed.inputValue()));
+    await page.selectOption('#cpuExpFmt','sv_core');
+    check('file changes preserve working RTL and stay offline',await ed.inputValue()===edited&&!calls.length);
+    result='fail';await run();
+    check('verify sends exactly the displayed working copy',calls.length===1&&calls[0].sv===edited&&await page.isVisible('.rt-fail'));
+    await click('Replay');
+    check('failure replay identifies cycle and bus divergence',/C5/.test(await page.innerText('#rtSignals'))&&
+      /Write data/.test(await page.innerText('#rtSignals .rt-del')));
+    await click('Earlier');
+    check('replay scrubs measured cycles',/C4/.test(await page.innerText('#rtSignals')));
+    await ed.fill(sheet);
+    check('editing RTL marks recorded results stale',/Stale/.test(await page.innerText('#rtPanel')));
+    await run('Retry');
+    check('rerun uses the exact failing pair',calls[1].sv===edited&&calls[1].tb===calls[0].tb&&await ed.inputValue()===sheet);
+    result='syntax';await run();await click('issues');
+    check('Verilator and Icarus both surface source diagnostics',await page.locator('.rt-issue').count()===2);
+    await page.locator('.rt-issue').first().click();
+    check('diagnostic selects reported line and column',await ed.evaluate(e=>e.selectionStart===e.value.split('\n').slice(0,3).join('\n').length+3));
+    await ed.fill(edited);await page.locator('.rt-issue').last().click();
+    check('stale diagnostic opens recorded source read-only',await ed.evaluate(e=>e.readOnly)&&await ed.inputValue()===sheet&&await page.isDisabled('#rtVerify'));
+    await click('Return');
+    check('leaving recorded source restores editing and verification',await ed.inputValue()===edited&&await page.isEnabled('#rtVerify'));
+    await click('tests');
+    page.once('dialog',d=>d.accept('Saved loop'));
+    await click('Add');
+    await page.locator('#rtPanel input[value="dot"]').check();
+    result='pass';await run('Suite');
+    check('suite runs saved and built-in programs, skipping unsupported ISA',await page.locator('.rt-row .rt-pass').count()===5&&
+      await page.locator('.rt-row .rt-skipped').count()===1&&calls.slice(-5).every(x=>x.sv===edited));
+    await click('coverage');
+    check('instruction coverage and runtime checks scoped to passing traces',/7 \/ 40/.test(await page.innerText('#rtPanel'))&&/221 cycles/.test(await page.innerText('#rtPanel')));
+    await click('history');
+    check('history records testbench and RTL identities',/TB tb-52/.test(await page.innerText('#rtPanel')));
+    check('project archive preserves working copy, saved cases and run history',await page.evaluate(()=>{
+      const saved=projectFiles.parse(JSON.stringify(projectFiles.capture())).data;
+      const key='pt.cpu.rtl.1';
+      return saved[key].text===ui('cpuExpOut').value&&saved[key+'.programs'][0].name==='Saved loop'&&saved[key+'.runs'].length>0;
+    }));
+    await reloadWorkbench(page);await visitTab(page,'cpu');await page.evaluate(()=>cpuGo('rtl'));
+    await page.selectOption('#rtSource','draft');
+    check('saved working copy and regression cases survive reload',await ed.inputValue()===edited&&/Saved loop/.test(await page.innerText('#rtPanel')));
+    result='offline';await run();
+    check('offline bridge is skipped with setup guidance',await page.isVisible('.rt-skipped')&&/wb-bridge/.test(await page.innerText('#rtPanel')));
+    await page.setViewportSize({width:390,height:844});
+    check('narrow screen keeps source and controls inside the page',await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&ui('cpuExpOut').clientWidth>160));
+    check('RTL workbench has no browser exceptions',!errs.length,errs.join('; '));
+  }finally{await browser.close();}
+});
+
 suite('CPU schematic pipeline and debugging tools',async()=>{
   const {browser,page,errs}=await launch(TARGET);
   page.setDefaultTimeout(4500);
@@ -4168,13 +4253,20 @@ suite('bundle guard', async () => {
   const fragments = JSON.parse(inflate(pool[1]));
   const html = packed.replace(/\$m\[(\d+)\]/g,(_,i)=>"'"+fragments[i]+"'").replace(/<style data-gzip="([^"]+)">body\{visibility:hidden\}<\/style>/,
     (_,bytes)=>'<style>'+inflate(bytes)+'</style>');
-  const pack=body=>body.split('\n').map(line=>{
+  const pack=body=>{
+    let safe=true;
+    return body.split('\n').map(line=>{
     line=line.replace(/[ \t]+\/\*(?:(?!\*\/).)*\*\/[ \t]*$/,'');
     line=line.replace(/^[ \t]+/,'');
     if(line.startsWith('//'))return '';
     if(line.includes(String.fromCharCode(96))||line.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g,'').split('/').length>2)return line;
     return line.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[ \t]*([,;:{}()=?&|*<>!%])[ \t]*/g,(m,p)=>p||m);
-  }).filter(Boolean).join('\n');
+  }).filter(Boolean).map(line=>{
+    if(line.split(String.fromCharCode(96)).length%2===0)safe=false;
+    const plain=line.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g,'');
+    return safe&&/[;,{]$/.test(line)&&!plain.includes('//')?line:line+'\n';
+  }).join('').replace(/\n+$/,'');
+  };
   const rawSrc = fs.readFileSync(SOURCE,'utf8')
     .replace(/<style>([\s\S]*?)<\/style>/,(_,css)=>
       '<style>'+css.replace(/\/\*[\s\S]*?\*\//g,'').split('\n').map(l=>l.trim()).filter(Boolean).join('').replace(/[ \t]*([{};,])[ \t]*/g,'$1')+'</style>');
