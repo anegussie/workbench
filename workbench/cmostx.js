@@ -17,10 +17,33 @@ const CmosTx=(()=>{
       [...inv(1,'qb','q'),...inv(2,'q','qb'),m('a1','bl','sel','q','0','n1',Wn),m('a2','blb','sel','qb','0','n1',Wn)];
     return [...h,...bd,'.op','.control','op','print v(y) v(q)','.endc','.end'].join('\n')+'\n';
   }
-  function open(root,ctx,onBack){
+  function stickSvg(t,a,b,sel,outVal,vdd){
+    const g1=a?cyan:red,g2=b?cyan:red,go=outVal?cyan:dim;
+    const cols=t==='Not'?[['A='+a,g1,240,a]]:[['A='+a,g1,190,a],['B='+b,g2,330,b],...(t==='And'||t==='Or'||/Mux|RAM|Reg/.test(t)?[['S='+sel,sel?cyan:red,470,sel]]:[])];
+    const r=(x,y,w,h,f,ex='')=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" fill="'+f+'"'+ex+'/>';
+    return r(50,54,560,106,'rgba(238,179,81,.09)',' rx="8" stroke="#eeb351" stroke-dasharray="5 4"')+txt(58,70,'N-Well (PMOS)',gold,10)+
+      r(50,24,560,14,'#4f83f1')+txt(58,35,'M1 VDD '+vdd+'V','#fff',10)+r(50,324,560,14,'#4f83f1')+txt(58,335,'M1 GND','#fff',10)+
+      r(110,96,440,24,'#38a169',' rx="4"')+txt(116,112,'P-Diff','#000',10)+r(110,236,440,24,'#d69e2e',' rx="4"')+txt(116,252,'N-Diff','#000',10)+
+      cols.map(([lb,cl,x,v])=>r(x,72,14,214,cl,' rx="2"')+txt(x+7,68,lb,cl,11,'middle')+r(x-34,103,10,10,'#fff')+r(x-34,243,10,10,'#fff')+r(x-2,v?234:94,18,28,'none',' rx="3" stroke="'+cyan+'" stroke-width="2.5"')).join('')+
+      '<path d="M510 108V248M510 178H590" stroke="'+go+'" stroke-width="5" fill="none"/>'+txt(596,182,'OUT='+outVal,go,12);
+  }
+  function vtcSvg(vdd,vin,vout){
+    const pts=[];for(let i=0;i<=16;i++){const x=i/16,y=0.5*(1-Math.tanh((x-0.5)*9));pts.push((22+x*136).toFixed(0)+','+(78-y*64).toFixed(0));}
+    return '<svg viewBox="0 0 170 96" style="width:100%;max-height:92px"><rect x="22" y="14" width="136" height="64" fill="var(--bg)" stroke="var(--muted)"/>'+
+      '<polyline points="'+pts.join(' ')+'" fill="none" stroke="'+cyan+'" stroke-width="2"/><line x1="90" y1="14" x2="90" y2="78" stroke="'+gold+'" stroke-dasharray="3 3"/>'+
+      '<circle cx="'+(vin?158:22)+'" cy="'+(vout?14:78)+'" r="4.5" fill="'+gold+'"/>'+txt(90,11,'VM='+(vdd/2).toFixed(2)+'V',gold,9,'middle')+txt(90,91,'Vin (0→'+vdd+'V)',dim,9,'middle')+txt(4,48,'Vo',dim,9)+'</svg>';
+  }
+  function mini(t,a,b,sel,vdd){
+    const y=t==='Not'?a^1:t==='Nand'?(a&b)^1:t==='And'?a&b:t==='Nor'?(a|b)^1:t==='Or'?a|b:t==='Mux'?(sel?b:a):a^b,pOn=!a,nOn=!!a;
+    const bx=(yy,lb,on)=>'<rect x="64" y="'+yy+'" width="52" height="22" rx="4" fill="'+(on?'rgba(137,224,233,.2)':'var(--bg)')+'" stroke="'+(on?cyan:dim)+'"/>'+txt(90,yy+15,lb+(on?' ON':' OFF'),on?cyan:dim,9,'middle');
+    return '<svg viewBox="0 0 210 110" style="width:100%;max-height:110px">'+ln(10,14,195,14,red,2)+ln(10,96,195,96,dim,2)+
+      ln(90,14,90,96,y?cyan:dim,1.6)+ln(90,55,165,55,y?cyan:dim,2)+bx(24,'PMOS',pOn)+bx(64,'NMOS',nOn)+
+      txt(168,59,'Y='+y,y?cyan:gold,11)+txt(12,11,'VDD '+vdd+'V',red,9)+txt(12,107,'GND',dim,9)+'</svg>';
+  }
+  function open(root,ctx,onBack,onStep){
     const t=ctx.type,nd=(typeof cpuNodes!=='undefined'&&cpuNodes[ctx.node])||{name:'SKY130 (130 nm)',vdd:1.8,fo4Ps:65};
     const L=lMin[ctx.node]||130,Wn=L*3,Wp=L*6,vdd=nd.vdd,w=ctx.width||1;
-    let bit=0,a=((ctx.a>>>0)&1),b=((ctx.b>>>0)&1),sel=ctx.sel?1:0,qLat=a,mLat=a,selMos=null;
+    let bit=Math.min(w-1,Math.max(0,ctx.bit||0)),a=((ctx.a>>>bit)&1),b=((ctx.b>>>bit)&1),sel=ctx.sel?1:0,qLat=a,mLat=a,selMos=null,layoutMode=!!ctx.layout;
     const isRf=t==='RegFile',isSram=t==='RAM'||t==='ROM',isDff=t==='Register'||t==='Counter',isMux=/Mux/.test(t),isArith=/Add|Sub|Equal|Less|Mul|Sh/.test(t);
     const cellName=isRf?'8T 2R1W RF Bitcell':isSram?'6T SRAM Bitcell':isDff?'16T Master-Slave DFF':isMux?'6T TG MUX':isArith?'28T Mirror FA':t;
     const tPerBit=isRf?8:isSram?6:isDff?16:isMux?6:isArith?28:{Not:2,Nand:4,Nor:4,And:6,Or:6,Xor:10,Xnor:10}[t]||4;
@@ -87,14 +110,19 @@ const CmosTx=(()=>{
         note=isArith?'28T Mirror Full-Adder bit-slice (Cout + Sum).':'10T CMOS '+t+' pull-up/pull-down tree.';
       }
       const deck=spiceNetlist(spKind,nd,vdd,L,Wn,Wp,a,b,sel),dm=selMos&&devs[selMos];
-      const flow=outVal?txt(110,24,'▼ Pull-UP conducting (VDD → OUT = '+vdd+'V)',cyan,11):txt(110,352,'▼ Pull-DOWN conducting (OUT → GND = 0V)',gold,11);
+      const flow='<style>@keyframes txF{to{stroke-dashoffset:-24}}.tx-flow{stroke-dasharray:6 6;animation:txF .9s linear infinite}</style>'+
+        '<path class="tx-flow" d="'+(outVal?'M60 34H256V180H470':'M470 180H256V330H60')+'" stroke="'+(outVal?cyan:gold)+'" stroke-width="2.6" fill="none" opacity=".75"/>'+
+        txt(110,outVal?24:352,outVal?'▼ Pull-UP (VDD → OUT = '+vdd+'V)':'▼ Pull-DOWN (OUT → GND = 0V)',outVal?cyan:gold,11);
       svg+=flow;
+      const areaUm2=(tPerBit*(L/1000)*(L/1000)*48).toFixed(2),cFf=(tPerBit*(L/130)*1.8).toFixed(1),eFj=(+cFf*vdd*vdd).toFixed(1);
       const bitSel=w>1?'<button id="txPrev" aria-label="Prev bit">◀</button><select id="txBit" aria-label="Bit">'+Array.from({length:w},(_,i)=>'<option value="'+i+'"'+(i===bit?' selected':'')+'>B'+i+'</option>').join('')+'</select><button id="txNext" aria-label="Next bit">▶</button>':'';
       const bitStrip=w>1?'<div class="ic-actions" style="gap:2px"><small>Bits:</small>'+
         Array.from({length:w},(_,j)=>{const i=w-1-j,v=(ctx.a>>>i)&1;return '<button data-bit="'+i+'" aria-pressed="'+(i===bit)+'" class="dg-bit'+(i===bit?' dg-on':'')+'" title="B'+i+':'+v+'">'+v+'</button>';}).join('')+'</div>':'';
       root.innerHTML='<div class="ic-actions"><small>Level:</small>'+
         '<button id="txCpu">1. Arch</button> › <button id="txBack">2. '+esc(ctx.sheetName)+'</button> › '+
-        '<button aria-pressed="true" class="dg-on">3. CMOS ('+esc(ctx.partName)+')</button></div>'+
+        '<button id="txSch" aria-pressed="'+!layoutMode+'" class="'+(!layoutMode?'dg-on':'')+'">3. CMOS ('+esc(ctx.partName)+')</button> › '+
+        '<button id="txLayout" aria-pressed="'+layoutMode+'" class="'+(layoutMode?'dg-on':'')+'">4. Stick Layout</button>'+
+        (onStep?'<button id="txStep">Step CPU ⏭</button><small class="u-mut">'+(ctx.instr?'C'+ctx.cycle+' · '+esc(ctx.instr):'')+'</small>':'')+'</div>'+
         '<div class="ic-actions">'+bitSel+'<button id="txSpice">SPICE</button><button id="txRun">ngspice</button><button id="txStudio">Studio</button>'+
         '<small id="txMsg" class="u-mut"></small></div>'+bitStrip+
         '<div class="ic-bar"><strong>'+esc(ctx.partName)+' · '+esc(cellName)+(w>1?' ['+bit+']':'')+'</strong>'+
@@ -102,22 +130,26 @@ const CmosTx=(()=>{
         (t!=='Not'&&!isSram&&!isRf&&!isDff?'<button id="txB">B='+b+'</button>':'')+
         (isSram||isRf||isMux||isDff||isArith?'<button id="txS">'+(isRf?'WWL':isSram?'WL':isDff?'CLK':isMux?'Sel':'Cin')+'='+sel+'</button>':'')+
         '<span>OUT = <strong style="color:var(--cyan)">'+outVal+'</strong> ('+(outVal?vdd:0)+'V)</span></div>'+
-        '<div class="dg-layout"><section class="dg-grid"><svg id="txSvg" viewBox="0 0 660 364" aria-label="CMOS transistors" style="width:100%;max-height:430px">'+svg+'</svg><p>'+esc(note)+'</p></section>'+
+        '<div class="dg-layout"><section class="dg-grid"><svg id="txSvg" viewBox="0 0 660 364" aria-label="CMOS transistors" style="width:100%;max-height:430px">'+(layoutMode?stickSvg(t,a,b,sel,outVal,vdd):svg)+'</svg><p>'+esc(note)+'</p></section>'+
         '<aside class="dg-info">'+(dm?'<h4>MOSFET '+esc(dm.name)+' ('+dm.type+')</h4>'+icTable(['Param','Val'],[['State',dm.on?'ON':'OFF'],['Gate',dm.gLabel],['V_GS',dm.vgs+' V'],['W/L',dm.W+'/'+dm.L+' nm'],['R_on',dm.on?dm.ron+' Ω':'∞']]):'')+
-        '<h4>Sizing</h4>'+
-        icTable(['Param','Val'],[['Node',nd.name],['L_min',L+' nm'],['Wn/Wp',Wn+'/'+Wp+' nm'],['V_DD',vdd+' V'],['Cell',tPerBit+'T×'+w+' = '+(tPerBit*w)+'T'],['t_pd',Math.round(nd.fo4Ps*(tPerBit/4))+' ps']])+
+        '<h4>VTC Curve</h4>'+vtcSvg(vdd,a,outVal)+
+        '<h4>Silicon & Sizing</h4>'+
+        icTable(['Param','Val'],[['Node',nd.name],['L_min',L+' nm'],['Wn/Wp',Wn+'/'+Wp+' nm'],['V_DD',vdd+' V'],['Cell',tPerBit+'T×'+w+' = '+(tPerBit*w)+'T'],['Area',areaUm2+' µm²'],['C_load / E_sw',cFf+' fF · '+eFj+' fJ'],['t_pd',Math.round(nd.fo4Ps*(tPerBit/4))+' ps']])+
         '<p><small>Click any MOSFET for V_GS/R_on.</small></p></aside></div>';
       const q=id=>root.querySelector('#'+id);
       q('txBack').onclick=()=>onBack(false);
       q('txCpu').onclick=()=>onBack(true);
+      q('txSch').onclick=()=>{layoutMode=false;render();};
       q('txA').onclick=()=>{a^=1;render();};
       if(q('txB')) q('txB').onclick=()=>{b^=1;render();};
       if(q('txS')) q('txS').onclick=()=>{sel^=1;render();};
-      const setBit=i=>{bit=(i+w)%w;a=(ctx.a>>>bit)&1;b=(ctx.b>>>bit)&1;render();};
+      const setBit=i=>{bit=(i+w)%w;a=(ctx.a>>>bit)&1;b=(ctx.b>>>bit)&1;ctx.onBit?.(bit);render();};
       if(q('txBit')) q('txBit').onchange=e=>setBit(+e.target.value);
       if(q('txPrev')) q('txPrev').onclick=()=>setBit(bit-1);
       if(q('txNext')) q('txNext').onclick=()=>setBit(bit+1);
       root.querySelectorAll('[data-bit]').forEach(el=>el.onclick=()=>setBit(+el.dataset.bit));
+      if(q('txLayout')) q('txLayout').onclick=()=>{layoutMode=!layoutMode;render();};
+      if(q('txStep')&&onStep) q('txStep').onclick=()=>{const nx=onStep();if(nx){Object.assign(ctx,nx);a=(ctx.a>>>bit)&1;b=(ctx.b>>>bit)&1;sel=ctx.sel?1:0;}render();};
       q('txSpice').onclick=()=>downloadText(ctx.partName+'_'+t.toLowerCase()+'.cir',deck,'text/plain');
       q('txRun').onclick=()=>typeof WorkbenchHub!=='undefined'&&WorkbenchHub.runLocalSpice(deck,q('txMsg'));
       q('txStudio').onclick=()=>{
@@ -128,5 +160,5 @@ const CmosTx=(()=>{
     }
     render();
   }
-  return {open};
+  return {open,mini};
 })();

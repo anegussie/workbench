@@ -1888,6 +1888,7 @@ suite('CPU schematic digital design',async()=>{
     check('BranchCmp sheet compiles and evaluates',(await note()).includes('taken = 1'),await note());
     await page.selectOption('#dgSelect','3');
     await page.locator('#dgBoard g[data-id="4"]').click();
+    check('Gate View inspector shows active Gate Truth Table',(await page.locator('#cpu-view').innerText()).includes('Gate Truth Table'));
     await page.click('#dgTx');
     check('gate drills down to live CMOS transistor view',await page.isVisible('#txSpice')&&await page.isVisible('#txA'));
     await page.click('#txA');
@@ -1898,10 +1899,15 @@ suite('CPU schematic digital design',async()=>{
     await page.click('#txCpu');
     await page.locator('#dgBoard g[data-id="5"]').click();
     await page.click('#dgLvl2');
-    check('CPU Registers drills down via 3-level bar to 8T 2R1W RF bitcell with clickable 32-bit strip',await page.isVisible('#txBit')&&await page.isVisible('[data-bit="3"]')&&(await page.locator('#cpu-view').innerText()).includes('8T 2R1W'));
+    check('CPU Registers drills down via 4-level bar to 8T 2R1W RF bitcell with clickable 32-bit strip',await page.isVisible('#txBit')&&await page.isVisible('[data-bit="3"]')&&(await page.locator('#cpu-view').innerText()).includes('8T 2R1W'));
     await page.click('[data-bit="3"]');
     check('clicking bit strip switches active CMOS bit slice',await page.locator('#txBit').inputValue()==='3');
+    await page.click('#txStep');
+    await page.click('#txLayout');
+    check('Step CPU and Stick Layout with silicon metrics render inside CMOS view',/N-Well \(PMOS\)/.test(await page.locator('#cpu-view').innerText())&&/µm²/.test(await page.locator('#cpu-view').innerText()));
     await page.click('#txBack');
+    check('2. Gates breadcrumb opens Gate View with Step CPU',await page.isVisible('#dgCpuStep')&&await page.isVisible('#dgLvl3'));
+    await page.click('#dgCpuStep');
     await page.selectOption('#dgSelect','2');
     await page.click('#dgStep');
     await page.click('#dgWave');

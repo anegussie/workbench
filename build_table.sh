@@ -79,7 +79,7 @@ def compact_css(match):
     css = ''.join(l.strip() for l in css.split('\n') if l.strip())
     # A space before a pseudo-class is a descendant combinator (#pt :is(...)).
     css = re.sub(r'[ \t]*([{};,])[ \t]*', r'\1', css)
-    packed = base64.b64encode(gzip.compress(css.encode(), mtime=0)).decode()
+    packed = base64.b64encode(gzip.compress(css.encode(), compresslevel=9, mtime=0)).decode()
     return '<style data-gzip="' + packed + '">body{visibility:hidden}</style>'
 
 html = re.sub(r'<style>([\s\S]*?)</style>', compact_css, html, count=1)
@@ -96,27 +96,40 @@ def pool_markup(block):
         return 'uiMarkup[%d]' % fragments.setdefault(key, len(fragments))
     return re.sub(r"'(<[^'\\\n]{16,})'", index, block[0])
 
+global_freq = {}
+def _count_freq(src):
+    for _line in src.split('\n'):
+        if '`' not in _line:
+            for _m in literal.finditer(_line):
+                _q = _m[0]
+                if _q.startswith("'") and len(_q) >= 13 and '\\' not in _q:
+                    global_freq[_q] = global_freq.get(_q, 0) + 1
+_count_freq(body)
+for _m in re.finditer(r'<script src="((?:studio|workbench)/[a-z]+\.js)"></script>', html):
+    _count_freq(open(os.path.join(os.path.dirname(src_path), _m.group(1)), encoding='utf-8').read())
+
 def pool_render_text(block):
     out = []
-    for line in pool_markup(block).split('\n'):
+    for line in block[0].split('\n'):
         if '`' not in line:
             def rep(m):
                 q = m[0]
-                if q.startswith("'") and len(q) >= 30 and '\\' not in q and not (re.match(r'[ \t]*:', line[m.end():]) and not re.search(r'\?[ \t]*$', line[:m.start()])):
+                f = global_freq.get(q, 0)
+                if q.startswith("'") and '\\' not in q and (len(q) >= 28 or (len(q) >= 16 and f >= 2) or (len(q) >= 14 and f >= 3) or (len(q) >= 13 and f >= 8)) and not (re.match(r'[ \t]*:', line[m.end():]) and re.search(r'(?:^|[{,])[ \t]*$', line[:m.start()])):
                     return 'uiMarkup[%d]' % fragments.setdefault(q[1:-1], len(fragments))
                 return q
             line = literal.sub(rep, line)
         out.append(line)
     return '\n'.join(out)
 
-body = re.sub(r'^([ \t]*)function \w+\([^\n]*\{\n.*?\n\1\}', pool_render_text, body, flags=re.M | re.S)
+body = re.sub(r'^([ \t]*)function \w+\([^\n]*\{(?:\n.*?\n\1\}|[^\n]+\})', pool_render_text, body, flags=re.M | re.S)
 body = re.sub(r'(?ms)^[ \t]*/\*(?:(?!\*/).)*\*/[ \t]*$', '', body)
 # Academy data is initialized after elementReady. Pool long static labels,
 # descriptions and SVG only. Formula functions stay in the plain script.
 def pool_course(match):
     def text_literal(token):
         quoted = token[0]
-        if quoted.startswith("'") and len(quoted) >= 32 and chr(92) not in quoted:
+        if quoted.startswith("'") and len(quoted) >= 28 and chr(92) not in quoted:
             return 'uiMarkup[%d]' % fragments.setdefault(quoted[1:-1], len(fragments))
         return quoted
     return literal.sub(text_literal, match[0])
@@ -132,11 +145,21 @@ def inline_module(match):
     if '</script' in source.lower():
         sys.exit('Cannot inline script: ' + path)
     if match.group(1).startswith(('workbench/', 'studio/')):
-        source = re.sub(r'^([ \t]*)function \w+\([^\n]*\{\n.*?\n\1\}', pool_render_text, source, flags=re.M | re.S)
+        source = re.sub(r'^([ \t]*)function \w+\([^\n]*\{(?:\n.*?\n\1\}|[^\n]+\})', pool_render_text, source, flags=re.M | re.S)
     return '<script>\n' + compact(source.rstrip()) + '\n</script>'
 
 html = re.sub(r'<script src="((?:studio|workbench)/[a-z]+\.js)"></script>', inline_module, html)
-markup = base64.b64encode(gzip.compress(json.dumps(list(fragments), ensure_ascii=False).encode(), mtime=0)).decode()
+# Assign lowest indices to the most frequently referenced fragments to shorten uiMarkup[N].
+import collections
+counts = collections.Counter(int(m) for m in re.findall(r'uiMarkup\[(\d+)\]', html))
+rev = [None] * len(fragments)
+for k, i in fragments.items():
+    rev[i] = k
+order = sorted(range(len(rev)), key=lambda i: (-counts[i], i))
+remap = {old: new for new, old in enumerate(order)}
+ordered = [rev[i] for i in order]
+html = re.sub(r'uiMarkup\[(\d+)\]', lambda m: 'uiMarkup[%d]' % remap[int(m[1])], html)
+markup = base64.b64encode(gzip.compress(json.dumps(ordered, ensure_ascii=False, separators=(',', ':')).encode(), compresslevel=9, mtime=0)).decode()
 
 # Only data and styles are compressed. All executable code stays in plain script tags.
 prefix, rows = data.split('const ELEMENTS = [\n', 1)
@@ -147,7 +170,7 @@ for row in rows.splitlines():
                     lambda m: '"' + m[1] + '":' if m[1] else m[0], row.rstrip(','))
     values.append(json.loads(quoted))
 raw = json.dumps(values, ensure_ascii=False, separators=(',', ':')).encode()
-encoded = base64.b64encode(gzip.compress(raw, mtime=0)).decode()
+encoded = base64.b64encode(gzip.compress(raw, compresslevel=9, mtime=0)).decode()
 data = (prefix + 'const ELEMENTS = [], uiMarkup = [];\n'
         'const elementReady = (async()=>{'
         'const unpack=s=>new Response(new Blob([Uint8Array.from(atob(s),c=>c.charCodeAt(0))])'
