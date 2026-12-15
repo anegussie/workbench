@@ -87,10 +87,16 @@ const CmosTx=(()=>{
         note=isArith?'28T Mirror Full-Adder bit-slice (Cout + Sum).':'10T CMOS '+t+' pull-up/pull-down tree.';
       }
       const deck=spiceNetlist(spKind,nd,vdd,L,Wn,Wp,a,b,sel),dm=selMos&&devs[selMos];
-      const bitSel=w>1?'<label>Bit <select id="txBit">'+Array.from({length:w},(_,i)=>'<option value="'+i+'"'+(i===bit?' selected':'')+'>Bit '+i+'</option>').join('')+'</select></label>':'';
-      root.innerHTML='<div class="ic-actions"><button id="txBack">← '+esc(ctx.sheetName)+'</button>'+
-        '<button id="txCpu">CPU</button>'+bitSel+'<button id="txSpice">SPICE</button><button id="txRun">ngspice</button>'+
-        '<small id="txMsg" class="u-mut"></small></div>'+
+      const flow=outVal?txt(110,24,'▼ Pull-UP conducting (VDD → OUT = '+vdd+'V)',cyan,11):txt(110,352,'▼ Pull-DOWN conducting (OUT → GND = 0V)',gold,11);
+      svg+=flow;
+      const bitSel=w>1?'<button id="txPrev" aria-label="Prev bit">◀</button><select id="txBit" aria-label="Bit">'+Array.from({length:w},(_,i)=>'<option value="'+i+'"'+(i===bit?' selected':'')+'>B'+i+'</option>').join('')+'</select><button id="txNext" aria-label="Next bit">▶</button>':'';
+      const bitStrip=w>1?'<div class="ic-actions" style="gap:2px"><small>Bits:</small>'+
+        Array.from({length:w},(_,j)=>{const i=w-1-j,v=(ctx.a>>>i)&1;return '<button data-bit="'+i+'" aria-pressed="'+(i===bit)+'" class="dg-bit'+(i===bit?' dg-on':'')+'" title="B'+i+':'+v+'">'+v+'</button>';}).join('')+'</div>':'';
+      root.innerHTML='<div class="ic-actions"><small>Level:</small>'+
+        '<button id="txCpu">1. Arch</button> › <button id="txBack">2. '+esc(ctx.sheetName)+'</button> › '+
+        '<button aria-pressed="true" class="dg-on">3. CMOS ('+esc(ctx.partName)+')</button></div>'+
+        '<div class="ic-actions">'+bitSel+'<button id="txSpice">SPICE</button><button id="txRun">ngspice</button><button id="txStudio">Studio</button>'+
+        '<small id="txMsg" class="u-mut"></small></div>'+bitStrip+
         '<div class="ic-bar"><strong>'+esc(ctx.partName)+' · '+esc(cellName)+(w>1?' ['+bit+']':'')+'</strong>'+
         '<button id="txA">'+(isSram||isRf?'Q':isDff?'D':'A')+'='+a+'</button>'+
         (t!=='Not'&&!isSram&&!isRf&&!isDff?'<button id="txB">B='+b+'</button>':'')+
@@ -107,9 +113,17 @@ const CmosTx=(()=>{
       q('txA').onclick=()=>{a^=1;render();};
       if(q('txB')) q('txB').onclick=()=>{b^=1;render();};
       if(q('txS')) q('txS').onclick=()=>{sel^=1;render();};
-      if(q('txBit')) q('txBit').onchange=e=>{bit=+e.target.value;a=(ctx.a>>>bit)&1;b=(ctx.b>>>bit)&1;render();};
+      const setBit=i=>{bit=(i+w)%w;a=(ctx.a>>>bit)&1;b=(ctx.b>>>bit)&1;render();};
+      if(q('txBit')) q('txBit').onchange=e=>setBit(+e.target.value);
+      if(q('txPrev')) q('txPrev').onclick=()=>setBit(bit-1);
+      if(q('txNext')) q('txNext').onclick=()=>setBit(bit+1);
+      root.querySelectorAll('[data-bit]').forEach(el=>el.onclick=()=>setBit(+el.dataset.bit));
       q('txSpice').onclick=()=>downloadText(ctx.partName+'_'+t.toLowerCase()+'.cir',deck,'text/plain');
       q('txRun').onclick=()=>typeof WorkbenchHub!=='undefined'&&WorkbenchHub.runLocalSpice(deck,q('txMsg'));
+      q('txStudio').onclick=()=>{
+        const p=typeof StudioExport!=='undefined'&&StudioExport.importSpice?.(deck);
+        if(p&&typeof SchematicStudio!=='undefined'){p.name=ctx.partName;SchematicStudio.openProject(p);document.querySelector('[data-tab="studio"]')?.click();}
+      };
       root.querySelectorAll('[data-mos]').forEach(g=>g.onclick=()=>{selMos=g.dataset.mos;render();});
     }
     render();

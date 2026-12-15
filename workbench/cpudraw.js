@@ -181,10 +181,12 @@ const CpuDraw=(()=>{
       `<path d="M${v} 48V519" stroke="var(--muted)" stroke-dasharray="3 7" opacity=".5"/>`+text(v-18,60,['IF/ID','ID/EX','EX/MEM','MEM/WB'][j],'var(--muted)',10)).join(''):'';
     const lines=links.filter(l=>layer==='all'||layer===l.group).sort((a,b)=>+!!a.active- +!!b.active).map(l=>
       `<path d="${l.path}" stroke="${l.active?l.color:'var(--muted)'}" opacity="${l.active?1:.28}" stroke-width="${l.active?2.8:1.5}" marker-end="url(#dgArrow)" fill="none"/>`).join('');
+    const txCnt=' 896T 512T 24kT 240T 8.2kT 380T 140T 420T 192T 192T 1.2kT 18kT 896T 196kT 192T 512T'.split(' ');
     const parts=blocks.map(b=>{
       const c=b.active?b.tone:'var(--muted)';
       return `<g data-id="${b.id}" tabindex="0" role="button" aria-label="${b.name}" transform="translate(${b.X} ${b.Y})"><rect width="154" height="64" rx="8" fill="var(--bg)" stroke="${sel===b.id?'var(--text)':c}" stroke-width="${sel===b.id?3:1.4}"/>`+
-        text(12,23,b.name,c,14)+text(12,46,b.active?b.value||'—':'idle')+'</g>';
+        text(12,23,b.name,c,14)+text(12,46,b.active?b.value||'—':'idle')+
+        `<text x="146" y="57" text-anchor="end" font-size="9" fill="var(--muted)">${txCnt[b.id]||''} ↘</text></g>`;
     }).join('');
     const b=blocks.find(n=>n.id===sel);
     const info=b?'<h4>'+b.name+'</h4><p>'+esc(b.active?b.info||b.value:'Inactive this cycle')+'</p>'+button('CpuTx','Transistors ↗'):'<h4>Inspect a block</h4><p>Click any block to inspect or drill down to gate sheets and CMOS transistors.</p>';
@@ -365,14 +367,15 @@ const CpuDraw=(()=>{
     if(typeof CmosTx==='undefined')return;
     const s=run?.sim,a=s?.active||{},f=a.IF,i=a.ID,x=a.EX,m=a.MEM,w=a.WB;
     const opB=x?.f==='R'||x?.f==='B'?x.b:x?.imm;
-    const map={1:['Add','Next_PC',32,s?.pc||0,4,0],2:['Register','PC',32,f?.pc||0,0,1],3:['ROM','Instruction_ROM',32,f?.word||0,0,1],
-      4:['Nand','Control_PLA',7,i?.word||0,(i?.word||0)>>>1,0],5:['RegFile','Registers',32,x?.a||0,x?.b||0,1],
-      6:['Mux','ImmGen',32,i?.word||0,i?.imm||0,1],7:['And','Interlock',1,s?.stall?1:0,1,0],
-      8:['Xor','Branch_Cmp',32,x?.a||0,x?.b||0,x?.taken?1:0],9:['Mux','Operand_A_MUX',32,x?.a||0,m?.val||0,0],
-      10:['Mux','Operand_B_MUX',32,x?.b||0,x?.imm||0,x?.f==='R'||x?.f==='B'?0:1],11:['Add','ALU',32,x?.a||0,opB||0,x?.op==='SUB'?1:0],
-      12:['Mul','MUL_DIV_CSA',32,x?.a||0,x?.b||0,0],13:['Add','LSU_Addr_Adder',32,x?.a||0,x?.imm||0,0],
-      14:['RAM','Data_RAM',32,m?.val||0,m?.b||0,m?.size?1:0],15:['Mux','Writeback_MUX',32,w?.val||0,m?.val||0,w?.size?1:0],
-      16:['Register','Retire_Latch',32,w?.val||0,0,1]}[id];
+    const map=[,
+      ['Add','Next_PC',32,s?.pc||0,4,0],['Register','PC',32,f?.pc||0,0,1],['ROM','Instr_ROM',32,f?.word||0,0,1],
+      ['Nand','Control_PLA',7,i?.word||0,(i?.word||0)>>>1,0],['RegFile','Registers',32,x?.a||0,x?.b||0,1],
+      ['Mux','ImmGen',32,i?.word||0,i?.imm||0,1],['And','Interlock',1,s?.stall?1:0,1,0],
+      ['Xor','Branch_Cmp',32,x?.a||0,x?.b||0,x?.taken?1:0],['Mux','OpA_MUX',32,x?.a||0,m?.val||0,0],
+      ['Mux','OpB_MUX',32,x?.b||0,x?.imm||0,x?.f==='R'||x?.f==='B'?0:1],['Add','ALU',32,x?.a||0,opB||0,x?.op==='SUB'?1:0],
+      ['Mul','MUL_DIV',32,x?.a||0,x?.b||0,0],['Add','LSU_Adder',32,x?.a||0,x?.imm||0,0],
+      ['RAM','Data_RAM',32,m?.val||0,m?.b||0,m?.size?1:0],['Mux','WB_MUX',32,w?.val||0,m?.val||0,w?.size?1:0],
+      ['Register','Retire',32,w?.val||0,0,1]][id];
     if(map) CmosTx.open(root,{type:map[0],partName:map[1],sheetName:'CPU · '+settings.isa,node:settings.node,width:map[2],a:map[3],b:map[4],sel:map[5]},()=>draw());
   }
   function openTxPart(n){
@@ -599,6 +602,13 @@ const CpuDraw=(()=>{
     const s=get();
     bind('Select',e=>go(+e.target.value),'onchange');
     root.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(+b.dataset.go));
+    bind('Lvl0',()=>go(0));
+    bind('Lvl1',()=>go(sheet||1));
+    bind('Lvl2',()=>{
+      if(!sheet) return openCpuTx(sel||11);
+      const p=find(sel)||get().n.find(x=>!D.child(d,x)&&!['Input','Output','Constant','Slice','Join','SignExt','Assert'].includes(x.t));
+      if(p) openTxPart(p);
+    });
     bind('New',newSheet);
     bind('Tpl',e=>{
       const k=e.target.value;if(!k)return;
@@ -730,12 +740,16 @@ const CpuDraw=(()=>{
     const status=err||(live?'Live EX inputs · ':'')+(top?(sim.done?(sim.trap?'Trap · '+sim.trap:'Program complete · reference matched'):sim.event||'Reference check active'):
       pending?'Wiring '+find(pending.id).name+(pending.out?'.'+pending.out:'')+' · select an input':'Connected · '+Object.entries(probe.out).map(([k,v])=>k+' = '+v).join(' · '));
     const sheets=[icOption(0,'CPU · '+settings.isa,sheet),...d.map(s=>icOption(s.id,s.name,sheet))].join('');
-    const pills='<div class="ic-actions" style="margin:0 0 8px"><small>Sheets:</small>'+
-      [[0,'CPU'],...d.map(x=>[x.id,x.name])].map(([id,nm])=>'<button data-go="'+id+'" aria-pressed="'+(id===sheet)+'" style="'+(id===sheet?'border-color:var(--cyan);color:var(--cyan)':'')+'">'+esc(nm)+'</button>').join('')+'</div>';
+    const lvlBar='<div class="ic-actions"><small>Level:</small>'+
+      '<button id="dgLvl0" aria-pressed="'+top+'" class="'+(top?'dg-on':'')+'">1. Arch</button> › '+
+      '<button id="dgLvl1" aria-pressed="'+!top+'" class="'+(!top?'dg-on':'')+'">2. Gates'+(top?'':' ('+esc(s.name)+')')+'</button> › '+
+      '<button id="dgLvl2">3. CMOS ↘</button></div>';
+    const pills='<div class="ic-actions"><small>Sheets:</small>'+
+      [[0,'CPU'],...d.map(x=>[x.id,x.name])].map(([id,nm])=>'<button data-go="'+id+'" aria-pressed="'+(id===sheet)+'" class="'+(id===sheet?'dg-on':'')+'">'+esc(nm)+'</button>').join('')+'</div>';
     const stimBar=!top&&!live?D.inputs(s).slice(0,6).map(n=>n.w===1
       ?'<button data-stim="'+n.id+'">'+esc(n.name)+'='+n.v+'</button>'
       :'<label>'+esc(n.name)+'<input data-stim="'+n.id+'" style="width:68px" value="'+n.v+'"></label>').join(''):'';
-    root.innerHTML=pills+'<div class="ic-actions dg-tools"><select aria-label="Schematic sheet" id="dgSelect">'+sheets+'</select>'+
+    root.innerHTML=lvlBar+pills+'<div class="ic-actions dg-tools"><select aria-label="Schematic sheet" id="dgSelect">'+sheets+'</select>'+
       (top?'':button('Top','CPU'))+button('New','New sheet')+
       '<select aria-label="Starter template" id="dgTpl"><option value="">+ Template…</option><option value="Ripple4">4-bit Ripple Adder</option><option value="Bht2">2-bit Branch Predictor</option><option value="RegBench">32x32 RegFile ALU</option><option value="ImmGen">RV32I ImmGen</option><option value="FullAlu">Full RV32I ALU</option></select>'+
       button('Undo','Undo',!undo.length)+button('Redo','Redo',!redo.length)+

@@ -1897,8 +1897,10 @@ suite('CPU schematic digital design',async()=>{
     check('clicking MOSFET displays V_GS and R_on inspector',(await page.locator('#cpu-view').innerText()).includes('MOSFET Mp1'));
     await page.click('#txCpu');
     await page.locator('#dgBoard g[data-id="5"]').click();
-    await page.click('#dgCpuTx');
-    check('CPU Registers drills down to 8T 2R1W RF bitcell with 32-bit slice selector',await page.isVisible('#txBit')&&(await page.locator('#cpu-view').innerText()).includes('8T 2R1W'));
+    await page.click('#dgLvl2');
+    check('CPU Registers drills down via 3-level bar to 8T 2R1W RF bitcell with clickable 32-bit strip',await page.isVisible('#txBit')&&await page.isVisible('[data-bit="3"]')&&(await page.locator('#cpu-view').innerText()).includes('8T 2R1W'));
+    await page.click('[data-bit="3"]');
+    check('clicking bit strip switches active CMOS bit slice',await page.locator('#txBit').inputValue()==='3');
     await page.click('#txBack');
     await page.selectOption('#dgSelect','2');
     await page.click('#dgStep');

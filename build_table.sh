@@ -94,7 +94,7 @@ def pool_markup(block):
     def index(match):
         key = match[1]
         return 'uiMarkup[%d]' % fragments.setdefault(key, len(fragments))
-    return re.sub(r"'(<[^'\\\n]{16,})'(?![ \t]*:)", index, block[0])
+    return re.sub(r"'(<[^'\\\n]{16,})'", index, block[0])
 
 def pool_render_text(block):
     out = []
@@ -102,7 +102,7 @@ def pool_render_text(block):
         if '`' not in line:
             def rep(m):
                 q = m[0]
-                if q.startswith("'") and len(q) >= 30 and '\\' not in q and not re.match(r'[ \t]*:', line[m.end():]):
+                if q.startswith("'") and len(q) >= 30 and '\\' not in q and not (re.match(r'[ \t]*:', line[m.end():]) and not re.search(r'\?[ \t]*$', line[:m.start()])):
                     return 'uiMarkup[%d]' % fragments.setdefault(q[1:-1], len(fragments))
                 return q
             line = literal.sub(rep, line)
