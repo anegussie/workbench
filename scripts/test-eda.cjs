@@ -8,7 +8,7 @@ const path = require('node:path');
 const zlib = require('node:zlib');
 const {spawnSync} = require('node:child_process');
 const eda = require('./eda-flow.cjs');
-const {createBridgeServer, _storeTrace, _parseVcd, _vcdStore} = require('./wb-bridge.cjs');
+const {createBridgeServer, createStore, _storeTrace, _parseVcd} = require('./wb-bridge.cjs');
 
 let passed = 0, failed = 0;
 function check(label, ok, detail) {
@@ -250,7 +250,7 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(log)},'utf8'));`);
       const vres = await (await fetch(vbase + '/verify-sv', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({sv, tb: 'module tb; endmodule', activity: true})})).json();
       const sim = vres.stages.simulation;
       check('verify-sv captures VCD activity and stores it for /synth',
-        sim.status === 'pass' && sim.activityId && sim.activity.transitions === 5 && sim.activity.basis.includes('VCD') && _vcdStore.has(sim.activityId));
+        sim.status === 'pass' && sim.activityId && sim.activity.transitions === 5 && sim.activity.basis.includes('VCD') && !!vsrv._store.getVcd(sim.activityId));
     } finally { vsrv.close(); }
 
     console.log('\nFSM parser and per-property formal');
@@ -271,6 +271,15 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(log)},'utf8'));`);
     const pp = eda.runFormal({sv: fsv, depth: 4, perProperty: true}, bins);
     check('per-property formal proves each assertion independently',
       pp.ok && pp.perProperty && !pp.success && pp.properties.map(x => x.status).join() === 'fail,pass,pass' && /@@PROP 0/.test(pp.reports['formal.log']));
+
+    const storeDir = path.join(dir, 'store');
+    const st1 = createStore(storeDir);
+    const tid2 = st1.storeTrace([{cycle: 1, bus: ['1']}]);
+    const vid2 = st1.storeVcd(vcdSample);
+    const st2 = createStore(storeDir);
+    check('trace/VCD store persists across bridge restarts',
+      st2.getTrace(tid2)?.[0].cycle === 1 && st2.getVcd(vid2) === vcdSample && st2.counts().traces >= 1);
+    check('store rejects unknown ids without path traversal', st2.getTrace('../etc/passwd') === null && st2.getVcd('..%2f') === null);
 
     const srv = createBridgeServer({yosys: bins.yosys, sta: bins.sta, liberty: gz});
     await new Promise(r => srv.listen(0, '127.0.0.1', r));

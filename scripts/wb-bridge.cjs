@@ -12,23 +12,46 @@ const { execFileSync, spawnSync } = require('child_process');
 const { runPvtSignoffAgent } = require('./ic-signoff-agent.cjs');
 const { codesignSystem } = require('./sys-agent.cjs');
 const { runFlow, runFormal, parseFsm, discoverLibraries } = require('./eda-flow.cjs');
-// Full simulation traces are kept server-side and paged by the browser;
-// diagnostic logs stay capped and never carry WBTRACE frames.
-const traceStore = new Map(); let traceSeq = 0;
-function storeTrace(frames) {
-  const id = 't' + (++traceSeq) + '-' + Date.now().toString(36);
-  traceStore.set(id, frames);
-  while (traceStore.size > 8) traceStore.delete(traceStore.keys().next().value);
-  return id;
+// Full simulation traces and VCD captures are kept server-side, paged by the
+// browser, and persisted on disk so a bridge restart does not lose them.
+// Diagnostic logs stay capped and never carry WBTRACE frames.
+function createStore(dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  const traces = new Map(), vcds = new Map();
+  let seq = 0;
+  const seed = (map, kind, ext) => {
+    const files = fs.readdirSync(dir).filter(f => f.startsWith(kind + '-') && f.endsWith(ext))
+      .map(f => ({ f, mtime: fs.statSync(path.join(dir, f)).mtimeMs })).sort((a, b) => b.mtime - a.mtime).slice(0, 8);
+    for (const { f } of files.reverse()) map.set(f.slice(kind.length + 1, -ext.length), path.join(dir, f));
+  };
+  try { seed(traces, 'trace', '.json'); seed(vcds, 'vcd', '.vcd'); } catch {}
+  const prune = map => {
+    while (map.size > 8) {
+      const [id, file] = map.entries().next().value;
+      map.delete(id);
+      try { fs.rmSync(file, { force: true }); } catch {}
+    }
+  };
+  const put = (map, kind, prefix, ext, content) => {
+    const id = prefix + (++seq) + '-' + Date.now().toString(36);
+    const file = path.join(dir, kind + '-' + id + ext);
+    fs.writeFileSync(file, content);
+    map.set(id, file); prune(map);
+    return id;
+  };
+  return {
+    dir,
+    storeTrace: frames => put(traces, 'trace', 't', '.json', JSON.stringify(frames)),
+    getTrace: id => { const f = traces.get(id); if (!f) return null; try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } },
+    storeVcd: text => put(vcds, 'vcd', 'v', '.vcd', text),
+    getVcd: id => { const f = vcds.get(id); if (!f) return null; try { return fs.readFileSync(f, 'utf8'); } catch { return null; } },
+    counts: () => ({ traces: traces.size, vcds: vcds.size })
+  };
 }
-// VCD captures for activity-based power, kept beside traces (last 8).
-const vcdStore = new Map(); let vcdSeq = 0;
-function storeVcd(text) {
-  const id = 'v' + (++vcdSeq) + '-' + Date.now().toString(36);
-  vcdStore.set(id, text);
-  while (vcdStore.size > 8) vcdStore.delete(vcdStore.keys().next().value);
-  return id;
-}
+const defaultStoreDir = () => process.env.WB_STORE_DIR || path.join(os.tmpdir(), 'wb-bridge-store');
+const defaultStore = createStore(defaultStoreDir());
+const storeTrace = frames => defaultStore.storeTrace(frames);
+const storeVcd = text => defaultStore.storeVcd(text);
 function parseVcd(text) {
   const names = new Map(), counts = new Map(); let scope = '', inValues = false, transitions = 0;
   for (const raw of String(text).split('\n')) {
@@ -72,7 +95,8 @@ function createBridgeServer(opts = {}) {
   const iverilogBin = findBin('iverilog', opts.iverilog), vvpBin = findBin('vvp', opts.vvp), verilatorBin = findBin('verilator', opts.verilator);
   const yosysBin = findBin('yosys', opts.yosys), staBin = findBin('sta', opts.sta);
   const libraries = discoverLibraries(typeof opts.liberty === 'string' ? opts.liberty.split(',') : []);
-  return http.createServer(async (req, res) => {
+  const store = opts.storeDir || process.env.WB_STORE_DIR ? createStore(opts.storeDir || process.env.WB_STORE_DIR) : defaultStore;
+  const server = http.createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -86,12 +110,12 @@ function createBridgeServer(opts = {}) {
     try {
       if (req.method === 'GET' && req.url === '/health') {
         return send(200, { ok: true, service: 'wb-bridge', ngspice: !!ngspiceBin, iverilog: !!(iverilogBin && vvpBin), verilator: !!verilatorBin,
-          yosys: !!yosysBin, sta: !!staBin, formal: !!yosysBin,
+          yosys: !!yosysBin, sta: !!staBin, formal: !!yosysBin, store: store.counts(), storeDir: store.dir,
           libraries: libraries.map(({ id, name, demo }) => ({ id, name, demo: !!demo })) });
       }
       if (req.method === 'GET' && req.url.startsWith('/trace')) {
         const q = new URL(req.url, 'http://127.0.0.1').searchParams;
-        const frames = traceStore.get(q.get('id') || '');
+        const frames = store.getTrace(q.get('id') || '');
         if (!frames) return send(404, { error: 'Unknown or expired trace id (bridge keeps the last 8 runs)' });
         const from = Math.max(0, q.get('from') | 0), to = Math.min(frames.length, Math.max(from, q.get('to') | 0 || from + 1000), from + 2000);
         return send(200, { id: q.get('id'), from, to, total: frames.length, frames: frames.slice(from, to) });
@@ -108,7 +132,7 @@ function createBridgeServer(opts = {}) {
       if (req.method === 'POST' && req.url === '/synth') {
         const body = await readJson(req);
         if (body.activityId) {
-          const vcd = vcdStore.get(body.activityId);
+          const vcd = store.getVcd(body.activityId);
           if (vcd) { body.activityVcd = vcd; body.activityBasis = 'VCD toggle activity from Icarus simulation'; }
         }
         return send(200, runFlow(body, { yosys: yosysBin, sta: staBin, libraries, timeout: opts.timeout }));
@@ -158,7 +182,7 @@ function createBridgeServer(opts = {}) {
               const text=fs.readFileSync(vcdPath,'utf8');
               const summary=parseVcd(text);
               stages.simulation.activity={...summary,bytes:text.length,basis:'VCD toggle activity from Icarus simulation'};
-              if(text.length<=16*1024*1024)stages.simulation.activityId=storeVcd(text);
+              if(text.length<=16*1024*1024)stages.simulation.activityId=store.storeVcd(text);
               else stages.simulation.activityNote='VCD exceeds 16 MB bridge capture limit';
             }catch{}
           }
@@ -200,6 +224,8 @@ function createBridgeServer(opts = {}) {
       return send(500, { error: err.message });
     }
   });
+  server._store = store;
+  return server;
 }
 
 if (require.main === module) {
@@ -214,4 +240,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createBridgeServer, _traceStore: traceStore, _storeTrace: storeTrace, _vcdStore: vcdStore, _parseVcd: parseVcd };
+module.exports = { createBridgeServer, createStore, _storeTrace: storeTrace, _storeVcd: storeVcd, _parseVcd: parseVcd };
