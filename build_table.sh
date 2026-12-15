@@ -102,15 +102,14 @@ def pool_render_text(block):
         if '`' not in line:
             def rep(m):
                 q = m[0]
-                if q.startswith("'") and len(q) >= 42 and '\\' not in q and not re.match(r'[ \t]*:', line[m.end():]):
+                if q.startswith("'") and len(q) >= 28 and '\\' not in q and not re.match(r'[ \t]*:', line[m.end():]):
                     return 'uiMarkup[%d]' % fragments.setdefault(q[1:-1], len(fragments))
                 return q
             line = literal.sub(rep, line)
         out.append(line)
     return '\n'.join(out)
 
-body = re.sub(r'^function (?:render\w+|\w+Report)\([^\n]*\{\n.*?^\}', pool_render_text, body, flags=re.M | re.S)
-body = re.sub(r'^function (?:(?:ic|sch|ana|ant|dsp|pcb|eng|cpu)\w+)\([^\n]*\{\n.*?^\}', pool_markup, body, flags=re.M | re.S)
+body = re.sub(r'^function (?:render\w+|\w+Report|(?:ic|sch|ana|ant|dsp|pcb|eng|cpu)\w+)\([^\n]*\{\n.*?^\}', pool_render_text, body, flags=re.M | re.S)
 body = re.sub(r'(?ms)^[ \t]*/\*(?:(?!\*/).)*\*/[ \t]*$', '', body)
 # Academy data is initialized after elementReady. Pool long static labels,
 # descriptions and SVG only. Formula functions stay in the plain script.
@@ -133,6 +132,7 @@ def inline_module(match):
     if '</script' in source.lower():
         sys.exit('Cannot inline script: ' + path)
     if match.group(1).startswith(('workbench/', 'studio/')):
+        source = re.sub(r'^[ \t]*function (?:render|draw|cpu|ic|sch|sheet|export)\w*\([^\n]*\{\n.*?^[ \t]*\}', pool_render_text, source, flags=re.M | re.S)
         source = re.sub(r'^[ \t]*function \w+\([^\n]*\{\n.*?^[ \t]*\}', pool_markup, source, flags=re.M | re.S)
     return '<script>\n' + compact(source.rstrip()) + '\n</script>'
 

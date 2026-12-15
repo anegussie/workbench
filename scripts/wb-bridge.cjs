@@ -12,9 +12,9 @@ const { execFileSync } = require('child_process');
 const { runPvtSignoffAgent } = require('./ic-signoff-agent.cjs');
 const { codesignSystem } = require('./sys-agent.cjs');
 
-function findNgspice(explicit) {
+function findBin(name, explicit) {
   if (explicit && fs.existsSync(explicit)) return explicit;
-  try { return execFileSync('which', ['ngspice'], { encoding: 'utf8' }).trim(); } catch {}
+  try { return execFileSync('which', [name], { encoding: 'utf8' }).trim(); } catch {}
   return null;
 }
 
@@ -33,7 +33,8 @@ function readJson(req, maxBytes = 2_000_000) {
 }
 
 function createBridgeServer(opts = {}) {
-  const ngspiceBin = findNgspice(opts.ngspice);
+  const ngspiceBin = findBin('ngspice', opts.ngspice);
+  const iverilogBin = findBin('iverilog'), vvpBin = findBin('vvp'), verilatorBin = findBin('verilator');
   return http.createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
@@ -47,7 +48,27 @@ function createBridgeServer(opts = {}) {
 
     try {
       if (req.method === 'GET' && req.url === '/health') {
-        return send(200, { ok: true, service: 'wb-bridge', ngspice: !!ngspiceBin });
+        return send(200, { ok: true, service: 'wb-bridge', ngspice: !!ngspiceBin, iverilog: !!(iverilogBin && vvpBin), verilator: !!verilatorBin });
+      }
+      if (req.method === 'POST' && req.url === '/verify-sv') {
+        const { sv, tb } = await readJson(req);
+        if (typeof sv !== 'string' || !sv.trim()) return send(400, { error: 'Missing SystemVerilog source' });
+        if (!(iverilogBin && vvpBin) && !verilatorBin) {
+          return send(503, { ok: false, tool: 'none', error: 'Install iverilog or verilator on PATH for local RTL verification' });
+        }
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-sv-'));
+        try {
+          fs.writeFileSync(path.join(dir, 'design.sv'), sv + '\n' + (tb || ''), 'utf8');
+          if (iverilogBin && vvpBin && tb) {
+            execFileSync(iverilogBin, ['-g2012', '-o', 'sim.vvp', 'design.sv'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+            const out = execFileSync(vvpBin, ['sim.vvp'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+            return send(200, { ok: /PASS/.test(out), tool: 'iverilog', summary: out.split('\n').pop() || 'OK', log: out });
+          }
+          const out = execFileSync(verilatorBin, ['--lint-only', '-Wall', 'design.sv'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+          return send(200, { ok: true, tool: 'verilator', summary: out || 'Lint clean', log: out });
+        } finally {
+          fs.rmSync(dir, { recursive: true, force: true });
+        }
       }
       if (req.method === 'POST' && req.url === '/run-ngspice') {
         const { deck } = await readJson(req);

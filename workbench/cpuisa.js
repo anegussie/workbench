@@ -179,8 +179,15 @@ function cpuStepSim(s) {
     if (s.forwarding && wb?.rd===r) { s.bypass.push(['WB',operand,r]); paths.push('WB → EX x'+r); return wb.val; }
     return s.regs[r];
   }
-  const ex=x?cpuExecute(x,read(x.rs1,'A'),read(x.rs2,'B')):null;
-  if (s.arithmetic && ex && ['ADD','ADDI','SUB'].includes(ex.op))
+  const xi=x&&s.immgen&&!'RFT'.includes(x.f)?{...x,imm:x.f==='H'?s.immgen(x.word)&31:s.immgen(x.word)}:x;
+  const ex=xi?cpuExecute(xi,read(xi.rs1,'A'),read(xi.rs2,'B')):null;
+  if (s.fullAlu && ex) {
+    const code={ADD:0,ADDI:0,SUB:1,SLL:2,SLLI:2,SLT:3,SLTI:3,SLTU:4,SLTIU:4,XOR:5,XORI:5,SRL:6,SRLI:6,SRA:7,SRAI:7,OR:8,ORI:8,AND:9,ANDI:9}[ex.op];
+    if (code!=null) {
+      const rhs=ex.f==='R'?ex.b:ex.imm;
+      ex.val=s.fullAlu(ex.a,(code===2||code===6||code===7)?rhs&31:rhs,code);
+    }
+  } else if (s.arithmetic && ex && ['ADD','ADDI','SUB'].includes(ex.op))
     ex.val=s.arithmetic(ex.a,ex.op==='ADDI'?ex.imm:ex.b,ex.op==='SUB');
   if (s.branch && ex && ex.f==='B') {
     ex.taken=!!s.branch(ex.a,ex.b,(ex.word>>>12)&7);

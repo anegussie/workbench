@@ -288,6 +288,16 @@ const chk=dig.compile(td,23);
 assert.deepEqual([...chk.evaluate({ok:1}).failed],[]);
 assert.deepEqual([...chk.evaluate({ok:0}).failed],['inv']);
 assert.match(chk.rtl(),/assert\(n2\)/);
+
+// Stuck-at fault injection (SA0/SA1), ImmGen & FullAlu live RV32I core bindings
+const faulted=dig.initial();
+faulted[0].n[5].f={sel:1}; // Force AddSub mux select SA1 (always subtract)
+const fUnit=dig.arithmetic(faulted);
+assert.equal(fUnit.exec(10,3,false),7);
+assert.throws(()=>simulate({...settings,asm:cpu.cpuSimPrograms.sum10.asm,unit:fUnit}),/val mismatch/);
+td.push(dig.template('ImmGen',24),dig.template('FullAlu',25));
+const igUnit=dig.immgen(td), faUnit=dig.fullAlu(td);
+assert.equal(simulate({...settings,asm,stages:5,forwarding:true,unit,branch:brUnit,hazard:hzUnit,immgen:igUnit,fullAlu:faUnit}).trap,null);
 if(rtlDir){
   function verify(code,expected,negative=false){
     const cwd=path.resolve(rtlDir);

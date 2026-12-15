@@ -115,6 +115,8 @@ const Digital=(()=>{
           n.w<1||n.w>32||n.x<0||n.y<0||n.x>5000||n.y>5000||n.v<0||n.v>0xffffffff||
           n.q!=null&&(!Number.isInteger(n.q)||n.q<1||n.q>32)||
           n.m!=null&&(!Array.isArray(n.m)||n.m.length>16||!n.m.every(x=>Number.isInteger(x)&&x>=0&&x<=0xffffffff))||
+          n.f!=null&&(typeof n.f!=='object'||Array.isArray(n.f)||!Object.entries(n.f).every(([k,v])=>validName(k)&&(v===0||v===1)))||
+          n.wx!=null&&(typeof n.wx!=='object'||Array.isArray(n.wx)||!Object.entries(n.wx).every(([k,v])=>validName(k)&&Number.isInteger(v)&&v>=0&&v<=5000))||
           !n.i||typeof n.i!=='object'||Array.isArray(n.i)||
           !Object.entries(n.i).every(([k,v])=>validName(k)&&validRef(v))) throw Error('Invalid part '+n.name);
       }
@@ -222,7 +224,10 @@ const Digital=(()=>{
       for(let cur=maxNode;cur&&!critical.has(cur);cur=prevCrit[cur]) critical.add(cur);
       function evaluate(input={},state={}){
         const v={},vo={},out={},next={},failed=[];
-        const rd=(n,k)=>{const r=parseRef(n.i[k]);return r.out&&vo[r.id]?vo[r.id][r.out]:v[r.id];};
+        const rd=(n,k)=>{
+          if(n.f&&Object.hasOwn(n.f,k)) return n.f[k]?mask(ports(d,n).pins[k]||n.w):0;
+          const r=parseRef(n.i[k]);return r.out&&vo[r.id]?vo[r.id][r.out]:v[r.id];
+        };
         for(const n of order){
           const {id,t,w}=n, a=rd(n,'a'),b=rd(n,'b');
           let x;
@@ -370,6 +375,18 @@ const Digital=(()=>{
       'HazardUnit needs combinational rs1[5], rs2[5], ex_rd[5], ex_load[1], mem_rd[5], fwd[1] → stall[1]');
     return unit&&{...unit,exec:(rs1,rs2,ex_rd,ex_load,mem_rd,fwd)=>!!unit.evaluate({rs1,rs2,ex_rd,ex_load:+!!ex_load,mem_rd,fwd:+!!fwd}).out.stall};
   }
+  function immgen(d){
+    const s=d.find(x=>x.name==='ImmGen');
+    if(!s) return null;
+    const unit=bindSheet(d,s.id,[['word',32,1],['imm',32,0]],'ImmGen needs combinational word[32] → imm[32]');
+    return unit&&{...unit,exec:word=>unit.evaluate({word:word>>>0}).out.imm|0};
+  }
+  function fullAlu(d){
+    const s=d.find(x=>x.name==='FullAlu');
+    if(!s) return null;
+    const unit=bindSheet(d,s.id,[['a',32,1],['b',32,1],['op',4,1],['y',32,0]],'FullAlu needs combinational a[32], b[32], op[4] → y[32]');
+    return unit&&{...unit,exec:(a,b,op)=>unit.evaluate({a:a>>>0,b:b>>>0,op:op&15}).out.y|0};
+  }
   function truthTable(unit){
     if(unit.sequential) return null;
     const ins=inputs(unit.s),outs=outputs(unit.s);
@@ -423,6 +440,46 @@ const Digital=(()=>{
       item(11,'Mux',730,60,2,'sat_up',{a:7,b:5,sel:9}),item(12,'Mux',960,140,2,'next_st',{a:13,b:11,sel:1}),
       item(13,'Mux',730,230,2,'sat_dn',{a:8,b:3,sel:10}),
       item(14,'Slice',730,410,2,'msb',{a:6},1,1),item(15,'Output',960,418,1,'pred',{a:14})]};
+    if(kind==='ImmGen') return {id,name:'ImmGen',n:[
+      item(1,'Input',24,180,32,'word',{},0x00500093),item(2,'Constant',24,320,1,'z1',{},0),item(3,'Constant',24,420,12,'z12',{},0),
+      item(4,'Slice',220,20,32,'i12',{a:1},20,12),item(5,'SignExt',430,20,12,'immI',{a:4},0,32),
+      item(6,'Slice',220,120,32,'s_lo',{a:1},7,5),item(7,'Slice',220,210,32,'s_hi',{a:1},25,7),
+      item(8,'Join',430,150,12,'s12',{hi:7,lo:6},5),item(9,'SignExt',640,150,12,'immS',{a:8},0,32),
+      item(10,'Slice',220,310,32,'u20',{a:1},12,20),item(11,'Join',430,310,32,'immU',{hi:10,lo:3},12),
+      item(12,'Slice',220,420,32,'b11',{a:1},7,1),item(13,'Slice',220,510,32,'b4_1',{a:1},8,4),
+      item(14,'Slice',220,600,32,'b10_5',{a:1},25,6),item(15,'Slice',220,690,32,'sgn',{a:1},31,1),
+      item(16,'Join',430,490,5,'b5',{hi:13,lo:2},1),item(17,'Join',640,540,11,'b11j',{hi:14,lo:16},5),
+      item(18,'Join',850,510,12,'b12j',{hi:12,lo:17},11),item(19,'Join',1060,550,13,'b13',{hi:15,lo:18},12),
+      item(20,'SignExt',1270,550,13,'immB',{a:19},0,32),
+      item(21,'Slice',220,790,32,'j19',{a:1},12,8),item(22,'Slice',220,880,32,'j11',{a:1},20,1),
+      item(23,'Slice',220,970,32,'j10',{a:1},21,10),item(24,'Join',430,930,11,'j11j',{hi:23,lo:2},1),
+      item(25,'Join',640,900,12,'j12j',{hi:22,lo:24},11),item(26,'Join',850,860,20,'j20',{hi:21,lo:25},12),
+      item(27,'Join',1060,820,21,'j21',{hi:15,lo:26},20),item(28,'SignExt',1270,820,21,'immJ',{a:27},0,32),
+      item(29,'Slice',220,1080,32,'op',{a:1},0,7),
+      item(30,'Constant',220,1180,7,'cS',{},35),item(31,'Constant',220,1270,7,'cB',{},99),
+      item(32,'Constant',220,1360,7,'cJ',{},111),item(33,'Constant',220,1450,7,'cLUI',{},55),item(34,'Constant',220,1540,7,'cAU',{},23),
+      item(35,'Equal',460,1140,7,'isS',{a:29,b:30}),item(36,'Equal',460,1240,7,'isB',{a:29,b:31}),
+      item(37,'Equal',460,1340,7,'isJ',{a:29,b:32}),item(38,'Equal',460,1440,7,'isL',{a:29,b:33}),
+      item(39,'Equal',460,1540,7,'isA',{a:29,b:34}),item(40,'Or',680,1480,1,'isU',{a:38,b:39}),
+      item(41,'Mux',880,100,32,'mIS',{a:5,b:9,sel:35}),item(42,'Mux',1100,220,32,'mISB',{a:41,b:20,sel:36}),
+      item(43,'Mux',1320,320,32,'mISBU',{a:42,b:11,sel:40}),item(44,'Mux',1540,420,32,'mAll',{a:43,b:28,sel:37}),
+      item(45,'Output',1760,428,32,'imm',{a:44})]};
+    if(kind==='FullAlu') return {id,name:'FullAlu',n:[
+      item(1,'Input',24,60,32,'a',{},12),item(2,'Input',24,200,32,'b',{},5),item(3,'Input',24,340,4,'op',{},0),
+      item(4,'Constant',24,460,31,'z31',{},0),item(5,'Constant',24,560,32,'z32',{},0),
+      item(6,'Slice',240,480,4,'lo2',{a:3},0,2),item(7,'Slice',240,580,4,'hi2',{a:3},2,2),
+      item(8,'Add',240,20,32,'add',{a:1,b:2}),item(9,'Sub',240,120,32,'sub',{a:1,b:2}),
+      item(10,'Shl',240,220,32,'sll',{a:1,b:2}),item(11,'SLess',240,320,32,'slt1',{a:1,b:2}),
+      item(12,'Join',460,320,32,'slt',{hi:4,lo:11},1),
+      item(13,'Less',240,700,32,'sltu1',{a:1,b:2}),item(14,'Join',460,700,32,'sltu',{hi:4,lo:13},1),
+      item(15,'Xor',240,800,32,'x_op',{a:1,b:2}),item(16,'Shr',240,900,32,'srl',{a:1,b:2}),
+      item(17,'Sra',240,1000,32,'sra',{a:1,b:2}),item(18,'Or',240,1100,32,'o_op',{a:1,b:2}),
+      item(19,'And',240,1200,32,'a_op',{a:1,b:2}),
+      item(20,'Mux4',680,100,32,'g0',{a:8,b:9,c:10,d:12,sel:6}),
+      item(21,'Mux4',680,780,32,'g1',{a:14,b:15,c:16,d:17,sel:6}),
+      item(22,'Mux4',680,1120,32,'g2',{a:18,b:19,c:5,d:5,sel:6}),
+      item(23,'Mux4',920,560,32,'pick',{a:20,b:21,c:22,d:5,sel:7}),
+      item(24,'Output',1140,568,32,'y',{a:23})]};
     return {id,name:'RegBench',n:[
       item(1,'Input',24,32,5,'rs1',{},1),item(2,'Input',24,132,5,'rs2',{},2),
       item(3,'Input',24,232,5,'rd',{},1),item(4,'Input',24,332,32,'imm',{},7),
@@ -447,5 +504,5 @@ const Digital=(()=>{
     }
     return hdr.join('\n')+'\n';
   }
-  return {bench,initial,template,vcd,library,item,ports,driverWidth,parseRef,child,inputs,outputs,compile,arithmetic,branch,hazard,truthTable,validate,validName,cut,sext};
+  return {bench,initial,template,vcd,library,item,ports,driverWidth,parseRef,child,inputs,outputs,compile,arithmetic,branch,hazard,immgen,fullAlu,truthTable,validate,validName,cut,sext};
 })();

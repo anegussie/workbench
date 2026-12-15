@@ -78,19 +78,28 @@ const CpuDraw=(()=>{
     go(5);
     if(i){live={rs1:i.rs1,rs2:i.rs2,ex_rd:x?.rd||0,ex_load:+(x?.f==='L'&&!!x?.size),mem_rd:m?.rd||0,fwd:+!!settings.forwarding};draw();}
   }
+  function openImm(){
+    let s=d.find(x=>x.name==='ImmGen');
+    if(!s){const id=Math.max(...d.map(x=>x.id))+1;d.push(s=D.template('ImmGen',id));}
+    const i=run?.sim.active?.ID;
+    go(s.id);
+    if(i){live={word:i.word>>>0};draw();}
+  }
   function config(){
     return JSON.stringify([settings.isa,settings.stages,settings.forwarding,cpuSource(settings)]);
   }
   function prepare(){
     if (run && run.signature===config()) return run;
-    const alu=D.arithmetic(d),branch=D.branch(d),hazard=D.hazard(d);
+    const alu=D.arithmetic(d),branch=D.branch(d),hazard=D.hazard(d),immgen=D.immgen(d),fullAlu=D.fullAlu(d);
     syncPpa();
     const make=()=>cpuCreateSim(cpuSource(settings),settings.forwarding,settings.stages,settings.isa);
     const sim=make(),ref=make();
     sim.arithmetic=alu.exec;
     if(branch) sim.branch=branch.exec;
     if(hazard) sim.hazard=hazard.exec;
-    return run={signature:config(),unit:alu,alu,branch,hazard,sim,ref,waves:[],error:''};
+    if(immgen) sim.immgen=immgen.exec;
+    if(fullAlu) sim.fullAlu=fullAlu.exec;
+    return run={signature:config(),unit:alu,alu,branch,hazard,immgen,fullAlu,sim,ref,waves:[],error:''};
   }
   function hitBreak(s){
     const b=brk.trim().toLowerCase();
@@ -135,7 +144,7 @@ const CpuDraw=(()=>{
     block(3,28,328,'Instruction ROM',fmt(f?.word),f?.text,f);
     block(4,246,76,'Control',i?.op,'Decode opcode and register fields',i);
     block(5,246,202,'Registers',i?'x'+i.rs1+'   x'+i.rs2:'',i?.text,i);
-    block(6,246,328,'Immediate',fmt(i?.imm),'Decoded immediate · '+(i?.imm??'—'),i&&!'RFT'.includes(i.f));
+    block(6,246,328,'Immediate ↗',fmt(i?.imm),'Decoded immediate · '+(i?.imm??'—'),i&&!'RFT'.includes(i.f));
     block(7,246,454,'Interlock ↗',stall?'STALL':pipe?'Ready':'Bypassed',s?.event||'Click to edit HazardUnit',pipe,stall?gold:cyan);
     block(8,480,76,'Branch / jump ↗',x?.taken?fmt(x.target):'Fall through',x?.text||'Click to edit BranchCmp',control,flush?red:cyan);
     block(9,480,202,'Operand A',fmt(x?.a),'Forwarded register A',x);
@@ -244,24 +253,26 @@ const CpuDraw=(()=>{
         const q=geometry(a),sx=a.x+166;
         const outIdx=ref.out&&q.outList.length>1?Math.max(0,q.outList.indexOf(ref.out)):0;
         const sy=a.y+(q.outList.length>1?portY(outIdx):q.mid),ey=y+py;
-        const midX=x-sx>34?sx+(x-sx)/2+(a.id%3-1)*9+j*5:sx+18;
-        const path=x-sx>34?'H'+midX+'V'+ey:'H'+(sx+18)+'V'+(Math.max(a.y+q.h,y+h)+20+j*6)+'H'+(x-20)+'V'+ey;
+        const midX=p.wx?.[k]??(x-sx>34?sx+(x-sx)/2+(a.id%3-1)*9+j*5:sx+18);
+        const path=(p.wx?.[k]!=null||x-sx>34)?'H'+midX+'V'+ey:'H'+(sx+18)+'V'+(Math.max(a.y+q.h,y+h)+20+j*6)+'H'+(x-20)+'V'+ey;
         const aw=D.driverWidth(d,a,ref.out);
         const wKey=id+':'+k,isSelW=selWire===wKey,val=ref.out&&probe?.vo?.[a.id]?probe.vo[a.id][ref.out]:probe?.v[a.id];
-        const wCrit=isCrit&&crit?.has(a.id);
-        const tone=aw!==pins[k]?red:isSelW?gold:sel===id||sel===a.id?gold:wCrit?red:val?cyan:'var(--muted)';
-        wires+=`<path data-wire="${wKey}" d="M${sx} ${sy}${path}H${x}" stroke="${tone}" stroke-width="${isSelW?4:pins[k]>1?3:1.6}" fill="none" style="cursor:pointer"><title>${esc(a.name+(ref.out?'.'+ref.out:'')+' → '+p.name+'.'+k+' · '+aw+'b · '+fmt(val,aw))}</title></path>`;
-        if(pins[k]>1){
-          const bx=Math.round(midX),by=Math.round((sy+ey)/2);
-          wires+=`<line x1="${bx-4}" y1="${by+4}" x2="${bx+4}" y2="${by-4}" stroke="${tone}" stroke-width="1.3"/><text x="${bx+5}" y="${by-2}" font-size="9" fill="${tone}">${pins[k]}</text>`;
-        }
+        const wCrit=isCrit&&crit?.has(a.id),sa=p.f&&Object.hasOwn(p.f,k)?p.f[k]:null;
+        const tone=sa!=null?red:aw!==pins[k]?red:isSelW?gold:sel===id||sel===a.id?gold:wCrit?red:val?cyan:'var(--muted)';
+        wires+=`<path data-wire="${wKey}" d="M${sx} ${sy}${path}H${x}" stroke="${tone}" stroke-width="${isSelW?4:pins[k]>1?3:1.6}" ${sa!=null?'stroke-dasharray="6 3"':''} fill="none" style="cursor:pointer"><title>${esc(a.name+(ref.out?'.'+ref.out:'')+' → '+p.name+'.'+k+' · '+aw+'b · '+(sa!=null?'SA'+sa:fmt(val,aw)))}</title></path>`;
+        const bx=Math.round(midX),by=Math.round((sy+ey)/2);
+        if(sa!=null) wires+=`<rect x="${bx-13}" y="${by-8}" width="26" height="15" rx="3" fill="${red}"/><text x="${bx}" y="${by+3}" text-anchor="middle" font-size="9" fill="#000">SA${sa}</text>`;
+        else if(pins[k]>1) wires+=`<line x1="${bx-4}" y1="${by+4}" x2="${bx+4}" y2="${by-4}" stroke="${tone}" stroke-width="1.3"/><text x="${bx+5}" y="${by-2}" font-size="9" fill="${tone}">${pins[k]}</text>`;
+        if(isSelW) wires+=`<circle data-wp="${wKey}" cx="${bx}" cy="${by}" r="6" fill="${gold}" stroke="var(--bg)" stroke-width="2" style="cursor:ew-resize"><title>Drag horizontally to route wire</title></circle>`;
       });
       parts+='</g>';
     }
     if(selWire){
       const [wid,wk]=selWire.split(':'),wn=find(+wid),ref=wn&&D.parseRef(wn.i[wk]),wa=ref&&find(ref.id);
-      info='<h4>Selected wire</h4><p>'+esc((wa?.name||'?')+(ref?.out?'.'+ref.out:'')+' → '+(wn?.name||'?')+'.'+wk)+'</p>'+
-        button('CutWire','Disconnect wire');
+      const sa=wn?.f&&Object.hasOwn(wn.f,wk)?wn.f[wk]:null;
+      info='<h4>Selected wire</h4><p>'+esc((wa?.name||'?')+(ref?.out?'.'+ref.out:'')+' → '+(wn?.name||'?')+'.'+wk)+(sa!=null?' · <strong>SA'+sa+'</strong>':'')+'</p>'+
+        '<div class="ic-actions">'+button('Sa0','Force SA0')+button('Sa1','Force SA1')+button('SaClr','Clear fault',sa==null)+button('CutWire','Disconnect')+'</div>'+
+        '<p><small>Drag the gold handle on the wire horizontally to adjust its routing channel.</small></p>';
     } else if(n){
       const {list,width:w,outList}=geometry(n);
       const field=(k,label,v)=>'<label>'+label+'<input id="dg'+k+'" value="'+esc(v)+'"></label>';
@@ -277,7 +288,7 @@ const CpuDraw=(()=>{
       if(outList.length>1) info+='<p>'+outList.map(k=>esc(k)+'='+fmt(probe?.vo?.[n.id]?.[k],D.driverWidth(d,n,k))).join(' · ')+'</p>';
       else info+='<p>Output '+fmt(probe?.v[n.id],w)+(unit?' · '+unit.depth[n.id]+' FO4':'')+'</p>';
       if(list.length) info+=icTable(['Pin','Driver'],list.map(k=>{const r=D.parseRef(n.i[k]),a=find(r.id);return [k,a?a.name+(r.out?'.'+r.out:''):'—'];}));
-      info+='<div class="ic-actions">'+button('Unwire','Clear inputs')+button('Copy','Duplicate')+button('Delete','Delete')+'</div>';
+      info+='<div class="ic-actions">'+button('Unwire','Clear inputs')+(w>=2&&w<=8&&n.t!=='Output'&&n.t!=='Assert'?button('Split','Split bits'):'')+button('Copy','Duplicate')+button('Delete','Delete')+'</div>';
     }else info='<h4>'+s.name+'</h4><p>Drag parts, click output → input to wire, click a wire to disconnect. Keys: Del, Esc, Ctrl+Z/Y.</p>';
     if(unit) info+='<p><small>Critical path: <strong>'+unit.fo4+' FO4</strong> · Area: <strong>'+unit.ge+' GE</strong></small></p>';
     const tt=unit&&D.truthTable(unit);
@@ -361,6 +372,26 @@ const CpuDraw=(()=>{
     }
     rename(get(),'Title');
     bind('CutWire',deleteSel);
+    const setFault=val=>{
+      if(!selWire)return;
+      const [wid,wk]=selWire.split(':'),wn=find(+wid);
+      if(!wn)return;
+      change(()=>{
+        if(val==null){if(wn.f){delete wn.f[wk];if(!Object.keys(wn.f).length)delete wn.f;}}
+        else{wn.f=wn.f||{};wn.f[wk]=val;}
+      });
+    };
+    bind('Sa0',()=>setFault(0));
+    bind('Sa1',()=>setFault(1));
+    bind('SaClr',()=>setFault(null));
+    bind('Split',()=>{
+      if(!n)return;
+      const s=get(),w=D.ports(d,n).width;
+      change(()=>{
+        let nextId=Math.max(0,...s.n.map(p=>p.id))+1;
+        for(let b=0;b<w;b++) s.n.push(D.item(nextId++,'Slice',n.x+220,n.y+b*92,w,n.name+'_b'+b,{a:n.id},b,1));
+      });
+    });
     bind('Remove',()=>{
       if(d.some(s=>s.n.some(p=>p.t==='@'+sheet)))return say('Remove instances of this sheet first.');
       change(()=>{d=d.filter(s=>s.id!==sheet);sheet=1;sel=0;});
@@ -395,8 +426,13 @@ const CpuDraw=(()=>{
   function board(){
     const svg=ui('dgBoard'),scroller=ui('dgScroll');
     const local=e=>new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());
-    let moving,panning;
+    let moving,panning,wpDrag;
     svg.onpointerdown=e=>{
+      if(e.target.dataset.wp){
+        const [wid,wk]=e.target.dataset.wp.split(':'),wn=find(+wid);
+        if(wn){wpDrag={wn,wk};svg.setPointerCapture(e.pointerId);}
+        return;
+      }
       if(e.target.dataset.wire){selWire=e.target.dataset.wire;sel=0;pending=null;draw();return;}
       const g=e.target.closest('g[data-id]'),id=+g?.dataset.id;
       if(!g){
@@ -405,7 +441,7 @@ const CpuDraw=(()=>{
         return;
       }
       if(!sheet){
-        if(id===11)openAlu();else if(id===8)openBranch();else if(id===7)openHazard();else select(id);
+        if(id===11)openAlu();else if(id===8)openBranch();else if(id===7)openHazard();else if(id===6)openImm();else select(id);
         return;
       }
       if(e.target.dataset.pin){connect(id,e.target.dataset.pin);return;}
@@ -415,6 +451,13 @@ const CpuDraw=(()=>{
       svg.setPointerCapture(e.pointerId);
     };
     svg.onpointermove=e=>{
+      if(wpDrag){
+        const vx=Math.max(24,Math.min(4900,Math.round(local(e).x/8)*8));
+        wpDrag.x=vx;
+        const h=svg.querySelector('[data-wp="'+wpDrag.wn.id+':'+wpDrag.wk+'"]');
+        if(h) h.setAttribute('cx',vx);
+        return;
+      }
       if(panning){
         const dx=e.clientX-panning.x,dy=e.clientY-panning.y;
         if(Math.abs(dx)+Math.abs(dy)>4) panning.moved=true;
@@ -437,8 +480,9 @@ const CpuDraw=(()=>{
         }
       }
     };
-    svg.onpointercancel=()=>{moving=panning=null;draw();};
+    svg.onpointercancel=()=>{moving=panning=wpDrag=null;draw();};
     svg.onpointerup=()=>{
+      if(wpDrag){const {wn,wk,x}=wpDrag;wpDrag=null;if(x!=null)change(()=>{wn.wx=wn.wx||{};wn.wx[wk]=x;},true);return;}
       if(panning){const moved=panning.moved;panning=null;if(!moved)select(0);return;}
       if(!moving)return;
       const {grp,p,dx,dy,shift}=moving;moving=null;
@@ -613,10 +657,19 @@ const CpuDraw=(()=>{
     bind('Vcd',()=>downloadText(sheet?s.name+'.vcd':'schematic.vcd',sheet?D.vcd(unit,sheetWaves):cpuVcd(run.waves,run.sim.cycle-run.waves.length+1),'text/plain'));
     bind('Bridge',async()=>{
       try{
-        const r=await fetch('http://127.0.0.1:8765/health');
+        const sv=sheet?unit.rtl():cpuRtl(settings,{alu:run.alu,branch:run.branch,hazard:run.hazard});
+        const tb=sheet?D.bench(unit,history):cpuBench(settings,cpuSource(settings));
+        const r=await fetch('http://127.0.0.1:8765/verify-sv',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sv,tb,name:sheet?'sheet_'+sheet:'rv32i_core'})});
         const j=await r.json();
-        say('Local bridge online · '+(j.status||'OK')+' · use scripts/cpu-cli.cjs --schematic --verify for Icarus/Verilator');
+        say((j.ok?'RTL PASS':'RTL FAIL')+' ('+(j.tool||'bridge')+') · '+(j.summary||j.error||''));
       }catch{say('Local bridge offline · start with: node scripts/wb-bridge.cjs --port 8765');}
+    });
+    bind('JumpErr',()=>{
+      if(!run?.waves?.length)return;
+      const sim={...run.sim,waves:run.waves};
+      cpuWaveView(root,sim);
+      ui('cpuBack').textContent='Back to schematic';
+      ui('cpuBack').onclick=draw;
     });
     if(sheet)inspector();
     board();
@@ -640,10 +693,10 @@ const CpuDraw=(()=>{
       :'<label>'+esc(n.name)+'<input data-stim="'+n.id+'" style="width:68px" value="'+n.v+'"></label>').join(''):'';
     root.innerHTML='<div class="ic-actions dg-tools"><select aria-label="Schematic sheet" id="dgSelect">'+sheets+'</select>'+
       (top?'':button('Top','CPU'))+button('New','New sheet')+
-      '<select aria-label="Starter template" id="dgTpl"><option value="">+ Template…</option><option value="Ripple4">4-bit Ripple Adder</option><option value="Bht2">2-bit Branch Predictor</option><option value="RegBench">32x32 RegFile ALU</option></select>'+
+      '<select aria-label="Starter template" id="dgTpl"><option value="">+ Template…</option><option value="Ripple4">4-bit Ripple Adder</option><option value="Bht2">2-bit Branch Predictor</option><option value="RegBench">32x32 RegFile ALU</option><option value="ImmGen">RV32I ImmGen</option><option value="FullAlu">Full RV32I ALU</option></select>'+
       button('Undo','Undo',!undo.length)+button('Redo','Redo',!redo.length)+
       button('Save','Save sheets')+button('Json','JSON')+button('Import','Import')+'<input hidden type="file" id="dgFile" accept=".json">'+
-      button('Svg','SVG')+button('Rtl','SystemVerilog',!!fault)+button('Tb',top?'Golden TB':'Testbench',!!fault||!!live)+button('Bridge','Bridge')+'</div>'+
+      button('Svg','SVG')+button('Rtl','SystemVerilog',!!fault)+button('Tb',top?'Golden TB':'Testbench',!!fault||!!live)+button('Bridge','Verify SV',!!fault)+'</div>'+
       '<div class="ic-bar">'+(live?button('UseInputs','Test inputs'):'')+button('Reset','Reset')+button('Step',top?'Step':'Clock ↑',!!err||sim?.done||!!live||cycle>=4096)+
       (top?button('Run','Run & compare',!!err||sim?.done)+'<input id="dgBrk" aria-label="Breakpoint" placeholder="Break: 0xPC|stall|branch" style="width:140px" value="'+esc(brk)+'">'+
         button('Program','Program')+button('Wave','Waves',!sim?.cycle)+button('Vcd','VCD',!sim?.cycle)+
@@ -651,7 +704,7 @@ const CpuDraw=(()=>{
         :button('Wave','Waves',!sheetWaves.length)+button('Vcd','VCD',!sheetWaves.length))+
       '<select aria-label="Number radix" id="dgRadix">'+[['hex','Hex'],['dec','Dec'],['signed','Signed'],['bin','Bin']].map(([v,l])=>icOption(v,l,radix)).join('')+'</select>'+
       '<strong>'+(top?'Cycle '+(sim?.cycle||0):'Clock '+cycle)+'</strong><output id="dgNote" '+(err?'role="alert"':'aria-live="polite"')+'>'+esc(message||status)+'</output>'+
-      (fault?.part?button('Locate','Locate'):'')+'</div>'+
+      (top&&run?.error&&run?.waves?.length?button('JumpErr','Inspect mismatch'):'')+(fault?.part?button('Locate','Locate'):'')+'</div>'+
       (stimBar?'<div class="ic-actions" style="margin:0 0 8px"><small>Inputs:</small>'+stimBar+'</div>':'')+
       '<div class="dg-layout">'+(top?'':'<aside class="dg-parts">'+palette()+'</aside>')+
       '<section class="dg-grid"><div class="ic-actions">'+button('Minus','−')+button('Fit','Fit')+button('Plus','+')+(top?'':button('Arrange','Arrange')+button('Crit',showCrit?'Crit: On':'Crit: Off'))+
