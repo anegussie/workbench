@@ -2142,7 +2142,7 @@ suite('CPU RTL editor and regression workbench',async()=>{
     ])));
     await reloadWorkbench(page);await visitTab(page,'cpu');await page.evaluate(()=>cpuGo('rtl'));
     await click('synth');
-    check('Pareto chart plots named revisions by area and Fmax',/prefix adder/.test(await page.innerText('#rtPanel'))&&await page.locator('#rtPanel svg circle').count()===3);
+    check('Pareto chart plots named revisions by area and Fmax',/prefix adder/.test(await page.innerText('#rtPanel'))&&await page.locator('#rtPanel svg circle').count()>=3);
     await page.evaluate(()=>document.querySelector('[data-revbtn="1"]').click());
     check('selecting a revision restores its recorded metrics',/ripple adder/.test(await page.innerText('#rtPanel'))&&/80/.test(await page.innerText('#rtPanel')));
     await click('coverage');
@@ -2171,6 +2171,12 @@ suite('CPU RTL editor and regression workbench',async()=>{
     await click('RevDiff');
     await page.waitForFunction(()=>document.querySelector('#rtPanel').innerText.includes('revision → current'));
     check('revision RTL diff loads hash-addressed source into compare view',/RTL diff · revision/.test(await page.innerText('#rtPanel')));
+    await click('coverage');
+    await page.waitForSelector('[data-directed-all]');
+    await page.locator('[data-directed-all]').click();
+    check('coverage closure creates directed tests for every uncovered category',await page.evaluate(()=>JSON.parse(projectFiles.getItem('pt.cpu.rtl.1.programs')).filter(c=>c.name.startsWith('Directed:')).length>=3));
+    await click('synth');
+    check('WNS trend renders across seeded revisions',/WNS trend/.test(await page.innerText('#rtPanel')));
     result='offline';await run();
     check('offline bridge is skipped with setup guidance',await page.isVisible('.rt-skipped')&&/wb-bridge/.test(await page.innerText('#rtPanel')));
     await page.setViewportSize({width:390,height:844});

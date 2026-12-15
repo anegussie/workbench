@@ -169,11 +169,13 @@ const RtlStudio=(()=>{
       ['Illegal instruction trap',exc.ILLEGAL,null],['ECALL trap',exc.ECALL,null],['EBREAK trap',exc.EBREAK,null]
     ];
     const catRows=cats.map(([label,n,tpl])=>'<tr><td>'+esc(label)+'</td><td>'+n+'</td><td>'+(n?'<span class="rt-pass">covered</span>':tpl?'<button data-directed="'+tpl+'">Create directed test</button>':'<span class="rt-fail">uncovered</span>')+'</td></tr>').join('');
+    const allTpl=[...new Set(cats.filter(c=>!c[1]&&c[2]).map(c=>c[2]))];
     return '<h4>Instruction coverage · '+(list.length-missing.length)+' / '+list.length+'</h4>'+
       '<progress value="'+(list.length-missing.length)+'" max="'+list.length+'"></progress>'+
       '<p>Golden traces for passing simulations · '+cycles+' cycles · '+stores+' stores · '+traps+' traps</p>'+
       '<p>Missing · '+esc(missing.join(' ')||'None')+'</p>'+
       '<h4>Functional coverage</h4><div class="scroll-x"><table class="pb-table"><thead><tr><th>Category</th><th>Count</th><th>Status</th></tr></thead><tbody>'+catRows+'</tbody></table></div>'+
+      (allTpl.length?'<p><button data-directed-all="'+esc(allTpl.join(','))+'">Create tests for all uncovered categories ('+allTpl.length+')</button></p>':'')+
       '<p><small>Stalls/flushes are recorded per cycle in the golden trace. Misalignment counts trap 5 (Data alignment).</small></p>'+
       '<h4>Runtime assertions</h4><p>x0 stays zero · aligned instruction address · no retirement on trap</p>'+
       '<p>'+cycles+' passing samples per assertion. Formal proof is separate.</p>'+
@@ -377,6 +379,15 @@ const RtlStudio=(()=>{
         }catch{snapDiff=null;}
         render();
       });
+      panel.querySelectorAll('[data-directed-all]').forEach(b=>b.onclick=()=>{
+        for(const k of b.dataset.directedAll.split(',')){
+          const tpl=directedTemplates[k];if(!tpl||cases.some(c=>c.name===tpl.name))continue;
+          const id='case-'+Date.now()+'-'+k;
+          cases.push({id,name:tpl.name,asm:tpl.asm,isa:s.isa});
+          tests[id]=tpl.name;selected.add(id);
+        }
+        view='tests';saveCases();
+      });
       panel.querySelectorAll('[data-directed]').forEach(b=>b.onclick=()=>{
         const tpl=directedTemplates[b.dataset.directed];if(!tpl)return;
         const id='case-'+Date.now();
@@ -502,6 +513,14 @@ const RtlStudio=(()=>{
         out+='<div>'+synthHistory.map((h2,i)=>'<button data-revbtn="'+i+'" aria-pressed="'+(synthRev===i)+'">'+esc(h2.name||('Revision '+(i+1)))+'</button>').join(' ')+'</div>';
         const sel=synthHistory[synthRev<0?0:Math.min(synthRev,synthHistory.length-1)];
         if(sel)out+=icTable(['Revision','Cells','Mapped area µm²','Depth','WNS ns','Fmax MHz','RTL'],[[sel.name||('Revision '+(synthRev<0?1:synthRev+1)),sel.cells??'—',sel.area==null?'—':num(sel.area),sel.depth??'—',sel.wns==null?'—':sel.wns.toFixed(2),sel.fmax==null?'—':num(sel.fmax),(sel.rtl||'').slice(0,12)]]);
+        const trend=synthHistory.filter(h2=>h2.wns!=null).slice().reverse();
+        if(trend.length>=3){
+          const lo=Math.min(0,...trend.map(h2=>h2.wns)),hi=Math.max(0,...trend.map(h2=>h2.wns));
+          const pts=trend.map((h2,i)=>((20+i*(520/Math.max(1,trend.length-1))).toFixed(1))+','+(58-(hi>lo?(h2.wns-lo)/(hi-lo):0.5)*48).toFixed(1)).join(' ');
+          out+='<h4>WNS trend · oldest → newest</h4><svg viewBox="0 0 560 70" role="img" aria-label="Worst setup slack trend" style="width:100%;max-width:640px"><polyline points="'+pts+'" fill="none" stroke="var(--cyan)" stroke-width="2"/>'+
+            trend.map((h2,i)=>'<circle cx="'+(20+i*(520/Math.max(1,trend.length-1))).toFixed(1)+'" cy="'+(58-(hi>lo?(h2.wns-lo)/(hi-lo):0.5)*48).toFixed(1)+'" r="3" fill="var(--cyan)"><title>'+esc(h2.name||'Unnamed')+' · WNS '+h2.wns.toFixed(2)+' ns</title></circle>').join('')+
+            '<line x1="20" x2="540" y1="'+(58-(hi>lo?(0-lo)/(hi-lo):0.5)*48).toFixed(1)+'" y2="'+(58-(hi>lo?(0-lo)/(hi-lo):0.5)*48).toFixed(1)+'" stroke="#ef4444" stroke-width="1" stroke-dasharray="4 3"/></svg><p><small>Dashed line = 0 ns (timing closure). Hover points for revision WNS.</small></p>';
+        }
         out+='<div class="ic-actions">'+btn('RevDiff','View RTL diff vs current')+'</div>'+(revDiff&&revDiffSha===sel.rtl?'<details open><summary>RTL diff · revision → current</summary><pre>'+revDiff+'</pre></details>':'')+
         '<details><summary>Synthesis history ('+synthHistory.length+')</summary>'+synthHistory.map(h2=>'<p><small>'+esc(new Date(h2.time).toLocaleString())+' · '+esc(h2.name||'Unnamed')+' · '+esc(h2.top||'')+' · cells '+(h2.cells??'—')+' · WNS '+(h2.wns==null?'—':h2.wns.toFixed(2))+' · RTL '+esc((h2.rtl||'').slice(0,12))+'</small></p>').join('')+'</details>';
       }
