@@ -5,7 +5,7 @@ const RtlStudio=(()=>{
   const casesKey=key+'.programs';
   let cases=[],mode='reference',draft,history=[],runs=[],busy=false,redraw,chosen=0,view='tests';
   const synthKey=key+'.synth';
-  let synth=null,synthBusy=false,libs=null,libErr='',synthSdc='',synthPath=0,synthLib='',synthTiming=true,synthHistory=[];
+  let synth=null,synthBusy=false,libs=null,libErr='',synthSdc='',synthPath=0,synthLib='',synthTiming=true,synthHistory=[],synthRev=-1;
   const formalKey=key+'.formal';
   let formal=null,formalBusy=false,formalDepth=6,formalHistory=[];
   try{formalHistory=JSON.parse(projectFiles.getItem(formalKey))||[];}catch{}
@@ -127,19 +127,49 @@ const RtlStudio=(()=>{
     history.length=Math.min(history.length,30);
     try{projectFiles.setItem(historyKey,JSON.stringify(history));}catch{row.warning='History is session only';}
   }
+  const directedTemplates={
+    branch:{name:'Directed: branch taken',asm:'ADDI x1,x0,1\nBEQ x1,x1,taken\nADDI x2,x0,99\nEBREAK\ntaken: ADDI x2,x0,42\nSW x2,0(x0)\nEBREAK'},
+    loaduse:{name:'Directed: load-use hazard',asm:'.mem 512 00000007\nADDI x1,x0,512\nLW x2,0(x1)\nADD x3,x2,x2\nSW x3,4(x1)\nEBREAK'},
+    stores:{name:'Directed: SB/SH/SW sizes',asm:'ADDI x1,x0,512\nADDI x2,x0,-1\nSB x2,0(x1)\nSH x2,2(x1)\nSW x2,4(x1)\nEBREAK'},
+    operands:{name:'Directed: negative and max operands',asm:'ADDI x1,x0,-1\nADD x2,x1,x1\nSW x2,0(x0)\nEBREAK'}
+  };
   function coverage(items,s){
     const passed=items.filter(r=>r.status==='pass'),ops=new Set();
-    let cycles=0,stores=0,traps=0;
-    for(const row of passed)for(const x of row.audit){
-      if(x.op)ops.add(x.op);
-      cycles++;stores+=x.values[5];if(x.values[4])traps++;
+    let cycles=0,stores=0,traps=0,brTaken=0,brNot=0,stallN=0,flushN=0,misaligned=0;
+    const operand={zero:0,negative:0,max:0},mem={SB:0,SH:0,SW:0},exc={ILLEGAL:0,ECALL:0,EBREAK:0,'Data alignment':0,'Data range':0};
+    const branchOps=new Set(['BEQ','BNE','BLT','BGE','BLTU','BGEU']);
+    const trapNames=['','ILLEGAL','ECALL','EBREAK','','Data alignment','Data range'];
+    for(const row of passed){
+      let pendingBranch=null;
+      for(const x of row.audit){
+        if(x.op)ops.add(x.op);
+        cycles++;stores+=x.values[5];if(x.values[4])traps++;
+        if(x.stall)stallN++;if(x.flush)flushN++;
+        const v=x.values[3];
+        if(v!=null){if(v===0)operand.zero++;if(v>>>31)operand.negative++;if(v===0xffffffff)operand.max++;}
+        if(x.values[5]){const bits=String(x.values[8]>>>0).split('1').length-1;mem[bits<=1?'SB':bits===2?'SH':'SW']++;}
+        if(trapNames[x.values[4]]){exc[trapNames[x.values[4]]]++;if(x.values[4]===5)misaligned++;}
+        if(pendingBranch!=null&&x.values[1]!=null){(x.values[1]!==pendingBranch?brTaken++:brNot++);pendingBranch=null;}
+        if(x.op&&branchOps.has(x.op)&&x.values[1]!=null)pendingBranch=x.values[1]+4;
+      }
     }
     const list=cpuInstructions(items[0]?.isa||s.isa).map(x=>x.op);
     const missing=list.filter(k=>!ops.has(k));
+    const cats=[
+      ['Branch taken',brTaken,'branch'],['Branch not taken',brNot,null],
+      ['Load-use / structural stalls',stallN,'loaduse'],['Flushes (redirect recovery)',flushN,'branch'],
+      ['Operand zero',operand.zero,null],['Operand negative',operand.negative,'operands'],['Operand max (2^32-1)',operand.max,'operands'],
+      ['Store SB',mem.SB,'stores'],['Store SH',mem.SH,'stores'],['Store SW',mem.SW,'stores'],
+      ['Misaligned data access (trap)',misaligned,null],
+      ['Illegal instruction trap',exc.ILLEGAL,null],['ECALL trap',exc.ECALL,null],['EBREAK trap',exc.EBREAK,null]
+    ];
+    const catRows=cats.map(([label,n,tpl])=>'<tr><td>'+esc(label)+'</td><td>'+n+'</td><td>'+(n?'<span class="rt-pass">covered</span>':tpl?'<button data-directed="'+tpl+'">Create directed test</button>':'<span class="rt-fail">uncovered</span>')+'</td></tr>').join('');
     return '<h4>Instruction coverage · '+(list.length-missing.length)+' / '+list.length+'</h4>'+
       '<progress value="'+(list.length-missing.length)+'" max="'+list.length+'"></progress>'+
       '<p>Golden traces for passing simulations · '+cycles+' cycles · '+stores+' stores · '+traps+' traps</p>'+
       '<p>Missing · '+esc(missing.join(' ')||'None')+'</p>'+
+      '<h4>Functional coverage</h4><div class="scroll-x"><table class="pb-table"><thead><tr><th>Category</th><th>Count</th><th>Status</th></tr></thead><tbody>'+catRows+'</tbody></table></div>'+
+      '<p><small>Stalls/flushes are recorded per cycle in the golden trace. Misalignment counts trap 5 (Data alignment).</small></p>'+
       '<h4>Runtime assertions</h4><p>x0 stays zero · aligned instruction address · no retirement on trap</p>'+
       '<p>'+cycles+' passing samples per assertion. Formal proof is separate.</p>'+
       items.filter(r=>r.error?.includes('Assertion ')).map(r=>'<p class="rt-fail">'+esc(r.name+' · '+r.error)+'</p>').join('');
@@ -308,6 +338,12 @@ const RtlStudio=(()=>{
       panel.innerHTML=out;
       if(view==='synth')bindSynth();
       if(view==='formal')bindFormal();
+      panel.querySelectorAll('[data-directed]').forEach(b=>b.onclick=()=>{
+        const tpl=directedTemplates[b.dataset.directed];if(!tpl)return;
+        const id='case-'+Date.now();
+        cases.push({id,name:tpl.name,asm:tpl.asm,isa:s.isa});
+        tests[id]=tpl.name;selected.add(id);view='tests';saveCases();
+      });
       on('Add',()=>{
         const name=prompt('Test name')?.trim();
         if(!name)return;
@@ -401,9 +437,28 @@ const RtlStudio=(()=>{
           ['Logic depth',prev.depth??'—',g.logicDepth??'—',delta(g.logicDepth,prev.depth)],['WNS ns',prev.wns??'—',t?num(t.wns):'—',delta(t?.wns,prev.wns)],
           ['fmax MHz',prev.fmax==null?'—':num(prev.fmax),t?.fmaxMhz==null?'—':num(t.fmaxMhz),delta(t?.fmaxMhz,prev.fmax)]
         ])+'<p><small>Previous RTL '+esc(prev.rtl.slice(0,12))+' · '+esc(new Date(prev.time).toLocaleString())+'</small></p>';
-        out+='<div class="ic-actions">'+btn('SynthEvidence','Evidence JSON')+(synth.reports?.['generic.v']?btn('DlGen','generic.v'):'')+(synth.reports?.['mapped.v']?btn('DlMapped','mapped.v'):'')+(synth.reports?.['synthesis.log']?btn('DlLog','synthesis.log'):'')+'</div>';
+        out+='<div class="ic-actions">'+btn('SynthEvidence','Evidence JSON')+(synth.reports?.['generic.v']?btn('DlGen','generic.v'):'')+(synth.reports?.['mapped.v']?btn('DlMapped','mapped.v'):'')+(synth.reports?.['synthesis.log']?btn('DlLog','synthesis.log'):'')+btn('NameRev','Name this revision')+'</div>';
       }
-      if(synthHistory.length)out+='<details><summary>Synthesis history ('+synthHistory.length+')</summary>'+synthHistory.map(h2=>'<p><small>'+esc(new Date(h2.time).toLocaleString())+' · '+esc(h2.top||'')+' · cells '+(h2.cells??'—')+' · WNS '+(h2.wns==null?'—':h2.wns.toFixed(2))+' · RTL '+esc((h2.rtl||'').slice(0,12))+'</small></p>').join('')+'</details>';
+      if(synthHistory.length){
+        const pts=synthHistory.map((h2,i)=>({h2,i})).filter(({h2})=>h2.fmax!=null&&(h2.area!=null||h2.cells!=null));
+        out+='<h4>Design revisions · area vs Fmax (Pareto)</h4>';
+        if(pts.length>=2){
+          const xs=pts.map(({h2})=>h2.area??h2.cells),ys=pts.map(({h2})=>h2.fmax);
+          const x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
+          const px=v=>60+(x1>x0?(v-x0)/(x1-x0):0.5)*470,py=v=>205-(y1>y0?(v-y0)/(y1-y0):0.5)*170;
+          const dots=pts.map(({h2,i})=>'<g data-revdots="'+i+'" style="cursor:pointer"><circle cx="'+px(h2.area??h2.cells).toFixed(1)+'" cy="'+py(h2.fmax).toFixed(1)+'" r="'+(synthRev===i?7:5)+'" fill="'+(synthRev===i?'#f59e0b':'var(--cyan)')+'" opacity="0.9"><title>'+esc(h2.name||'Unnamed')+' · '+(h2.area!=null?'area '+num(h2.area)+' µm²':'cells '+h2.cells)+' · Fmax '+num(h2.fmax)+' MHz · WNS '+(h2.wns==null?'—':h2.wns.toFixed(2))+' ns · RTL '+esc((h2.rtl||'').slice(0,12))+'</title></circle><text x="'+(px(h2.area??h2.cells)+8).toFixed(1)+'" y="'+(py(h2.fmax)-6).toFixed(1)+'" fill="var(--text)" font-size="11">'+esc(h2.name||('#'+(i+1)))+'</text></g>').join('');
+          out+='<svg viewBox="0 0 560 240" role="img" aria-label="Area versus Fmax Pareto chart" style="width:100%;max-width:640px">'+dots+
+            '<line x1="60" y1="35" x2="60" y2="205" stroke="var(--muted)"/><line x1="60" y1="205" x2="530" y2="205" stroke="var(--muted)"/>'+
+            '<text x="60" y="228" fill="var(--muted)" font-size="11">'+(pts[0].h2.area!=null?'Mapped area (µm²) →':'Generic cells →')+' · min '+num(x0)+'</text>'+
+            '<text x="465" y="228" fill="var(--muted)" font-size="11">max '+num(x1)+'</text>'+
+            '<text x="4" y="40" fill="var(--muted)" font-size="11">Fmax '+num(y1)+' MHz ↑</text><text x="4" y="202" fill="var(--muted)" font-size="11">'+num(y0)+'</text></svg>'+
+            '<p><small>Up-left is better. Points mix mapped area where recorded, otherwise generic cells - check labels before comparing unlike conditions.</small></p>';
+        }else out+='<p><small>Run synthesis with timing at least twice to plot the Pareto front.</small></p>';
+        out+='<div>'+synthHistory.map((h2,i)=>'<button data-revbtn="'+i+'" aria-pressed="'+(synthRev===i)+'">'+esc(h2.name||('Revision '+(i+1)))+'</button>').join(' ')+'</div>';
+        const sel=synthHistory[synthRev<0?0:Math.min(synthRev,synthHistory.length-1)];
+        if(sel)out+=icTable(['Revision','Cells','Mapped area µm²','Depth','WNS ns','Fmax MHz','RTL'],[[sel.name||('Revision '+(synthRev<0?1:synthRev+1)),sel.cells??'—',sel.area==null?'—':num(sel.area),sel.depth??'—',sel.wns==null?'—':sel.wns.toFixed(2),sel.fmax==null?'—':num(sel.fmax),(sel.rtl||'').slice(0,12)]]);
+        out+='<details><summary>Synthesis history ('+synthHistory.length+')</summary>'+synthHistory.map(h2=>'<p><small>'+esc(new Date(h2.time).toLocaleString())+' · '+esc(h2.name||'Unnamed')+' · '+esc(h2.top||'')+' · cells '+(h2.cells??'—')+' · WNS '+(h2.wns==null?'—':h2.wns.toFixed(2))+' · RTL '+esc((h2.rtl||'').slice(0,12))+'</small></p>').join('')+'</details>';
+      }
       return out;
     }
     function bindSynth(){
@@ -433,6 +488,15 @@ const RtlStudio=(()=>{
         render();
       };
       on('SynthEvidence',()=>downloadText('synthesis.json',JSON.stringify(synth),'application/json'));
+      on('NameRev',()=>{
+        const entry=synthHistory.find(h2=>h2.rtl===synth.rtlSha256);
+        const name=prompt('Revision name',entry?.name||'')?.trim();
+        if(!entry||!name)return;
+        entry.name=name;
+        try{projectFiles.setItem(synthKey,JSON.stringify(synthHistory));}catch{}
+        render();
+      });
+      panel.querySelectorAll('[data-revbtn],[data-revdots]').forEach(b=>b.onclick=()=>{synthRev=+(b.dataset.revbtn??b.dataset.revdots);render();});
       on('DlGen',()=>downloadText('generic.v',synth.reports['generic.v'],'text/plain'));
       on('DlMapped',()=>downloadText('mapped.v',synth.reports['mapped.v'],'text/plain'));
       on('DlLog',()=>downloadText('synthesis.log',synth.reports['synthesis.log'],'text/plain'));

@@ -230,6 +230,7 @@ function cpuBench(s,asm,audit) {
   const checks=[];
   const traps=['','ILLEGAL','ECALL','EBREAK','PC alignment','Data alignment','Data range'];
   while (!sim.done && sim.cycle<4096) {
+    const stalls0=sim.stalls,flushes0=sim.flushes;
     cpuStepSim(sim);
     const c=sim.commit;
     const test=c ? `dut.commit_pc!==${hex(c.pc)} || trap!==3'd${traps.indexOf(c.trap)} || valid!==1'b${+!c.trap}`+
@@ -245,7 +246,7 @@ function cpuBench(s,asm,audit) {
       const storeValid=m?.f==='S'&&!m.trap,shift=m?.addr&3;
       audit.push({op:c?.op,values:[+!!(c&&!c.trap),c?.pc,c&&!c.trap?c.rd:null,c&&!c.trap&&c.rd?c.val:null,
         c?traps.indexOf(c.trap):0,+storeValid,storeValid?m.addr:null,storeValid?m.b<<(shift*8):null,
-        storeValid?((1<<m.size)-1)<<shift:null]});
+        storeValid?((1<<m.size)-1)<<shift:null],stall:sim.stalls>stalls0,flush:sim.flushes>flushes0});
     }
     checks.push(`${sim.cycle}: if (${test}${store}) $fatal(1,"Mismatch cycle %0d PC %h",cycle,dut.commit_pc);`);
   }

@@ -2066,6 +2066,10 @@ suite('CPU RTL editor and regression workbench',async()=>{
     await page.locator('[data-synthline="120"]').first().click();
     check('timing cross-probe navigates to the originating RTL line',await ed.evaluate(e=>e.value.slice(0,e.selectionStart).split('\n').length===120));
     check('synthesis history persists for revision comparison',await page.evaluate(()=>JSON.parse(projectFiles.getItem('pt.cpu.rtl.1.synth')).length===1));
+    await click('synth');
+    page.once('dialog',d=>d.accept('prefix adder v1'));
+    await click('NameRev');
+    check('synthesis run can be named as a revision',await page.evaluate(()=>JSON.parse(projectFiles.getItem('pt.cpu.rtl.1.synth'))[0].name==='prefix adder v1'));
     const traceCalls=[];
     await page.route('http://127.0.0.1:8765/trace**',route=>{
       const u=new URL(route.request().url()),from=+u.searchParams.get('from'),to=+u.searchParams.get('to');
@@ -2098,6 +2102,20 @@ suite('CPU RTL editor and regression workbench',async()=>{
     await reloadWorkbench(page);await visitTab(page,'cpu');await page.evaluate(()=>cpuGo('rtl'));
     await page.selectOption('#rtSource','draft');
     check('saved working copy and regression cases survive reload',await ed.inputValue()===edited&&/Saved loop/.test(await page.innerText('#rtPanel')));
+    await page.evaluate(()=>projectFiles.setItem('pt.cpu.rtl.1.synth',JSON.stringify([
+      {name:'prefix adder',time:new Date().toISOString(),rtl:'aaaa1111bbbb2222',top:'rv32i_core',cells:900,area:1200,depth:20,wns:0.5,fmax:120},
+      {name:'ripple adder',time:new Date().toISOString(),rtl:'cccc3333dddd4444',top:'rv32i_core',cells:700,area:900,depth:32,wns:-1,fmax:80},
+      {name:'native adder',time:new Date().toISOString(),rtl:'eeee5555ffff6666',top:'rv32i_core',cells:820,area:1050,depth:26,wns:0.1,fmax:102}
+    ])));
+    await reloadWorkbench(page);await visitTab(page,'cpu');await page.evaluate(()=>cpuGo('rtl'));
+    await click('synth');
+    check('Pareto chart plots named revisions by area and Fmax',/prefix adder/.test(await page.innerText('#rtPanel'))&&await page.locator('#rtPanel svg circle').count()===3);
+    await page.evaluate(()=>document.querySelector('[data-revbtn="1"]').click());
+    check('selecting a revision restores its recorded metrics',/ripple adder/.test(await page.innerText('#rtPanel'))&&/80/.test(await page.innerText('#rtPanel')));
+    await click('coverage');
+    check('functional coverage rows render with directed-test actions',/Functional coverage/.test(await page.innerText('#rtPanel'))&&/Branch taken/.test(await page.innerText('#rtPanel'))&&await page.locator('[data-directed="stores"]').count()>=1);
+    await page.locator('[data-directed="stores"]').first().click();
+    check('directed template becomes a saved regression case',/Directed: SB\/SH\/SW/.test(await page.innerText('#rtPanel'))&&await page.evaluate(()=>JSON.parse(projectFiles.getItem('pt.cpu.rtl.1.programs')).some(c=>c.name.includes('SB/SH/SW'))));
     result='offline';await run();
     check('offline bridge is skipped with setup guidance',await page.isVisible('.rt-skipped')&&/wb-bridge/.test(await page.innerText('#rtPanel')));
     await page.setViewportSize({width:390,height:844});
