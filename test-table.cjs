@@ -1902,6 +1902,174 @@ suite('CPU & Digital Processor workspace', async () => {
   } finally { await browser.close(); }
 });
 
+suite('CPU schematic Studio and shared simulation',async()=>{
+  const {browser,page,errs}=await launch(TARGET);
+  page.setDefaultTimeout(4500);
+  const click=id=>page.click('#dg'+id);
+  const task=k=>page.click('[data-cputask="'+k+'"]');
+  const cycle=()=>page.inputValue('#dgCycle');
+  const fits=()=>page.evaluate(()=>{
+    const el=ui('dgScroll');
+    return el.scrollWidth<=el.clientWidth+1&&el.scrollHeight<=el.clientHeight+1;
+  });
+  try{
+    await page.setViewportSize({width:1366,height:768});
+    await visitTab(page,'cpu');await task('schematic');
+    await click('Studio');
+    check('Studio fills the window and fits the CPU',await page.evaluate(()=>{
+      const b=ui('cpu-view').getBoundingClientRect();
+      return b.top===0&&b.width===innerWidth&&b.height===innerHeight;
+    })&&await fits());
+    await click('Plus');
+    const zoomed=!await fits();
+    await page.keyboard.press('f');
+    check('Fit restores the full design after zoom',zoomed&&await fits());
+    await click('Run');await task('waves');
+    check('Waveforms opens the complete schematic run',await cycle()==='52'&&/52 of 52/.test(await page.innerText('#cpuAt')));
+    await page.click('#cpuPrev');await task('sim');
+    check('waveform cursor restores program state',await page.evaluate(()=>cpuSimObj.cycle===51&&cpuSimObj.mem[0]===55));
+    await page.click('#cpuStep');await task('schematic');
+    check('program step advances the same recorded session',await cycle()==='52');
+    await click('Reset');await page.fill('#dgBrk','0x04');await click('Run');
+    const paused=await cycle();
+    await task('sim');
+    check('breakpoint and paused cycle follow the program',await page.inputValue('#cpuBreak')==='0x04'&&+paused>0&&+paused<51&&await page.evaluate(()=>cpuSimObj.cycle)===+paused);
+    await page.fill('#cpuWatch','2');await page.click('#cpuRun');
+    check('continue skips the current breakpoint and stops on store',/Store at/.test(await page.innerText('#cpuNotice')));
+    await task('schematic');
+    check('schematic restores watch address and store cycle',await page.inputValue('#dgWatchByte')==='2'&&await cycle()==='51');
+    await click('Browse');
+    await page.locator('#dgNav button').filter({hasText:'EX · ALU'}).first().click();
+    await click('Past');
+    const arch=await page.inputValue('#dgSelect')==='0';
+    await click('Future');
+    check('history restores a live CPU instance',arch&&await page.isVisible('#dgCpuStep')&&await cycle()==='51');
+    await page.fill('#dgNav input','AddSub.select:a');
+    await page.locator('#dgNav button').filter({hasText:'AddSub.select:a'}).first().click();
+    check('design search cross-probes the selected pin',await page.isVisible('#dgGoDrv'));
+    await click('Browse');
+    await page.locator('#dgBoard g[data-id="4"]').click();await page.click('[data-gbit="0"]');await click('Full');
+    await click('Reset');
+    check('reset in nested gate keeps live CPU binding',await cycle()==='0'&&await page.isVisible('#dgCpuStep')&&await page.inputValue('#dgSelect')==='6');
+    await page.keyboard.press('F10');
+    check('keyboard step advances nested instance',await cycle()==='1');
+    await click('Top');await page.keyboard.press('Escape');
+    check('Escape exits Studio',await page.evaluate(()=>!ui('cpuBody').classList.contains('dg-studio')));
+    await click('Wave');
+    check('sticky controls leave the schematic clear',await page.evaluate(()=>{
+      const head=ui('dgHead').getBoundingClientRect();
+      return head.top>=0&&head.bottom<=ui('dgScroll').getBoundingClientRect().top+1&&ui('dgGraph').getBoundingClientRect().top<innerHeight;
+    }));
+    await page.setViewportSize({width:390,height:844});
+    await task('schematic');
+    check('phone layout keeps active tab and canvas in view',await fits()&&await page.evaluate(()=>
+      document.querySelector('[data-cputask="schematic"]').getBoundingClientRect().right<=innerWidth&&
+      ui('dgScroll').getBoundingClientRect().top<innerHeight&&document.documentElement.scrollWidth<=innerWidth));
+    check('Studio ran without exceptions',!errs.length,errs.join('; '));
+  }finally{await browser.close();}
+});
+
+suite('CPU schematic pipeline and debugging tools',async()=>{
+  const {browser,page,errs}=await launch(TARGET);
+  page.setDefaultTimeout(4500);
+  const click=id=>page.click('#dg'+id);
+  const task=k=>page.click('[data-cputask="'+k+'"]');
+  const cycle=()=>page.inputValue('#dgCycle');
+  const seek=n=>page.locator('#dgCycle').evaluate((el,n)=>{el.value=n;el.dispatchEvent(new Event('change'));},n);
+  const row=name=>page.locator('#dgGraph tbody tr').filter({hasText:name}).first();
+  const rule=async(src,once=false)=>{
+    await page.fill('#dgRule>input',src);
+    await page.locator('#dgRule label input').setChecked(once);
+    await page.click('#dgRule button');
+  };
+  try{
+    await page.setViewportSize({width:1366,height:768});
+    await visitTab(page,'cpu');await task('schematic');
+    await click('Studio');await click('Run');await click('pipeline');
+    const height=async selector=>(await page.locator(selector).boundingBox()).height;
+    const h=await height('#dgScroll');
+    await click('Tools');
+    check('compact tools reclaim schematic space',await height('#dgScroll')>h);
+    await click('Tools');
+    const grip=await page.locator('#dgSizer').boundingBox(),before=await height('#dgContent');
+    await page.mouse.move(grip.x+8,grip.y+3);await page.mouse.down();
+    await page.mouse.move(grip.x+8,grip.y-34);await page.mouse.up();
+    check('dragging the split grows the panel',await height('#dgContent')>before);
+    await page.keyboard.press('m');
+    check('maximized timeline identifies dynamic loop instances',!await page.isVisible('#dgBoard')&&
+      await page.locator('[data-seq]').filter({hasText:'BLT'}).count()>1&&await page.isVisible('[data-seek] .dg-warn')&&await page.isVisible('[data-seek] .dg-feed'));
+    await page.locator('[data-seek="51"] [data-stage="MEM"]').click();
+    check('pipeline cell seeks CPU and selects memory stage',await cycle()==='51'&&await page.evaluate(()=>cpuSimObj.mem[0]===55));
+    await page.keyboard.press('Escape');
+    check('restore retains chosen panel height',await page.isVisible('#dgBoard')&&await height('#dgContent')>before);
+    await click('regs');
+    const x3=page.locator('.dg-matrix tbody tr').nth(3);
+    check('registers compare previous value and identify writer',/x3 · gp/.test(await x3.innerText())&&/00000037/.test(await x3.innerText())&&await x3.locator('[data-at="51"]').count()===1);
+    await click('Ref');await page.keyboard.press('Shift+F10');
+    check('cursor B compares a later register state',await cycle()==='50'&&/B · C51/.test(await page.innerText('.dg-matrix'))&&await x3.evaluate(el=>el.classList.contains('dg-now')));
+    await click('Ref');await click('Latest');await click('ram');
+    await page.click('[data-at="51"]');
+    check('memory writer jumps to store and highlights changed byte',await cycle()==='51'&&await page.innerText('.dg-matrix .dg-warn')==='37');
+    await page.fill('#dgAddr','0xfff');await page.locator('#dgAddr').press('Tab');
+    check('last byte is reachable without leaving data RAM',/0x00000ffc/.test(await page.innerText('.dg-matrix')));
+    await click('waves');await click('Max');
+    check('maximized waveform shows all default signals',await page.locator('#dgGraph').evaluate(el=>el.scrollHeight<=el.clientHeight));
+    await row('CPU.fetch_pc').locator('[data-pick]').click();
+    await page.fill('#dgValue','0x0c');await click('FindValue');
+    check('bus search wraps to the first match',await cycle()==='4');
+    await page.selectOption('#dgSignalMode','dec');
+    check('radix override is per signal',await row('CPU.fetch_pc').locator('.dg-now').innerText()==='12'&&await row('CPU.ex_pc').locator('.dg-now').innerText()==='00000004');
+    page.once('dialog',d=>d.accept('First loop'));
+    await click('Bookmark');await click('Mark');await click('Change');
+    check('changed bits identified between cursors',await cycle()==='5'&&/B2 B3 B4/.test(await page.innerText('#dgTraceInfo')));
+    await click('Earlier');
+    check('reverse transition returns to previous value',await cycle()==='4');
+    await click('Next');await row('CPU.fetch_pc').locator('[data-expand]').click();
+    check('expanded bus has 32 bit rows and three changes',await page.locator('#dgGraph tbody tr').count()===42&&await page.locator('.dg-delta').count()===3);
+    await page.selectOption('#dgMarks','4');
+    check('bookmark restores recorded cycle',await cycle()==='4'&&/First loop/.test(await page.innerText('#dgMarks')));
+    await row('CPU.fetch_pc').locator('[data-expand]').click();
+    await click('Max');await click('Reset');await click('breaks');
+    await rule('window.alert(1)');
+    check('invalid expression rejected without execution',/Invalid condition/.test(await page.innerText('#dgRule ~ output'))&&await page.locator('[data-rule]').count()===0);
+    await rule('memory[3] != 0');
+    check('condition rejects unaligned memory',await page.locator('[data-rule]').count()===0);
+    await rule('(x3 == 55 && memory[0] == 0x37) || trap',true);
+    await click('Run');
+    check('one-shot expression stops on write and disables itself',await cycle()==='51'&&!await page.isChecked('[data-rule]')&&/1 hit/.test(await page.innerText('#dgContent')));
+    await click('Run');
+    check('disabled expression allows completion',await cycle()==='52');
+    await page.click('[data-delrule]');
+    await click('Reset');await click('And');await page.selectOption('#dgOperand','ALU.result');
+    await page.fill('#dgCompare','10');await click('And');
+    check('condition builder joins terms',await page.inputValue('#dgRule>input')==='PC == 0 && ALU.result == 10');
+    await page.click('#dgRule button');await click('Run');
+    check('EX PC and ALU expressions agree',await cycle()==='3');
+    await page.click('[data-delrule]');
+    await task('sim');await page.selectOption('#cpuSimSel','hazard');await page.selectOption('#dgAccess','L');await page.fill('#cpuWatch','2');await page.click('#cpuRun');
+    check('read watch ignores the earlier store',/Load at/.test(await page.innerText('#cpuNotice')));
+    await task('schematic');await click('pipeline');
+    check('held load-use fetch is one row with a stall reason',await page.locator('[data-seq="4"]').count()===1&&await page.locator('[data-seq="4"] [title*="load-use"]').count()===1);
+    await page.fill('#dgWatchByte','');await click('Run');await task('sim');
+    await page.locator('#cpuHistory input[type=range]').evaluate(el=>{el.value='1';el.dispatchEvent(new Event('change'));});
+    await page.locator('#cpuHistory [data-seek="3"]').first().click();
+    check('program pipeline seeks shared session',await page.evaluate(()=>cpuSimObj.cycle===3));
+    await task('schematic');await click('Alu');
+    await page.locator('#dgBoard [data-wire="6:sel"]').dispatchEvent('pointerdown');
+    await click('Sa1');await click('Top');await click('Run');await click('Wave');
+    await page.fill('#dgFilter','CPU.result');await page.locator('#dgTree button').first().click();await click('Overlay');
+    check('reference overlay flags the wrong ALU result',/Ref 0000000C/.test(await row('CPU.result').locator('.dg-now').innerText()));
+    await page.setViewportSize({width:390,height:844});await click('Max');
+    check('mobile waveform tabs and trace stay below sticky controls',await page.evaluate(()=>{
+      const bounds=id=>ui(id).getBoundingClientRect();
+      return bounds('dgwaves').top>=bounds('dgHead').bottom&&bounds('dgGraph').bottom<=innerHeight&&bounds('dgGraph').height>200;
+    }));
+    await click('breaks');
+    check('mobile panel selection scrolls into view',await page.evaluate(()=>ui('dgbreaks').getBoundingClientRect().right<innerWidth));
+    check('debugger runs without exceptions',!errs.length,errs.join('; '));
+  }finally{await browser.close();}
+});
+
 suite('CPU schematic digital debugger',async()=>{
   const {browser,page,errs}=await launch(TARGET);
   page.setDefaultTimeout(4200);
@@ -3988,9 +4156,18 @@ suite('bundle guard', async () => {
   // Inflate the shipped stylesheet independently and compare it with the compact source.
   const packed = fs.readFileSync(file, 'utf8');
   const pool = packed.match(/unpack\("([^"]+)"\)\.json\(\)\]\);ELEMENTS\.push/);
-  const fragments = JSON.parse(require('node:zlib').gunzipSync(Buffer.from(pool[1],'base64')));
+  function inflate(src){
+    const alphabet='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%,()*+-;.=:?@^_\x60{|}~';
+    const out=Buffer.alloc(Math.ceil(src.length/5)*4);
+    for(let i=0;i<src.length;i+=5){
+      const chars=src.slice(i,i+5).padEnd(5,'~');
+      out.writeUInt32BE([...chars].reduce((n,c)=>85*n+alphabet.indexOf(c),0),i/5*4);
+    }
+    return require('node:zlib').gunzipSync(out.subarray(0,Math.floor(src.length*4/5))).toString();
+  }
+  const fragments = JSON.parse(inflate(pool[1]));
   const html = packed.replace(/\$m\[(\d+)\]/g,(_,i)=>"'"+fragments[i]+"'").replace(/<style data-gzip="([^"]+)">body\{visibility:hidden\}<\/style>/,
-    (_,b64)=>'<style>'+require('node:zlib').gunzipSync(Buffer.from(b64,'base64')).toString('utf8')+'</style>');
+    (_,bytes)=>'<style>'+inflate(bytes)+'</style>');
   const pack=body=>body.split('\n').map(line=>{
     line=line.replace(/[ \t]+\/\*(?:(?!\*\/).)*\*\/[ \t]*$/,'');
     line=line.replace(/^[ \t]+/,'');

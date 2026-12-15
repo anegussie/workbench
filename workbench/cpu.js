@@ -251,6 +251,7 @@ function cpuPreset(key) {
 }
 
 function cpuGo(task) {
+  if(task==='waves'&&cpuTask!=='waves')CpuDraw.back=cpuTask;
   cpuTask = cpuTasks[task] ? task : 'dashboard';
   if (state.tab !== 'cpu') switchTab('cpu');
   else { renderCpu(); updateHash(); }
@@ -372,9 +373,12 @@ function renderCpu() {
     ui('cpuMissP').onchange = e => { if (e.target.value && e.target.checkValidity()) { s.missPenalty = e.target.valueAsNumber; renderCpu(); } };
   } else if (available) {
     if (cpuTask==='sim') cpuEditor(body,s);
-    else if (cpuTask==='schematic') CpuDraw.open(body,s);
+    else if (cpuTask==='schematic'||cpuTask==='waves') {
+      CpuDraw.open(body,s);
+      const tab=v.querySelector('[data-cputask][aria-pressed=true]');
+      tab.parentNode.scrollLeft=tab.offsetLeft-tab.parentNode.offsetLeft-24;
+    }
     else if (cpuTask==='compare') cpuExplorer(body,s);
-    else if (cpuTask==='waves') cpuWaveView(body,cpuSimObj);
     else cpuExports(body,s);
   }
 }
@@ -389,17 +393,18 @@ function cpuEditor(body,s) {
     '<textarea id="cpuAsm" aria-label="RISC-V program" spellcheck="false" rows="11">'+esc(cpuSource(s))+'</textarea>'+
     '<div class="ic-actions"><button id="cpuReset">Assemble &amp; reset</button><button id="cpuStep">Step cycle</button><button id="cpuRetire">Step instruction</button><button id="cpuRun">Run</button>'+
     '<label><input type="checkbox" id="cpuSimFwd" '+(s.forwarding?'checked ':'')+(s.stages===1?'disabled':'')+'> Forwarding</label></div>'+
-    '<div class="cpu-controls"><label>Break before PC<input id="cpuBreak" placeholder="e.g. 0x0c" value="'+esc(s.breakPc||'')+'"></label><label>Watch store byte<input id="cpuWatch" placeholder="e.g. 512" value="'+esc(s.watch||'')+'"></label></div>'+
+    '<div class="cpu-controls"><label>Break at PC or event<input id="cpuBreak" placeholder="0x0c, stall, branch, trap" value="'+esc(s.breakPc||'')+'"></label><label>Watch access'+CpuDraw.watchSelect(s)+'</label><label>Watch byte<input id="cpuWatch" placeholder="e.g. 512" value="'+esc(s.watch||'')+'"></label></div>'+
     '<div class="ic-actions"><button id="cpuSeeWaves">Waveforms</button><button id="cpuSeeCompare">Compare designs</button></div>'+
     '<p id="cpuNotice" role="alert"></p><p>Use x0–x31, labels, decimal, 0x, 0b or eight-digit machine words. Branch offsets are in bytes. Data RAM is 4 KiB, little endian. EBREAK and ECALL stop on a trap.</p>'+
     '<details><summary>Machine code &amp; disassembly</summary><div id="cpuWords"></div></details></section>'+
     '<section class="ic-box"><h3>Datapath</h3><div id="cpuDiagram"></div></section></div>'+
     '<div class="pb-split" style="margin-top:12px"><section class="ic-box"><h3>Registers &amp; memory</h3><div id="cpuValues"></div></section>'+
-    '<section class="ic-box"><h3>Cycle trace</h3><div id="cpuHistory"></div></section></div>';
+    '<section class="ic-box"><h3>Pipeline history</h3><div id="cpuHistory"></div></section></div>';
   const edit=ui('cpuAsm');
   ui('cpuSeeWaves').onclick=()=>cpuGo('waves');
   ui('cpuSeeCompare').onclick=()=>cpuGo('compare');
   ui('cpuBreak').oninput=e=>s.breakPc=e.target.value.trim();
+  ui('dgAccess').onchange=e=>s.access=e.target.value;
   ui('cpuWatch').oninput=e=>s.watch=e.target.value.trim();
   const file=ui('cpuElf');
   ui('cpuLoad').onclick=()=>file.click();
@@ -431,43 +436,15 @@ function cpuEditor(body,s) {
   };
   function run(count,instruction=false) {
     try {
-      if (!cpuSimObj) {
-        cpuSimObj=cpuCreateSim(edit.value,s.forwarding,s.stages,s.isa);
-        cpuSimObj.waves=[];
-      }
-      if (!ui('cpuWords').firstChild) {
-        ui('cpuWords').innerHTML=icTable(['PC','Word','Instruction'],cpuSimObj.prog.map(i=>[cpuHex(i.pc),cpuHex(i.word),i.text]));
-      }
-      const sim=cpuSimObj;
-      const bp=s.breakPc?Number(s.breakPc):-1,watch=s.watch?Number(s.watch):-1;
-      if (count>1&&!instruction&&((s.breakPc&&(!Number.isInteger(bp)||bp<0||bp>=sim.prog.length*4||bp%4)) ||
-          (s.watch&&(!Number.isInteger(watch)||watch<0||watch>=4096)))) {
-        ui('cpuNotice').textContent='Use an aligned program PC and a store byte address from 0 to 4095.';
-        return;
-      }
-      let pause='';
-      for(let i=0;i<count&&!sim.done;i++) {
-        const pc=sim.stages===1?sim.pc:sim.pipe.ID?.pc;
-        if (!instruction&&count>1&&pc===bp&&sim.breakCycle!==sim.cycle) {
-          sim.breakCycle=sim.cycle;
-          pause='Breakpoint before EX · '+cpuHex(bp); break;
-        }
-        cpuStepSim(sim);
-        sim.waves.push(cpuSnapshot(sim));
-        if (instruction && sim.commit) break;
-        const m=sim.active.MEM;
-        if (count>1&&!instruction&&m?.f==='S'&&!m.trap&&watch>=m.addr&&watch<m.addr+m.size) {
-          pause='Store at '+cpuHex(m.addr)+' · '+m.text; break;
-        }
-      }
-      sim.waves=sim.waves.slice(-4096);
-      ui('cpuNotice').textContent=sim.trap?'Stopped · '+sim.trap+' at '+cpuHex(sim.commit.pc):
-        pause||(count>1&&!instruction&&!sim.done?'Paused at 4096 cycles. Run to continue.':'');
+      const {sim,notice}=CpuDraw.program(s,count,instruction);
+      if (!ui('cpuWords').firstChild)
+        ui('cpuWords').innerHTML=icTable(['PC','Word','Instruction'],sim.prog.map(i=>[cpuHex(i.pc),cpuHex(i.word),i.text]));
+      ui('cpuNotice').textContent=notice;
       cpuDiagram(sim,s);
       const val=n=>cpuHex(n);
       ui('cpuValues').innerHTML=icTable(['Reg','Hex','Reg','Hex'],Array.from({length:16},(_,i)=>['x'+i,val(sim.regs[i]),'x'+(16+i),val(sim.regs[16+i])]))+
         icTable(['Byte address','Word'],Array.from(sim.mem,(v,i)=>v||!i?[val(i*4),val(v)]:null).filter(Boolean));
-      ui('cpuHistory').innerHTML=icTable(['Cycle','IF','ID','EX','MEM','WB','Event'],sim.trace.slice().reverse());
+      CpuDraw.trace(ui('cpuHistory'),run);
     } catch(e) { clear(); ui('cpuNotice').textContent=e.message; }
   }
   ui('cpuStep').onclick=()=>run(1);

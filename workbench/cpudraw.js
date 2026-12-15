@@ -4,7 +4,7 @@ const CpuDraw=(()=>{
   const D=Digital, key='pt.cpu.sheets.1', cyan='var(--cyan)', gold='#eeb351', red='#f27b78', blue='#77adfc';
   const baseUnit=D.arithmetic(D.initial());
   let d=D.initial(),sheet=0,sel=0,selSet=new Set(),selWire=null,pending=null,undo=[],redo=[],memory={},cycle=0,run,settings,root;
-  let layer='all',zoom=1,radix='hex',showCrit=true,splitTx=true,xray=false,activeBit=0,gateCpuId=0,navStack=[],brk='',message='',fault,probe,history=[],sheetWaves=[],live,keyBound=false;
+  let layer='all',zoom=1,radix='hex',showCrit=true,splitTx=true,xray=false,activeBit=0,gateCpuId=0,navStack=[],message='',fault,probe,history=[],sheetWaves=[],live,keyBound=false;
   const store=()=>typeof projectFiles!=='undefined'?projectFiles:localStorage;
   try {
     const saved=store().getItem(key);
@@ -39,6 +39,7 @@ const CpuDraw=(()=>{
     return '0x'+cpuHex(u).slice(-Math.ceil(w/4));
   }
   function clear(){live=null;run=null;memory={};cycle=0;pending=null;selWire=null;selSet.clear();history=[];sheetWaves=[];probe=null;peek=null;message='';}
+  function forgetPlaces(){position=null;past=[];future=[];}
   function remember(){undo.push(JSON.stringify({d,sheet,sel}));if(undo.length>40)undo.shift();redo=[];}
   function syncPpa(){
     try{
@@ -53,6 +54,7 @@ const CpuDraw=(()=>{
     try{D.validate(d);}catch(e){({d,sheet,sel}=JSON.parse(undo.pop()));say(e.message);return;}
     syncPpa();
     if(!layout){
+      forgetPlaces();
       const pins=live;
       clear();
       if(prev!==sheet){navStack=[];gateCpuId=0;}
@@ -62,6 +64,7 @@ const CpuDraw=(()=>{
   }
   function restore(src,dst){
     if(!src.length)return;
+    forgetPlaces();
     dst.push(JSON.stringify({d,sheet,sel}));
     ({d,sheet,sel}=JSON.parse(src.pop()));syncPpa();clear();navStack=[];gateCpuId=0;zoom=1;draw();
   }
@@ -177,7 +180,7 @@ const CpuDraw=(()=>{
     return JSON.stringify([settings.isa,settings.stages,settings.forwarding,cpuSource(settings)]);
   }
   function prepare(){
-    if (run && run.signature===config()) return run;
+    if (cpuSimObj&&run&&run.signature===config())return run;
     const alu=D.arithmetic(d),branch=D.branch(d),hazard=D.hazard(d),immgen=D.immgen(d),fullAlu=D.fullAlu(d);
     syncPpa();
     const make=()=>cpuCreateSim(cpuSource(settings),settings.forwarding,settings.stages,settings.isa);
@@ -191,13 +194,16 @@ const CpuDraw=(()=>{
       get waves(){
         return this.frames.filter(f=>f.wave&&f.sim.cycle<=this.sim.cycle).slice(-4096).map(f=>f.wave);
       }};
+    cpuSimObj=sim;
+    if(marker?.area==='cpu')marker=null;
+    for(const r of rules)r.hits=0;
     record(run);
     return run;
   }
   // The simulator replaces its pipeline records each tick. Arrays are
-  // mutable: copy the registers and trace, and share RAM until a store.
+  // mutable: copy registers, and share RAM until a store.
   function capture(s,prev){
-    return {...s,trace:s.trace.slice(),regs:s.regs.slice(),
+    return {...s,regs:s.regs.slice(),
       mem:prev&&s.active?.MEM?.f!=='S'?prev.mem:s.mem.slice()};
   }
   function record(r){
@@ -210,12 +216,12 @@ const CpuDraw=(()=>{
     const frame=r.frames[at-r.frames[0].sim.cycle];
     if(!frame)return;
     for(const k of ['sim','ref'])r[k]=capture(frame[k]);
-    r.error=frame.error;
+    r.paused=null;r.error=frame.error;cpuSimObj=r.sim;
   }
   function moveCpu(at){
     if(at==null)return advance(1,false);
     restoreCycle(run,at);
-    if(sheet&&gateCpuId)refreshBinding();
+    if(sheet&&gateCpuId&&live)refreshBinding();
     message='';
   }
   function timeline(seek){
@@ -228,7 +234,7 @@ const CpuDraw=(()=>{
       '<input type="range" id="dgCycle" aria-label="CPU cycle" min="'+first+'" max="'+last+'" value="'+now+'"'+(first===last?' disabled':'')+'>'+
       '<output id="dgPosition">C'+now+' / '+last+'</output>'+button('Latest','Latest',now===last)+
       '<small>'+(first?'Last 4096 cycles · ':'')+(now<last?'History':run.error?'Mismatch':run.sim.done?'Complete':'Live')+'</small>';
-    root.firstElementChild.after(bar);
+    if(ui('dgPlay'))ui('dgPlay').append(bar);else root.firstElementChild.after(bar);
     const slider=ui('dgCycle'),play=ui('dgReplay');
     const step=ui('txStep')||ui('dgCpuStep');
     if(step)step.disabled=!!(run.sim.done||run.error);
@@ -253,15 +259,78 @@ const CpuDraw=(()=>{
       tick();
     };
   }
-  function hitBreak(s){
-    const b=brk.trim().toLowerCase();
-    if(!b) return false;
-    if(b==='stall') return !!s.stall;
-    if(b==='branch') return !!s.active.EX?.taken;
-    if(b==='trap') return !!s.active.EX?.trap;
-    if(!/^(?:0x)?[a-f0-9]+$/.test(b))return false;
-    const pc=parseInt(b,16);
-    return Number.isFinite(pc)&&((s.active.EX&&s.active.EX.pc===(pc>>>0))||(s.pc>>>0)===(pc>>>0));
+  // Interpret a small, read-only grammar. PC denotes the instruction in EX.
+  function condition(src){
+    const fail=()=>{throw Error('Invalid condition · use x0–x31, memory[aligned byte], PC, cycle, ALU.result, stall, flush, trap or branch_taken');};
+    if(!src.trim()||src.length>180)fail();
+    const t=src.toLowerCase().match(/0x[\da-f]+|0b[01]+|\d+|[a-z_][a-z\d_.]*|&&|\|\||[=!<>]=|\S/g);
+    let i=0;
+    const take=x=>t[i]===x&&++i;
+    function atom(){
+      if(take('!')){const a=atom();return s=>+!a(s);}
+      if(take('(')){const a=or();if(!take(')'))fail();return a;}
+      const key=t[i++];
+      if(/^x([0-9]|[12]\d|3[01])$/.test(key))return s=>s.regs[+key.slice(1)]>>>0;
+      if(key==='memory'&&take('[')){
+        const addr=Number(t[i++]);
+        if(!Number.isInteger(addr)||addr<0||addr>=4096||addr%4||!take(']'))fail();
+        return s=>s.mem[addr/4]>>>0;
+      }
+      const n=Number(key);
+      if(Number.isInteger(n)&&n>=0&&n<=4294967295)return ()=>n;
+      return new Map([['cycle',s=>s.cycle],['pc',s=>s.active.EX?.pc],['stall',s=>+s.stall],
+        ['flush',s=>+s.redirect],['branch_taken',s=>+!!s.active.EX?.taken],
+        ['trap',s=>+!!s.active.EX?.trap],['alu.result',s=>s.active.EX?s.active.EX.val>>>0:undefined]]).get(key)||fail();
+    }
+    function compare(){
+      const a=atom(),op=t[i];
+      if(!['==','!=','<','>','<=','>='].includes(op))return a;
+      i++;
+      const b=atom();
+      return s=>{
+        const x=a(s),y=b(s);
+        return x!=null&&y!=null&&({'==':x===y,'!=':x!==y,'<':x<y,'>':x>y,'<=':x<=y,'>=':x>=y})[op];
+      };
+    }
+    function and(){const a=[compare()];while(take('&&'))a.push(compare());return s=>a.every(f=>f(s));}
+    function or(){const a=[and()];while(take('||'))a.push(and());return s=>a.some(f=>f(s));}
+    const test=or();if(i!==t.length)fail();return test;
+  }
+  const rules=[];
+  function watchSelect(s=settings){
+    return '<select id="dgAccess" aria-label="Watch access">'+[['S','Write'],['L','Read'],['LS','Both']].map(([v,t])=>icOption(v,t,s.access||'S')).join('')+'</select>';
+  }
+  function breakPanel(box){
+    const fields=['PC','cycle','stall','flush','branch_taken','trap','ALU.result','memory[0x100]',...Array.from({length:32},(_,i)=>'x'+i)];
+    const options=items=>items.map(x=>icOption(x,x)).join('');
+    box.innerHTML='<div class="ic-actions"><select id="dgOperand" aria-label="Operand">'+options(fields)+'</select>'+
+      '<select id="dgOperator" aria-label="Operator">'+options(['==','!=','<','<=','>','>='])+'</select>'+
+      '<input id="dgCompare" aria-label="Compare value" value="0">'+button('And','Append AND')+button('Or','Append OR')+'</div>'+
+      '<form id="dgRule" class="ic-actions"><input aria-label="Condition" required maxlength="180" placeholder="x3 == 55 &amp;&amp; cycle &gt; 20"><label><input type="checkbox"> Once</label><button>Add condition</button></form>'+
+      '<p>While running · after each cycle · unsigned 32-bit · PC is in EX · memory uses aligned byte addresses · edit the expression to group with ( ) or negate with !</p><output role="alert"></output>'+
+      rules.map((r,i)=>'<div class="ic-actions"><label><input type="checkbox" data-rule="'+i+'" '+(r.on?'checked':'')+'> '+esc(r.src)+'</label><small>'+r.hits+(r.hits===1?' hit':' hits')+(r.once?' · once':'')+'</small><button data-delrule="'+i+'">Remove</button></div>').join('');
+    const form=ui('dgRule');
+    for(const [id,join] of [['And',' && '],['Or',' || ']])bind(id,()=>{
+      const term=[ui('dgOperand'),ui('dgOperator'),ui('dgCompare')].map(e=>e.value.trim()).join(' ');
+      form[0].value=(form[0].value.trim()?form[0].value.trim()+join:'')+term;
+      form[0].focus();
+    });
+    form.onsubmit=e=>{
+      e.preventDefault();
+      const src=form[0].value.trim();
+      try{rules.push({src,test:condition(src),hits:0,once:form[1].checked,on:true});breakPanel(box);}
+      catch(err){box.querySelector('output').textContent=err.message;}
+    };
+    qa('[data-rule]',b=>b.onchange=()=>rules[b.dataset.rule].on=b.checked);
+    qa('[data-delrule]',b=>b.onclick=()=>{rules.splice(+b.dataset.delrule,1);breakPanel(box);});
+  }
+  function stopRules(s){
+    const event=settings.breakPc?.trim().toLowerCase()||'',byEvent=['stall','branch','trap'].includes(event);
+    const pc=event&&!byEvent?Number(event):-1,watch=settings.watch?Number(settings.watch):-1;
+    if(event&&!byEvent&&(!Number.isInteger(pc)||pc<0||pc>=s.prog.length*4||pc%4)||
+      settings.watch&&(!Number.isInteger(watch)||watch<0||watch>=4096))
+      throw Error('Use an aligned PC, stall, branch or trap and a watch byte from 0 to 4095.');
+    return {event,pc,watch};
   }
   // Compare the same edge, including side effects that never reach WB.
   // Walk upstream only while instance IDs, types and pins still correspond.
@@ -328,11 +397,16 @@ const CpuDraw=(()=>{
       operands:[a?.a,a?.f==='R'||a?.f==='B'?a?.b:a?.imm]};
   }
   const pretty=v=>v==null?'—':typeof v==='number'?fmt(v):String(v);
-  function advance(count,paint=true){
+  function advance(count,paint=true,instruction=false){
     try{
       const r=prepare();
       let s=r.sim,stopped='';
+      const stop=count>1&&!instruction?stopRules(s):null;
       for(let i=0;i<count&&!s.done&&!r.error;i++){
+        if(stop&&stop.pc===(s.stages===1?s.pc:s.pipe.ID?.pc)&&r.paused!==s.cycle){
+          r.paused=s.cycle;stopped='Breakpoint before EX · '+cpuHex(stop.pc);break;
+        }
+        r.paused=null;
         if(s.cycle<r.frames.at(-1).sim.cycle){restoreCycle(r,s.cycle+1);s=r.sim;}
         else{
           cpuStepSim(s);cpuStepSim(r.ref);
@@ -346,10 +420,22 @@ const CpuDraw=(()=>{
           }
           record(r);
         }
-        if(count>1&&!r.error&&hitBreak(s)){stopped='Breakpoint hit ('+brk+') at cycle '+s.cycle;break;}
+        if(instruction&&s.commit)break;
+        if(stop){
+          const m=s.active.MEM,k=stop.event;
+          const hits=rules.filter(r=>r.on&&r.test(s));
+          for(const r of hits){r.hits++;if(r.once)r.on=false;}
+          if(hits.length){stopped='Breakpoint at C'+s.cycle+' · '+hits.map(r=>r.src).join(' · ');break;}
+          if(m?.size&&(settings.access||'S').includes(m.f)&&!m.trap&&stop.watch>=m.addr&&stop.watch<m.addr+m.size){
+            stopped=(m.f==='S'?'Store':'Load')+' at '+cpuHex(m.addr)+' · '+m.text;break;
+          }
+          if(k==='stall'&&s.stall||k==='branch'&&s.active.EX?.taken||k==='trap'&&s.active.EX?.trap){
+            stopped='Breakpoint · '+k+' at C'+s.cycle;break;
+          }
+        }
       }
-      if(sheet&&gateCpuId)refreshBinding();
-      message=stopped||(count>1&&!s.done&&!r.error?'Paused after 4096 cycles. Run to continue.':'');
+      if(sheet&&gateCpuId&&live)refreshBinding();
+      message=stopped||(stop&&!s.done&&!r.error?'Paused after 4096 cycles. Run to continue.':'');
     }catch(e){message=e.message;}
     if(paint)draw();
   }
@@ -380,6 +466,7 @@ const CpuDraw=(()=>{
     if(!s)return '';
     return topology(s)+'<small>'+esc(stageLabel(id))+'</small>'+(pins?icTable(['Input','Live'],D.inputs(s).filter(n=>Object.hasOwn(pins,n.name)).map(n=>[n.name,fmt(pins[n.name],n.w)])):'<small>Idle · sheet test inputs</small>');
   }
+  function blockName(id){return '|28,76,Next PC|28,202,PC|28,328,Instruction ROM|246,76,Control|246,202,Registers|246,328,Immediate ↗|246,454,Interlock ↗|480,76,Branch / jump ↗|480,202,Operand A|480,328,Operand B|686,202,ALU ↗|686,454,MUL / DIV|908,202,Load / store|908,328,Data RAM|1134,202,Writeback MUX|1134,76,Retire'.split('|')[id].split(',');}
   function cpuMap(){
     const s=run?.sim,{f,i,x,m,w,operand,srcA,srcB}=signals(s);
     const stall=s?.stall,flush=s?.redirect,pipe=settings.stages===5;
@@ -388,8 +475,8 @@ const CpuDraw=(()=>{
     const control=x?.f==='B'||op==='JAL'||op==='JALR';
     const fromReg=pin=>(pin==='A'?srcA:srcB)==='RF';
     const blocks=[],links=[];
-    const bxy='|28,76,Next PC|28,202,PC|28,328,Instruction ROM|246,76,Control|246,202,Registers|246,328,Immediate ↗|246,454,Interlock ↗|480,76,Branch / jump ↗|480,202,Operand A|480,328,Operand B|686,202,ALU ↗|686,454,MUL / DIV|908,202,Load / store|908,328,Data RAM|1134,202,Writeback MUX|1134,76,Retire'.split('|');
-    const b=(id,v,inf,act,tone=cyan)=>{const [X,Y,nm]=bxy[id].split(',');blocks.push({id,X:+X,Y:+Y,name:nm,value:v,info:inf,active:!!act,tone});};
+
+    const b=(id,v,inf,act,tone=cyan)=>{const [X,Y,nm]=blockName(id);blocks.push({id,X:+X,Y:+Y,name:nm,value:v,info:inf,active:!!act,tone});};
     b(1,fmt(s?.pc),flush?'Redirect':stall?'Hold PC':'Sequential fetch',1,flush?red:stall?gold:cyan);
     b(2,fmt(f?.pc),'Instruction byte address',f);
     b(3,fmt(f?.word),f?.text,f);
@@ -643,6 +730,8 @@ const CpuDraw=(()=>{
     return sh;
   }
   function openCpuGate(id){
+    maxPanel=false;
+    if(cpuTask==='waves')cpuGo('schematic');
     const sh=blockSheet(id);
     if(!sh)return say('Sheet unavailable.');
     if(!d.includes(sh))d.push(sh);
@@ -905,14 +994,40 @@ const CpuDraw=(()=>{
       document.addEventListener('keyup',e=>{if(e.key==='Alt')showPreview(false);});
       window.addEventListener('blur',()=>{hover=null;showPreview(false);});
       document.addEventListener('keydown',e=>{
-        if(!ui('dgBoard')?.getClientRects().length||/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName))return;
+        if(!ui('dgPlay')?.getClientRects().length||/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName))return;
+        if((e.key.toLowerCase()==='m'&&!e.metaKey&&!e.ctrlKey||e.key==='Escape'&&maxPanel)&&ui('dgMax')){ui('dgMax').click();return;}
+        if(e.altKey&&['ArrowLeft','ArrowRight'].includes(e.key)){
+          e.preventDefault();ui(e.key==='ArrowLeft'?'dgPast':'dgFuture')?.click();return;
+        }
+        if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='g'&&cpuMode()&&run){
+          e.preventDefault();
+          const n=prompt('Go to cycle · '+ui('dgCycle').min+'–'+ui('dgCycle').max);
+          if(n&&Number.isInteger(+n)&&+n>=+ui('dgCycle').min&&+n<=+ui('dgCycle').max)seekCpu(+n);
+          return;
+        }
+        if(!e.ctrlKey&&!e.metaKey&&!e.altKey){
+          if(e.key==='w'&&!maxPanel&&cpuTask!=='waves'){ui('dgWatch')?.click();return;}
+          if(e.key==='b'&&run&&cpuMode()){
+            const s=run.sim,pc=s.active?.EX?.pc??s.pipe.ID?.pc??s.pc;
+            if(pc<s.prog.length*4){
+              settings.breakPc=settings.breakPc&&Number(settings.breakPc)===pc?'':'0x'+cpuHex(pc);
+              message=settings.breakPc?'Break before EX · '+settings.breakPc:'PC breakpoint cleared';draw();
+            }
+            return;
+          }
+        }
+        if(e.key==='F10'&&e.shiftKey){e.preventDefault();ui('dgPrevCycle')?.click();return;}
+        if(e.key==='F11'&&cpuMode()){e.preventDefault();advance(4096,true,true);return;}
+        if(e.key==='Escape'&&prefs.focus){ui('dgStudio').click();return;}
+        if(e.key.toLowerCase()==='f'&&!e.ctrlKey&&!e.metaKey){ui('dgFit').click();return;}
         if(e.key==='Alt')showPreview(true);
         if(e.key==='F10'||e.key==='F8'||e.key==='F9'){
           e.preventDefault();
           if(e.key==='F9')showPanel(panel?'':'waves');
-          else ui(e.key==='F8'?'dgRun':gateCpuId?'dgCpuStep':'dgStep')?.click();
+          else ui(e.key==='F8'?'dgRun':ui('dgCpuStep')?'dgCpuStep':'dgStep')?.click();
           return;
         }
+        if(cpuTask==='waves'||maxPanel)return;
         if(e.key==='Escape'&&(pending||sel||selWire)){pending=null;sel=0;selWire=null;draw();}
         else if(sheet&&(e.key==='Delete'||e.key==='Backspace')&&(sel||selWire)){e.preventDefault();deleteSel();}
         else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();restore(e.shiftKey?redo:undo,e.shiftKey?undo:redo);}
@@ -944,7 +1059,10 @@ const CpuDraw=(()=>{
       settings,schematics:d}),'application/json');
   }
   function showPanel(name){
+    if(panel!==name)tableY=0;
     panel=name;
+    if(!name||name==='diff')maxPanel=false;
+    if(cpuTask==='waves'&&!name)return cpuGo(CpuDraw.back);
     draw();
     ui('dgDock')?.scrollIntoView({block:'nearest'});
   }
@@ -1147,6 +1265,7 @@ const CpuDraw=(()=>{
     return navStack.map(a=>a.name+'.'+d.find(s=>s.id===a.id).n.find(n=>n.id===a.part).name+
       (a.bit==null?'':'['+a.bit+']')+'/').join('')+get().name;
   }
+  const seriesNotes=new WeakMap();
   function wavePanel(box){
     const ext=panel==='vcd'?vcd:null,cpu=cpuMode();
     const series=ext?ext.times:cpu?run?.frames||[]:navStack[0]?.sheetWaves||sheetWaves;
@@ -1156,7 +1275,22 @@ const CpuDraw=(()=>{
     const area=ext?'import':cpu?'cpu':'sheet'+(navStack[0]?.id||sheet);
     const all=ext?ext.signals:catalog(cpu,prefs[area]?.list||[]);
     const state=ext||(prefs[area]??={list:all.slice(0,10).map(s=>s.label)});
-    const list=state.list,rows=list.map(k=>all.find(s=>s.label===k)).filter(Boolean);
+    const list=state.list,expanded=state.expanded||=[],modes=new Map(state.modes);
+    const rows=list.map(k=>all.find(s=>s.label===k)).filter(Boolean).flatMap(s=>{
+      if(!expanded.includes(s.label))return [s];
+      return [s,...Array.from({length:Math.min(s.width,64)},(_,j)=>{
+        const bit=Math.min(s.width,64)-1-j;
+        return {label:s.label+'['+bit+']',width:1,parent:s,bit,read:f=>{
+          const v=s.read(f);
+          if(v==null)return null;
+          if(typeof v==='string'){
+            const b=v.at(-bit-1)||(/[XZ]/.test(v[0])?v[0]:'0');
+            return /[XZ]/.test(b)?b:+b;
+          }
+          return Number(BigInt(v)>>BigInt(bit)&1n);
+        }};
+      })];
+    });
     const active=rows.find(s=>s.label===selected)||rows[0];
     const mode=prefs.mode||'hex',count=prefs.count||10,start=Math.max(0,Math.min(n-count,index-(count>>1)));
     const cols=Array.from({length:Math.min(count,n)},(_,i)=>i+start);
@@ -1172,22 +1306,69 @@ const CpuDraw=(()=>{
     const opt=(v,t,a)=>icOption(v,t,a);
     const group=state.groups||{};
     const at=n?time(index):0,unit=ext?ext.scale:'cycles';
-    const readout=marker?.area===area?' · B '+marker.time+' · Δ '+Math.abs(at-marker.time)+' '+unit:'';
+    const bi=marker?.area===area?series.findIndex((_,i)=>time(i)===marker.time):-1;
+    const flags=seriesNotes.get(series)||new Map();
+    seriesNotes.set(series,flags);
+    const formats=['hex','bin','dec','signed','ascii'];
+    const radixOf=s=>modes.get(s.label)||mode;
+    function changed(s){
+      if(bi<0||!s)return '';
+      const a=value(s,index),b=value(s,bi);
+      if(a==null||b==null||typeof a==='string'||typeof b==='string')return '';
+      const mask=BigInt.asUintN(s.width,BigInt(a)^BigInt(b));
+      if(!mask)return '';
+      return s.width>32?'Δ 0x'+mask.toString(16):'Δ '+Array.from({length:s.width},(_,i)=>i).filter(i=>mask>>BigInt(i)&1n).map(i=>'B'+i).join(' ');
+    }
+    const readout=bi>=0?' · B '+marker.time+' · Δ '+Math.abs(at-marker.time)+' '+unit:'';
     box.innerHTML='<div class="ic-actions">'+button('Signals',prefs.hide?'Show signals':'Signals')+
       '<strong id="cpuAt">'+(ext?'Event '+at+' of ': 'Cycle '+at+' of ')+(n?time(n-1):0)+esc(ext?' × '+unit:'')+'</strong>'+
       button('Prev','◀',index<=0)+button('Next','▶',index>=n-1)+button('Mark','Set B',!n)+'<small>'+esc(readout)+'</small>'+
-      '<select id="dgFormat" aria-label="Waveform radix">'+['hex','bin','dec','signed','ascii'].map(k=>opt(k,k.toUpperCase(),mode)).join('')+'</select>'+
+      '<select id="dgFormat" aria-label="Waveform radix">'+formats.map(k=>opt(k,k.toUpperCase(),mode)).join('')+'</select>'+
       button('In','Zoom +',count<=3)+button('Out','Zoom −',count>=64)+button('All','Fit')+
-      button('Rise','↑ Rise')+button('Fall','↓ Fall')+button('Change','Next change')+
+      button('Rise','↑ Rise')+button('Fall','↓ Fall')+button('Earlier','← Change')+button('Change','Next change')+
+      button('Bookmark','★ Note',!n)+'<select id="dgMarks" aria-label="Bookmarks"><option value="">Bookmarks</option>'+
+      [...flags].filter(([t])=>n&&t>=time(0)).map(([t,note])=>opt(t,t+' · '+note,'')).join('')+'</select>'+
       (!cpu&&!ext?button('Live','Live',peek==null&&navStack[0]?.peek==null):'')+'</div>'+
       '<div class="dg-scope"><div id="dgSignalsList" '+(prefs.hide?'hidden':'')+'><input type="search" placeholder="Filter signals" aria-label="Find signal" id="dgFilter">'+
       '<div id="dgTree"></div></div><div class="dg-traces"><div class="ic-actions"><small id="dgTraceInfo"></small>'+
+      '<select id="dgSignalMode" aria-label="Selected signal radix"><option value="">Default radix</option>'+formats.map(k=>opt(k,k.toUpperCase(),modes.get(active?.label))).join('')+'</select>'+
+      '<input id="dgValue" placeholder="0x2a" size="7" aria-label="Find bus value">'+button('FindValue','Find')+
+      (cpu&&!ext?button('Overlay',prefs.overlay?'Reference on':'Reference off'):'')+
       '<select id="dgGroups" aria-label="Signal group"><option value="">Groups</option>'+Object.keys(group).map(k=>opt(k,k,'')).join('')+'</select>'+
       button('StoreGroup','Save group')+button('Empty','Clear')+'</div>'+
       '<input aria-label="Pan waveform" id="dgPan" type="range" min="0" max="'+Math.max(0,n-1)+'" value="'+index+'">'+
       '<div id="dgGraph"></div></div></div>';
     const hint=t=>ui('dgTraceInfo').textContent=t;
-    hint(!n?'Step to capture values':active?active.label+' · '+waveValue(value(active,index),active.width,mode):'Choose signals to display');
+    hint(!n?'Step to capture values':active?active.label+' · '+waveValue(value(active,index),active.width,radixOf(active))+' '+changed(active):'Choose signals to display');
+    bind('SignalMode',e=>{
+      if(!active)return;
+      if(e.target.value)modes.set(active.label,e.target.value);else modes.delete(active.label);
+      state.modes=[...modes];refresh();
+    },'onchange');
+    bind('Overlay',()=>{prefs.overlay=!prefs.overlay;refresh();});
+    bind('Bookmark',()=>{
+      const note=prompt('Name or annotation · empty to remove',flags.get(at)||'');
+      if(note==null)return;
+      if(note.trim())flags.set(at,note.trim());else flags.delete(at);
+      refresh();
+    });
+    bind('Marks',e=>{if(e.target.value)jump(series.findIndex((_,i)=>time(i)===+e.target.value));},'onchange');
+    const findValue=()=>{
+      if(!active||!n)return;
+      const text=ui('dgValue').value.trim();
+      let num;
+      try{if(!text||text.length>1024)throw Error();num=BigInt(text);}
+      catch{return hint('Use a decimal, 0x hex or 0b binary value');}
+      if(num>=1n<<BigInt(active.width)||num< -(1n<<BigInt(active.width-1)))return hint('Value exceeds bus width');
+      const bits=v=>BigInt.asUintN(active.width,BigInt(v));
+      for(let j=1;j<=n;j++){
+        const i=(index+j)%n,v=value(active,i);
+        if(v!=null&&typeof v!=='string'&&bits(v)===bits(num))return jump(i);
+      }
+      hint('Value not found · '+active.label);
+    };
+    bind('FindValue',findValue);
+    bind('Value',e=>{if(e.key==='Enter')findValue();},'onkeydown');
     function add(s){
       if(!list.includes(s.label))list.push(s.label);
       selected=s.label;refresh();
@@ -1213,23 +1394,36 @@ const CpuDraw=(()=>{
       }
     }
     fill();filter.oninput=()=>{search=filter.value;fill();};
+    if(cpuTask==='waves'){
+      ui('dgPrev').id='cpuPrev';ui('dgNext').id='cpuNext';
+      ui('dgGraph').parentElement.id='cpuTiming';
+    }
     const graph=ui('dgGraph');
-    if(prefs.height)graph.style.height=prefs.height+'px';
-    const stamp=i=>'<th data-i="'+i+'" '+(i===index?'class="dg-now"':'')+'>'+time(i)+'</th>';
+
+    const stamp=i=>'<th data-i="'+i+'" '+(i===index?'class="dg-now"':'')+' title="'+esc(flags.get(time(i))||'')+'">'+(flags.has(time(i))?'★ ':'')+time(i)+'</th>';
     graph.innerHTML='<table><thead><tr><th>Signal · '+(ext?'event time':'cycle')+'</th>'+cols.map(stamp).join('')+'</tr></thead><tbody>'+
       rows.map((s,r)=>{
         let prev=start?value(s,start-1):null;
-        return '<tr data-r="'+r+'" class="'+(active===s?'dg-focus':'')+'"><th draggable="true"><button data-drop title="Remove">×</button><button data-pick title="Select signal">'+esc(s.label)+'</button>'+
+        return '<tr data-r="'+r+'" class="'+(active===s?'dg-focus':'')+'"><th draggable="'+!s.parent+'">'+
+          (s.parent?'↳ ':'<button data-drop title="Remove">×</button>')+
+          (s.width>1?'<button data-expand title="Expand low '+Math.min(64,s.width)+' bits">'+(expanded.includes(s.label)?'−':'+')+'</button>':'')+
+          '<button data-pick title="Select signal">'+esc(s.parent?'B'+s.bit:s.label)+'</button>'+
           (s.jump?'<button data-jump title="Locate in schematic">↗</button>':'')+'</th>'+
           cols.map(i=>{
-            const v=value(s,i),str=waveValue(v,s.width,mode);
+            const v=value(s,i),str=waveValue(v,s.width,radixOf(s));
+            let delta='';
+            if(cpu&&!ext&&prefs.overlay&&/^(CPU|Registers)[.]/.test(s.label)){
+              const ref=series[i].ref;
+              const expected=s.read({sim:ref,ref,wave:ref.cycle?cpuSnapshot(ref):null});
+              if(expected!==v)delta='<small class="dg-warn">Ref '+esc(waveValue(expected,s.width,radixOf(s)))+'</small>';
+            }
             const cell=s.width===1&&v!=null&&typeof v!=='string'?'<svg viewBox="0 0 80 26" preserveAspectRatio="none"><path d="M0 '+(prev?4:22)+'V'+(v?4:22)+'H80" stroke="currentColor" stroke-width="2" fill="none"/></svg>':esc(str);
             prev=v;
-            return '<td data-i="'+i+'" class="'+(i===index?'dg-now ':'')+(marker?.area===area&&time(i)===marker.time?'dg-mark ':'')+(typeof v==='string'?'dg-x':'')+
-              '" title="'+esc(str)+'">'+cell+'</td>';
+            return '<td data-i="'+i+'" class="'+(i===index?'dg-now ':'')+(marker?.area===area&&time(i)===marker.time?'dg-mark ':'')+(typeof v==='string'?'dg-x':'')+(s.parent&&i===index&&changed(s)?' dg-delta':'')+
+              '" title="'+esc(str)+'">'+cell+delta+'</td>';
           }).join('')+'</tr>';
       }).join('')+'</tbody></table>';
-    graph.onpointerup=()=>{prefs.height=graph.offsetHeight;persist();};
+
     graph.onscroll=()=>{vertical=graph.scrollTop;};
     const focused=graph.querySelector('.dg-focus');
     graph.scrollTop=focused&&focused.offsetTop>=vertical+graph.clientHeight?focused.offsetTop-70:vertical;
@@ -1241,7 +1435,10 @@ const CpuDraw=(()=>{
       if(s)selected=s.label;
       if(col)jump(+col.dataset.i);
       else if(s){
-        if(e.target.hasAttribute('data-jump'))return s.jump();
+        if(e.target.hasAttribute('data-jump')){maxPanel=false;if(cpuTask==='waves')cpuGo('schematic');return s.jump();}
+        if(e.target.hasAttribute('data-expand')){
+          if(expanded.includes(s.label))expanded.splice(expanded.indexOf(s.label),1);else expanded.push(s.label);
+        }
         if(e.target.hasAttribute('data-drop'))list.splice(list.indexOf(s.label),1);
         refresh();
       }
@@ -1252,27 +1449,30 @@ const CpuDraw=(()=>{
       tr.ondragover=e=>e.preventDefault();
       tr.ondrop=e=>{
         e.preventDefault();if(!drag)return;
-        const to=list.indexOf(rows[+tr.dataset.r].label);
+        const row=rows[+tr.dataset.r],to=list.indexOf((row.parent||row).label);
+        if(to<0||!list.includes(drag))return;
         list.splice(list.indexOf(drag),1);list.splice(to,0,drag);drag=null;refresh();
       };
     });
     bind('Pan',e=>jump(+e.target.value),'onchange');
-    bind('Prev',()=>jump(index-1));bind('Next',()=>jump(index+1));
+    const prefix=cpuTask==='waves'?'cpu':'dg';
+    ui(prefix+'Prev').onclick=()=>jump(index-1);ui(prefix+'Next').onclick=()=>jump(index+1);
     bind('Live',()=>{if(navStack.length)popStack(0);peek=null;draw();});
     bind('Mark',()=>{marker=marker?.time===at&&marker.area===area?null:{time:at,area};refresh();});
     bind('Signals',()=>{prefs.hide=!prefs.hide;refresh();});
     bind('Format',e=>{prefs.mode=e.target.value;refresh();},'onchange');
     for(const [k,c] of [['In',count>>1],['Out',count*2],['All',Math.floor((graph.clientWidth-190)/75)]])
       bind(k,()=>{prefs.count=Math.max(3,Math.min(64,c));refresh();});
-    for(const k of ['Rise','Fall','Change'])bind(k,()=>{
+    for(const k of ['Rise','Fall','Change','Earlier'])bind(k,()=>{
       if(!active||!n)return;
       let a=value(active,index);
-      for(let i=index+1;i<n;i++){
+      const dir=k==='Earlier'?-1:1;
+      for(let i=index+dir;i>=0&&i<n;i+=dir){
         const b=value(active,i);
-        if(k==='Change'?a!==b:k==='Rise'?a===0&&b===1:a===1&&b===0)return jump(i);
+        if(k==='Change'||k==='Earlier'?a!==b:k==='Rise'?a===0&&b===1:a===1&&b===0)return jump(i);
         a=b;
       }
-      hint('No later transition · '+active.label);
+      hint('No transition in that direction · '+active.label);
     });
     bind('Empty',()=>{state.list=[];refresh();});
     bind('StoreGroup',()=>{
@@ -1282,22 +1482,119 @@ const CpuDraw=(()=>{
     });
     bind('Groups',e=>{if(e.target.value)state.list=group[e.target.value].slice();refresh();},'onchange');
   }
+  let maxPanel=false,byteBase=0,tableY=0;
+  function pipeline(box,seek){
+    const f=run.frames,now=run.sim.cycle,first=f[0].sim.cycle,end=f.at(-1).sim.cycle;
+    const count=Math.max(4,Math.min(30,Math.floor((box.clientWidth-240)/49)));
+    const start=Math.max(0,Math.min(f.length-count,now-first-(count>>1)));
+    const cols=f.slice(start,start+count).map(x=>x.sim),rows=new Map();
+    for(const s of cols){
+      for(const [k,x] of Object.entries(s.active||{})){
+        if(!x||s.stages===1&&k!=='EX')continue;
+        if(!rows.has(x.seq))rows.set(x.seq,{x,cells:{}});
+        const front=k==='IF'||k==='ID',drop=front&&s.redirect,hold=front&&s.stall;
+        const paths=s.bypass||[],feed=paths.some(p=>k===p[0]||k==='EX');
+        const label=drop?'×':hold?'ST':s.stages===1?'1C':k;
+        const hint=k+' · '+(drop?'Flushed':hold?'Held':x.text)+' · '+s.event;
+        rows.get(x.seq).cells[s.cycle]='<button data-stage="'+k+'" title="'+esc(hint)+'" class="'+(hold||drop?'dg-warn':feed?'dg-feed':'')+'">'+label+(feed?(k==='EX'?' ←':' →'):'')+'</button>';
+      }
+    }
+    const cell=(tag,s,v)=>'<'+tag+' data-seek="'+s.cycle+'" class="'+(s.cycle===now?'dg-now':'')+'">'+v+'</'+tag+'>';
+    box.innerHTML='<div class="ic-actions"><b>C'+now+'</b><input type="range" aria-label="Pipeline cycle" min="'+first+'" max="'+end+'" value="'+now+'"><small>ST held · × flushed · → forwarding · '+esc(run.sim.event)+'</small></div>'+
+      '<div class="dg-matrix"><table><thead><tr><th>Fetch · PC · Instruction</th>'+cols.map(s=>cell('th',s,s.cycle)).join('')+'</tr></thead><tbody>'+
+      [...rows.values()].sort((a,b)=>a.x.seq-b.x.seq).map(({x,cells})=>'<tr data-seq="'+x.seq+'"><th>'+x.seq+' · '+cpuHex(x.pc)+' · '+esc(x.text)+'</th>'+
+        cols.map(s=>cell('td',s,cells[s.cycle]||'')).join('')+'</tr>').join('')+'</tbody></table></div>';
+    box.querySelector('input').onchange=e=>seek(+e.target.value);
+    const grid=box.lastChild;
+    grid.onclick=e=>{
+      const c=e.target.closest('[data-seek]');
+      if(c)seek(+c.dataset.seek,e.target.dataset.stage);
+    };
+    const current=grid.querySelector('.dg-now button');
+    if(current)grid.scrollTop=Math.max(0,current.getBoundingClientRect().top-grid.getBoundingClientRect().top-grid.clientHeight/2);
+    const head=grid.querySelector('.dg-now');
+    if(head)grid.scrollLeft=head.offsetLeft-(grid.clientWidth+head.parentNode.firstChild.offsetWidth)/2;
+  }
+  function seekCpu(at,k){
+    moveCpu(at);
+    if(!sheet&&k)sel=({IF:3,ID:4,EX:11,MEM:14,WB:16})[k];
+    draw();
+  }
+  function stateTable(box,ram){
+    const sim=run.sim,now=sim.cycle,f=run.frames,base=f[0].sim.cycle;
+    const b=marker?.area==='cpu'?f[marker.time-base]:null,ref=(b||f[Math.max(0,now-base-1)]).sim;
+    const abi='zero ra sp gp tp t0 t1 t2 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 t3 t4 t5 t6'.split(' ');
+    const word=(s,i)=>ram?s.mem[i]:s.regs[i];
+    const writers=new Map();
+    for(let j=now-base;j>=0;j--){
+      const s=f[j].sim,x=ram?s.active?.MEM:s.commit;
+      if(!x||x.trap||(ram?x.f!=='S':!x.rd))continue;
+      const id=ram?x.addr>>>2:x.rd;
+      if(!writers.has(id))writers.set(id,'<button data-at="'+s.cycle+'">C'+s.cycle+' · '+esc(x.text)+'</button>');
+    }
+    const hex=n=>cpuHex(n).replace(/^0x/,'');
+    const format=(v,other)=>ram?[0,8,16,24].map(j=>{
+      const a=v>>>j&255,h=a.toString(16).padStart(2,'0');
+      return a===(other>>>j&255)?h:'<b class="dg-warn">'+h+'</b>';
+    }).join(' '):hex(v);
+    box.innerHTML='<div class="ic-actions">'+button('Ref',b?'Clear B':'Set B')+
+      (ram?'<label>Byte <input id="dgAddr" value="'+byteBase+'" size="6"></label>'+button('PageUp','−128',!byteBase)+button('PageDn','+128',byteBase===3968)+'<small>Little endian · +0 +1 +2 +3</small>':'')+
+      '<small>Comparing C'+ref.cycle+' → C'+now+' · writers in retained history</small></div>'+
+      '<div class="dg-matrix"><table><thead><tr><th>'+(ram?'Byte address':'Register')+'</th><th>'+(b?'B':'Previous')+' · C'+ref.cycle+'</th><th>Current · C'+now+'</th><th>Last writer ↗</th></tr></thead><tbody>'+
+      Array.from({length:32},(_,j)=>{
+        const i=ram?byteBase/4+j:j,a=word(ref,i),v=word(sim,i);
+        return '<tr class="'+(v!==a?'dg-now':'')+'"><th>'+(ram?'0x'+hex(i*4):'x'+i+' · '+abi[i])+'</th><td>'+format(a,a)+'</td><td>'+format(v,a)+'</td><td>'+(writers.get(i)||'—')+'</td></tr>';
+      }).join('')+'</tbody></table></div>';
+    bind('Ref',()=>{marker=b?null:{area:'cpu',time:now};draw();});
+    const page=n=>{byteBase=Math.min(3968,Math.max(0,n&~3));tableY=0;draw();};
+    bind('Addr',e=>{const n=Number(e.target.value);if(Number.isInteger(n)&&n>=0&&n<4096)page(n);else say('Use byte 0–4095');},'onchange');
+    bind('PageUp',()=>page(byteBase-128));bind('PageDn',()=>page(byteBase+128));
+    qa('[data-at]',el=>el.onclick=()=>seekCpu(+el.dataset.at));
+    const grid=box.lastChild;
+    grid.scrollTop=tableY;grid.onscroll=()=>tableY=grid.scrollTop;
+  }
   function dock(){
     const cpu=cpuMode(),diff=cpu&&run?.diff;
-    if(panel==='diff'&&!diff)panel='';
+    if((!cpu||!run)&&['pipeline','regs','ram','breaks'].includes(panel))panel='';
+    if(panel==='diff'&&!diff)panel=cpuTask==='waves'?'waves':'';
     const layout=root.querySelector('.dg-layout'),info=layout.querySelector('.dg-info');
     if(prefs.width)info.style.flexBasis=prefs.width+'px';
     if(prefs.closed)info.hidden=true;
     layout.classList.toggle('dg-short',!!panel);
+    if(!panel||cpuTask==='waves')maxPanel=false;
+    root.classList.toggle('dg-max',!!panel&&maxPanel);
+    root.style.setProperty('--dock',Math.min(prefs.dock||300,innerHeight*.68)+'px');
     const bar=(id,name)=>'<button id="dg'+id+'" aria-pressed="'+(panel===id)+'">'+name+'</button>';
-    layout.insertAdjacentHTML('afterend','<section id="dgDock"><div class="ic-actions">'+bar('waves','Waveforms')+
+    layout.insertAdjacentHTML('afterend','<section id="dgDock"><div id="dgSizer" role="separator" aria-label="Resize panel"></div><div class="ic-actions">'+
+      (panel&&cpuTask!=='waves'?button('Max',maxPanel?'Restore':'Maximize'):'')+bar('waves','Waveforms')+
+      (cpu&&run?bar('pipeline','Pipeline')+bar('regs','Registers')+bar('ram','Memory')+bar('breaks','Breakpoints'):'')+
       (diff?bar('diff','Mismatch · C'+diff.cycle):'')+bar('checks','Verification')+
       (vcd?bar('vcd','VCD · '+esc(vcd.name)):'')+button('LoadVcd','Open VCD')+'<input hidden type="file" id="dgVcdFile" accept=".vcd">'+
-      button('Info',info.hidden?'Show inspector':'Hide inspector')+
+      (cpuTask==='waves'||maxPanel?'':button('Info',info.hidden?'Show inspector':'Hide inspector'))+
       (panel?'<button id="'+(cpu?'cpuBack':'dgBack')+'">Close panel</button>':'')+
       '</div><div id="dgContent" '+(panel?'':'hidden')+'></div></section>');
     const box=ui('dgContent');
-    for(const tab of ['waves','checks','diff','vcd'])bind(tab,()=>showPanel(panel===tab?'':tab));
+    bind('Max',()=>{
+      maxPanel=!maxPanel;draw();
+      if(maxPanel&&prefs.focus)ui('cpu-view').scrollTop=0;
+      else ui('dgDock').scrollIntoView({block:'nearest'});
+    });
+    const tab=ui('dgDock').querySelector('button[aria-pressed=true]');
+    if(tab){
+      const row=tab.parentElement;
+      row.scrollLeft=Math.max(0,tab.getBoundingClientRect().right-row.getBoundingClientRect().right+8);
+    }
+    const grip=ui('dgSizer');
+    grip.onpointerdown=e=>{
+      const y=e.clientY,h=box.offsetHeight;
+      grip.setPointerCapture(e.pointerId);
+      grip.onpointermove=e=>{
+        prefs.dock=Math.max(170,Math.min(innerHeight*.68,h+y-e.clientY));
+        root.style.setProperty('--dock',prefs.dock+'px');
+      };
+      grip.onlostpointercapture=()=>{grip.onpointermove=null;persist();};
+    };
+    for(const tab of ['waves','checks','diff','vcd','pipeline','regs','ram','breaks'])bind(tab,()=>showPanel(panel===tab?'':tab));
     bind('Info',()=>{prefs.closed=!info.hidden;persist();draw();});
     bind('LoadVcd',()=>ui('dgVcdFile').click());
     bind('VcdFile',async e=>{
@@ -1310,8 +1607,11 @@ const CpuDraw=(()=>{
       }catch(err){say(err.message);e.target.value='';}
     },'onchange');
     if(panel){
-      ui(cpu?'cpuBack':'dgBack').onclick=()=>{panel='';peek=null;draw();};
-      if(panel==='diff'){box.innerHTML=difference();bindDiff();}
+      ui(cpu?'cpuBack':'dgBack').onclick=()=>{peek=null;showPanel('');};
+      if(panel==='pipeline')pipeline(box,seekCpu);
+      else if(panel==='regs'||panel==='ram')stateTable(box,panel==='ram');
+      else if(panel==='breaks')breakPanel(box);
+      else if(panel==='diff'){box.innerHTML=difference();bindDiff();}
       else if(panel==='checks'){
         box.innerHTML=checks();
         bind('Report',()=>downloadText('verification.json',JSON.stringify(report,null,2),'application/json'));
@@ -1340,10 +1640,102 @@ const CpuDraw=(()=>{
     };
     split.onlostpointercapture=persist;
   }
+  let past=[],future=[],position,query='';
+  function rememberPlace(){
+    const path=[gateCpuId,sheet,...navStack.map(a=>a.part+':'+a.bit)].join('/');
+    if(position&&path!==position.path){
+      past.push(position);if(past.length>20)past.shift();
+      future=[];
+    }
+    position={path,sheet,sel,selWire,zoom,activeBit,gateCpuId,navStack:navStack.slice(),memory,cycle,live,history,sheetWaves,peek};
+  }
+  function travel(from,to){
+    if(!from.length)return;
+    to.push(position);
+    position=from.pop();
+    ({sheet,sel,selWire,zoom,activeBit,gateCpuId,navStack,memory,cycle,live,history,sheetWaves,peek}=position);
+    selSet=new Set(sel?[sel]:[]);pending=null;message='';
+    if(sheet&&gateCpuId&&live&&run)refreshBinding();
+    draw();
+  }
+  const partsVisible=()=>prefs.parts??(!live&&innerWidth>1000);
+  function navigator(){
+    bind('Past',()=>travel(past,future));
+    bind('Future',()=>travel(future,past));
+    bind('Studio',()=>{prefs.focus=!prefs.focus;persist();draw();});
+    bind('Tools',()=>{prefs.compact=!prefs.compact;persist();draw();});
+    bind('Browse',()=>{prefs.tree=!prefs.tree;persist();draw();});
+    bind('Parts',()=>{prefs.parts=!partsVisible();persist();draw();});
+    if(!prefs.tree)return;
+    const tree=ui('dgNav'),pin=prefs.pins||=[];
+    tree.innerHTML='<input type="search" placeholder="Find module or net" aria-label="Search design"><div></div>';
+    const input=tree.firstChild,list=tree.lastChild;
+    input.value=query;
+    function fill(){
+      query=input.value;
+      const match=name=>name.toLowerCase().includes(query.toLowerCase());
+      list.replaceChildren();
+      function group(title,open=true){
+        const folder=document.createElement('details');
+        folder.open=open;
+        folder.innerHTML='<summary>'+esc(title)+'</summary>';
+        list.append(folder);
+        return folder;
+      }
+      function entry(parent,title,fn,active=false,id){
+        const row=document.createElement('div');
+        row.innerHTML='<button aria-pressed="'+active+'">'+esc(title)+'</button>';
+        row.firstChild.onclick=()=>{
+          if(innerWidth<850)prefs.tree=false;
+          fn();
+        };
+        if(id){
+          const star=document.createElement('button');
+          star.title='Pin module';star.textContent=pin.includes(id)?'★':'☆';
+          star.onclick=()=>{if(pin.includes(id))pin.splice(pin.indexOf(id),1);else pin.push(id);persist();fill();};
+          row.append(star);
+        }
+        parent.append(row);
+      }
+      const moduleRow=(parent,s)=>entry(parent,s.name+(fault?.sheet===s.id?' ⚠':''),()=>go(s.id),sheet===s.id,s.id);
+      const recent=[...new Set([...pin,...past.map(p=>p.sheet).reverse()])].map(id=>d.find(s=>s.id===id)).filter(Boolean);
+      if(!query&&recent.length){
+        const folder=group('Pinned & recent');
+        recent.slice(0,Math.max(pin.length,4)).forEach(s=>moduleRow(folder,s));
+      }
+      const cpu=group('CPU · instances');
+      for(const [name,ids] of [['IF',[1,2,3]],['ID',[4,5,6,7]],['EX',[8,9,10,11,12,13]],['MEM',[14]],['WB',[15,16]]]){
+        for(const id of ids){
+          const label=name+' · '+blockName(id)[2].replace(' ↗','');
+          if(match(label))entry(cpu,label+(run?.diff?.deltas.some(x=>x.id===id)?' ⚠':''),()=>{
+            try{prepare();openCpuGate(id);}catch(e){say(e.message);}
+          },sheet?gateCpuId===id:sel===id);
+        }
+      }
+      const sheets=group('Sheet definitions');
+      for(const s of d){
+        if(match(s.name))moduleRow(sheets,s);
+        for(const n of s.n){
+          const sub=D.child(d,n);
+          if(!sub||!match(s.name+'.'+n.name+' '+sub.name))continue;
+          entry(sheets,'↳ '+n.name+' · '+sub.name,()=>{go(s.id);drillInto(n);});
+        }
+      }
+      if(query){
+        const nets=group('Signals');
+        for(const s of catalog(cpuMode(),[]).filter(x=>match(x.label)).slice(0,80))entry(nets,s.label,s.jump);
+      }
+    }
+    input.oninput=fill;fill();
+    list.scrollTop=prefs.offset||0;
+    list.onscroll=()=>{prefs.offset=list.scrollTop;};
+    tree.onpointerup=()=>{prefs.navWidth=tree.offsetWidth;persist();};
+    if(prefs.navWidth)tree.style.width=prefs.navWidth+'px';
+  }
   function controls(unit){
     const s=get();
     bind('Select',e=>go(+e.target.value),'onchange');
-    qa('[data-go]',b=>b.onclick=()=>go(+b.dataset.go));
+    navigator();
     bind('Lvl0',()=>go(0));
     qa('[data-stack]',el=>el.onclick=()=>popStack(+el.dataset.stack));
     qa('[data-gbit]',el=>el.onclick=()=>{activeBit=+el.dataset.gbit;draw();});
@@ -1365,7 +1757,9 @@ const CpuDraw=(()=>{
       const id=Math.max(...d.map(x=>x.id))+1;
       change(()=>{d.push(D.template(k,id));sheet=id;sel=0;});
     },'onchange');
-    bind('Brk',e=>{brk=e.target.value;},'oninput');
+    bind('Brk',e=>settings.breakPc=e.target.value.trim(),'oninput');
+    bind('Access',e=>settings.access=e.target.value,'onchange');
+    bind('WatchByte',e=>settings.watch=e.target.value.trim(),'oninput');
     qa('[data-stim]',el=>{
       const n=find(+el.dataset.stim);
       if(!n)return;
@@ -1416,15 +1810,19 @@ const CpuDraw=(()=>{
           const {isa,stages,forwarding}=data.settings;
           cpuCreateSim(data.program,forwarding,stages,isa);
           Object.assign(settings,{asm:data.program,isa,stages,forwarding:!!forwarding});
-          cpuSimObj=null;brk='';
+          cpuSimObj=null;settings.breakPc=settings.watch='';
         }
         change(()=>{d=loaded;sheet=saved?0:1;sel=0;navStack=[];gateCpuId=0;});
         if(saved)advance(4096);
       }catch(err){say(err.message);}
     },'onchange');
     for(const [k,z] of [['Fit',0],['Plus',.25],['Minus',-.25]]) bind(k,()=>{zoom=z?Math.max(.5,Math.min(4,zoom+z)):1;draw();});
-    for(const [k,v] of [['Crit',()=>showCrit=!showCrit],['Reset',clear],['UseInputs',()=>live=null],['XrayBtn',()=>xray=!xray]]) bind(k,()=>{v();draw();});
+    for(const [k,v] of [['Crit',()=>showCrit=!showCrit],['UseInputs',()=>live=null],['XrayBtn',()=>xray=!xray]]) bind(k,()=>{v();draw();});
     for(const [k,f] of [['Top',()=>go(0)],['Alu',openAlu],['Br',openBranch],['Hz',openHazard],['CpuGate',()=>openCpuGate(sel)],['CpuTx',()=>openCpuTx(sel)],['CpuStk',()=>openCpuTx(sel,true)]]) bind(k,f);
+    bind('Reset',()=>{
+      if(cpuMode()){run=null;advance(0);}
+      else go(sheet);
+    });
     bind('Wave',()=>showPanel('waves'));
     bind('Radix',e=>{radix=e.target.value;draw();},'onchange');
     bind('Svg',exportSvg);
@@ -1444,7 +1842,7 @@ const CpuDraw=(()=>{
     const tbCode=()=>sheet?D.bench(unit,history):cpuBench(settings,cpuSource(settings));
     bind('Rtl',()=>downloadText((sheet?'sheet_'+sheet:'rv32i_core')+'.sv',svCode(),'text/plain'));
     bind('Tb',()=>{try{downloadText(sheet?'tb_sheet.sv':'tb_rv32i.sv',tbCode(),'text/plain');}catch(e){say(e.message);}});
-    bind('Vcd',()=>downloadText(sheet?s.name+'.vcd':'schematic.vcd',sheet?D.vcd(unit,sheetWaves):cpuVcd(run.waves,run.sim.cycle-run.waves.length+1),'text/plain'));
+    bind('Vcd',()=>downloadText(cpuMode()?'schematic.vcd':s.name+'.vcd',cpuMode()?cpuVcd(run.waves,run.sim.cycle-run.waves.length+1):D.vcd(unit,sheetWaves),'text/plain'));
     bind('Bridge',()=>verify(svCode,tbCode));
     bind('JumpErr',()=>showPanel('diff'));
     if(sheet)inspector();
@@ -1452,6 +1850,10 @@ const CpuDraw=(()=>{
   }
   function draw(){
     hover=null;centerWaves=null;
+    rememberPlace();
+    root.classList.toggle('dg-compact',!!prefs.compact);
+    root.classList.toggle('dg-studio',!!prefs.focus);
+    root.classList.toggle('dg-wavepage',cpuTask==='waves');
     const word=root.querySelector('.dg-word'),wx=word?.scrollLeft||0;
     const old=ui('dgScroll'),sx=old?.scrollLeft||0,sy=old?.scrollTop||0;
     const top=!sheet,s=get();
@@ -1468,46 +1870,71 @@ const CpuDraw=(()=>{
     const sheets=[icOption(0,'CPU · '+settings.isa,sheet),...d.map(s=>icOption(s.id,s.name,sheet))].join('');
     const onCls=(f,c='')=>'aria-pressed="'+f+'" class="'+(c?c+' ':'')+(f?'dg-on':'')+'"';
     const stackHtml=navStack.map((st,i)=>'<button data-stack="'+i+'">'+esc(st.name)+(st.bit==null?'':' · B'+st.bit)+'</button> › ').join('');
-    const lvlBar='<div class="ic-actions"><small>Level:</small><button id="dgLvl0" '+onCls(top)+'>1. Arch</button> › '+stackHtml+
+    const lvlBar='<button id="dgLvl0" '+onCls(top)+'>1. Arch</button> › '+stackHtml+
       '<button id="dgLvl1" '+onCls(!top)+'>2. Gates'+(top?'':' ('+esc(s.name)+')')+'</button> › <button id="dgLvl2">3. CMOS ↘</button> › <button id="dgLvl3">4. Stick</button>'+
       '<button id="dgXrayBtn" '+onCls(xray)+'>X-Ray</button>'+
-      (!top&&gateCpuId?'<button id="dgCpuStep">Step CPU ⏭</button><small class="u-mut">C'+(run?.sim?.cycle||0)+' · '+esc(stageLabel(gateCpuId))+'</small>':'')+'</div>';
-    const pills='<div class="ic-actions"><small>Sheets:</small>'+[[0,'CPU'],...d.map(x=>[x.id,x.name])].map(([id,nm])=>'<button data-go="'+id+'" '+onCls(id===sheet)+'>'+esc(nm)+'</button>').join('')+'</div>';
+      (!top&&gateCpuId?'<small>'+esc(stageLabel(gateCpuId))+'</small>':'');
     const stimBar=!top&&!live&&peek==null?D.inputs(s).slice(0,6).map(n=>n.w===1?'<button data-stim="'+n.id+'">'+esc(n.name)+'='+n.v+'</button>':'<label>'+esc(n.name)+'<input data-stim="'+n.id+'" style="width:68px" value="'+n.v+'"></label>').join(''):'';
     const tpls=[['','+ Template…'],['Ripple4','4-bit Ripple Adder'],['Bht2','2-bit Branch Predictor'],['RegBench','32x32 RegFile ALU'],['ImmGen','RV32I ImmGen'],['FullAlu','Full RV32I ALU']].map(([v,l])=>'<option value="'+v+'">'+l+'</option>').join('');
-    root.innerHTML=lvlBar+pills+'<div class="ic-actions dg-tools"><select aria-label="Schematic sheet" id="dgSelect">'+sheets+'</select>'+(top?'':button('Top','CPU'))+button('New','New sheet')+
-      '<select aria-label="Starter template" id="dgTpl">'+tpls+'</select>'+
-      button('Undo','Undo',!undo.length)+button('Redo','Redo',!redo.length)+button('Save','Save sheets')+button('Json','JSON')+button('Import','Import')+'<input hidden type="file" id="dgFile" accept=".json">'+
-      button('Svg','SVG')+button('Rtl','SystemVerilog',!!fault)+button('Tb',top?'Golden TB':'Testbench',!!fault||!!live)+button('Bridge',busy?'Checking…':'Verify SV',!!fault||busy||!!live)+'</div>'+
-      '<div class="ic-bar">'+(live?button('UseInputs','Test inputs'):'')+button('Reset','Reset')+button('Step',top?'Step':'Clock ↑',!!err||sim?.done||!!live||peek!=null||cycle>=4096)+
-      (top?button('Run','Run & compare',!!err||sim?.done)+'<input id="dgBrk" aria-label="Breakpoint" placeholder="Break: 0xPC|stall|branch" style="width:140px" value="'+esc(brk)+'">'+
-        button('Program','Program')+button('Wave','Waves',!sim?.cycle)+button('Vcd','VCD',!sim?.cycle)+'<select aria-label="Wire layer" id="dgLayer">'+['all','data','control','bypass'].map(v=>icOption(v,v+' wires',layer)).join('')+'</select>'
-        :button('Wave','Waves',!sheetWaves.length&&!gateCpuId)+button('Vcd','VCD',!sheetWaves.length))+
+    const transport=button('Reset','Reset')+(live&&gateCpuId?button('CpuStep','Step CPU'):button('Step',top?'Step':'Clock ↑',!!err||sim?.done||!!live||peek!=null||cycle>=4096))+
+      (top||gateCpuId&&live?button('Run','▶ Run',!!err||run?.sim.done||!!run?.error):'')+
+      button('Wave','Waves')+(cpuTask==='waves'||maxPanel?'':button('Tools',prefs.compact?'Tools ▸':'Tools ▾'))+button('Studio',prefs.focus?'Exit studio':'⛶ Studio');
+    root.innerHTML='<div id="dgHead"><div id="dgPlay" class="dg-line">'+transport+'</div>'+
+      '<div class="dg-line">'+button('Browse','☰ Design')+button('Past','←',!past.length)+button('Future','→',!future.length)+
+      '<select aria-label="Schematic sheet" id="dgSelect">'+sheets+'</select>'+(top?'':button('Top','CPU'))+
+      lvlBar+(live?button('UseInputs','Test inputs'):'')+(top?'':button('Parts','Parts'))+
       '<select aria-label="Number radix" id="dgRadix">'+[['hex','Hex'],['dec','Dec'],['signed','Signed'],['bin','Bin']].map(([v,l])=>icOption(v,l,radix)).join('')+'</select>'+
-      '<strong>'+(top?'Cycle '+(sim?.cycle||0):peek!=null?'History C'+sheetWaves[peek].cycle:'Clock '+cycle)+'</strong><output id="dgNote" '+(err?'role="alert"':'aria-live="polite"')+'>'+esc(message||status)+'</output>'+
+      (top?'<select aria-label="Wire layer" id="dgLayer">'+['all','data','control','bypass'].map(v=>icOption(v,v+' wires',layer)).join('')+'</select>':'')+'</div></div>'+
+      '<div class="dg-line dg-tools">'+button('New','New')+'<select aria-label="Starter template" id="dgTpl">'+tpls+'</select>'+
+      button('Undo','Undo',!undo.length)+button('Redo','Redo',!redo.length)+button('Save','Save')+button('Import','Import')+'<input hidden type="file" id="dgFile" accept=".json">'+
+      button('Json','JSON')+button('Svg','SVG')+button('Rtl','SV',!!fault)+button('Tb',top?'Golden TB':'Testbench',!!fault||!!live)+
+      button('Bridge',busy?'Checking…':'Verify SV',!!fault||busy||!!live)+button('Vcd','VCD',cpuMode()?!run?.sim.cycle:!sheetWaves.length)+
+      (cpuMode()?button('Program','Program')+'<input id="dgBrk" aria-label="Breakpoint" title="Before EX at PC, or stall, branch, trap" placeholder="Break PC / event" value="'+esc(settings.breakPc||'')+'">'+
+        watchSelect()+
+        '<input id="dgWatchByte" aria-label="Watch byte" placeholder="Byte" value="'+esc(settings.watch||'')+'">':'')+'</div>'+
+      '<div class="dg-line dg-state"><strong>'+(cpuMode()?'Cycle '+(run?.sim.cycle||0):peek!=null?'History C'+sheetWaves[peek].cycle:'Clock '+cycle)+'</strong><output id="dgNote" '+(err?'role="alert"':'aria-live="polite"')+'>'+esc(message||status)+'</output>'+
       (top&&run?.error&&run?.waves?.length?button('JumpErr','Inspect mismatch'):'')+(fault?.part?button('Locate','Locate'):'')+'</div>'+
       (stimBar?'<div class="ic-actions" style="margin:0 0 8px"><small>Inputs:</small>'+stimBar+'</div>':'')+
-      '<div class="dg-layout">'+(top?'':'<aside class="dg-parts">'+palette()+'</aside>')+
+      '<div class="dg-layout">'+(prefs.tree?'<aside id="dgNav"></aside>':'')+(!top&&partsVisible()?'<aside class="dg-parts">'+palette()+'</aside>':'')+
       '<section class="dg-grid"><div class="ic-actions">'+button('Minus','−')+button('Fit','Fit')+button('Plus','+')+(top?'':button('Arrange','Arrange')+button('Crit',showCrit?'Crit: On':'Crit: Off'))+
       '<small>'+(top?'Click to inspect · Double-click or Enter for gates · Alt X-Ray':'Drag · Ctrl+wheel zoom · Alt X-Ray · click wire to probe')+'</small></div>'+(map.bitBar||'')+
-      '<div id="dgScroll"><svg id="dgBoard" aria-label="Digital schematic" style="width:'+zoom*100+'%;min-width:'+Math.round((top?915:640)*zoom)+'px" viewBox="0 0 '+map.width+' '+map.height+'">'+
+      '<div id="dgScroll"><svg id="dgBoard" aria-label="Digital schematic" style="width:'+zoom*100+'%;height:'+zoom*100+'%" viewBox="0 0 '+map.width+' '+map.height+'">'+
       '<defs><marker id="dgArrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="4" markerHeight="4" orient="auto"><path d="M0 0L10 5L0 10Z" fill="context-stroke"/></marker></defs>'+
       map.svg+'</svg></div><div id="dgXray" class="dg-xray" hidden></div></section><aside class="dg-info">'+map.info+'</aside></div>'+
-      '<p>'+(top?'F8 Run · F9 Waves · F10 Step · Compares pipeline, control, registers and memory each cycle.':
+      '<p>'+(top?'F8 Run · F9 Waves · F10 Step · ⇧ F10 Back · F11 Retire · B Break · M Maximize · Ctrl G Cycle':
       'Registers, counters and RAM share the rising edge; ROM is combinational. Critical path FO4/GE updates live.')+'</p>';
     controls(unit);
     dock();
-    if(top||gateCpuId)timeline(at=>{moveCpu(at);draw();});
+    if(cpuMode())timeline(at=>{moveCpu(at);draw();});
     const bar=root.querySelector('.dg-word');
     if(bar){
       const active=bar.querySelector('.dg-on');
       bar.scrollLeft=word?wx:active?active.offsetLeft-bar.offsetLeft-bar.clientWidth/2:0;
     }
-    if(old){ui('dgScroll').scrollLeft=sx;ui('dgScroll').scrollTop=sy;}
+    if(old&&zoom>1){ui('dgScroll').scrollLeft=sx;ui('dgScroll').scrollTop=sy;}
   }
-  return {open(body,s){
-    root=body;settings=s;
-    if(run&&run.signature!==config())clear();
-    draw();
-  }};
+  return {
+    back:'sim',
+    watchSelect,
+    trace(box,update){pipeline(box,at=>{moveCpu(at);update(0);});},
+    program(s,count,instruction){
+      settings=s;
+      prepare();
+      advance(count,false,instruction);
+      const sim=run.sim;
+      return {sim,notice:run.error||message||(sim.trap?'Stopped · '+sim.trap+' at '+cpuHex(sim.commit.pc):'')};
+    },
+    open(body,s){
+      root=body;settings=s;
+      if(run&&(!cpuSimObj||run.signature!==config())){run=null;forgetPlaces();}
+      if(cpuTask==='waves'){
+        panel='waves';
+        if(sheet&&(!gateCpuId||!live))return go(0);
+      }
+      if(sheet&&gateCpuId&&live){
+        try{prepare();refreshBinding();}catch(e){live=null;say(e.message);}
+      }
+      draw();
+    }
+  };
 })();

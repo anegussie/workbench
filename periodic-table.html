@@ -403,7 +403,7 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 #dgDock :is(#dgFilter,#dgPan){width:100%;margin:0;accent-color:var(--cyan)}
 .dg-traces{flex:1;min-width:0}
 #dgTraceInfo{color:var(--cyan);margin-right:auto;max-width:100%}
-#dgGraph{height:205px;resize:vertical;min-height:100px;overflow:auto;position:relative;background:var(--bg)}
+#dgGraph{height:205px;min-height:100px;overflow:auto;position:relative;background:var(--bg)}
 #dgGraph table{border-collapse:separate;border-spacing:0;white-space:nowrap;width:100%;font:12px ui-monospace,monospace}
 #dgGraph :is(td,th){cursor:pointer;text-align:center;min-width:74px;height:29px;border-right:var(--edge);border-bottom:var(--edge)}
 #dgGraph th{position:sticky;left:0;background:var(--bg2);font-weight:500;z-index:1}
@@ -425,6 +425,108 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 #dgBoard circle{cursor:crosshair}
 #dgBoard circle:hover{stroke-width:5}
 @media(max-width:1000px){#cpu-view .dg-layout{flex-direction:column}#cpu-view .dg-layout aside{flex:auto}#cpu-view .dg-layout .dg-parts{max-height:180px}#cpu-view .dg-parts h4{display:inline-block;margin:4px 5px}}
+/* Digital studio */
+#cpu-view:has(#dgBoard) :is(.ic-title,.cpu-status,.ic-source){display:none}
+#cpu-view:has(#dgBoard) .ic-tabs{display:flex;flex-wrap:nowrap;overflow:auto;white-space:nowrap;margin:2px 0 8px}
+#cpu-view:has(.dg-studio){position:fixed;inset:0;z-index:80;max-width:none;background:var(--bg);padding:10px 14px;overflow:auto}
+body:has(#cpu-view:not([style*="display: none"]) .dg-studio){overflow:hidden}
+#dgHead{position:sticky;top:var(--bar);z-index:6;background:var(--bg);border-bottom:var(--edge)}
+.dg-studio #dgHead{top:-10px}
+.dg-line{display:flex;align-items:center;gap:5px;overflow:auto;white-space:nowrap;padding:4px 0;font-size:12px;scrollbar-width:thin}
+.dg-line>*{flex:none}
+#cpu-view .dg-line :is(button,input,select){font-size:12px;padding:5px 8px;line-height:16px;height:29px;width:auto;min-width:0;margin:0}
+#cpu-view #dgBrk{width:125px}
+#cpu-view #dgWatchByte{width:85px}
+#cpu-view .dg-tools{margin:0}
+#cpu-view #dgRun{background:var(--cyan);color:var(--bg);font-weight:700}
+#cpu-view #dgStudio{color:var(--cyan)}
+#dgPlay{background:var(--bg2);border:var(--edge);border-radius:8px;padding:6px}
+#cpu-view #dgPlay .dg-time{flex:1;min-width:355px;border:0;margin:0;padding:0;gap:6px;flex-wrap:nowrap}
+#cpu-view #dgPlay #dgCycle{min-width:64px;padding:0}
+.dg-state{padding:3px 0 7px;color:var(--muted)}
+#cpu-view .dg-layout{height:max(360px,100dvh - 358px);position:relative;gap:8px}
+#cpu-view .dg-studio .dg-layout{height:max(320px,100dvh - 275px)}
+#dgDock{--size:var(--dock);padding:6px 9px}
+#cpu-view .dg-compact .dg-tools{display:none}
+#cpu-view #cpuBody.dg-compact .dg-layout{height:max(310px,100dvh - 318px)}
+#cpu-view #cpuBody.dg-compact.dg-studio .dg-layout{height:max(310px,100dvh - 235px)}
+#cpu-view #cpuBody.dg-compact .dg-layout.dg-short{height:clamp(190px,calc(100dvh - 180px - var(--dock)),65dvh)}
+#dgGraph .dg-delta svg{color:var(--orange)}
+#dgGraph .dg-delta{box-shadow:inset 0 -2px var(--orange)}
+#cpu-view #cpuBody .dg-layout.dg-short{height:clamp(190px,calc(100dvh - 220px - var(--dock)),65dvh)}
+#dgSizer{height:7px;cursor:row-resize;touch-action:none;margin:-5px auto 3px;width:100%;background:linear-gradient(var(--border),var(--border)) center/9% 3px no-repeat}
+#dgSizer:hover{background-color:var(--bg3)}
+#dgDock>.ic-actions,#dgContent>.ic-actions:first-child,#dgDock .dg-traces>.ic-actions{flex-wrap:nowrap;white-space:nowrap;overflow:auto;scrollbar-width:thin}
+#dgDock .ic-actions>*{flex:none}
+#dgDock #dgRule>input:first-child{flex:1}
+#dgContent>div.ic-actions>input[type=range]{flex:1;min-width:90px;max-width:640px;accent-color:var(--cyan);margin:0}
+#dgDock #dgRule{margin-top:6px;overflow:auto}
+#dgDock #dgRule>input{min-width:140px}
+#dgDock #dgCompare,#dgDock #dgValue,#dgDock #dgAddr{width:90px}
+#dgContent #dgPan{height:16px;padding:0;display:block}
+#dgGraph .dg-warn{display:block;font-weight:700}
+#dgDock #dgMax{margin-right:4px;color:var(--cyan)}
+#dgContent{height:var(--size);overflow:auto;margin-top:5px;padding-top:5px}
+#dgContent #dgGraph{height:calc(var(--size) - 114px);resize:none}
+#dgContent #dgTree{height:calc(var(--size) - 100px)}
+#dgContent .dg-matrix{height:calc(var(--size) - 48px)}
+#dgDock .dg-matrix button{padding:3px 6px;font:inherit;line-height:16px}
+#cpu-view .dg-matrix{position:relative;max-width:100%;isolation:isolate;overflow:auto;margin-top:5px;background:var(--bg)}
+#cpuHistory .dg-matrix{height:300px}
+#cpuHistory input[type=range]{flex:1;min-width:90px}
+#cpu-view .dg-matrix table{width:100%;border-collapse:separate;border-spacing:0;margin:0;font:12px ui-monospace,monospace;white-space:nowrap}
+#cpu-view .dg-matrix :is(td,th){height:30px;min-width:44px;text-align:center;padding:2px;border-right:var(--edge);border-bottom:var(--edge)}
+#cpu-view .dg-matrix th{position:sticky;top:0;z-index:2;background:var(--bg2)}
+#cpu-view .dg-matrix th:first-child{left:0;text-align:left;max-width:260px;overflow:hidden;text-overflow:ellipsis;padding-left:8px;z-index:1}
+#cpu-view .dg-matrix thead th:first-child{z-index:3}
+.dg-matrix [data-seek]{cursor:pointer}
+#cpu-view .dg-matrix :is(.dg-now,[data-seek]:hover),#cpu-view .dg-matrix .dg-feed{color:var(--cyan);background:color-mix(in srgb,var(--cyan) 14%,var(--bg))}
+#cpu-view .dg-warn{color:var(--orange)}
+#cpu-view :is(.dg-max,.dg-wavepage) #dgDock{--size:max(330px,100dvh - 245px)}
+#cpu-view #cpuBody.dg-max :is(.dg-layout,.dg-tools,#dgSizer),#cpuBody:not(:has(#dgContent:not([hidden]))) #dgSizer,.dg-wavepage #dgSizer{display:none}
+@media(max-width:720px){
+  #dgDock{--size:350px}
+  #dgContent #dgTree{height:85px}
+  #cpu-view .dg-matrix th:first-child{max-width:145px}
+  #dgContent:has(.dg-scope){height:auto}
+  #dgContent:has(.dg-scope) #dgGraph{height:max(115px,calc(var(--size) - 265px))}
+  #dgContent:has(.dg-scope) #dgSignalsList[hidden]+.dg-traces #dgGraph{height:calc(var(--size) - 115px)}
+  #dgContent>.ic-actions:has(#dgOperand){flex-wrap:wrap}
+  #dgContent>.ic-actions:has(#dgOperand) button{flex:1}
+  #dgContent .dg-matrix{height:calc(var(--size) - 55px)}
+  #dgSizer{display:none}
+}
+#cpu-view .dg-layout #dgScroll{scroll-margin-top:calc(var(--bar) + 84px)}
+#cpu-view .dg-layout aside{max-height:none}
+#cpu-view .dg-grid{display:flex;flex-direction:column;min-height:0;padding:6px}
+#cpu-view .dg-grid .ic-actions{margin:0;flex-wrap:nowrap;overflow:auto;white-space:nowrap}
+#cpu-view .dg-grid .ic-actions>*{flex:none}
+#cpu-view #dgScroll{flex:1;min-height:0;max-height:none}
+#cpu-view #dgNav{display:flex;flex-direction:column;resize:horizontal;flex:none;min-width:156px;width:204px;max-width:32%;padding:8px;overflow:auto;font-size:12px}
+#dgNav>div{overflow:auto}
+#dgNav input{width:100%;padding:6px;min-width:0;font-size:12px}
+#dgNav details{border:0;background:none;padding:0;margin:6px 0}
+#dgNav summary{color:var(--muted);cursor:pointer;font-weight:700;padding:5px}
+#dgNav details div{display:flex}
+#cpu-view #dgNav button{margin:0;text-align:left;border:0;background:none;padding:4px;overflow-wrap:anywhere}
+#dgNav button:first-child{flex:1}
+#cpu-view #dgNav button:is(:hover,[aria-pressed=true]){color:var(--cyan);background:var(--bg3)}
+#cpu-view .dg-wavepage:has(#dgBoard) :is(.dg-layout,.dg-tools,.dg-line:not(#dgPlay):not(.dg-state)){display:none}
+@media(max-width:1000px){
+  #cpu-view #cpuBody .dg-layout,#cpu-view #cpuBody .dg-layout.dg-short{display:flex;height:auto!important}
+  #cpu-view .dg-grid{flex:none;height:clamp(245px,46dvh,440px)}
+  #cpu-view .dg-layout .dg-info{max-height:none;flex:none}
+  #cpu-view #dgNav,#cpu-view .dg-layout .dg-parts{width:100%!important;max-width:none;max-height:200px;resize:none}
+  #cpu-view .dg-wavepage #dgTree{height:110px}
+  #cpu-view #dgPlay{flex-wrap:wrap}
+  #cpu-view #dgHead .dg-line:not(#dgPlay){padding-block:2px}
+  #cpu-view .dg-grid .ic-actions small{display:none}
+  #cpu-view #dgPlay .dg-time{min-width:290px;flex-basis:100%}
+  #dgPlay .dg-time small{display:none}
+  #cpu-view .dg-line :is(button,select){padding:4px 6px}
+  #cpu-view:has(.dg-studio){padding:6px}
+  .dg-studio #dgHead{top:-6px}
+}
 #cpu-view .cpu-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:8px;margin:12px 0}
 #cpu-view .cpu-controls :is(select,input){margin-top:4px}
 #cpu-view #cpuCursor{accent-color:var(--cyan)}

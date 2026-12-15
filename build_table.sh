@@ -74,12 +74,19 @@ def compact(body):
             lines.append(line)
     return '\n'.join(lines)
 
+# Use Base85 for the three gzip data streams. Substitute HTML delimiters
+# with punctuation outside the RFC 1924 alphabet so attributes and script
+# literals can both contain the encoded bytes without escaping.
+def pack(raw):
+    data = gzip.compress(raw, compresslevel=9, mtime=0)
+    return base64.b85encode(data).translate(bytes.maketrans(b'&<>', b',.:')).decode()
+
 def compact_css(match):
     css = re.sub(r'/\*(?:(?!\*/).)*\*/', '', match.group(1), flags=re.S)
     css = ''.join(l.strip() for l in css.split('\n') if l.strip())
     # A space before a pseudo-class is a descendant combinator (#pt :is(...)).
     css = re.sub(r'[ \t]*([{};,])[ \t]*', r'\1', css)
-    packed = base64.b64encode(gzip.compress(css.encode(), compresslevel=9, mtime=0)).decode()
+    packed = pack(css.encode())
     return '<style data-gzip="' + packed + '">body{visibility:hidden}</style>'
 
 html = re.sub(r'<style>([\s\S]*?)</style>', compact_css, html, count=1)
@@ -159,7 +166,7 @@ order = sorted(range(len(rev)), key=lambda i: (-counts[i], i))
 remap = {old: new for new, old in enumerate(order)}
 ordered = [rev[i] for i in order]
 html = re.sub(r'uiMarkup\[(\d+)\]', lambda m: '$m[%d]' % remap[int(m[1])], html)
-markup = base64.b64encode(gzip.compress(json.dumps(ordered, ensure_ascii=False, separators=(',', ':')).encode(), compresslevel=9, mtime=0)).decode()
+markup = pack(json.dumps(ordered, ensure_ascii=False, separators=(',', ':')).encode())
 
 # Only data and styles are compressed. All executable code stays in plain script tags.
 prefix, rows = data.split('const ELEMENTS = [\n', 1)
@@ -170,11 +177,16 @@ for row in rows.splitlines():
                     lambda m: '"' + m[1] + '":' if m[1] else m[0], row.rstrip(','))
     values.append(json.loads(quoted))
 raw = json.dumps(values, ensure_ascii=False, separators=(',', ':')).encode()
-encoded = base64.b64encode(gzip.compress(raw, compresslevel=9, mtime=0)).decode()
+encoded = pack(raw)
 data = (prefix + 'const ELEMENTS = [], $m = [];\n'
         'const elementReady = (async()=>{'
-        'const unpack=s=>new Response(new Blob([Uint8Array.from(atob(s),c=>c.charCodeAt(0))])'
-        '.stream().pipeThrough(new DecompressionStream("gzip")));'
+        'const unpack=s=>{const out=new Uint8Array(Math.floor(s.length*4/5));'
+        'for(let i=0,j=0;i<s.length;i+=5){let v=0;'
+        'for(let k=i;k<i+5;k++)v=v*85+(k<s.length?'
+        '"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%,()*+-;.=:?@^_`{|}~".indexOf(s[k]):84);'
+        'for(let b=24;b>=0;b-=8)out[j++]=v>>>b}'
+        'return new Response(new Blob([out])'
+        '.stream().pipeThrough(new DecompressionStream("gzip")))};'
         'const css=typeof document!=="undefined"&&document.querySelector("style[data-gzip]");'
         'try{const [styles,rows,markup]=await Promise.all([css?unpack(css.dataset.gzip).text():null,'
         'unpack("' + encoded + '").json(),unpack("' + markup + '").json()]);'

@@ -127,7 +127,7 @@ function cpuCreateSim(asm,forwarding=true,stages=5,isa='RV32I') {
   const prog=cpuAssemble(asm,isa), mem=new Int32Array(1024);
   prog.data.forEach((v,address)=>mem[address>>>2]=v);
   return {prog,isa,forwarding,stages,pc:0,cycle:0,retired:0,stalls:0,flushes:0,
-    regs:new Int32Array(32),mem,pipe:{},trace:[],done:false,trap:'',event:''};
+    regs:new Int32Array(32),mem,pipe:{},done:false,trap:'',event:''};
 }
 
 function cpuExecute(ins,a,b) {
@@ -168,6 +168,8 @@ function cpuStepSim(s) {
   if (s.done) return s;
   const p=s.pipe, single=s.stages===1;
   let fetch=s.pc===s.prog.length*4?null:s.prog[s.pc>>>2]||cpuDecode(0,s.pc);
+  // A held fetch keeps its identity. A refetch of the same PC starts a new row.
+  if (fetch) fetch={...fetch,seq:s.stall?s.active.IF.seq:s.cycle+1};
   if (s.predictor && fetch?.f==='B') fetch={...fetch,...s.predictor.predict(fetch)};
   const x=single?fetch:p.ID;
   const mem=single?null:cpuMemory(s,p.EX);
@@ -216,8 +218,6 @@ function cpuStepSim(s) {
   s.event=ex?.trap || (stall?'Stall · '+(s.forwarding?'load-use':'RAW dependency'):
     redirect?(single?'Jump':'Flush')+' → '+cpuHex(next):paths.join(' · '));
   s.active={IF:fetch,ID:single?fetch:p.IF,EX:ex,MEM:single?commit:mem,WB:commit};
-  s.trace.push([s.cycle,...Object.values(s.active).map(e=>e?.op||'·'),s.event]);
-  if (s.trace.length>24) s.trace.shift();
   if (ex?.trap) s.pc=s.prog.length*4;
   else if (redirect) s.pc=next;
   else if (!stall && fetch) s.pc=(s.pc+(fetch.predicted?fetch.imm:4))>>>0;
