@@ -341,6 +341,19 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 :is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) button{line-height:1.35}
 :is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) :disabled{cursor:default;opacity:.46}
 :is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) h2,:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) h3{margin:0 auto 0 0;color:var(--text)}
+
+#cpu-view textarea{display:block;width:100%;margin:12px 0;padding:12px;font:13px/1.5 ui-monospace,monospace;color:var(--text);background:var(--bg);border:var(--edge);border-radius:8px;resize:vertical}
+#cpu-view .ic-box{min-width:0}
+#cpu-view .cpu-status{padding:10px 14px;background:var(--panel);border:var(--edge);border-radius:8px;margin-bottom:12px;font-size:13px}
+#cpu-view .cpu-status strong,#cpu-view output{color:var(--cyan)}
+#cpu-view [role=alert]{color:#f59e0b}
+#cpu-view .cpu-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:8px;margin:12px 0}
+#cpu-view .cpu-controls :is(select,input){margin-top:4px}
+#cpu-view #cpuCursor{accent-color:var(--cyan)}
+#cpu-view .cpu-map{display:block;width:100%;min-width:550px;margin:8px 0}
+#cpu-view .cpu-map g{cursor:pointer}
+#cpu-view .cpu-map g:is(:hover,:focus) rect{stroke:var(--text)}
+#cpu-view .ic-actions select{width:auto;max-width:100%}
 .ic-title,.ic-tabs,.ic-pair,.ic-bar,.ic-cursor{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .ic-title span{color:var(--cyan);margin-right:8px}
 .ic-bar,.ic-box,#icModel{background:var(--bg2);border:var(--edge);padding:15px;border-radius:10px}
@@ -1452,6 +1465,9 @@ body[data-theme=light] .flag{color:var(--text)}
 <div id="dp" role="dialog" aria-modal="true" aria-label="Element dossier"><div id="dc"><button class="cb" id="closeDetail" title="Close dossier" aria-label="Close dossier">&times;</button><div id="db"></div></div></div>
 <script src="elements.js"></script>
 <script src="workbench/ic.js"></script>
+<script src="workbench/cpuisa.js"></script>
+<script src="workbench/cpurtl.js"></script>
+<script src="workbench/cpulab.js"></script>
 <script src="workbench/cpu.js"></script>
 <script src="workbench/projects.js"></script>
 <script src="workbench/layout.js"></script>

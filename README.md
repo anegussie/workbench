@@ -91,6 +91,120 @@ Phones default to List on first use. Choose Grid, Large, Compact or List
 to change the layout. On desktops, drag the left edge of Properties or
 focus the divider and use the arrow keys. The **•••** menu includes full screen.
 
+## CPU design
+
+Open **CPU Design → Program & Datapath**. Choose single-cycle or five-stage
+RV32I or RV32IM, then step through **Load-Use & RAW Hazard Demo**. Select a stage to
+inspect its instruction, operands and results. Toggle forwarding to compare
+stalls. Editing the source invalidates the previous run. Run advances up to
+4096 cycles per click. **Step instruction** runs until the next retirement
+or trap. **Run** honors a byte PC breakpoint before execution and a byte
+watchpoint after a matching store. Leave the fields empty to disable them.
+The trace keeps 24 cycles. **Waveforms** keeps 4096 cycles with a movable
+cursor and VCD download. One VCD tick represents one simulated cycle.
+
+The assembler accepts the 40 RV32I base instructions, x0–x31, labels, signed
+decimal or prefixed hexadecimal/binary integers and raw eight-digit hex words.
+RV32IM adds MUL, MULH, MULHU, MULHSU, DIV, DIVU, REM and REMU. Choose
+**RV32IM · Dot product** to enable the M extension and run a two-element
+example. The result is 23 in x10. Use `.mem 512 fffffff9` to initialize the
+aligned data word at byte address 512 to −7. The instruction HEX file omits
+initial data. Save the assembly or testbench to preserve both memories.
+Branch and JAL displacements are relative to the current byte PC. LUI and
+AUIPC take unsigned 20-bit fields. Memory operands use offset(xN).
+The two ports use combinational reads and synchronous writes with byte enables.
+Instruction memory starts at PC 0. The testbench deasserts imem_valid at the
+end of the program so the pipeline can drain. Data RAM starts at zero and
+holds 4096 bytes. Both ports are little endian.
+
+FENCE retires without extra cycles on this ordered memory interface.
+Traps stop the core until reset. The trap output pulses with 1 for illegal
+instruction, 2 for ECALL, 3 for EBREAK, 4 for a misaligned instruction
+target, 5 for a misaligned data access and 6 for a data address outside RAM.
+There is no privileged trap handler. Other ISAs and other pipeline depths
+are analytical studies. Dashboard timing, power and benchmark numbers are estimates.
+
+### Design Explorer
+
+Compare the same program on single-cycle, five-stage interlocked and four
+forwarded designs. The latter use fall-through, backward-taken, two-bit BHT
+or GShare prediction. The two dynamic predictors have 64 counters initialized
+weakly not taken. GShare uses six history bits. Each candidate must match
+the reference PC sequence, trap, registers and RAM. Comparison runs have a
+32768-cycle core limit. CLI simulation and testbench generation allow 4096.
+
+The explorer adds non-overlapping memory waits to each core's simulated
+cycles. It replays committed instruction and data addresses through separate
+cold L1 caches. Misses allocate a line. A dirty eviction writes back a line.
+Each line transfer costs the first-word delay plus one cycle per remaining
+bus beat. With zero cache capacity, each access costs the first-word delay.
+The model excludes wrong-path fetches and final dirty-line draining.
+Select LRU or FIFO and adjust line size, bus width, associativity and delay.
+Time assumes a common target clock. The area and energy columns use the
+dashboard's analytical model. **Save comparison** includes the program and
+settings. The debugger and RTL use fall-through fetch and ideal memory ports.
+
+### Local C and ELF programs
+
+The browser stays offline. Compile locally with Zig on PATH (tested with
+0.14.1), then select RV32IM in **PPA & Timing** and use **Load ELF** in
+the debugger to open `cpu-c/program.elf`. The example returns 7 in x10.
+
+```sh
+node scripts/cpu-cli.cjs --c examples/cpu-dot.c --isa RV32IM --out cpu-c --compare
+node scripts/cpu-cli.cjs --elf cpu-c/program.elf --isa RV32IM --out cpu-check --verify --unicorn
+```
+
+The supplied startup code sets sp to 4096, calls `int main(void)` and jumps
+to the end of the image on return. The freestanding build has 2 KiB of code,
+data beginning at 0x800, and at least 512 bytes reserved for the initial
+stack. It links no C runtime. The loader accepts static little-endian RV32
+ELF executables with entry 0 and flags 0. Executable LOAD segments go to
+instruction memory (16 KiB), other LOAD segments to data memory (4 KiB).
+The page accepts files up to 4 MiB. Select the ISA used to compile the file.
+
+### Hardware and verification
+
+Under **PPA & Timing**, choose a native, ripple or parallel-prefix adder,
+native or staged shifter and, for RV32IM, native or array multiplier. All
+operate combinationally, including division. Synthesis may optimize these
+structures. The exported top-level module remains `rv32i_core` for both ISAs.
+
+**RTL & Verification** exports the core and a testbench for the current
+program. The testbench checks retirement, writeback, stores and traps cycle
+by cycle. The headless commands use the same source files as the browser.
+Use a new output directory per run.
+
+```sh
+node scripts/cpu-cli.cjs --sample hazard --stages 5 --no-forwarding
+node scripts/cpu-cli.cjs --sample dot --adder prefix --shifter staged --multiplier array --compare
+node scripts/cpu-cli.cjs --file program.s --out cpu-build --verify --formal --synth
+node scripts/test-cpu.cjs
+```
+
+Node alone runs the simulator and compares architectural state against the
+single-cycle model. Both models share the same decoder and execution rules.
+With `--out`, inspect `report.json`, the assembly, word image, RTL, testbench,
+SDC and, for SKY130 or GF180, LibreLane configuration.
+
+- `--verify` requires Icarus Verilog and vvp. Compare `rtl.vcd` with
+  `simulation.vcd` using cycle numbers. The RTL trace includes reset.
+- `--unicorn` requires Python 3 with the Unicorn package. It checks the
+  retired PC trace, all registers and non-code RAM using an independent
+  emulator. Use trap-free workloads with disjoint code and data such as
+  the dot product. The sum and hazard demos write data over address zero
+  and require the workbench's separate address spaces.
+- `--formal` uses Yosys SAT for six time steps including reset with arbitrary
+  instruction and data inputs. Assertions check x0, PC alignment, mutually
+  exclusive retirement and traps, and valid store addresses and opcodes.
+  This bounded check does not establish ISA compliance.
+- `--synth` uses Yosys to generate a generic netlist, cell count and longest
+  combinational path in logic levels. No physical clock frequency is implied.
+- `--liberty path/to/corner.lib` additionally requests technology mapping
+  and pre-layout timing with Yosys and OpenSTA (`sta`). Provide the intended
+  process corner and set `--node` and `--mhz`. Inspect `mapping.log` and
+  `timing.log`. The temporary library copy is removed after the run.
+
 ## Engineering Academy
 
 Choose **Academy** or append `#t=learn` to the page URL. The 80 lessons

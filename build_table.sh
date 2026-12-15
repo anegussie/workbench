@@ -96,7 +96,7 @@ def pool_markup(block):
         return 'uiMarkup[%d]' % fragments.setdefault(key, len(fragments))
     return re.sub(r"'(<[^'\\\n]{24,})'(?![ \t]*:)", index, block[0])
 
-body = re.sub(r'^function (?:render\w+|(?:ic|sch|ana|ant|dsp|pcb|eng)\w+)\([^\n]*\{\n.*?^\}', pool_markup, body, flags=re.M | re.S)
+body = re.sub(r'^function (?:render\w+|\w+Report|(?:ic|sch|ana|ant|dsp|pcb|eng)\w+)\([^\n]*\{\n.*?^\}', pool_markup, body, flags=re.M | re.S)
 body = re.sub(r'(?ms)^[ \t]*/\*(?:(?!\*/).)*\*/[ \t]*$', '', body)
 html = prefix + '<script>\n' + compact(body) + '\n</script>' + suffix
 

@@ -1756,6 +1756,83 @@ suite('CPU & Digital Processor workspace', async () => {
       return rtl.includes('module rv32i_core') && tb.includes('PASS RV32I') &&
         sdc.includes('create_clock') && ll.DESIGN_NAME === 'rv32i_core' && ll.PDK === 'sky130A';
     }));
+    check('Custom program survives stepping, stage inspection and export changes', await page.evaluate(() => {
+      cpuGo('sim');
+      const src='ADDI x31,x0,0x10\nSW x31,12(x0)';
+      ui('cpuAsm').value=src;
+      ui('cpuAsm').dispatchEvent(new Event('input'));
+      ui('cpuStep').click();
+      document.querySelector('.cpu-map [data-stage="IF"]').dispatchEvent(new MouseEvent('click'));
+      if (!ui('cpuDiagram').textContent.includes('01000f93')) return false;
+      ui('cpuRun').click();
+      if (cpuSimObj.mem[3]!==16 || cpuSimObj.regs[31]!==16) return false;
+      cpuGo('rtl');
+      ui('cpuExpFmt').value='sv_tb';
+      ui('cpuExpFmt').dispatchEvent(new Event('change'));
+      if (!ui('cpuExpOut').value.includes("imem[0]=32'h01000f93")) return false;
+      cpuGo('sim');
+      return ui('cpuAsm').value===src && cpuSimObj.done;
+    }));
+    check('Unsupported presets are estimate-only and bad assembly never runs stale code', await page.evaluate(() => {
+      ui('cpuPre28').click();
+      if (!ui('cpuUse') || ui('cpuStep')) return false;
+      try { cpuExportCode(cpuState,'sv_core'); return false; } catch {}
+      ui('cpuUse').click();
+      ui('cpuAsm').value='ADDI x1,x0,2048';
+      ui('cpuAsm').dispatchEvent(new Event('input'));
+      ui('cpuRun').click();
+      if (cpuSimObj || !ui('cpuNotice').textContent.includes('Line 1')) return false;
+      ui('cpuSimSel').value='hazard';
+      ui('cpuSimSel').dispatchEvent(new Event('change'));
+      ui('cpuPreTiny').click();
+      ui('cpuRun').click();
+      return cpuSimObj.cycle===6 && cpuSimObj.regs[5]===24;
+    }));
+    check('RV32IM breakpoint, instruction step, wave cursor and workload comparison',await page.evaluate(()=>{
+      ui('cpuPreBal').click();
+      ui('cpuSimSel').value='dot';
+      ui('cpuSimSel').dispatchEvent(new Event('change'));
+      ui('cpuBreak').value='0x10';
+      ui('cpuBreak').dispatchEvent(new Event('input'));
+      ui('cpuRun').click();
+      if (!ui('cpuNotice').textContent.includes('Breakpoint') || cpuSimObj.pipe.ID.pc!==16) return false;
+      ui('cpuBreak').value='';
+      ui('cpuBreak').dispatchEvent(new Event('input'));
+      const before=cpuSimObj.retired;
+      ui('cpuRetire').click();
+      if (cpuSimObj.retired!==before+1) return false;
+      ui('cpuRun').click();
+      if (cpuSimObj.regs[10]!==23 || cpuSimObj.cycle!==22) return false;
+      ui('cpuSeeWaves').click();
+      ui('cpuPrev').click();
+      if (!ui('cpuAt').textContent.includes('21 of 22') || !ui('cpuTiming').querySelector('path')) return false;
+      ui('cpuBack').click();
+      ui('cpuSeeCompare').click();
+      const result=ui('cpuResult');
+      if (!result.textContent.includes('GShare') || !result.textContent.includes('38 cycles')) return false;
+      ui('cpuDelay').value='0';
+      ui('cpuDelay').dispatchEvent(new Event('change'));
+      return result.textContent.includes('14 cycles') && cpuSimObj.regs[10]===23;
+    }));
+    check('Watchpoints pause on matching store bytes and RTL reflects execution-unit choices',await page.evaluate(()=>{
+      cpuGo('dashboard');
+      for (const [key,value] of Object.entries({adder:'prefix',multiplier:'array',shifter:'staged'})) {
+        const select=document.querySelector('[data-field="'+key+'"]');
+        select.value=value;
+        select.dispatchEvent(new Event('change'));
+      }
+      const core=cpuExportCode(cpuState,'sv_core');
+      if (!/begin:\s*prefix/.test(core) || !/begin:\s*multiply/.test(core) || !/begin:\s*shifter/.test(core)) return false;
+      cpuGo('sim');
+      ui('cpuSimSel').value='hazard';
+      ui('cpuSimSel').dispatchEvent(new Event('change'));
+      ui('cpuWatch').value='2';
+      ui('cpuWatch').dispatchEvent(new Event('input'));
+      ui('cpuRun').click();
+      if (cpuSimObj.done || !ui('cpuNotice').textContent.includes('Store at') || cpuSimObj.mem[0]!==12) return false;
+      ui('cpuRun').click();
+      return cpuSimObj.done && cpuSimObj.regs[5]===24;
+    }));
     check('CPU workspace ran without exceptions', !errs.length, errs.join('; '));
   } finally { await browser.close(); }
 });

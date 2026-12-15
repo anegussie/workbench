@@ -1,0 +1,237 @@
+// Optional front-end prediction is active only during design exploration.
+function cpuPredictor(kind) {
+  const counters=new Uint8Array(64).fill(1);
+  let history=0;
+  return {
+    branches:0,misses:0,
+    predict(e) {
+      const index=((e.pc>>>2)^(kind==='gshare'?history:0))&63;
+      const predicted=kind==='static'?e.imm<0:kind!=='none'&&counters[index]>=2;
+      return {index,predicted};
+    },
+    resolve(e) {
+      this.branches++;
+      if (e.predicted!==e.taken) this.misses++;
+      counters[e.index]=Math.max(0,Math.min(3,counters[e.index]+(e.taken?1:-1)));
+      history=(history<<1|+e.taken)&63;
+    }
+  };
+}
+
+// Replay committed addresses only. Cache misses and dirty evictions serialize.
+function cpuCacheTrace(kb,s) {
+  const {ways,lineBytes,missPenalty,busBytes=4,replacement='lru'}=s;
+  const count=kb*1024/(ways*lineBytes),sets=new Map();
+  if (!Number.isInteger(kb)||kb>256||!Number.isInteger(count)||count<0 || ![1,2,4,8].includes(ways) ||
+      ![16,32,64].includes(lineBytes)||![4,8,16].includes(busBytes)||
+      !Number.isInteger(missPenalty)||missPenalty<0||missPenalty>1000) throw Error('Invalid cache geometry or memory delay');
+  const cost=missPenalty+lineBytes/busBytes-1;
+  return {
+    hits:0,misses:0,evictions:0,writebacks:0,wait:0,
+    touch(addr,write=false) {
+      if (!count) { this.misses++; this.wait+=missPenalty; return; }
+      const tag=Math.floor(addr/lineBytes),index=tag%count;
+      if (!sets.has(index)) sets.set(index,[]);
+      const set=sets.get(index);
+      const i=set.findIndex(t=>t.tag===tag);
+      if (i>=0) {
+        this.hits++;
+        set[i].dirty ||= write;
+        if (replacement==='lru') set.push(set.splice(i,1)[0]);
+      } else {
+        this.misses++;
+        this.wait+=cost;
+        if (set.length===ways) {
+          this.evictions++;
+          if (set.shift().dirty) { this.writebacks++; this.wait+=cost; }
+        }
+        set.push({tag,dirty:write});
+      }
+    }
+  };
+}
+
+function cpuCompare(s) {
+  cpuExecutable(s);
+  const asm=cpuSource(s), ic=cpuCacheTrace(s.icacheKb,s), dc=cpuCacheTrace(s.dcacheKb,s);
+  const trace=[],rows=[];
+  let reference;
+  for (const [stages,forwarding,bpred] of [[1,false,'none'],[5,false,'none'],...['none','static','bht2','gshare'].map(k=>[5,true,k])]) {
+    const sim=cpuCreateSim(asm,forwarding,stages,s.isa);
+    if (stages===5) sim.predictor=cpuPredictor(bpred);
+    let idx=0;
+    while (!sim.done && sim.cycle<32768) {
+      cpuStepSim(sim);
+      const e=sim.commit;
+      if (!e) continue;
+      if (stages===1) {
+        trace.push(e.pc);
+        if (!e.trap) ic.touch(e.pc);
+        if (e.size&&!e.trap) dc.touch(e.addr,e.f==='S');
+      } else if (e.pc!==trace[idx++]) throw Error('Commit PC mismatch');
+    }
+    if (!sim.done) throw Error('Comparison stopped at 32768 cycles. Shorten the program.');
+    if (reference && (idx!==trace.length || sim.trap!==reference.trap ||
+        sim.regs.some((v,i)=>v!==reference.regs[i]) || sim.mem.some((v,i)=>v!==reference.mem[i])))
+      throw Error('Architecture comparison failed');
+    reference=sim;
+    const cycles=sim.cycle+ic.wait+dc.wait;
+    const ev=cpuEvaluate({...s,stages,forwarding,bpred:bpred==='gshare'?'bht2':bpred});
+    const us=cycles/s.targetMhz;
+    rows.push({stages,forwarding,bpred,base:sim.cycle,cycles,retired:sim.retired,stalls:sim.stalls,
+      branches:sim.predictor?.branches||0,misses:sim.predictor?.misses||0,flushes:sim.flushes,
+      ipc:sim.retired/cycles,us,energyNj:ev.totalMw*us,area:ev.totalAreaMm2,trap:sim.trap});
+  }
+  const {icacheKb,dcacheKb,lineBytes,ways,missPenalty,busBytes,replacement}=s;
+  return {ic,dc,rows,memory:{icacheKb,dcacheKb,lineBytes,ways,missPenalty,busBytes,replacement}};
+}
+
+// Cycle snapshots for the inspector and standard VCD tools. Times are logical ticks.
+const cpuSignals={fetch_pc:32,ex_pc:32,stall:1,flush:1,store:1,address:32,retire:1,rd:5,value:32,trap:1};
+function cpuSnapshot(sim) {
+  const {IF,EX,MEM,WB}=sim.active;
+  return [IF?.pc,EX?.pc,+sim.stall,+sim.redirect,+(MEM?.f==='S'&&!MEM.trap),MEM?.size?MEM.addr:null,
+    +(!!WB&&!WB.trap),WB&&!WB.trap?WB.rd:null,WB?.rd&&!WB.trap?WB.val:null,+!!sim.trap];
+}
+function cpuVcd(waves,start=1) {
+  const fields=Object.entries(cpuSignals);
+  const header=fields.map(([k,n],i)=>'$var wire '+n+' s'+i+' '+k+' $end');
+  const lines=['$timescale 1 ns $end','$scope module cpu $end',...header,'$upscope $end','$enddefinitions $end'];
+  waves.forEach((wave,i)=>{
+    lines.push('#'+(start+i));
+    wave.forEach((v,j)=>{
+      const n=fields[j][1],str=v==null?'x':(v>>>0).toString(2).padStart(n,'0');
+      lines.push((n===1?str:'b'+str+' ')+'s'+j);
+    });
+  });
+  return lines.join('\n')+'\n';
+}
+
+// Bare-metal ELF32 with separate instruction and data address spaces.
+function cpuElf(bytes) {
+  const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  const u=i=>view.getUint32(i,true),h=i=>view.getUint16(i,true);
+  if (bytes.length<52||u(0)!==0x464c457f||bytes[4]!==1||bytes[5]!==1||bytes[6]!==1||
+      h(16)!==2||h(18)!==243||u(24)!==0||u(36)!==0||h(42)!==32||u(28)+32*h(44)>bytes.length)
+    throw Error('Expected static RV32 ELF, soft float, no compressed instructions, entry PC 0');
+  const code=new Uint8Array(16384),ram=new Uint8Array(4096),used=[new Uint8Array(4096),new Uint8Array(16384)];
+  let end=0;
+  for(let i=0;i<h(44);i++) {
+    const p=u(28)+32*i;
+    if ([2,3].includes(u(p))) throw Error('Dynamic ELF is unsupported');
+    if (u(p)!==1) continue;
+    const off=u(p+4),addr=u(p+8),size=u(p+16),length=u(p+20),exec=u(p+24)&1;
+    const dst=exec?code:ram;
+    if (size>length||off+size>bytes.length||addr+length>dst.length||
+        exec&&((addr|length)&3)||used[exec].subarray(addr,addr+length).some(Boolean))
+      throw Error('Invalid or overlapping ELF load segment. Use 16 KiB code and 4 KiB data.');
+    used[exec].fill(1,addr,addr+length);
+    dst.set(bytes.subarray(off,off+size),addr);
+    if (exec) end=Math.max(end,addr+length);
+  }
+  if (!used[1][0]) throw Error('Missing executable code at PC 0');
+  const lines=[];
+  const words=new DataView(code.buffer),data=new DataView(ram.buffer);
+  for(let i=0;i<end;i+=4) lines.push(cpuHex(words.getUint32(i,true)));
+  for(let i=0;i<4096;i+=4) if(data.getUint32(i,true)) lines.push('.mem '+i+' '+cpuHex(data.getUint32(i,true)));
+  return lines.join('\n');
+}
+
+function cpuFields(s,fields) {
+  return fields.map(([key,label,options])=>
+    '<label>'+label+'<select data-field="'+key+'">'+(options.includes(s[key])?options:[s[key],...options]).map(v=>icOption(v,v,s[key])).join('')+'</select></label>').join('');
+}
+function cpuBindFields(body,s,update) {
+  body.querySelectorAll('[data-field]').forEach(input=>input.onchange=()=>{
+    const key=input.dataset.field;
+    s[key]=typeof s[key]==='number'?+input.value:input.value;
+    update();
+  });
+}
+
+function cpuExplorer(body,s) {
+  const title=r=>r.stages===1?'Single cycle':!r.forwarding?'5 · Interlocked':
+    '5 · '+({none:'Fall-through',static:'Backward',bht2:'2-bit BHT',gshare:'GShare'})[r.bpred];
+  body.innerHTML='<section class="ic-box"><div class="ic-title"><h3>Design explorer</h3><span id="cpuWork"></span><button id="cpuToCode">Edit program</button></div>'+
+    '<div class="cpu-controls">'+cpuFields(s,[
+      ['icacheKb','Instruction KiB',[0,1,2,4,8,16,32,64,128,256]],['dcacheKb','Data KiB',[0,1,2,4,8,16,32,64,128,256]],
+      ['ways','Ways',[1,2,4,8]],['lineBytes','Line bytes',[16,32,64]],['busBytes','Bus bytes',[4,8,16]],
+      ['replacement','Replacement',['lru','fifo']]])+
+    '<label>First word delay<input id="cpuDelay" type="number" min="0" max="1000" step="1" value="'+s.missPenalty+'"></label></div>'+
+    '<p>Cold caches · write-back, write-allocate · one extra cycle per subsequent bus beat. A zero-size cache sends each access to memory. The model replays architectural accesses and excludes speculative fetches. Pipeline and memory delays add without overlap.</p></section>'+
+    '<div id="cpuResult"></div>';
+  ui('cpuWork').textContent=(s.asm==null?cpuSimPrograms[s.simProg].name:'Custom program')+' · '+s.targetMhz+' MHz target';
+  ui('cpuToCode').onclick=()=>cpuGo('sim');
+  function compare() {
+    const result=ui('cpuResult');
+    try {
+      const {ic,dc,rows}=cpuCompare(s);
+      const max=Math.max(...rows.map(r=>r.cycles));
+      const wait=ic.wait+dc.wait,first=rows[0];
+      const bars=rows.map((r,i)=>{
+        const y=i*28+6,x=150+405*r.base/max;
+        return `<text x="0" y="${y+13}">${title(r)}</text><rect x="150" y="${y}" height="16" width="${x-150}" fill="var(--cyan)"/><rect x="${x}" y="${y}" height="16" width="${405*wait/max}" fill="#e5ad50"/><text x="${x+405*wait/max+7}" y="${y+13}">${r.cycles}</text>`;
+      }).join('');
+      result.innerHTML='<div class="pb-split" style="margin:12px 0"><section class="ic-box"><h3>Cycles by design</h3>'+
+        '<p><strong style="color:var(--cyan)">Core</strong> + <strong style="color:#e5ad50">memory wait</strong> · '+first.retired+' retired · '+(first.trap?'stopped on '+first.trap:'matching final state')+'</p>'+
+        '<svg viewBox="0 0 620 176" width="100%" fill="var(--text)" font-size="13" role="img" aria-label="Core and memory cycles">'+bars+'</svg></section>'+
+        '<section class="ic-box"><h3>Memory trace</h3>'+
+        icTable(['L1','Hits','Misses','Evicted','Dirty writes','Wait'],[ic,dc].map((c,i)=>[i?'D':'I',c.hits,c.misses,c.evictions,c.writebacks,c.wait]))+
+        '<p>Memory adds <strong>'+wait+' cycles</strong> per design. The 5-stage variants use the same load-use interlock with forwarding, except the interlocked row which disables forwarding. Backward predicts backward branches taken. BHT and GShare use 64 two-bit counters, initially weakly not taken. GShare uses six history bits.</p></section></div>'+
+        '<section class="ic-box"><div class="ic-title"><h3>Same program · six designs</h3><button id="cpuResults">Save comparison</button></div>'+
+        icTable(['Design','Core cycles','RAW stalls','Flushes','Branch misses','Total','IPC','Time (µs)','nJ est.','mm² est.'],rows.map(r=>[
+          title(r),r.base,r.stalls,r.flushes,r.branches?r.misses+' / '+r.branches+' ('+(100*(1-r.misses/r.branches)).toFixed(1)+'% correct)':'—',
+          r.cycles,r.ipc.toFixed(3),r.us.toFixed(3),r.energyNj.toFixed(2),r.area.toFixed(3)]))+
+        '<p>Time assumes every design reaches the target clock. Area and energy use preliminary dashboard models. Predictions and cache delays apply only in this comparison. The exported RTL uses fall-through fetch and ideal ports.</p></section>';
+      ui('cpuResults').onclick=()=>downloadText('comparison.json',JSON.stringify({settings:s,program:cpuSource(s),ic,dc,rows},null,2),'application/json');
+    } catch(e) { result.innerHTML='<p role="alert">'+esc(e.message)+'</p>'; }
+  }
+  cpuBindFields(body,s,compare);
+  ui('cpuDelay').onchange=e=>{
+    if (!e.target.value||!e.target.checkValidity()) { e.target.value=s.missPenalty; return; }
+    s.missPenalty=e.target.valueAsNumber;
+    compare();
+  };
+  compare();
+}
+
+function cpuWaveView(body,sim) {
+  const waves=sim?.waves||[],n=waves.length;
+  if (!n) {
+    body.innerHTML='<section class="ic-box"><h3>Waveforms</h3><p>Step or run a program to capture signals.</p><button id="cpuBegin">Open debugger</button></section>';
+    ui('cpuBegin').onclick=()=>cpuGo('sim');
+    return;
+  }
+  const offset=sim.cycle-n+1;
+  body.innerHTML='<section class="ic-box"><div class="ic-title"><h3>Cycle inspector</h3><button id="cpuBack">Back to program</button><button id="cpuVcd">Export VCD</button></div>'+
+    '<div class="ic-actions"><button id="cpuPrev" aria-label="Earlier cycle">‹</button><input type="range" id="cpuCursor" aria-label="Cycle" style="width:55%" min="0" max="'+(n-1)+'" value="'+(n-1)+'"><button id="cpuNext" aria-label="Later cycle">›</button><output id="cpuAt"></output></div>'+
+    '<div class="scroll-x" id="cpuTiming"></div><p>Choose a column to inspect that cycle. Addresses and data use hexadecimal. Gray cells are inactive. The last 4096 cycles are retained. VCD time is one logical tick per cycle.</p></section>';
+  const cursor=ui('cpuCursor');
+  function draw(idx) {
+    idx=Math.max(0,Math.min(n-1,idx));
+    cursor.value=idx;
+    ui('cpuAt').textContent='Cycle '+(idx+offset)+' of '+sim.cycle;
+    const start=Math.max(0,Math.min(n-12,idx-6)),window=waves.slice(start,start+12);
+    const label=(x,y,t,c='var(--text)')=>`<text x="${x}" y="${y}" fill="${c}">${t}</text>`;
+    const chart=Object.entries(cpuSignals).map(([k,b],j)=>{
+      const y=46+30*j;
+      return label(12,y,k)+window.map((row,i)=>{
+        const x=134+77*i,v=row[j];
+        if(b>1) return label(x+6,y,v==null?'–':b===5?'x'+v:cpuHex(v),v==null?'var(--muted)':'var(--text)');
+        const level=y+(v?-12:4),prev=i?window[i-1][j]:v;
+        return `<path d="M${x} ${y+(prev?-12:4)}V${level}h77" stroke="${v?'var(--cyan)':'var(--muted)'}" stroke-width="2" fill="none"/>`;
+      }).join('');
+    }).join('');
+    const cols=window.map((_,i)=>label(140+77*i,17,start+i+offset)+
+      `<rect data-index="${start+i}" x="${134+i*77}" y="0" width="77" height="330" fill="var(--cyan)" fill-opacity="${idx===start+i ? 0.16 : 0}" stroke="var(--muted)" stroke-opacity=".14" style="cursor:pointer"/>`).join('');
+    const box=ui('cpuTiming');
+    box.innerHTML='<svg style="display:block;min-width:850px;width:100%;font:12px monospace" viewBox="0 0 1060 330" aria-label="Cycle signal waveforms">'+chart+cols+'</svg>';
+    box.querySelectorAll('rect').forEach(r=>r.onclick=()=>draw(+r.dataset.index));
+  }
+  cursor.oninput=()=>draw(+cursor.value);
+  ui('cpuPrev').onclick=()=>draw(+cursor.value-1);
+  ui('cpuNext').onclick=()=>draw(+cursor.value+1);
+  ui('cpuVcd').onclick=()=>downloadText('simulation.vcd',cpuVcd(waves,offset),'text/plain');
+  ui('cpuBack').onclick=()=>cpuGo('sim');
+  draw(n-1);
+}

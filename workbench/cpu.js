@@ -18,9 +18,9 @@ const cpuIsas = {
 
 function cpuDefaults() {
   return {
-    meta: { name: 'SKY130 RV32IM Core', rev: 'Rev A' },
+    meta: { name: 'SKY130 RV32I Core', rev: 'Rev A' },
     node: 'sky130',
-    isa: 'RV32IM',
+    isa: 'RV32I',
     stages: 5,
     forwarding: true,
     bpred: 'bht2',      // none | static | bht2
@@ -30,13 +30,14 @@ function cpuDefaults() {
     dcacheKb: 4,
     ways: 2,
     lineBytes: 32,
-    missPenalty: 12,
+    missPenalty: 12, busBytes:4, replacement:'lru',
+    adder:'native', shifter:'native', multiplier:'native',
     simProg: 'sum10'
   };
 }
 
 const cpuPresets = {
-  tiny: () => ({ ...cpuDefaults(), meta: { name: 'Tiny RV32I MCU', rev: 'Rev A' }, node: 'sky130', isa: 'RV32I', stages: 3, forwarding: true, bpred: 'static', targetMhz: 50, icacheKb: 0, dcacheKb: 0 }),
+  tiny: () => ({ ...cpuDefaults(), meta: { name: 'Single-cycle RV32I MCU', rev: 'Rev A' }, node: 'sky130', isa: 'RV32I', stages: 1, forwarding: true, bpred: 'static', targetMhz: 50, icacheKb: 0, dcacheKb: 0 }),
   bal:  () => cpuDefaults(),
   n65:  () => ({ ...cpuDefaults(), meta: { name: '65 nm Embedded Core', rev: 'Rev A' }, node: 'n65', isa: 'RV32IMC', stages: 5, forwarding: true, bpred: 'bht2', targetMhz: 250, icacheKb: 16, dcacheKb: 16, ways: 4 }),
   n28:  () => ({ ...cpuDefaults(), meta: { name: '28 nm App Core', rev: 'Rev A' }, node: 'n28', isa: 'RV64GC', stages: 7, forwarding: true, bpred: 'bht2', targetMhz: 900, icacheKb: 32, dcacheKb: 32, ways: 4, lineBytes: 64 })
@@ -47,8 +48,10 @@ let cpuTask = 'dashboard';
 const cpuTasks = {
   dashboard: { label: 'PPA & Timing' },
   cache:     { label: 'Cache & SRAM' },
-  sim:       { label: 'RV32I Stepper' },
-  rtl:       { label: 'RTL & LibreLane' }
+  sim:       { label: 'Program & Datapath' },
+  waves:     { label: 'Waveforms' },
+  compare:   { label: 'Design Explorer' },
+  rtl:       { label: 'RTL & Verification' }
 };
 
 function cpuEvaluateCache(kb, ways, lineBytes, missPenalty, bits, node) {
@@ -77,8 +80,7 @@ function cpuEvaluate(s) {
   const st = Math.max(1, Math.min(7, +s.stages || 5));
 
   // Stage FO4 depths (scaled by pipeline depth)
-  const scale = st === 1 ? 2.6 : st === 3 ? 1.45 : st === 5 ? 1.0 : 0.74;
-  const fwdFo4 = s.forwarding ? 3 : 0;
+  const fwdFo4 = st>1 && s.forwarding ? 3 : 0;
   const stageMap = st === 1
     ? [{ name: 'Single-Cycle (IF+ID+EX+MEM+WB)', fo4: Math.round((isa.decFo4 + isa.aluFo4 + 16) * 1.05) }]
     : st === 3
@@ -129,7 +131,7 @@ function cpuEvaluate(s) {
   const coremark = coremarkPerMhz * s.targetMhz;
 
   // Area & Power
-  const pipeKge = st * (isa.bits === 64 ? 2.8 : 1.4) + (s.bpred === 'bht2' ? 2.5 : 0) + (s.forwarding ? 1.8 : 0);
+  const pipeKge = st * (isa.bits === 64 ? 2.8 : 1.4) + (s.bpred === 'bht2' ? 2.5 : 0) + (st>1 && s.forwarding ? 1.8 : 0);
   const rfKge = isa.bits === 64 ? 11.5 : 5.8;
   const logicKge = isa.baseKge + isa.mulKge + isa.fpKge + pipeKge + rfKge;
   const logicAreaMm2 = (logicKge / nd.kgePerMm2) / 0.68; // 68% target utilization
@@ -156,6 +158,12 @@ function cpuEvaluate(s) {
 
 // ---------- Mini RV32I Assembler & 5-Stage Pipeline Simulator ----------
 const cpuSimPrograms = {
+  dot: {
+    name:'RV32IM · Dot product (x10 = 23)',
+    asm:['.mem 512 00000002','.mem 516 00000003','.mem 520 00000004','.mem 524 00000005',
+      'ADDI x1,x0,512','ADDI x2,x0,520','loop: LW x3,0(x1)','LW x4,8(x1)','MUL x5,x3,x4',
+      'ADD x10,x10,x5','ADDI x1,x1,4','BLT x1,x2,loop'].join('\n')
+  },
   sum10: {
     name: 'Sum 1..10 (x3 = 55)',
     asm: [
@@ -197,161 +205,20 @@ const cpuSimPrograms = {
   }
 };
 
-function cpuRegNum(tok) {
-  const m = String(tok || '').trim().match(/^x(\d+)$/i);
-  if (!m) throw Error('Invalid register: ' + tok);
-  const n = +m[1];
-  if (n < 0 || n > 31) throw Error('Register out of range: ' + tok);
-  return n;
-}
-
-function cpuAssemble(src) {
-  const raw = src.split(/\r?\n/).map(l => l.replace(/[#;].*$/, '').trim()).filter(Boolean);
-  const labels = {}, lines = [];
-  for (const l of raw) {
-    const m = l.match(/^([A-Za-z_]\w*):(.*)$/);
-    if (m) {
-      labels[m[1]] = lines.length;
-      if (m[2].trim()) lines.push(m[2].trim());
-    } else lines.push(l);
-  }
-  return lines.map((line, pc) => {
-    const parts = line.replace(/,/g, ' ').trim().split(/\s+/);
-    const op = parts[0].toUpperCase();
-    if (['ADD', 'SUB', 'AND', 'OR', 'XOR'].includes(op)) {
-      return { pc, op, rd: cpuRegNum(parts[1]), rs1: cpuRegNum(parts[2]), rs2: cpuRegNum(parts[3]), imm: 0, text: line };
-    }
-    if (['ADDI', 'SLLI', 'SRLI'].includes(op)) {
-      return { pc, op, rd: cpuRegNum(parts[1]), rs1: cpuRegNum(parts[2]), rs2: 0, imm: parseInt(parts[3], 10) || 0, text: line };
-    }
-    if (op === 'LW' || op === 'SW') {
-      const mo = (parts[2] || '').match(/^([+-]?\d+)\((x\d+)\)$/i);
-      if (!mo) throw Error('Expected imm(xN) in: ' + line);
-      const r1 = cpuRegNum(parts[1]), base = cpuRegNum(mo[2]), imm = parseInt(mo[1], 10);
-      return op === 'LW'
-        ? { pc, op, rd: r1, rs1: base, rs2: 0, imm, text: line }
-        : { pc, op, rd: 0, rs1: base, rs2: r1, imm, text: line };
-    }
-    if (['BEQ', 'BNE', 'BLT'].includes(op)) {
-      const target = labels[parts[3]] != null ? labels[parts[3]] : parseInt(parts[3], 10);
-      if (!Number.isFinite(target)) throw Error('Unknown branch label: ' + parts[3]);
-      return { pc, op, rd: 0, rs1: cpuRegNum(parts[1]), rs2: cpuRegNum(parts[2]), imm: target, text: line };
-    }
-    throw Error('Unsupported RV32I op: ' + op);
-  });
-}
-
-function cpuCreateSim(asm, forwarding = true) {
-  const prog = cpuAssemble(asm);
-  return {
-    prog, forwarding, pc: 0, cycle: 0, retired: 0, stalls: 0, flushes: 0, done: false,
-    regs: new Int32Array(32), mem: new Int32Array(64),
-    pipe: { IF: null, ID: null, EX: null, MEM: null, WB: null },
-    trace: []
-  };
-}
-
-function cpuStepSim(sim) {
-  if (sim.done || sim.cycle > 250) { sim.done = true; return sim; }
-  sim.cycle++;
-  const p = sim.pipe;
-
-  // 1. WB commits previous MEM
-  if (p.MEM) {
-    if (p.MEM.rd) sim.regs[p.MEM.rd] = p.MEM.val | 0;
-    sim.regs[0] = 0;
-    sim.retired++;
-  }
-  const nextWB = p.MEM;
-
-  // 2. MEM executes previous EX memory access
-  let nextMEM = null;
-  if (p.EX) {
-    const e = { ...p.EX };
-    if (e.op === 'LW') e.val = sim.mem[(e.addr >> 2) & 63] | 0;
-    else if (e.op === 'SW') sim.mem[(e.addr >> 2) & 63] = e.storeVal | 0;
-    nextMEM = e;
-  }
-
-  // 3. Hazard detection on ID
-  let stall = false;
-  if (p.ID) {
-    const usesRs1 = p.ID.rs1 !== 0;
-    const usesRs2 = ['ADD', 'SUB', 'AND', 'OR', 'XOR', 'SW', 'BEQ', 'BNE', 'BLT'].includes(p.ID.op) && p.ID.rs2 !== 0;
-    const conflict = stage => stage && stage.rd && ((usesRs1 && stage.rd === p.ID.rs1) || (usesRs2 && stage.rd === p.ID.rs2));
-    if (sim.forwarding) {
-      if (p.EX && p.EX.op === 'LW' && conflict(p.EX)) stall = true; // 1-cycle load-use bubble
-    } else {
-      if (conflict(p.EX) || conflict(p.MEM)) stall = true;         // no forwarding: wait for WB
-    }
-  }
-
-  // 4. EX executes ID (if not stalled)
-  let nextEX = null, flush = false;
-  if (p.ID && !stall) {
-    const ins = p.ID;
-    const readReg = r => {
-      if (!r) return 0;
-      if (sim.forwarding) {
-        if (nextMEM && nextMEM.rd === r) return nextMEM.val | 0;
-        if (nextWB && nextWB.rd === r) return nextWB.val | 0;
-      }
-      return sim.regs[r] | 0;
-    };
-    const v1 = readReg(ins.rs1), v2 = readReg(ins.rs2);
-    let val = 0, addr = 0, taken = false;
-    if (ins.op === 'ADDI') val = (v1 + ins.imm) | 0;
-    else if (ins.op === 'ADD') val = (v1 + v2) | 0;
-    else if (ins.op === 'SUB') val = (v1 - v2) | 0;
-    else if (ins.op === 'AND') val = v1 & v2;
-    else if (ins.op === 'OR') val = v1 | v2;
-    else if (ins.op === 'XOR') val = v1 ^ v2;
-    else if (ins.op === 'SLLI') val = v1 << (ins.imm & 31);
-    else if (ins.op === 'SRLI') val = v1 >>> (ins.imm & 31);
-    else if (ins.op === 'LW' || ins.op === 'SW') addr = (v1 + ins.imm) | 0;
-    else if (ins.op === 'BEQ') taken = v1 === v2;
-    else if (ins.op === 'BNE') taken = v1 !== v2;
-    else if (ins.op === 'BLT') taken = v1 < v2;
-    nextEX = { ...ins, val, addr, storeVal: v2 };
-    if (taken) {
-      sim.pc = ins.imm;
-      flush = true;
-      sim.flushes++;
-    }
-  }
-
-  // 5. ID & IF advance
-  let nextID = stall ? p.ID : (flush ? null : p.IF);
-  let nextIF = stall ? p.IF : (sim.pc < sim.prog.length ? sim.prog[sim.pc++] : null);
-  if (stall) sim.stalls++;
-
-  sim.pipe = { IF: nextIF, ID: nextID, EX: nextEX, MEM: nextMEM, WB: nextWB };
-  sim.trace.push({
-    cycle: sim.cycle,
-    IF: nextIF ? nextIF.op : '·',
-    ID: nextID ? (stall ? 'STALL' : nextID.op) : '·',
-    EX: nextEX ? nextEX.op : (flush ? 'FLUSH' : '·'),
-    MEM: nextMEM ? nextMEM.op : '·',
-    WB: nextWB ? nextWB.op : '·'
-  });
-  if (sim.trace.length > 24) sim.trace.shift();
-  if (!nextIF && !nextID && !nextEX && !nextMEM && !nextWB) sim.done = true;
-  return sim;
-}
-
-// ---------- Synthesizable RV32I Core, Testbench, SDC & LibreLane Exporters ----------
 function cpuExportCode(s, fmt) {
+  cpuExecutable(s);
   const nd = cpuNodes[s.node] || cpuNodes.sky130;
   const periodNs = (1000 / Math.max(1, s.targetMhz)).toFixed(2);
   if (fmt === 'sdc') {
     const ioNs = (periodNs * 0.2).toFixed(2);
-    return `# OpenSTA / LibreLane SDC Timing Constraints — ${s.meta.name} (${nd.name})\n` +
+    return `# OpenSTA / LibreLane SDC Timing Constraints — ${s.isa} (${nd.name})\n` +
       `create_clock -name clk -period ${periodNs} [get_ports clk]\n` +
       `set_clock_uncertainty ${(nd.skewPs / 1000).toFixed(3)} [get_clocks clk]\n` +
-      `set_input_delay  -clock clk -max ${ioNs} [remove_from_collection [all_inputs] [get_ports clk]]\n` +
+      `set_input_delay  -clock clk -max ${ioNs} [get_ports {rst_n imem_valid imem_rdata* dmem_rdata*}]\n` +
       `set_output_delay -clock clk -max ${ioNs} [all_outputs]\n`;
   }
   if (fmt === 'librelane') {
+    if (nd.pdk.startsWith('generic')) throw Error('Select SKY130 or GF180 for LibreLane.');
     return JSON.stringify({
       DESIGN_NAME: 'rv32i_core',
       VERILOG_FILES: ['dir::rv32i_core.sv'],
@@ -363,163 +230,23 @@ function cpuExportCode(s, fmt) {
       GRT_ALLOW_CONGESTION: false
     }, null, 2) + '\n';
   }
-  if (fmt === 'sv_tb') {
-    return `// Self-checking RV32I Testbench — runs sum(1..10) = 55 into x3 & DMEM[0]
-module tb_rv32i;
-  reg clk = 0, rst_n = 0;
-  wire [31:0] imem_addr, dmem_addr, dmem_wdata, dbg_x3;
-  wire dmem_we;
-  reg  [31:0] imem [0:15];
-  reg  [31:0] dmem [0:15];
-  wire [31:0] imem_rdata = imem[imem_addr[5:2]];
-  wire [31:0] dmem_rdata = dmem[dmem_addr[5:2]];
-
-  rv32i_core dut (
-    .clk(clk), .rst_n(rst_n),
-    .imem_addr(imem_addr), .imem_rdata(imem_rdata),
-    .dmem_addr(dmem_addr), .dmem_wdata(dmem_wdata), .dmem_we(dmem_we), .dmem_rdata(dmem_rdata),
-    .dbg_x3(dbg_x3)
-  );
-
-  always #5 clk = ~clk;
-  always @(posedge clk) if (dmem_we) dmem[dmem_addr[5:2]] <= dmem_wdata;
-
-  integer k;
-  initial begin
-    for (k = 0; k < 16; k = k + 1) begin imem[k] = 32'h00000013; dmem[k] = 32'd0; end
-    // RV32I machine code: sum 1..10 -> x3 = 55, SW x3, 0(x0)
-    imem[0] = 32'h00a00093; // ADDI x1, x0, 10
-    imem[1] = 32'h00100113; // ADDI x2, x0, 1
-    imem[2] = 32'h00000193; // ADDI x3, x0, 0
-    imem[3] = 32'h002181b3; // ADD  x3, x3, x2
-    imem[4] = 32'h00110113; // ADDI x2, x2, 1
-    imem[5] = 32'hfe114ce3; // BLT  x2, x1, -8 (to imem[3])
-    imem[6] = 32'h001181b3; // ADD  x3, x3, x1
-    imem[7] = 32'h00302023; // SW   x3, 0(x0)
-    imem[8] = 32'h0000006f; // JAL  x0, 0 (halt)
-
-    #12 rst_n = 1;
-    repeat (60) @(posedge clk);
-    #1;
-    if (dbg_x3 !== 32'd55 || dmem[0] !== 32'd55) begin
-      $display("FAIL RV32I x3=%0d dmem0=%0d", dbg_x3, dmem[0]);
-      $fatal(1);
-    end
-    $display("PASS RV32I x3=%0d dmem0=%0d", dbg_x3, dmem[0]);
-    $finish;
-  end
-endmodule
-`;
-  }
-  // Synthesizable RV32I core (Verilator & iverilog -g2012 clean)
-  return `// Synthesizable RV32I Processor Core — ${s.meta.name} (${nd.name})
-// Target: ${s.targetMhz} MHz | ISA: ${s.isa}
-module rv32i_core (
-  input  logic        clk,
-  input  logic        rst_n,
-  output logic [31:0] imem_addr,
-  input  logic [31:0] imem_rdata,
-  output logic [31:0] dmem_addr,
-  output logic [31:0] dmem_wdata,
-  output logic        dmem_we,
-  input  logic [31:0] dmem_rdata,
-  output logic [31:0] dbg_x3
-);
-  logic [31:0] pc, next_pc;
-  logic [31:0] rf [0:31];
-
-  wire [31:0] ins  = imem_rdata;
-  wire [6:0]  op   = ins[6:0];
-  wire [4:0]  rd   = ins[11:7];
-  wire [2:0]  f3   = ins[14:12];
-  wire [4:0]  rs1  = ins[19:15];
-  wire [4:0]  rs2  = ins[24:20];
-  wire [6:0]  f7   = ins[31:25];
-
-  wire [31:0] imm_i = {{20{ins[31]}}, ins[31:20]};
-  wire [31:0] imm_s = {{20{ins[31]}}, ins[31:25], ins[11:7]};
-  wire [31:0] imm_b = {{19{ins[31]}}, ins[31], ins[7], ins[30:25], ins[11:8], 1'b0};
-  wire [31:0] imm_u = {ins[31:12], 12'b0};
-  wire [31:0] imm_j = {{11{ins[31]}}, ins[31], ins[19:12], ins[20], ins[30:21], 1'b0};
-
-  wire [31:0] r1 = (rs1 == 5'd0) ? 32'd0 : rf[rs1];
-  wire [31:0] r2 = (rs2 == 5'd0) ? 32'd0 : rf[rs2];
-  wire [31:0] alu_b = (op == 7'b0110011) ? r2 : (op == 7'b0100011) ? imm_s : imm_i;
-
-  logic [31:0] alu_y, wb_data;
-  logic        br_taken, rf_we;
-
-  always_comb begin
-    alu_y = r1 + alu_b;
-    if (op == 7'b0110011 || op == 7'b0010011) begin
-      case (f3)
-        3'b000: alu_y = (op == 7'b0110011 && f7[5]) ? (r1 - alu_b) : (r1 + alu_b);
-        3'b001: alu_y = r1 << alu_b[4:0];
-        3'b010: alu_y = ($signed(r1) < $signed(alu_b)) ? 32'd1 : 32'd0;
-        3'b100: alu_y = r1 ^ alu_b;
-        3'b101: alu_y = f7[5] ? ($signed(r1) >>> alu_b[4:0]) : (r1 >> alu_b[4:0]);
-        3'b110: alu_y = r1 | alu_b;
-        3'b111: alu_y = r1 & alu_b;
-        default: alu_y = r1 + alu_b;
-      endcase
-    end
-  end
-
-  always_comb begin
-    br_taken = 1'b0;
-    if (op == 7'b1100011) begin
-      case (f3)
-        3'b000: br_taken = (r1 == r2);
-        3'b001: br_taken = (r1 != r2);
-        3'b100: br_taken = ($signed(r1) < $signed(r2));
-        3'b101: br_taken = ($signed(r1) >= $signed(r2));
-        default: br_taken = 1'b0;
-      endcase
-    end
-  end
-
-  always_comb begin
-    next_pc = pc + 32'd4;
-    if (op == 7'b1101111) next_pc = pc + imm_j;
-    else if (op == 7'b1100111) next_pc = (r1 + imm_i) & ~32'd1;
-    else if (br_taken) next_pc = pc + imm_b;
-  end
-
-  always_comb begin
-    rf_we = 1'b0;
-    wb_data = alu_y;
-    case (op)
-      7'b0110011, 7'b0010011: rf_we = 1'b1;
-      7'b0000011: begin rf_we = 1'b1; wb_data = dmem_rdata; end
-      7'b0110111: begin rf_we = 1'b1; wb_data = imm_u; end
-      7'b0010111: begin rf_we = 1'b1; wb_data = pc + imm_u; end
-      7'b1101111, 7'b1100111: begin rf_we = 1'b1; wb_data = pc + 32'd4; end
-      default: rf_we = 1'b0;
-    endcase
-  end
-
-  assign imem_addr  = pc;
-  assign dmem_addr  = alu_y;
-  assign dmem_wdata = r2;
-  assign dmem_we    = (op == 7'b0100011);
-  assign dbg_x3     = rf[3];
-
-  integer i;
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      pc <= 32'd0;
-      for (i = 0; i < 32; i = i + 1) rf[i] <= 32'd0;
-    end else begin
-      pc <= next_pc;
-      if (rf_we && rd != 5'd0) rf[rd] <= wb_data;
-    end
-  end
-endmodule
-`;
+  const asm=cpuSource(s);
+  if (fmt==='sv_tb') return cpuBench(s,asm);
+  if (fmt==='hex') return cpuAssemble(asm,s.isa).map(e=>cpuHex(e.word)).join('\n')+'\n';
+  if (fmt==='asm') return asm;
+  return cpuRtl(s);
 }
+
+function cpuSource(s) { return s.asm ?? cpuSimPrograms[s.simProg].asm; }
 
 // ---------- Browser UI ----------
 let cpuSimObj = null;
+
+function cpuPreset(key) {
+  cpuState={...cpuPresets[key](),asm:cpuState.asm,simProg:cpuState.simProg};
+  cpuSimObj=null;
+  renderCpu();
+}
 
 function cpuGo(task) {
   cpuTask = cpuTasks[task] ? task : 'dashboard';
@@ -548,61 +275,75 @@ function cpuStageSvg(ev) {
 
 function renderCpu() {
   const v = ui('cpu-view'), s = cpuState, ev = cpuEvaluate(s);
-  v.innerHTML = '<div class="ic-title"><h2>CPU &amp; Digital Processor Workbench</h2><span>RISC-V microarchitecture, FO4 timing, cache &amp; RTL</span>' +
-    '<button id="cpuPreTiny">Tiny RV32I</button><button id="cpuPreBal">SKY130 RV32IM</button><button id="cpuPre65">65nm Core</button><button id="cpuPre28">28nm RV64GC</button></div>' +
+  v.innerHTML = '<div class="ic-title"><h2>CPU &amp; Digital Processor Workbench</h2>' +
+    '<button id="cpuPreTiny">Single-cycle RV32I</button><button id="cpuPreBal">5-stage RV32I</button><button id="cpuPre65">65 nm RV32IMC</button><button id="cpuPre28">28 nm RV64GC</button></div>' +
     '<nav class="ic-tabs" aria-label="CPU design views">' +
     Object.entries(cpuTasks).map(([k, t]) => `<button data-cputask="${k}" aria-pressed="${cpuTask === k}">${t.label}</button>`).join('') +
     '</nav><div id="cpuBody"></div>' +
     '<p class="ic-source">FO4 delay, CPI, cache AMAT and power are analytical estimates for architectural exploration. Verify final timing and area with Yosys, OpenROAD/LibreLane and OpenSTA.</p>';
 
-  ui('cpuPreTiny').onclick = () => { cpuState = cpuPresets.tiny(); renderCpu(); };
-  ui('cpuPreBal').onclick  = () => { cpuState = cpuPresets.bal(); renderCpu(); };
-  ui('cpuPre65').onclick   = () => { cpuState = cpuPresets.n65(); renderCpu(); };
-  ui('cpuPre28').onclick   = () => { cpuState = cpuPresets.n28(); renderCpu(); };
+  ui('cpuPreTiny').onclick = () => { cpuPreset('tiny'); };
+  ui('cpuPreBal').onclick  = () => { cpuPreset('bal'); };
+  ui('cpuPre65').onclick   = () => { cpuPreset('n65'); };
+  ui('cpuPre28').onclick   = () => { cpuPreset('n28'); };
   v.querySelectorAll('[data-cputask]').forEach(b => b.onclick = () => cpuGo(b.dataset.cputask));
 
   const body = ui('cpuBody');
+  const available=['RV32I','RV32IM'].includes(s.isa) && [1,5].includes(s.stages);
+  const banner=document.createElement('div');
+  banner.className='cpu-status';
+  banner.innerHTML=available?
+    '<strong>'+s.isa+' · '+(s.stages===1?'single cycle':'5 stages · forwarding '+(s.forwarding?'on':'off'))+'</strong> &nbsp; Simulator and RTL use separate instruction and data ports. Cache and prediction models are available in Design Explorer.':
+    '<strong>Estimates only</strong> · Choose single-cycle or five-stage RV32I or RV32IM to run and export. <button id="cpuUse">Use 5-stage RV32I</button>';
+  body.before(banner);
+  if (!available) ui('cpuUse').onclick=()=>{ s.isa='RV32I'; s.stages=5; cpuSimObj=null; renderCpu(); };
   if (cpuTask === 'dashboard') {
     body.innerHTML = '<div class="pb-split">' +
       '<section class="ic-box"><h3>Architecture &amp; Process Parameters</h3><div class="ic-grid">' +
         `<label>Process Node<select id="cpuNode">${Object.entries(cpuNodes).map(([k, n]) => icOption(k, n.name, s.node)).join('')}</select></label>` +
         `<label>ISA<select id="cpuIsa">${Object.keys(cpuIsas).map(k => icOption(k, k, s.isa)).join('')}</select></label>` +
         `<label>Pipeline Stages<select id="cpuStages">${[1, 3, 5, 7].map(n => icOption(n, n + (n === 1 ? ' (Single-cycle)' : ' stages'), s.stages)).join('')}</select></label>` +
-        `<label>Branch Predictor<select id="cpuBpred">${icOption('none', 'None (stall)', s.bpred)}${icOption('static', 'Static (BTFN)', s.bpred)}${icOption('bht2', '2-bit BHT', s.bpred)}</select></label>` +
+        `<label>Branch Predictor<select id="cpuBpred">${icOption('none', 'Fall-through', s.bpred)}${icOption('static', 'Static (BTFN)', s.bpred)}${icOption('bht2', '2-bit BHT', s.bpred)}</select></label>` +
         `<label>Target Clock (MHz)<input id="cpuMhz" type="number" min="1" max="4000" step="10" value="${s.targetMhz}"></label>` +
         `<label>Activity Factor (α)<input id="cpuAlpha" type="number" min="0.02" max="0.6" step="0.02" value="${s.alpha}"></label>` +
-        `<label>L1 I-Cache (KB)<input id="cpuIkb" type="number" min="0" max="256" step="4" value="${s.icacheKb}"></label>` +
-        `<label>L1 D-Cache (KB)<input id="cpuDkb" type="number" min="0" max="256" step="4" value="${s.dcacheKb}"></label>` +
-      '</div><label style="display:inline-flex;align-items:center;gap:6px;margin-top:10px"><input id="cpuFwd" type="checkbox"' + (s.forwarding ? ' checked' : '') + '>Data Forwarding / Bypass Network</label>' +
+        `<label>L1 I-Cache (KB)<input id="cpuIkb" type="number" min="0" max="256" step="1" value="${s.icacheKb}"></label>` +
+        `<label>L1 D-Cache (KB)<input id="cpuDkb" type="number" min="0" max="256" step="1" value="${s.dcacheKb}"></label>` +
+      '</div><label style="display:inline-flex;align-items:center;gap:6px;margin-top:10px"><input id="cpuFwd" type="checkbox"' + (s.forwarding ? ' checked' : '') + (s.stages===1?' disabled':'') + '>Data Forwarding / Bypass Network</label>' +
       '<h4 style="margin-top:14px">Pipeline Stage Critical-Path Breakdown</h4>' + cpuStageSvg(ev) + '</section>' +
-      '<section class="ic-box"><h3>PPA, Timing &amp; Performance Signoff</h3>' +
+      '<section class="ic-box"><h3>Preliminary PPA estimates</h3>' +
         icTable(['Metric', 'Estimate', 'Status / Notes'], [
-          ['Critical Path / fmax', `${ev.critNs.toFixed(2)} ns · ${ev.fmaxMhz.toFixed(0)} MHz`, ev.timingPass ? `PASS (+${ev.slackNs.toFixed(2)} ns slack)` : `FAIL (${ev.slackNs.toFixed(2)} ns slack) — ${ev.critStage.name}`],
+          ['Critical Path / fmax', `${ev.critNs.toFixed(2)} ns · ${ev.fmaxMhz.toFixed(0)} MHz`, ev.timingPass ? `Estimated margin (+${ev.slackNs.toFixed(2)} ns slack)` : `Estimated shortfall (${ev.slackNs.toFixed(2)} ns slack) — ${ev.critStage.name}`],
           ['Effective CPI / IPC', `${ev.cpi.toFixed(2)} CPI · ${ev.ipc.toFixed(2)} IPC`, `Load-use +${ev.loadUseStall.toFixed(2)}, Br +${ev.branchStall.toFixed(2)}, Mem +${ev.memStall.toFixed(2)}`],
-          ['Throughput & CoreMark', `${ev.mips.toFixed(1)} MIPS · ${ev.coremark.toFixed(0)} CM`, `${ev.coremarkPerMhz.toFixed(2)} CoreMark/MHz`],
+          ['Throughput & CoreMark projection', `${ev.mips.toFixed(1)} MIPS · ${ev.coremark.toFixed(0)} CM`, `${ev.coremarkPerMhz.toFixed(2)} CoreMark/MHz`],
           ['Core Logic Area', `${ev.logicKge.toFixed(1)} kGE · ${ev.logicAreaMm2.toFixed(3)} mm²`, `68% util @ ${ev.nd.kgePerMm2} kGE/mm²`],
           ['L1 SRAM + Total Die', `${ev.sramAreaMm2.toFixed(3)} mm² SRAM · ${ev.totalAreaMm2.toFixed(3)} mm²`, `${(ev.ic.totalKb + ev.dc.totalKb).toFixed(1)} KB total SRAM`],
           ['Total Power', `${ev.totalMw.toFixed(2)} mW`, `Dyn ${ev.dynLogicMw.toFixed(2)} + Clk ${ev.clkMw.toFixed(2)} + SRAM ${ev.sramDynMw.toFixed(2)} + Leak ${ev.leakMw.toFixed(3)} mW`],
           ['Energy Efficiency', `${ev.mipsPerMw.toFixed(1)} MIPS/mW`, `${ev.pjPerInstr.toFixed(1)} pJ / instruction`]
         ]) +
       '</section></div>';
+    if (available) {
+      const units=[['adder','ADD / SUB',['native','ripple','prefix']],['shifter','Shifter',['native','staged']]];
+      if (s.isa==='RV32IM') units.push(['multiplier','Multiplier',['native','array']]);
+      body.querySelector('section').insertAdjacentHTML('beforeend','<h4>RTL execution units</h4><div class="cpu-controls">'+cpuFields(s,units)+'</div><p>These choices change generated hardware. All units are combinational. Compare synthesis reports for logic cost. Dashboard estimates exclude unit-specific delays.</p>');
+      cpuBindFields(body,s,renderCpu);
+    }
     ui('cpuNode').onchange = e => { s.node = e.target.value; renderCpu(); };
-    ui('cpuIsa').onchange = e => { s.isa = e.target.value; renderCpu(); };
-    ui('cpuStages').onchange = e => { s.stages = +e.target.value; renderCpu(); };
+    ui('cpuIsa').onchange = e => { s.isa = e.target.value; cpuSimObj=null; renderCpu(); };
+    ui('cpuStages').onchange = e => { s.stages = +e.target.value; cpuSimObj=null; renderCpu(); };
     ui('cpuBpred').onchange = e => { s.bpred = e.target.value; renderCpu(); };
-    ui('cpuFwd').onchange = e => { s.forwarding = e.target.checked; renderCpu(); };
+    ui('cpuFwd').onchange = e => { s.forwarding = e.target.checked; cpuSimObj=null; renderCpu(); };
     ui('cpuMhz').onchange = e => { if (e.target.valueAsNumber > 0) { s.targetMhz = e.target.valueAsNumber; renderCpu(); } };
     ui('cpuAlpha').onchange = e => { if (e.target.valueAsNumber > 0) { s.alpha = e.target.valueAsNumber; renderCpu(); } };
-    ui('cpuIkb').onchange = e => { if (e.target.valueAsNumber >= 0) { s.icacheKb = e.target.valueAsNumber; renderCpu(); } };
-    ui('cpuDkb').onchange = e => { if (e.target.valueAsNumber >= 0) { s.dcacheKb = e.target.valueAsNumber; renderCpu(); } };
+    ui('cpuIkb').onchange = e => { if (e.target.value && e.target.checkValidity()) { s.icacheKb = e.target.valueAsNumber; renderCpu(); } };
+    ui('cpuDkb').onchange = e => { if (e.target.value && e.target.checkValidity()) { s.dcacheKb = e.target.valueAsNumber; renderCpu(); } };
   } else if (cpuTask === 'cache') {
     body.innerHTML = '<div class="pb-split">' +
       '<section class="ic-box"><h3>L1 Cache &amp; SRAM Geometry</h3><div class="ic-grid">' +
-        `<label>I-Cache Size (KB)<input id="cpuCI" type="number" min="0" max="256" step="4" value="${s.icacheKb}"></label>` +
-        `<label>D-Cache Size (KB)<input id="cpuCD" type="number" min="0" max="256" step="4" value="${s.dcacheKb}"></label>` +
+        `<label>I-Cache Size (KB)<input id="cpuCI" type="number" min="0" max="256" step="1" value="${s.icacheKb}"></label>` +
+        `<label>D-Cache Size (KB)<input id="cpuCD" type="number" min="0" max="256" step="1" value="${s.dcacheKb}"></label>` +
         `<label>Associativity<select id="cpuWays">${[1, 2, 4, 8].map(w => icOption(w, w + '-way', s.ways)).join('')}</select></label>` +
         `<label>Line Size (Bytes)<select id="cpuLine">${[16, 32, 64].map(b => icOption(b, b + ' B', s.lineBytes)).join('')}</select></label>` +
-        `<label>Miss Penalty (cycles)<input id="cpuMissP" type="number" min="2" max="100" value="${s.missPenalty}"></label>` +
+        `<label>Miss Penalty (cycles)<input id="cpuMissP" type="number" min="0" max="1000" value="${s.missPenalty}"></label>` +
       '</div></section>' +
       '<section class="ic-box"><h3>Address Split, AMAT &amp; OpenRAM Macros</h3>' +
         icTable(['Cache', 'Sets', 'Tag / Idx / Off', 'Miss %', 'AMAT (cyc)', 'Total KB', 'Area (mm²)'], [
@@ -611,51 +352,184 @@ function renderCpu() {
         ]) +
         `<p>OpenRAM 4 KB macro estimate: <strong>${ev.ic.macros + ev.dc.macros}</strong> macros (${ev.ic.macros} I$ + ${ev.dc.macros} D$) on ${ev.nd.name}.</p>` +
       '</section></div>';
-    ui('cpuCI').onchange = e => { if (e.target.valueAsNumber >= 0) { s.icacheKb = e.target.valueAsNumber; renderCpu(); } };
-    ui('cpuCD').onchange = e => { if (e.target.valueAsNumber >= 0) { s.dcacheKb = e.target.valueAsNumber; renderCpu(); } };
+    ui('cpuCI').onchange = e => { if (e.target.value && e.target.checkValidity()) { s.icacheKb = e.target.valueAsNumber; renderCpu(); } };
+    ui('cpuCD').onchange = e => { if (e.target.value && e.target.checkValidity()) { s.dcacheKb = e.target.valueAsNumber; renderCpu(); } };
     ui('cpuWays').onchange = e => { s.ways = +e.target.value; renderCpu(); };
     ui('cpuLine').onchange = e => { s.lineBytes = +e.target.value; renderCpu(); };
-    ui('cpuMissP').onchange = e => { if (e.target.valueAsNumber > 0) { s.missPenalty = e.target.valueAsNumber; renderCpu(); } };
-  } else if (cpuTask === 'sim') {
-    const progObj = cpuSimPrograms[s.simProg] || cpuSimPrograms.sum10;
-    if (!cpuSimObj) cpuSimObj = cpuCreateSim(progObj.asm, s.forwarding);
-    const sim = cpuSimObj;
-    const cpiSim = sim.retired > 0 ? (sim.cycle / sim.retired).toFixed(2) : '—';
-    const regRows = Array.from({ length: 8 }, (_, i) => [
-      `x${i}`, String(sim.regs[i]), `x${i + 8}`, String(sim.regs[i + 8])
-    ]);
-    body.innerHTML = '<div class="pb-split">' +
-      '<section class="ic-box"><h3>RV32I Assembly &amp; Controls</h3>' +
-        '<div class="ic-actions">' +
-          `<select id="cpuSimSel" aria-label="RV32I sample program" style="width:auto">${Object.entries(cpuSimPrograms).map(([k, p]) => icOption(k, p.name, s.simProg)).join('')}</select>` +
-          '<button id="cpuStep">Step</button><button id="cpuRun">Run to End</button><button id="cpuReset">Reset</button>' +
-          '<label style="display:inline-flex;align-items:center;gap:5px"><input id="cpuSimFwd" type="checkbox"' + (sim.forwarding ? ' checked' : '') + '>Forwarding</label>' +
-        '</div>' +
-        `<textarea id="cpuAsm" aria-label="RV32I assembly program" rows="10" style="width:100%;margin-top:8px;font-family:ui-monospace,Menlo,monospace;font-size:12px;background:var(--bg);color:var(--cyan);padding:8px;border:var(--edge);border-radius:8px">${esc(progObj.asm)}</textarea>` +
-        `<p>Cycle <strong>${sim.cycle}</strong> · Retired <strong>${sim.retired}</strong> · Stalls <strong>${sim.stalls}</strong> · Flushes <strong>${sim.flushes}</strong> · CPI <strong>${cpiSim}</strong> · DMEM[0]=<strong>${sim.mem[0]}</strong></p>` +
-      '</section>' +
-      '<section class="ic-box"><h3>5-Stage Pipeline Trace &amp; Registers (x0–x15)</h3>' +
-        icTable(['Cyc', 'IF', 'ID', 'EX', 'MEM', 'WB'], sim.trace.slice(-10).map(t => [t.cycle, t.IF, t.ID, t.EX, t.MEM, t.WB])) +
-        '<h4 style="margin-top:10px">Register File</h4>' +
-        icTable(['Reg', 'Val', 'Reg', 'Val'], regRows) +
-      '</section></div>';
-    ui('cpuSimSel').onchange = e => { s.simProg = e.target.value; cpuSimObj = cpuCreateSim(cpuSimPrograms[s.simProg].asm, s.forwarding); renderCpu(); };
-    ui('cpuSimFwd').onchange = e => { s.forwarding = e.target.checked; cpuSimObj = cpuCreateSim(ui('cpuAsm').value, s.forwarding); renderCpu(); };
-    ui('cpuReset').onclick = () => { try { cpuSimObj = cpuCreateSim(ui('cpuAsm').value, s.forwarding); renderCpu(); } catch (err) { alert(err.message); } };
-    ui('cpuStep').onclick = () => { cpuStepSim(cpuSimObj); renderCpu(); };
-    ui('cpuRun').onclick = () => { for (let k = 0; k < 200 && !cpuSimObj.done; k++) cpuStepSim(cpuSimObj); renderCpu(); };
-  } else {
-    const fmt = body.dataset.fmt || 'sv_core';
-    const code = cpuExportCode(s, fmt);
-    const fname = { sv_core: 'rv32i_core.sv', sv_tb: 'tb_rv32i.sv', sdc: 'rv32i_core.sdc', librelane: 'config.json' }[fmt] || 'rv32i_core.sv';
-    body.innerHTML = '<div class="ic-box"><h3>Synthesizable RV32I RTL, Testbench, SDC &amp; LibreLane Config</h3>' +
-      '<div class="ic-actions">' +
-        `<select id="cpuExpFmt" aria-label="CPU export format" style="width:auto">${icOption('sv_core', 'RV32I Core RTL (rv32i_core.sv)', fmt)}${icOption('sv_tb', 'Self-Checking Testbench (tb_rv32i.sv)', fmt)}${icOption('sdc', 'OpenSTA Constraints (rv32i_core.sdc)', fmt)}${icOption('librelane', 'LibreLane / OpenROAD (config.json)', fmt)}</select>` +
-        '<button id="cpuExpCopy">Copy</button><button id="cpuExpDl">Download ' + fname + '</button>' +
-      '</div>' +
-      `<textarea id="cpuExpOut" aria-label="Generated CPU RTL or EDA file" readonly rows="18" style="width:100%;margin-top:10px;font-family:ui-monospace,Menlo,monospace;font-size:12px;background:var(--bg);color:var(--cyan);padding:10px;border:var(--edge);border-radius:8px">${esc(code)}</textarea></div>`;
-    ui('cpuExpFmt').onchange = e => { body.dataset.fmt = e.target.value; renderCpu(); };
-    ui('cpuExpCopy').onclick = () => { navigator.clipboard?.writeText(code); ui('cpuExpCopy').textContent = 'Copied'; setTimeout(() => { if (ui('cpuExpCopy')) ui('cpuExpCopy').textContent = 'Copy'; }, 1200); };
-    ui('cpuExpDl').onclick = () => downloadText(fname, code, 'text/plain');
+    ui('cpuMissP').onchange = e => { if (e.target.value && e.target.checkValidity()) { s.missPenalty = e.target.valueAsNumber; renderCpu(); } };
+  } else if (available) {
+    if (cpuTask==='sim') cpuEditor(body,s);
+    else if (cpuTask==='compare') cpuExplorer(body,s);
+    else if (cpuTask==='waves') cpuWaveView(body,cpuSimObj);
+    else cpuExports(body,s);
   }
+}
+
+function cpuEditor(body,s) {
+  body.innerHTML='<div class="pb-split"><section class="ic-box"><h3>Program</h3>'+
+    '<div class="ic-actions"><select aria-label="Load sample" id="cpuSimSel">'+
+    (s.asm!=null?'<option value="">Custom program</option>':'')+
+    Object.entries(cpuSimPrograms).map(([k,p])=>icOption(k,p.name,s.asm==null?s.simProg:'')).join('')+
+    '</select><input id="cpuElf" type="file" accept=".elf" hidden><button id="cpuLoad">Load ELF</button></div>'+
+    '<details><summary>Compile C locally</summary><p>Save a freestanding C file with int main(void). From the repository with Zig on PATH, run</p><pre class="scroll-x">node scripts/cpu-cli.cjs --c main.c --isa '+s.isa+' --out cpu-c</pre><p>Load cpu-c/program.elf here and inspect the return value in x10. Use a new directory on each run.</p></details>'+
+    '<textarea id="cpuAsm" aria-label="RISC-V program" spellcheck="false" rows="11">'+esc(cpuSource(s))+'</textarea>'+
+    '<div class="ic-actions"><button id="cpuReset">Assemble &amp; reset</button><button id="cpuStep">Step cycle</button><button id="cpuRetire">Step instruction</button><button id="cpuRun">Run</button>'+
+    '<label><input type="checkbox" id="cpuSimFwd" '+(s.forwarding?'checked ':'')+(s.stages===1?'disabled':'')+'> Forwarding</label></div>'+
+    '<div class="cpu-controls"><label>Break before PC<input id="cpuBreak" placeholder="e.g. 0x0c" value="'+esc(s.breakPc||'')+'"></label><label>Watch store byte<input id="cpuWatch" placeholder="e.g. 512" value="'+esc(s.watch||'')+'"></label></div>'+
+    '<div class="ic-actions"><button id="cpuSeeWaves">Waveforms</button><button id="cpuSeeCompare">Compare designs</button></div>'+
+    '<p id="cpuNotice" role="alert"></p><p>Use x0–x31, labels, decimal, 0x, 0b or eight-digit machine words. Branch offsets are in bytes. Data RAM is 4 KiB, little endian. EBREAK and ECALL stop on a trap.</p>'+
+    '<details><summary>Machine code &amp; disassembly</summary><div id="cpuWords"></div></details></section>'+
+    '<section class="ic-box"><h3>Datapath</h3><div id="cpuDiagram"></div></section></div>'+
+    '<div class="pb-split" style="margin-top:12px"><section class="ic-box"><h3>Registers &amp; memory</h3><div id="cpuValues"></div></section>'+
+    '<section class="ic-box"><h3>Cycle trace</h3><div id="cpuHistory"></div></section></div>';
+  const edit=ui('cpuAsm');
+  ui('cpuSeeWaves').onclick=()=>cpuGo('waves');
+  ui('cpuSeeCompare').onclick=()=>cpuGo('compare');
+  ui('cpuBreak').oninput=e=>s.breakPc=e.target.value.trim();
+  ui('cpuWatch').oninput=e=>s.watch=e.target.value.trim();
+  const file=ui('cpuElf');
+  ui('cpuLoad').onclick=()=>file.click();
+  file.onchange=async()=>{
+    const elf=file.files[0];
+    if (!elf) return;
+    try {
+      if (elf.size>4194304) throw Error('ELF file limit is 4 MiB');
+      const asm=cpuElf(new Uint8Array(await elf.arrayBuffer()));
+      if (!edit.isConnected) return;
+      edit.value=asm; edit.oninput(); run(0);
+      if (cpuSimObj) ui('cpuNotice').textContent='Loaded '+elf.name+' · select the matching ISA on the dashboard.';
+    } catch(e) { if (edit.isConnected) ui('cpuNotice').textContent=e.message; }
+    file.value='';
+  };
+  function clear() {
+    cpuSimObj=null;
+    for(const id of ['Words','Diagram','Values','History']) ui('cpu'+id).textContent='';
+  }
+  edit.oninput=()=>{
+    s.asm=edit.value;
+    clear();
+    ui('cpuNotice').textContent='Edited · Step or Run assembles from the beginning.';
+    if (ui('cpuSimSel').value) ui('cpuSimSel').add(new Option('Custom program','',false,true),0);
+  };
+  ui('cpuSimSel').onchange=e=>{
+    if (!e.target.value) return;
+    s.simProg=e.target.value; if (s.simProg==='dot') s.isa='RV32IM'; delete s.asm; cpuSimObj=null; renderCpu();
+  };
+  function run(count,instruction=false) {
+    try {
+      if (!cpuSimObj) {
+        cpuSimObj=cpuCreateSim(edit.value,s.forwarding,s.stages,s.isa);
+        cpuSimObj.waves=[];
+      }
+      if (!ui('cpuWords').firstChild) {
+        ui('cpuWords').innerHTML=icTable(['PC','Word','Instruction'],cpuSimObj.prog.map(i=>[cpuHex(i.pc),cpuHex(i.word),i.text]));
+      }
+      const sim=cpuSimObj;
+      const bp=s.breakPc?Number(s.breakPc):-1,watch=s.watch?Number(s.watch):-1;
+      if (count>1&&!instruction&&((s.breakPc&&(!Number.isInteger(bp)||bp<0||bp>=sim.prog.length*4||bp%4)) ||
+          (s.watch&&(!Number.isInteger(watch)||watch<0||watch>=4096)))) {
+        ui('cpuNotice').textContent='Use an aligned program PC and a store byte address from 0 to 4095.';
+        return;
+      }
+      let pause='';
+      for(let i=0;i<count&&!sim.done;i++) {
+        const pc=sim.stages===1?sim.pc:sim.pipe.ID?.pc;
+        if (!instruction&&count>1&&pc===bp&&sim.breakCycle!==sim.cycle) {
+          sim.breakCycle=sim.cycle;
+          pause='Breakpoint before EX · '+cpuHex(bp); break;
+        }
+        cpuStepSim(sim);
+        sim.waves.push(cpuSnapshot(sim));
+        if (instruction && sim.commit) break;
+        const m=sim.active.MEM;
+        if (count>1&&!instruction&&m?.f==='S'&&!m.trap&&watch>=m.addr&&watch<m.addr+m.size) {
+          pause='Store at '+cpuHex(m.addr)+' · '+m.text; break;
+        }
+      }
+      sim.waves=sim.waves.slice(-4096);
+      ui('cpuNotice').textContent=sim.trap?'Stopped · '+sim.trap+' at '+cpuHex(sim.commit.pc):
+        pause||(count>1&&!instruction&&!sim.done?'Paused at 4096 cycles. Run to continue.':'');
+      cpuDiagram(sim,s);
+      const val=n=>cpuHex(n);
+      ui('cpuValues').innerHTML=icTable(['Reg','Hex','Reg','Hex'],Array.from({length:16},(_,i)=>['x'+i,val(sim.regs[i]),'x'+(16+i),val(sim.regs[16+i])]))+
+        icTable(['Byte address','Word'],Array.from(sim.mem,(v,i)=>v||!i?[val(i*4),val(v)]:null).filter(Boolean));
+      ui('cpuHistory').innerHTML=icTable(['Cycle','IF','ID','EX','MEM','WB','Event'],sim.trace.slice().reverse());
+    } catch(e) { clear(); ui('cpuNotice').textContent=e.message; }
+  }
+  ui('cpuStep').onclick=()=>run(1);
+  ui('cpuRetire').onclick=()=>run(4096,true);
+  ui('cpuRun').onclick=()=>run(4096);
+  ui('cpuReset').onclick=()=>{ clear(); run(0); };
+  ui('cpuSimFwd').onchange=e=>{ s.forwarding=e.target.checked; clear(); run(0); };
+  run(0);
+}
+
+function cpuDiagram(sim,s) {
+  const box=ui('cpuDiagram'), ev=cpuEvaluate(s);
+  const keys=['IF','ID','EX','MEM','WB'], names=['Fetch','Decode','ALU','Data RAM','Writeback'];
+  const active=sim.active||{IF:sim.prog[0]};
+  const selected=box.dataset.stage||(active.EX?'EX':active.WB?'WB':active.MEM?'MEM':active.ID?'ID':'IF');
+  const arrow=(d,on)=>`<path d="${d}" fill="none" stroke="${on?'var(--cyan)':'var(--muted)'}" opacity="${on?1:.35}" stroke-width="2"/>`;
+  const map=keys.map((k,i)=>{
+    const x=6+i*130, e=active[k], c=e?'var(--cyan)':'var(--muted)';
+    return (i?arrow(`M${x-20} 82h18l-5 -4m5 4l-5 4`,!!e):'')+
+      `<g role="button" tabindex="0" aria-label="Inspect ${names[i]}" data-stage="${k}" transform="translate(${x} 38)">
+      <rect width="110" height="88" rx="9" stroke="${c}" stroke-width="${selected===k?3:1}" fill="${selected===k?'#143834':'var(--bg)'}"/>
+      <text x="55" y="22" fill="${c}">${k} · ${names[i]}</text><text x="55" y="47" fill="var(--text)" font-size="15">${e?.op||'—'}</text>
+      <text x="55" y="70" fill="var(--muted)">${e?cpuHex(e.pc):'idle'}</text></g>`;
+  }).join('');
+  const e=active[selected], stage=ev.stageMap[s.stages===1?0:keys.indexOf(selected)];
+  const signals=e?[['PC',e.pc],['Word',e.word]]:[];
+  if (e && selected!=='IF') {
+    if ('RIHLSB'.includes(e.f)) signals.push(['x'+e.rs1,e.a??sim.regs[e.rs1]]);
+    if ('RSB'.includes(e.f)) signals.push(['x'+e.rs2,e.b??sim.regs[e.rs2]]);
+    if ('IHLSBJU'.includes(e.f)) signals.push(['Immediate',e.imm]);
+    if (e.size && e.addr!=null) signals.push(['Address',e.addr]);
+    if (e.taken) signals.push(['Target',e.target]);
+    if (e.rd && e.val!=null && !e.trap && !(e.size&&selected==='EX')) signals.push(['→ x'+e.rd,e.val]);
+  }
+  box.innerHTML=`<p aria-live="polite"><strong>${sim.done?sim.trap?'Trapped':'Complete':sim.cycle?'Paused':'Ready'}</strong> · Cycle ${sim.cycle} · Retired ${sim.retired} · Stalls ${sim.stalls} · Flushes ${sim.flushes} · CPI ${sim.retired?(sim.cycle/sim.retired).toFixed(2):'—'}</p>`+
+    '<div class="scroll-x"><svg class="cpu-map" viewBox="0 0 642 174" font-size="12" text-anchor="middle" aria-label="RV32I datapath">'+
+    arrow('M321 38V12H61V36l-4 -5m4 5l4 -5',active.EX?.taken)+
+    map+arrow('M581 126V154H191V128l-4 5m4 -5l4 5',active.WB?.rd && !active.WB.trap)+
+    (s.stages===5&&s.forwarding?arrow('M451 126V140H321V128l-4 5m4 -5l4 5',sim.event.includes('MEM →')):'')+
+    (s.stages===5&&s.forwarding?arrow('M598 126V165H306V128l-4 5m4 -5l4 5',sim.event.includes('WB →')):'')+
+    '</svg></div><output>'+esc(sim.event||'Select a stage to inspect its signals.')+'</output>'+
+    '<h4>'+selected+' · '+esc(e?.text||'Idle')+'</h4>'+
+    icTable(['Signal','Hex','Signed','Binary'],signals.map(([k,v])=>[k,cpuHex(v),v|0,(v>>>0).toString(2).padStart(32,'0')]))+
+    '<p>'+(s.stages===1?'Whole cycle':stage.name)+' · '+stage.fo4+' FO4 · '+((stage.fo4*ev.nd.fo4Ps+ev.nd.flopPs+ev.nd.skewPs)/1000).toFixed(2)+' ns estimated'+(stage===ev.critStage?' · critical path':'')+'</p>';
+  box.querySelectorAll('g[data-stage]').forEach(g=>{
+    g.onclick=()=>{ box.dataset.stage=g.dataset.stage; cpuDiagram(sim,s); };
+    g.onkeydown=event=>{ if(['Enter',' '].includes(event.key)){ event.preventDefault(); g.onclick(); box.querySelector('[data-stage="'+box.dataset.stage+'"]').focus(); } };
+  });
+}
+
+function cpuExports(body,s) {
+  const files={sv_core:'rv32i_core.sv',sv_tb:'tb_rv32i.sv',hex:'program.hex',asm:'program.s',sdc:'rv32i_core.sdc',librelane:'config.json'};
+  body.innerHTML='<section class="ic-box"><h3>RTL &amp; verification</h3><div class="ic-actions"><select id="cpuExpFmt" aria-label="CPU export format">'+
+    Object.entries(files).map(([k,v])=>icOption(k,v,s.exportFmt||'sv_core')).join('')+
+    '</select><button id="cpuExpCopy">Copy</button><button id="cpuExpDl">Download</button></div>'+
+    '<p id="cpuExpError" role="alert"></p><textarea id="cpuExpOut" aria-label="Generated file" readonly rows="17"></textarea>'+
+    '<p>The testbench checks each cycle against your program, including stores, register writes and traps. Run locally with Icarus Verilog.</p>'+
+    '<pre class="scroll-x">iverilog -g2012 -o cpu.vvp rv32i_core.sv tb_rv32i.sv &amp;&amp; vvp cpu.vvp</pre>'+
+    '<p>For differential testing, synthesis and bounded assertions, save program.s and run from the repository.</p><pre class="scroll-x" id="cpuCmd"></pre></section>';
+  ui('cpuCmd').textContent='node scripts/cpu-cli.cjs --file program.s --stages '+s.stages+(s.stages===5&&!s.forwarding?' --no-forwarding':'')+' --isa '+s.isa+' --adder '+s.adder+' --multiplier '+s.multiplier+' --shifter '+s.shifter+
+    ' --compare --icache '+s.icacheKb+' --dcache '+s.dcacheKb+' --ways '+s.ways+' --line '+s.lineBytes+
+    ' --penalty '+s.missPenalty+' --bus '+s.busBytes+' --replacement '+s.replacement+' --mhz '+s.targetMhz+' --node '+s.node+' --out cpu-build --verify --synth --formal';
+  const select=ui('cpuExpFmt');
+  select.onchange=()=>{
+    const fmt=s.exportFmt=select.value;
+    let code='',error='';
+    try { code=cpuExportCode(s,fmt); } catch(e) { error=e.message; }
+    ui('cpuExpOut').value=code;
+    ui('cpuExpError').textContent=error;
+    const copy=ui('cpuExpCopy'), dl=ui('cpuExpDl');
+    dl.disabled=copy.disabled=!!error;
+    dl.textContent='Download '+files[fmt];
+    dl.onclick=()=>downloadText(files[fmt],code,'text/plain');
+    copy.onclick=async()=>{ try { await navigator.clipboard.writeText(code); copy.textContent='Copied'; }
+      catch { ui('cpuExpOut').select(); copy.textContent='Select & copy'; } };
+    copy.textContent='Copy';
+  };
+  select.onchange();
 }

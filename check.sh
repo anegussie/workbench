@@ -19,6 +19,7 @@ python3 test_gen_data.py
 echo
 echo "== AI, CLI & MCP tests =="
 node scripts/test-ai.cjs
+node scripts/test-cpu.cjs
 
 echo
 echo "== regression suite =="
