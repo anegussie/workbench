@@ -1886,6 +1886,14 @@ suite('CPU schematic digital design',async()=>{
     check('clearing SA1 fault restores AddSub output',(await note()).includes('sum = 17'),await note());
     await page.selectOption('#dgSelect','4');
     check('BranchCmp sheet compiles and evaluates',(await note()).includes('taken = 1'),await note());
+    await page.selectOption('#dgSelect','3');
+    await page.locator('#dgBoard g[data-id="4"]').click();
+    await page.click('#dgTx');
+    check('gate drills down to live CMOS transistor view',await page.isVisible('#txSpice')&&await page.isVisible('#txA'));
+    await page.click('#txA');
+    await page.click('#txB');
+    check('CMOS AND transistor view switches OUT to 1 when A=1 B=1',(await page.locator('#cpu-view').innerText()).includes('OUT = 1'));
+    await page.click('#txBack');
     await page.selectOption('#dgSelect','2');
     await page.click('#dgStep');
     await page.click('#dgWave');

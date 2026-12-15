@@ -109,7 +109,7 @@ def pool_render_text(block):
         out.append(line)
     return '\n'.join(out)
 
-body = re.sub(r'^function \w+\([^\n]*\{\n.*?^\}', pool_render_text, body, flags=re.M | re.S)
+body = re.sub(r'^([ \t]*)function \w+\([^\n]*\{\n.*?\n\1\}', pool_render_text, body, flags=re.M | re.S)
 body = re.sub(r'(?ms)^[ \t]*/\*(?:(?!\*/).)*\*/[ \t]*$', '', body)
 # Academy data is initialized after elementReady. Pool long static labels,
 # descriptions and SVG only. Formula functions stay in the plain script.
@@ -132,7 +132,7 @@ def inline_module(match):
     if '</script' in source.lower():
         sys.exit('Cannot inline script: ' + path)
     if match.group(1).startswith(('workbench/', 'studio/')):
-        source = re.sub(r'^[ \t]*function \w+\([^\n]*\{\n.*?^[ \t]*\}', pool_render_text, source, flags=re.M | re.S)
+        source = re.sub(r'^([ \t]*)function \w+\([^\n]*\{\n.*?\n\1\}', pool_render_text, source, flags=re.M | re.S)
     return '<script>\n' + compact(source.rstrip()) + '\n</script>'
 
 html = re.sub(r'<script src="((?:studio|workbench)/[a-z]+\.js)"></script>', inline_module, html)

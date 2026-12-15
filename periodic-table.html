@@ -1265,6 +1265,14 @@ body[data-theme=light] .flag{color:var(--text)}
 #projectPanel button:disabled{opacity:.55;cursor:default}
 #projectPanel select{max-width:62%}
 .sheet-stale{color:var(--orange);font-weight:600}
+.u-code{width:100%;margin-top:10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;background:var(--bg);color:var(--cyan);padding:10px;border:var(--edge);border-radius:8px}
+.u-blk{width:100%;display:block;margin-top:8px}
+.u-blk6{width:100%;display:block;margin-top:6px}
+.u-mut{color:var(--muted)}
+.u-m11{font-size:11px;color:var(--muted)}
+.u-m9{font-size:9px;color:var(--muted);margin-bottom:4px}
+.u-m9t{font-size:9px;color:var(--muted);margin-top:4px}
+.u-mh84{width:100%;max-height:84px}
 </style>
 </head>
 <body>
@@ -1432,7 +1440,7 @@ body[data-theme=light] .flag{color:var(--text)}
 </section>
 <div class="table-layout">
 <div class="table-area">
-<div id="table-view" class="table-wrap"><div class="wb-row" style="margin:0 0 6px;align-items:center"><label style="display:flex;align-items:center;gap:6px;font-size:12px">Phase @ <strong id="ptTempVal">298 K</strong><input id="ptTemp" type="range" min="0" max="6000" step="10" value="298" aria-label="Phase temperature in Kelvin" style="width:160px"></label><button id="ptTempRst" type="button" style="font-size:11px;padding:2px 7px">298 K</button><small id="ptPhaseHint" style="color:var(--muted)"></small></div><div id="pt"></div></div>
+<div id="table-view" class="table-wrap"><div class="wb-row" style="margin:0 0 6px;align-items:center"><label style="display:flex;align-items:center;gap:6px;font-size:12px">Phase @ <strong id="ptTempVal">298 K</strong><input id="ptTemp" type="range" min="0" max="6000" step="10" value="298" aria-label="Phase temperature in Kelvin" style="width:160px"></label><button id="ptTempRst" type="button" style="font-size:11px;padding:2px 7px">298 K</button><small id="ptPhaseHint" class="u-mut"></small></div><div id="pt"></div></div>
 <div class="legend" id="legend"></div>
 </div>
 <aside id="inspector" aria-label="Element properties" hidden>
@@ -1488,6 +1496,7 @@ body[data-theme=light] .flag{color:var(--text)}
 <script src="workbench/cpurtl.js"></script>
 <script src="workbench/cpulab.js"></script>
 <script src="workbench/digital.js"></script>
+<script src="workbench/cmostx.js"></script>
 <script src="workbench/cpudraw.js"></script>
 <script src="workbench/cpu.js"></script>
 <script src="workbench/projects.js"></script>
@@ -1602,7 +1611,9 @@ function commonIon(el){
 }
 
 /* Isotopes that engineers, spectroscopists and radiologists actually reach for */
-const ISOTOPES = [
+const ISOTOPES = [];
+function initIsotopes(){
+ISOTOPES.push(
   ['H-2','Deuterium',1,1,'0.0156%','stable','1','heavy water, NMR lock, neutron moderation'],
   ['H-3','Tritium',1,2,'12.32 y','radioactive','1/2','beta source, self-lighting signs, fusion fuel'],
   ['He-3',null,2,1,'trace','stable','1/2','neutron-detector proportional counters'],
@@ -1678,7 +1689,8 @@ const ISOTOPES = [
   ['Co-57',null,27,30,'271.8 d','radioactive','7/2','Mossbauer and calibration source'],
   ['C-12',null,6,6,'98.93%','stable','0','the dalton is defined as 1/12 of its mass'],
   ['O-18',null,8,10,'0.20%','stable','0','heavy water tracer, isotopic hydrology']
-];
+);
+}
 
 const PHYS_CONSTANTS = [
   ['Avogadro constant','6.02214076e23','mol-1'],
@@ -3519,7 +3531,7 @@ function ionSection(el){
   const list = ION_RADII[el.s];
   if(!list) return '';
   const rows = list.map(i => '<div class="di"><span class="lb mono">'+ionLabel(el,i)+'</span><span class="vl">'+i[2]+' pm'+
-    (isNum(el.cov) ? ' <span style="color:var(--muted)">vs '+el.cov+' pm covalent</span>' : '')+'</span></div>').join('');
+    (isNum(el.cov) ? ' <span class="u-mut">vs '+el.cov+' pm covalent</span>' : '')+'</span></div>').join('');
   return '<div class="ds"><h3>Ionic radii (Shannon, coordination number in brackets)</h3><div class="dg">'+rows+'</div></div>';
 }
 
@@ -3663,8 +3675,8 @@ function showDetail(el){
   const db = document.getElementById('db'), dp = document.getElementById('dp');
   const ox = (el.ov && el.ov.length)
     ? el.ov.map(o => '<span class="ox-state '+(o>0?'ox-pos':o<0?'ox-neg':'ox-neutral')+'">'+(o>0?'+'+o:o)+'</span>').join('')
-      + (el.ov_rare && el.ov_rare.length ? '<div style="font-size:9px;color:var(--muted);margin-top:4px">also observed: ' + fmtOv(el.ov_rare) + '</div>'
-      : '<div style="font-size:9px;color:var(--muted);margin-top:4px">no other states tabulated</div>')
+      + (el.ov_rare && el.ov_rare.length ? '<div class="u-m9t">also observed: ' + fmtOv(el.ov_rare) + '</div>'
+      : '<div class="u-m9t">no other states tabulated</div>')
     : '<span class="flag">none tabulated</span>';
   const bars = ['en','i1','mp','bp','rho','tc'].map(k => {
     const t = normVal(k, el[k]);
@@ -3754,7 +3766,7 @@ function showDetail(el){
       redoxSection(el)+
       section('Notes', '<p style="font-size:10px;line-height:1.45">'+esc(el.summary||'')+'</p>'+
         (isNum(el.cond)&&el.cond>0?'<div class="ic-actions" style="margin:6px 0"><button type="button" data-elgo="pcb">Use in PCB →</button><button type="button" data-elgo="ant">Use in RF →</button></div>':'')+
-        '<div style="font-size:9px;color:var(--muted);margin-top:4px">data source: <a href="'+el.src+'" target="_blank" rel="noopener" style="color:var(--cyan)">'+el.n+' on Wikipedia</a></div>')+
+        '<div class="u-m9t">data source: <a href="'+el.src+'" target="_blank" rel="noopener" style="color:var(--cyan)">'+el.n+' on Wikipedia</a></div>')+
     '</div>';
 
   wrapWideTables(db);
@@ -3849,9 +3861,9 @@ function renderTrends(){
     return p && p.min > 0 && p.max/p.min > 40;
   })();
   let html = '<h2>Periodic trends</h2>'+
-    '<div class="controls" style="background:var(--bg3);border-radius:8px"><label style="font-size:11px;color:var(--muted)">Property</label>'+
+    '<div class="controls" style="background:var(--bg3);border-radius:8px"><label class="u-m11">Property</label>'+
     '<select id="trendProp" aria-label="Trend property">'+opts+'</select>'+
-    '<label style="font-size:11px;color:var(--muted)">Display</label>'+
+    '<label class="u-m11">Display</label>'+
     '<select id="trendMode" aria-label="Trend display mode"><option value="grid"'+(state.trendMode === 'grid' ? ' selected' : '')+'>periodic grid</option><option value="list"'+(state.trendMode === 'list' ? ' selected' : '')+'>sorted list</option></select>'+
     '</div>';
   html += '<div class="trend-note">'+propLabel(state.trendProp)+' ('+propUnit(state.trendProp)+') - '+vals.length+' elements with data. '+
@@ -3935,7 +3947,7 @@ function renderChemistry(){
   let epRows = ep.map(r => '<tr data-z="'+r.z+'"><td>'+r.s+'</td><td class="mono">'+r.eq+'</td><td>'+r.e.toFixed(3)+'</td><td>'+r.n+'</td>'+
     '<td style="color:'+(r.e>0?'var(--green)':'var(--red)')+'">'+(r.e>0?'oxidiser as written':'reducer in reverse')+'</td></tr>').join('');
   h += '<div class="qr-section"><h4>Standard reduction potentials E&#176; (V, most positive first)</h4>'+
-    '<p style="font-size:9px;color:var(--muted);margin-bottom:4px">Every half-reaction catalogued on the Wikipedia data page, aqueous solution at 25 C against the standard hydrogen electrode. Use the cell calculator in Tools to pair two of them.</p>'+
+    '<p class="u-m9">Every half-reaction catalogued on the Wikipedia data page, aqueous solution at 25 C against the standard hydrogen electrode. Use the cell calculator in Tools to pair two of them.</p>'+
     '<table class="qr-table sortable"><thead><tr><th>El.</th><th>Half-reaction</th><th>E&#176;</th><th>e-</th><th>Role</th></tr></thead><tbody>'+epRows+'</tbody></table></div>';
 
   // ionisation ladder
@@ -4002,7 +4014,7 @@ function renderChemistry(){
       '<td>'+fmtOv(el.ov)+'</td></tr>';
   }).join('');
   h += '<div class="qr-section"><h4>Effective ionic radii (Shannon 1976, pm)</h4>'+ 
-    '<p style="font-size:9px;color:var(--muted);margin-bottom:4px">Radius depends on coordination number and, for the 3d metals, on spin state. Cations are smaller than the parent atom, anions larger; in an isoelectronic series the radius shrinks as Z rises.</p>'+ 
+    '<p class="u-m9">Radius depends on coordination number and, for the 3d metals, on spin state. Cations are smaller than the parent atom, anions larger; in an isoelectronic series the radius shrinks as Z rises.</p>'+ 
     '<table class="qr-table sortable"><thead><tr><th>El.</th><th>Ion (CN) / radius pm</th><th>Covalent radius</th><th>Atomic radius</th><th>States</th></tr></thead><tbody>'+ionRadRows+'</tbody></table></div>';
 
   const acids = [
@@ -4044,7 +4056,7 @@ function renderChemistry(){
   // displacement series straight from the tabulated E values
   const series = ELEMENTS.filter(e => isNum(e.epot) && e.cat !== 'noble').sort((a,b) => a.epot - b.epot);
   h += '<div class="qr-section"><h4>Displacement series (E&#176; of M n+/M, most negative first)</h4>'+ 
-    '<p style="font-size:9px;color:var(--muted);margin-bottom:4px">Any metal on this list displaces every metal below it from its salt solution: Li dissolves in water and reduces everything; copper plates out of any solution of a metal above it.</p>'+ 
+    '<p class="u-m9">Any metal on this list displaces every metal below it from its salt solution: Li dissolves in water and reduces everything; copper plates out of any solution of a metal above it.</p>'+ 
     '<div class="chips">'+series.map(e => '<span class="chip" data-z="'+e.z+'">'+e.s+' '+(e.epot>0?'+':'')+e.epot+' V</span>').join('')+'</div></div>';
 
   const thermo = [
@@ -4069,9 +4081,44 @@ function renderChemistry(){
     ['Melting point','molecular elements low, network solids high, transition metals peak at groups 5-6 where the d band is half filled','W 3695 K is the highest melting metal in this table; carbon has no melting point at 1 atm and sublimes at 3915 K instead; Hg 234 K is the lowest melting metal'],
     ['Acidity of hydrated cations','charge over size controls hydrolysis; small highly charged cations acidify water','[Al(H2O)6]3+ around pH 3.5, Na+ neutral']
   ];
+  h += '<div class="qr-section"><h4>Stoichiometry &amp; limiting-reagent solver</h4>'+
+    '<div class="fields"><label>Balanced reaction <input id="chemStoichEq" aria-label="Balanced chemical reaction" value="2 H2 + O2 -> 2 H2O" style="width:210px"></label>'+
+    '<label>Reactant masses (g, comma-separated) <input id="chemStoichG" aria-label="Reactant masses in grams" value="10, 64" style="width:130px"></label></div>'+
+    '<div id="chemStoichOut" style="margin-top:6px;font-size:12px"></div></div>';
   h += '<div class="qr-section"><h4>Trend cheat sheet</h4>'+rules.map(r => '<div class="rule"><h4>'+r[0]+'</h4><p>'+r[1]+'</p><div class="eq">'+r[2]+'</div></div>').join('')+'</div>';
   h += '</div>';
   v.innerHTML = h;
+  const runStoich = () => {
+    const out = ui('chemStoichOut');
+    if(!out) return;
+    const eq = (ui('chemStoichEq')?.value||'').split(/->|=>|=/);
+    const gs = (ui('chemStoichG')?.value||'').split(',').map(x=>parseFloat(x.trim()));
+    if(eq.length!==2){ out.textContent='Enter reaction as: 2 H2 + O2 -> 2 H2O'; return; }
+    const molar = f => {
+      let m=0, ok=false;
+      for(const [,sym,cnt] of f.matchAll(/([A-Z][a-z]?)(\d*)/g)){
+        const el=BY_S.get(sym); if(!el||!isNum(el.m)) return null;
+        m += el.m * (+cnt||1); ok=true;
+      }
+      return ok ? m : null;
+    };
+    const parseSide = s => s.split('+').map(t=>t.trim()).filter(Boolean).map(t=>{
+      const m = t.match(/^(\d*(?:\.\d+)?)?\s*([A-Za-z0-9]+)$/);
+      if(!m) return null;
+      const mw = molar(m[2]);
+      return mw ? {c:parseFloat(m[1])||1, f:m[2], mw} : null;
+    });
+    const R = parseSide(eq[0]), P = parseSide(eq[1]);
+    if(!R.length||!P.length||R.some(x=>!x)||P.some(x=>!x)){ out.textContent='Unknown formula or syntax.'; return; }
+    const extents = R.map((r,i)=>({r, g:gs[i]||0, n:(gs[i]||0)/r.mw, xi:((gs[i]||0)/r.mw)/r.c}));
+    const lim = extents.reduce((a,b)=>b.xi<a.xi?b:a);
+    const pTxt = P.map(p=>p.f+': <b>'+(lim.xi*p.c*p.mw).toFixed(2)+' g</b> ('+(lim.xi*p.c).toFixed(3)+' mol)').join(' · ');
+    const exTxt = extents.map(x=>x.r.f+': '+Math.max(0,x.g-lim.xi*x.r.c*x.r.mw).toFixed(2)+' g left').join(' · ');
+    out.innerHTML = 'Limiting reagent: <b style="color:var(--cyan)">'+esc(lim.r.f)+'</b> ('+lim.n.toFixed(3)+' mol, &xi;='+lim.xi.toFixed(3)+' mol)<br>Theoretical yield: '+pTxt+'<br><small class="u-mut">Excess remaining: '+exTxt+'</small>';
+  };
+  if(ui('chemStoichEq')) ui('chemStoichEq').oninput = runStoich;
+  if(ui('chemStoichG')) ui('chemStoichG').oninput = runStoich;
+  runStoich();
   attachSort(v);
   attachRowLinks(v);
   wrapWideTables(v);
@@ -4150,7 +4197,7 @@ function renderEngineering(){
 
   // design objectives: Ashby-style material indices (see GOALS)
   h += '<h3>Design objective (material indices)</h3>'+
-    '<div class="qr-section"><div class="fields"><label style="font-size:11px;color:var(--muted)">Objective</label><select id="goalSel" aria-label="Design objective">'+
+    '<div class="qr-section"><div class="fields"><label class="u-m11">Objective</label><select id="goalSel" aria-label="Design objective">'+
     GOALS.map((g, i) => '<option value="'+i+'"'+(i===0?' selected':'')+'>'+g[0]+'</option>').join('')+'</select></div>'+
     '<div id="goalOut"></div>'+
     '<div class="hint">Ranking of pure elements by the standard selection index for each objective. Real alloys and composites can beat the element - use this as the first cut, then screen candidates with the alloy mixer. "Plot inputs" sends the two governing properties to the property map.</div></div>';
@@ -4159,7 +4206,9 @@ function renderEngineering(){
   h += '<h3>Property map (scatter of any two properties)</h3>'+
     '<div class="qr-section"><div class="fields">'+
     '<select id="scX" aria-label="Property on the horizontal axis">'+numProps().map(k => '<option value="'+k+'"'+(k==='rho'?' selected':'')+'>'+propLabel(k)+'</option>').join('')+'</select>'+ 
-    'vs <select id="scY" aria-label="Property on the vertical axis">'+numProps().map(k => '<option value="'+k+'"'+(k==='young'?' selected':'')+'>'+propLabel(k)+'</option>').join('')+'</select></div>'+
+    'vs <select id="scY" aria-label="Property on the vertical axis">'+numProps().map(k => '<option value="'+k+'"'+(k==='young'?' selected':'')+'>'+propLabel(k)+'</option>').join('')+'</select>'+
+    ' <select id="scGuide" aria-label="Ashby slope guideline"><option value="0">No slope guide</option><option value="1">Slope 1 (y/x · E/ρ)</option><option value="2">Slope 2 (y¹/²/x · beam)</option><option value="3">Slope 3 (y¹/³/x · plate)</option></select>'+
+    ' <button id="scMd" type="button">Shortlist .md</button></div>'+
     '<div id="scOut"></div>'+
     '<div class="hint">Axes go logarithmic when the range spans more than 40x. Click a dot to open the element. Good pairs: density vs Young modulus (specific stiffness), thermal conductivity vs diffusivity (heat sink vs fast responder), melting point vs density (refractory vs weight).</div></div>';
 
@@ -4185,6 +4234,15 @@ function renderEngineering(){
   renderGoal(v);
   v.querySelector('#scX').addEventListener('change', () => renderScatter(v));
   v.querySelector('#scY').addEventListener('change', () => renderScatter(v));
+  v.querySelector('#scGuide').addEventListener('change', () => renderScatter(v));
+  v.querySelector('#scMd').addEventListener('click', () => {
+    const xk=v.querySelector('#scX').value, yk=v.querySelector('#scY').value, m=+v.querySelector('#scGuide').value||1;
+    const rows=ELEMENTS.filter(e=>isNum(e[xk])&&isNum(e[yk])&&e[xk]>0&&e[yk]>0)
+      .map(e=>({e,idx:Math.pow(e[yk],1/m)/e[xk]})).sort((a,b)=>b.idx-a.idx).slice(0,15);
+    const md=['| Element | '+propLabel(xk)+' | '+propLabel(yk)+' | Index (y^(1/'+m+')/x) |','|---|---|---|---|',
+      ...rows.map(r=>'| '+r.e.s+' ('+r.e.n+') | '+fmtVal(xk,r.e[xk])+' | '+fmtVal(yk,r.e[yk])+' | '+r.idx.toPrecision(3)+' |')].join('\n')+'\n';
+    downloadText('ashby-'+xk+'-'+yk+'.md',md,'text/markdown');
+  });
   v.querySelector('#goalSel').addEventListener('change', () => renderGoal(v));
   topicBrowser('eng',v);
 }
@@ -4249,6 +4307,15 @@ function renderScatter(v){
     const y = Y(ty(val));
     g += '<line x1="'+L+'" y1="'+y.toFixed(1)+'" x2="'+(W-R)+'" y2="'+y.toFixed(1)+'" stroke="rgba(255,255,255,.06)"/>'+
        '<text x="'+(L-6)+'" y="'+(y+3).toFixed(1)+'" font-size="9" fill="var(--muted)" text-anchor="end">'+short(val)+'</text>';
+  }
+  const slope = +(v.querySelector('#scGuide')?.value || 0);
+  if(slope && loX > 0 && loY > 0){
+    const mx = Math.sqrt(loX * hiX), my = Math.sqrt(loY * hiY);
+    for(const f of [0.35, 1, 2.8]){
+      const c = (my * f) / Math.pow(mx, slope);
+      const x1 = Math.max(loX, Math.pow(loY / c, 1 / slope)), x2 = Math.min(hiX, Math.pow(hiY / c, 1 / slope));
+      if(x1 < x2) g += '<line x1="'+X(tx(x1)).toFixed(1)+'" y1="'+Y(ty(c*Math.pow(x1,slope))).toFixed(1)+'" x2="'+X(tx(x2)).toFixed(1)+'" y2="'+Y(ty(c*Math.pow(x2,slope))).toFixed(1)+'" stroke="#eeb351" stroke-dasharray="5 4" opacity=".65"/>';
+    }
   }
   const dots = pts.map(e => '<circle cx="'+X(tx(e[xk])).toFixed(1)+'" cy="'+Y(ty(e[yk])).toFixed(1)+'" r="4.5" fill="'+CAT_COLORS[e.cat]+'" stroke="rgba(0,0,0,.4)" data-z="'+e.z+'"><title>'+e.s+' '+e.n+': '+fmtVal(xk, e[xk])+' vs '+fmtVal(yk, e[yk])+'</title></circle>').join('');
   out.innerHTML = '<svg viewBox="0 0 '+W+' '+(H+16)+'" role="img" aria-label="Scatter plot of '+propLabel(xk)+' against '+propLabel(yk)+'" style="width:100%;max-width:720px">'+
@@ -4325,7 +4392,7 @@ function renderPhysics(){
   const nx = ELEMENTS.filter(e => e.xs && e.xs.length).flatMap(e => e.xs.map(x => 
     '<tr data-z="'+e.z+'"><td class="mono">'+(x[0]?e.s+'-'+x[0]:e.s)+'</td><td>'+x[7]+'</td><td>'+fmtEng(x[1])+'</td><td>'+fmtEng(x[2])+'</td><td>'+(x[3]!=null?fmtEng(x[3]):'-')+'</td><td>'+fmtEng(x[4])+'</td><td>'+fmtEng(x[5])+'</td></tr>')).join('');
   h += '<div class="qr-section"><h4>Neutron cross sections (barn)</h4>'+
-    '<p style="font-size:9px;color:var(--muted);margin-bottom:4px">Thermal neutrons are 0.025 eV (2.2 km/s). Capture cross sections vary by isotope by orders of magnitude, which is why B-10 and Cd-113 make control rods while C-12 and O-16 barely absorb anything.</p>'+
+    '<p class="u-m9">Thermal neutrons are 0.025 eV (2.2 km/s). Capture cross sections vary by isotope by orders of magnitude, which is why B-10 and Cd-113 make control rods while C-12 and O-16 barely absorb anything.</p>'+
     '<table class="qr-table sortable"><thead><tr><th>Isotope</th><th>Reactor role</th><th>thermal scatter</th><th>thermal capture</th><th>thermal fission</th><th>fast scatter</th><th>fast capture</th></tr></thead><tbody>'+nx+'</tbody></table></div>';
 
   const isoRows = ISOTOPES.map(i => '<tr data-z="'+zOf(i[1] ? i[0].split('-')[0] : i[0].split('-')[0])+'"><td class="mono">'+i[0]+'</td><td>'+(i[1]||'')+'</td><td>'+i[2]+'</td><td>'+i[3]+'</td><td>'+i[4]+'</td><td>'+i[5]+'</td><td>'+i[6]+'</td><td>'+i[7]+'</td></tr>').join('');
@@ -4335,7 +4402,7 @@ function renderPhysics(){
   const xr = ELEMENTS.filter(e => e.z >= 11).map(e => 
     '<tr data-z="'+e.z+'"><td>'+e.s+'</td><td>'+e.z+'</td><td>'+fmtVal('kalpha',e.kalpha)+'</td><td>'+fmtVal('kalpha_a',e.kalpha_a)+'</td><td>'+fmtVal('rion',e.rion)+'</td></tr>').join('');
   h += '<div class="qr-section"><h4>K-alpha X-ray lines (Moseley: E = 10.204 (Z-1)^2 eV)</h4>'+ 
-    '<p style="font-size:9px;color:var(--muted);margin-bottom:4px">These are the lines you see in XRF and EDX: the beam energy needed to excite them is a little higher, and the lines broaden with the chemical state. Moseley law is accurate to about 1% for the K-alpha line.</p>'+ 
+    '<p class="u-m9">These are the lines you see in XRF and EDX: the beam energy needed to excite them is a little higher, and the lines broaden with the chemical state. Moseley law is accurate to about 1% for the K-alpha line.</p>'+ 
     '<table class="qr-table sortable"><thead><tr><th>El.</th><th>Z</th><th>K-alpha (keV)</th><th>wavelength (A)</th><th>ionic radius (pm)</th></tr></thead><tbody>'+xr+'</tbody></table></div>';
 
   const transport = ELEMENTS.filter(e => isNum(e.tc) || isNum(e.sound)).map(e =>
@@ -4350,7 +4417,7 @@ function renderPhysics(){
     '<tr data-z="'+e.z+'"><td>'+e.s+'</td><td>'+fmtVal('wf',e.wf)+'</td><td>'+(e.wf_lo===e.wf_hi ? e.wf_lo : e.wf_lo+' - '+e.wf_hi)+'</td>'+
     '<td>'+fmtVal('photo_l',e.photo_l)+'</td><td>'+(isNum(e.rich) ? (e.rich<1e-3 ? e.rich.toExponential(2) : e.rich.toFixed(3)) : '-')+'</td></tr>').join('');
   h += '<div class="qr-section"><h4>Work function (clean polycrystalline surface, eV)</h4>'+
-    '<p style="font-size:9px;color:var(--muted);margin-bottom:4px">Ranges are the CRC spread between crystal faces and contamination. The threshold wavelength is the longest light that can knock an electron out; the last column is the Richardson-Dushman current density J = 1.2e6 T^2 exp(-phi/kT) at 1000 K.</p>'+
+    '<p class="u-m9">Ranges are the CRC spread between crystal faces and contamination. The threshold wavelength is the longest light that can knock an electron out; the last column is the Richardson-Dushman current density J = 1.2e6 T^2 exp(-phi/kT) at 1000 K.</p>'+
     '<table class="qr-table sortable"><thead><tr><th>El.</th><th>phi (eV)</th><th>face range</th><th>threshold (nm)</th><th>J at 1000 K (A/m2)</th></tr></thead><tbody>'+wf+'</tbody></table></div>';
 
   const fe = ELEMENTS.filter(e => isNum(e.fermi)).sort((a,b) => b.fermi - a.fermi).map(e =>
@@ -8600,7 +8667,7 @@ function renderTools(){
       '<div id="phOut"></div></div>'+
     '<div class="calc"><h4>Cell voltage from two half-reactions</h4>'+
       '<div class="fields"><select id="cellCat" class="halfsel" aria-label="Cathode half-reaction">'+halfOptions(tools.cellCat)+'</select>'+
-      '<span style="color:var(--muted)">cathode (reduced) / anode (oxidised)</span>'+
+      '<span class="u-mut">cathode (reduced) / anode (oxidised)</span>'+
       '<select id="cellAn" class="halfsel" aria-label="Anode half-reaction">'+halfOptions(tools.cellAn)+'</select></div>'+
       '<div class="chips">'+CELL_PAIRS.map(p => '<span class="chip" data-cat="'+p[1]+'" data-an="'+p[2]+'">'+p[0]+'</span>').join('')+'</div>'+
       '<div class="fields">temperature <input type="number" id="cellT" aria-label="Cell temperature, kelvin" value="'+tools.cellT+'"> K, reaction quotient Q <input type="number" id="cellQ" aria-label="Reaction quotient Q" value="'+tools.cellQ+'"> (1 M activities give Q = 1)</div>'+
@@ -9736,7 +9803,9 @@ const icNavGroups = [
   {group:'Digital & Physical',tasks:['power','timing','wire','em']},
   {group:'Mixed-Signal & Export',tasks:['adc','pll','spice','results']}
 ];
-const icTasks = {
+const icTasks = {};
+function initIcTasks(){
+Object.assign(icTasks,{
   process:{label:'PDK manager',title:'Process & device characterization',fields:[],axes:[],custom:true,note:'Local model references, voltage limits, routing and measured gm/ID sweeps.'},
   results:{label:'Results',title:'Simulation & timing review',fields:[],axes:[],custom:true,note:'Inspect simulator traces and timing paths locally.'},
   library:{label:'Circuit library',title:'Circuit design studies',fields:[],axes:[],custom:true,note:'Editable first-order models with reference testbenches.'},
@@ -9777,7 +9846,8 @@ const icTasks = {
     note:'Vref = VDD. Full-scale sine with independent quantization, Johnson and aperture jitter noise. Only quantization noise scales with OSR. Distortion and reference noise are excluded.'},
   spice:{label:'SPICE Export',title:'ngspice / Xyce netlist generator',fields:[],axes:[],custom:true,
     note:'Exports parameterized Level-1 / EKV-compatible .cir testbenches (.op, .ac, .noise, .dc) for the active IC circuit so hand calculations can be verified directly in ngspice or Xyce.'}
-};
+});
+}
 const icProfiles = {
   example:{name:'Generic example',sheet:[100,100,60,60,30],via:[5,4,3,1]},
   sky:{name:'SKY130 routing',sheet:[125,125,47,47,29],via:[4.5,3.41,3.41,0.38]}
@@ -10556,8 +10626,8 @@ function renderIcDashboard(box,s){
     '</div>'+
     '<div class="scroll-x"><table class="pb-table"><thead><tr><th>Verification check</th><th>Worst corner</th><th class="num">Calculated</th><th class="num">Target</th><th>Status</th><th>Corrective action</th></tr></thead><tbody>'+
     checks.map(c=>'<tr class="pb-click" data-ic-jump="'+c.task+'" tabindex="0">'+
-      '<td><b>'+esc(c.name)+'</b></td><td style="color:var(--muted)">'+esc(c.corner)+'</td><td class="num">'+esc(c.calc)+'</td>'+
-      '<td class="num">'+esc(c.target)+'</td><td>'+boardBadge(c.status)+'</td><td style="color:var(--muted)">'+esc(c.hint)+' →</td></tr>').join('')+
+      '<td><b>'+esc(c.name)+'</b></td><td class="u-mut">'+esc(c.corner)+'</td><td class="num">'+esc(c.calc)+'</td>'+
+      '<td class="num">'+esc(c.target)+'</td><td>'+boardBadge(c.status)+'</td><td class="u-mut">'+esc(c.hint)+' →</td></tr>').join('')+
     '</tbody></table></div>'+
     '<div class="ic-actions" style="margin-top:14px">'+
       '<button id="icLoadOtaPreset">Load SKY130 1.8V OTA Example</button>'+
@@ -10657,7 +10727,7 @@ function renderIcNoise(box,s){
   const X = i => 56 + 444*(i/nPts), Y = lv => 16 + 132*(maxY-lv)/spanY;
   const d = pts.map((pt,idx)=>(idx?'L':'M')+X(pt.i)+' '+Y(pt.lv)).join(' ');
   const thY = Y(Math.log10(Math.max(1e-3,ev.vnThNv)));
-  const svg = '<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;display:block;margin-top:8px" role="img" aria-label="Input-referred noise PSD">'+
+  const svg = '<svg viewBox="0 0 '+W+' '+H+'" class="u-blk" role="img" aria-label="Input-referred noise PSD">'+
     '<rect x="56" y="16" width="444" height="132" fill="var(--bg)" stroke="var(--border)"/>'+
     '<line x1="56" y1="'+thY+'" x2="500" y2="'+thY+'" stroke="var(--orange)" stroke-dasharray="4 3"/>'+
     '<path d="'+d+'" fill="none" stroke="var(--cyan)" stroke-width="2.2"/>'+
@@ -10783,7 +10853,7 @@ const icSym = {
 
 function icSchemWrap(id, title, body, h=162){
   return '<div style="margin-top:10px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">'+
-    '<small style="color:var(--muted)">'+esc(title)+'</small>'+
+    '<small class="u-mut">'+esc(title)+'</small>'+
     '<button type="button" data-icsvg-dl="'+id+'" style="padding:3px 8px;font-size:11px">Download SVG ↓</button></div>'+
     '<svg id="'+id+'" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 '+h+'" role="img" aria-label="'+esc(title)+'" style="width:100%;max-height:'+(h+26)+'px;background:#0b1219;border:var(--edge);border-radius:8px">'+body+'</svg></div>';
 }
@@ -10911,7 +10981,7 @@ function renderIcOta(box,s){
     phPts += (i?'L':'M')+x+' '+yp+' ';
   }
   const y0db = 16 + 148*(100/140);
-  const bode = '<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;display:block;margin-top:8px" role="img" aria-label="OTA Bode magnitude and phase plot">'+
+  const bode = '<svg viewBox="0 0 '+W+' '+H+'" class="u-blk" role="img" aria-label="OTA Bode magnitude and phase plot">'+
     '<rect x="48" y="16" width="440" height="148" fill="var(--bg)" stroke="var(--border)"/>'+
     '<line x1="48" y1="'+y0db+'" x2="488" y2="'+y0db+'" stroke="var(--border)" stroke-dasharray="4 3"/>'+
     '<path d="'+magPts+'" fill="none" stroke="var(--cyan)" stroke-width="2.2"/>'+
@@ -12021,7 +12091,7 @@ function renderIcSchematics(box,s){
     });
     const maxGbw = Math.max(10, ...pvtPts.map(p=>p.ev.gbwMhz));
     plotHtml = '<small>Live PVT Corner Sign-Off Comparison (TT vs FF vs SS — Phase Margin &amp; GBW)</small>'+
-      '<svg viewBox="0 0 460 76" role="img" aria-label="OTA PVT corner comparison plot" style="width:100%;max-height:84px">'+
+      '<svg viewBox="0 0 460 76" role="img" aria-label="OTA PVT corner comparison plot" class="u-mh84">'+
       pvtPts.map((p,i)=>{
         const y = 10 + i*22, wPm = Math.min(180, p.ev.pmDeg*2), wGb = Math.min(160, (p.ev.gbwMhz/maxGbw)*160);
         const col = p.ev.pmDeg>=o.targetPm ? '#4ade80' : '#f59e0b';
@@ -12059,7 +12129,7 @@ function renderIcSchematics(box,s){
       const lo=Math.min(...vs)-2, hi=Math.max(...vs)+2;
       const path = vs.map((mv,i)=>(i?'L':'M')+(28+(i/5)*404).toFixed(1)+','+(64-((mv-lo)/Math.max(1,hi-lo))*50).toFixed(1)).join(' ');
       plotHtml = '<small>Bandgap Vref(T) Sweep (-40 °C to +125 °C · Spread '+(Math.max(...vs)-Math.min(...vs)).toFixed(2)+' mV)</small>'+
-        '<svg viewBox="0 0 460 76" role="img" aria-label="Bandgap Vref vs temperature plot" style="width:100%;max-height:84px">'+
+        '<svg viewBox="0 0 460 76" role="img" aria-label="Bandgap Vref vs temperature plot" class="u-mh84">'+
         '<path d="'+path+'" fill="none" stroke="#4ade80" stroke-width="2"/>'+
         '<text x="28" y="74" fill="#94a3b8" font-size="9">-40 °C ('+(vs[0]/1000).toFixed(4)+' V)</text>'+
         '<text x="348" y="74" fill="#94a3b8" font-size="9">+125 °C ('+(vs[5]/1000).toFixed(4)+' V)</text></svg>';
@@ -12244,7 +12314,7 @@ function renderIcSpice(box,s){
         icOption('pair','Differential Pair',cur)+icOption('mos','Single MOSFET',cur)+
         icOption('wire','RC Interconnect',cur)+'</select>'+
       '<button id="icSpiceCopy">Copy</button><button id="icSpiceDl">Download '+ext+' ↓</button><button id="icSignoffSh">Sign-off pack (.sh) ↓</button></div>'+
-    '<textarea id="icSpiceOut" aria-label="Generated SPICE or xschem output" readonly rows="18" style="width:100%;margin-top:10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;background:var(--bg);color:var(--cyan);padding:10px;border:var(--edge);border-radius:8px">'+esc(net)+'</textarea>'+
+    '<textarea id="icSpiceOut" aria-label="Generated SPICE or xschem output" readonly rows="18" class="u-code">'+esc(net)+'</textarea>'+
     '<p>Run <code>ngspice -b design.cir</code> in a working folder. It writes <code>ic-wave.txt</code> for Results. Set the local model path before running a PDK deck. Xschem uses standard four-terminal symbols and Level 1 models.</p></div>';
   ui('icSpiceFmt').onchange=e=>{ box.dataset.fmt=e.target.value; renderIcSpice(box,s); };
   ui('icSpiceSel').onchange=e=>{ box.dataset.circuit=e.target.value; renderIcSpice(box,s); };
@@ -12723,7 +12793,9 @@ const boardNavGroups = [
   {group:'Manufacturing & CAD',tasks:['mfg','flex_panel','kicad']}
 ];
 
-const boardTasks = {
+const boardTasks = {pdn:{fields:['freq','step','ripple','response','feedR','feedL','ca','ra','la','na','cb','rb','lb','nb']}};
+function initBoardTasks(){
+Object.assign(boardTasks,{
   dashboard:{label:'Dashboard',title:'Board verification dashboard',fields:[],axes:[],custom:true,
     note:'Live verification summary across power delivery, signal integrity, timing, PDN impedance and fabricator rules. Click any check to open its calculator.'},
   schematics:{label:'Schematics',title:'Board-level PCB reference schematic viewer',fields:[],axes:[],custom:true,
@@ -12769,7 +12841,8 @@ const boardTasks = {
     note:'Evaluates IPC-2223 static and dynamic flex bend radius and copper strain, plus 0° vs 90° fabrication panel packing, utilization percentage and volume unit cost estimates.'},
   kicad:{label:'KiCad & Reports',title:'Local KiCad .kicad_pcb analyzer, .kicad_dru exporter & review report',fields:[],axes:[],custom:true,
     note:'Parses .kicad_pcb files locally to extract nets, routed lengths, resistance and fab violations, exports KiCad custom design rules (.kicad_dru), and generates a Markdown design review report.'}
-};
+});
+}
 
 function boardStack(n){
   // Example 1.60 mm finished thickness. Six layers include a centered L3.
@@ -13572,7 +13645,7 @@ function boardRails(){
     const parentTxt = r.parent>=0 ? ' ← '+esc(board.rails[r.parent].name) : ' ← Bus';
     const pctTxt = nd.loadPct!==null ? ' · '+icFmt(nd.loadPct)+'%' : '';
     return '<button data-rail="'+i+'" aria-pressed="'+(i===board.rail)+'"><span><b>'+
-      esc(r.name)+'</b><small style="color:var(--muted)">'+parentTxt+'</small></span><span>'+r.volts+' V · '+icFmt(nd.totalOutAmps)+' A'+pctTxt+'</span><b>'+icFmt(nd.totalOutW)+' W</b></button>';
+      esc(r.name)+'</b><small class="u-mut">'+parentTxt+'</small></span><span>'+r.volts+' V · '+icFmt(nd.totalOutAmps)+' A'+pctTxt+'</span><b>'+icFmt(nd.totalOutW)+' W</b></button>';
   }).join('')+'</div>';
 }
 const boardSchAttrs='id="pbSvgSch" xmlns="http://www.w3.org/2000/svg" ';
@@ -13705,7 +13778,7 @@ function renderBoardDashboard(v,s){
     '<div class="scroll-x"><table class="pb-table wb-checks"><thead><tr><th>Design check</th><th class="num">Calculated</th><th class="num">Target</th><th class="num">Margin</th><th>Status</th><th>Corrective action</th></tr></thead><tbody>'+
     checks.map(c=>'<tr class="pb-click" data-jump="'+c.task+'" tabindex="0">'+
       '<td><b>'+esc(c.name)+'</b></td><td class="num">'+esc(c.calcText)+'</td><td class="num">'+esc(c.targetText)+'</td>'+
-      '<td class="num">'+esc(c.marginText)+'</td><td>'+boardBadge(c.status)+'</td><td style="color:var(--muted)">'+esc(c.hint)+' →</td></tr>').join('')+
+      '<td class="num">'+esc(c.marginText)+'</td><td>'+boardBadge(c.status)+'</td><td class="u-mut">'+esc(c.hint)+' →</td></tr>').join('')+
     '</tbody></table></div>'+
     '<div class="ic-actions" style="margin-top:14px">'+
       '<button id="pbLoadFpga">Load 8-Layer FPGA Example</button>'+
@@ -13729,7 +13802,7 @@ function renderBoardDrc(v,s){
   const dimIn = (k,label) => '<label>'+label+'<span class="ic-input"><input type="number" step="any" aria-label="'+label+'" data-fab="'+k+'" value="'+icFmt(fab[k]/scale)+'"><small>'+s.unit+'</small></span></label>';
   const report = boardCheckAll(s);
   const renderRows = rows => '<div class="scroll-x"><table class="pb-table"><thead><tr><th>Rule</th><th class="num">Measured</th><th class="num">Limit</th><th class="num">Margin</th><th>Status</th></tr></thead><tbody>'+
-    rows.map(c=>'<tr class="pb-click" data-jump="'+c.task+'"><td><b>'+esc(c.name)+'</b><div style="font-size:11px;color:var(--muted)">'+esc(c.hint)+'</div></td>'+
+    rows.map(c=>'<tr class="pb-click" data-jump="'+c.task+'"><td><b>'+esc(c.name)+'</b><div class="u-m11">'+esc(c.hint)+'</div></td>'+
       '<td class="num">'+esc(c.calcText)+'</td><td class="num">'+esc(c.targetText)+'</td><td class="num">'+esc(c.marginText)+'</td><td>'+boardBadge(c.status)+'</td></tr>').join('')+'</tbody></table></div>';
   v.innerHTML = '<div class="pb-split">'+
     '<section class="ic-box"><h3>Fabrication profile</h3>'+
@@ -13819,7 +13892,7 @@ function renderBoardStackup(v,s){
         '<td><b>L'+(i+1)+'</b></td>'+
         '<td><select data-st-param="role" data-idx="'+i+'" aria-label="L'+(i+1)+' role" style="min-width:86px">'+['Signal','Ground','Power'].map(r=>icOption(r,r,l.role)).join('')+'</select></td>'+
         '<td><input type="number" step="any" data-st-param="cu" data-idx="'+i+'" aria-label="L'+(i+1)+' copper µm" value="'+l.cu+'" style="min-width:64px"></td>'+
-        (i===s.stack.length-1?'<td colspan="3" style="color:var(--muted)">Bottom layer (no dielectric below)</td>':
+        (i===s.stack.length-1?'<td colspan="3" class="u-mut">Bottom layer (no dielectric below)</td>':
           '<td><select data-st-mat="'+i+'" aria-label="L'+(i+1)+' dielectric material" style="min-width:108px">'+matOpts(l.mat||'FR-4 Std')+'</select></td>'+
           '<td><input type="number" step="any" data-st-param="h" data-idx="'+i+'" aria-label="L'+(i+1)+' dielectric gap mm" value="'+l.h+'" style="min-width:66px"></td>'+
           '<td style="white-space:nowrap"><input type="number" step="any" data-st-param="dk" data-idx="'+i+'" aria-label="L'+(i+1)+' Dk" value="'+l.dk+'" style="width:58px;display:inline-block"> / <input type="number" step="0.001" data-st-param="df" data-idx="'+i+'" aria-label="L'+(i+1)+' Df" value="'+(l.df??0.018)+'" style="width:62px;display:inline-block"></td>')+
@@ -13845,8 +13918,8 @@ function renderBoardStackup(v,s){
       sigRows.map(r=>r.err
         ? '<tr><td><b>L'+(r.i+1)+'</b></td><td colspan="6" style="color:var(--orange)">'+esc(r.err)+'</td></tr>'
         : '<tr class="pb-click" data-sel-layer="'+r.i+'"><td><b>L'+(r.i+1)+'</b></td>'+
-            '<td>'+esc(r.info.topo)+'<div style="font-size:11px;color:var(--muted)">Ref: '+esc(r.info.refs.join(', '))+' · Dk '+icFmt(r.info.dk)+'</div></td>'+
-            '<td class="num"><b>'+icFmt(r.info.z0)+' Ω</b><div style="font-size:11px;color:var(--muted)">'+icFmt(r.zMin)+'–'+icFmt(r.zMax)+'</div></td>'+
+            '<td>'+esc(r.info.topo)+'<div class="u-m11">Ref: '+esc(r.info.refs.join(', '))+' · Dk '+icFmt(r.info.dk)+'</div></td>'+
+            '<td class="num"><b>'+icFmt(r.info.z0)+' Ω</b><div class="u-m11">'+icFmt(r.zMin)+'–'+icFmt(r.zMax)+'</div></td>'+
             '<td class="num">'+icFmt(r.info.zDiff)+' Ω</td>'+
             '<td class="num">'+(r.w50>0?icFmt(r.w50/scale)+' '+s.unit:'—')+'</td>'+
             '<td class="num">'+(r.w100>0?icFmt(r.w100/scale)+' '+s.unit:'—')+'</td>'+
@@ -14908,7 +14981,7 @@ function renderBoardKicad(v,s){
       : '<p>Select a local <code>.kicad_pcb</code> board file (parsed entirely offline in your browser) to extract routed net lengths, copper resistance and fabricator rule violations.</p>')+
     '</section>'+
     '<section class="ic-box"><div class="ic-title"><h3>KiCad custom rules (.kicad_dru)</h3><button id="pbDruCopy">Copy</button><button id="pbDruDl">Download .kicad_dru ↓</button></div>'+
-      '<textarea id="pbDruOut" aria-label="Generated KiCad custom design rules" readonly rows="16" style="width:100%;margin-top:10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;background:var(--bg);color:var(--cyan);padding:10px;border:var(--edge);border-radius:8px">'+esc(dru)+'</textarea>'+
+      '<textarea id="pbDruOut" aria-label="Generated KiCad custom design rules" readonly rows="16" class="u-code">'+esc(dru)+'</textarea>'+
     '</section></div>';
   ui('pbKicadRead').onclick=()=>ui('pbKicadFile').click();
   ui('pbKicadSample').onclick=()=>{ boardKicadData = boardParseKicad(boardSampleKicad, s); renderBoardKicad(v,s); };
@@ -15203,7 +15276,9 @@ const dspNavGroups = [
   {group:'Adaptive, Radar & Comms',tasks:['adaptive','radar','comms','constell','ofdm','dfe','sync_mimo']},
   {group:'Export',tasks:['export']}
 ];
-const dspTasks = {
+const dspTasks = {};
+function initDspTasks(){
+Object.assign(dspTasks,{
   dashboard:{label:'Dashboard',title:'DSP pipeline verification dashboard'},
   schematics:{label:'Schematics',title:'DSP signal-flow & RTL datapath schematic viewer'},
   chain:{label:'Pipeline Chain',title:'Cascaded multi-stage pipeline composer'},
@@ -15225,7 +15300,8 @@ const dspTasks = {
   dfe:{label:'DFE & FEC Coding',title:'I/Q imbalance, PA Rapp nonlinearity & FEC Shannon gap'},
   sync_mimo:{label:'Sync Loops & MIMO',title:'Costas/Gardner digital sync loops & 2×2/4×4 MIMO equalizer'},
   export:{label:'Code & RTL Export',title:'C / CMSIS-DSP, Python, SV RTL, TB & FPGA .coe/.mif/.hex'}
-};
+});
+}
 const dspWindows = {
   kaiser:{name:'Kaiser (adjustable β)',cg:0.40,enbw:1.80,scallop:1.10,sidelobe:-70},
   blackman:{name:'Blackman',cg:0.42,enbw:1.73,scallop:1.10,sidelobe:-58},
@@ -16531,7 +16607,7 @@ function dspMagSvg(resp,respQ,fs,targetAtten){
   const X = f => 48 + 452*(f/nyq), Y = db => 14 + 144*(maxDb - Math.max(minDb,Math.min(maxDb,db)))/(maxDb-minDb);
   const path = arr => arr.map((p,i)=>(i?'L':'M')+X(p.freq)+' '+Y(p.db)).join(' ');
   const y0 = Y(0), yT = targetAtten ? Y(-targetAtten) : null;
-  return '<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;display:block;margin-top:8px" role="img" aria-label="Filter magnitude response">'+
+  return '<svg viewBox="0 0 '+W+' '+H+'" class="u-blk" role="img" aria-label="Filter magnitude response">'+
     '<rect x="48" y="14" width="452" height="144" fill="var(--bg)" stroke="var(--border)"/>'+
     '<line x1="48" y1="'+y0+'" x2="500" y2="'+y0+'" stroke="var(--border)" stroke-dasharray="3 3"/>'+
     (yT?'<line x1="48" y1="'+yT+'" x2="500" y2="'+yT+'" stroke="var(--red)" stroke-dasharray="4 3"/>':'')+
@@ -16576,7 +16652,7 @@ function dspGroupDelaySvg(fs,h,sections){
   if(hi-lo<1){lo=Math.max(0,lo-1);hi=lo+2;}
   const X=f=>48+452*(f/nyq), Y=v=>12+80*(hi-v)/(hi-lo);
   const path=pts.map((p,i)=>(i?'L':'M')+X(p.f).toFixed(1)+' '+Y(p.gd).toFixed(1)).join(' ');
-  return '<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;display:block;margin-top:6px" role="img" aria-label="Filter group delay in samples">'+
+  return '<svg viewBox="0 0 '+W+' '+H+'" class="u-blk6" role="img" aria-label="Filter group delay in samples">'+
     '<rect x="48" y="12" width="452" height="80" fill="var(--bg)" stroke="var(--border)"/>'+
     '<path d="'+path+'" fill="none" stroke="#a78bfa" stroke-width="1.9"/>'+
     '<text x="42" y="18" text-anchor="end" fill="var(--muted)" font-size="10">'+icFmt(hi)+' s</text>'+
@@ -16609,7 +16685,7 @@ function dspImpulseStepSvg(h,sections){
   const pStep=step.map((v,i)=>(i?'L':'M')+X(i).toFixed(1)+' '+Y(v).toFixed(1)).join(' ');
   const sEnd=step.at(-1), sMax=Math.max(...step);
   const over=Math.abs(sEnd)>0.1&&sMax>sEnd?100*(sMax-sEnd)/Math.abs(sEnd):0;
-  return '<svg data-dsp-imp viewBox="0 0 '+W+' '+H+'" style="width:100%;display:block;margin-top:6px" role="img" aria-label="Filter impulse and step response">'+
+  return '<svg data-dsp-imp viewBox="0 0 '+W+' '+H+'" class="u-blk6" role="img" aria-label="Filter impulse and step response">'+
     '<rect x="48" y="12" width="452" height="76" fill="var(--bg)" stroke="var(--border)"/>'+
     '<line x1="48" y1="'+y0.toFixed(1)+'" x2="500" y2="'+y0.toFixed(1)+'" stroke="var(--border)" stroke-dasharray="3 3"/>'+
     '<path d="'+pImp+'" fill="none" stroke="var(--cyan)" stroke-width="1.7"/>'+
@@ -16649,7 +16725,7 @@ function renderDspDashboard(box,s){
       '<div class="pb-kpi"><small>CIC Decimation</small><strong>R='+s.multi.r+' · '+icFmt(rep.mul.fsOut)+' Hz</strong></div>'+
     '</div>'+
     '<div class="scroll-x"><table class="pb-table"><thead><tr><th>Pipeline check</th><th class="num">Calculated</th><th class="num">Target</th><th>Status</th><th>Action</th></tr></thead><tbody>'+
-      rep.checks.map(c=>'<tr class="pb-click" data-dsp-jump="'+c.task+'" tabindex="0"><td><b>'+esc(c.name)+'</b></td><td class="num">'+esc(c.calc)+'</td><td class="num">'+esc(c.target)+'</td><td>'+boardBadge(c.status)+'</td><td style="color:var(--muted)">'+esc(c.hint)+' →</td></tr>').join('')+
+      rep.checks.map(c=>'<tr class="pb-click" data-dsp-jump="'+c.task+'" tabindex="0"><td><b>'+esc(c.name)+'</b></td><td class="num">'+esc(c.calc)+'</td><td class="num">'+esc(c.target)+'</td><td>'+boardBadge(c.status)+'</td><td class="u-mut">'+esc(c.hint)+' →</td></tr>').join('')+
     '</tbody></table></div>'+
     '<div class="ic-actions" style="margin-top:14px">'+
       '<button id="dspLoadSdr">Load 100 MSPS SDR Channelizer</button>'+
@@ -16868,7 +16944,7 @@ function renderDspFixed(box,s){
   const fx = s.fixed, fir = dspEvaluateFir(s), ev = dspEvaluateFixed(s,fir), par = dspEvaluatePareto(s);
   const pPath = par.pts.map((pt,i)=>(i?'L':'M')+(48+440*(i/(par.pts.length-1)))+' '+(14+110*(100-Math.max(20,Math.min(100,pt.stopDb)))/80)).join(' ');
   const yTgt = 14 + 110*(100-Math.max(20,Math.min(100,s.fir.attenDb)))/80;
-  const parSvg = '<svg viewBox="0 0 520 145" style="width:100%;display:block;margin-top:8px" role="img" aria-label="Word length Pareto stopband curve">'+
+  const parSvg = '<svg viewBox="0 0 520 145" class="u-blk" role="img" aria-label="Word length Pareto stopband curve">'+
     '<rect x="48" y="14" width="440" height="110" fill="var(--bg)" stroke="var(--border)"/>'+
     '<line x1="48" y1="'+yTgt+'" x2="488" y2="'+yTgt+'" stroke="var(--red)" stroke-dasharray="4 3"/>'+
     '<path d="'+pPath+'" fill="none" stroke="var(--cyan)" stroke-width="2.1"/>'+
@@ -17026,7 +17102,7 @@ function renderDspSandbox(box,s){
     let d=''; for(let i=0;i<nShow;i++){ const px=42+464*(i/(nShow-1)), py=78 - Math.max(-1.1,Math.min(1.1,arr[i]))*58; d+=(i?'L':'M')+px+' '+py+' '; }
     return d;
   };
-  const waveSvg = '<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;display:block;margin-top:8px" role="img" aria-label="Time domain input and output waveform">'+
+  const waveSvg = '<svg viewBox="0 0 '+W+' '+H+'" class="u-blk" role="img" aria-label="Time domain input and output waveform">'+
     '<rect x="42" y="12" width="464" height="132" fill="var(--bg)" stroke="var(--border)"/>'+
     '<line x1="42" y1="78" x2="506" y2="78" stroke="var(--border)" stroke-dasharray="3 3"/>'+
     '<path d="'+wavePath(ev.x)+'" fill="none" stroke="#586a7d" stroke-width="1.3"/>'+
@@ -17073,7 +17149,7 @@ function renderDspSandbox(box,s){
             rects+='<rect x="'+(48+c*cw).toFixed(1)+'" y="'+(10+(rows-1-r)*ch).toFixed(1)+'" width="'+(cw+0.6).toFixed(1)+'" height="'+(ch+0.4).toFixed(1)+'" fill="hsl('+hue+',80%,'+lit+'%)"/>';
           }
         }
-        return '<svg viewBox="0 0 520 96" style="width:100%;display:block;margin-top:6px" role="img" aria-label="STFT spectrogram">'+rects+'<text x="274" y="92" text-anchor="middle" fill="var(--muted)" font-size="10">2D STFT Spectrogram (Time → · Freq ↑ 0–fs/2)</text></svg>';
+        return '<svg viewBox="0 0 520 96" class="u-blk6" role="img" aria-label="STFT spectrogram">'+rects+'<text x="274" y="92" text-anchor="middle" fill="var(--muted)" font-size="10">2D STFT Spectrogram (Time → · Freq ↑ 0–fs/2)</text></svg>';
       })()+
     '</section></div>';
   ui('dspSbStim').onchange=e=>{ sb.stim=e.target.value; dspCustomSamples=null; dspSaveStorage(); renderDspSandbox(box,s); };
@@ -17155,9 +17231,9 @@ function renderDspHw(box,s){
       ev.archs.map(a=>{
         const pct = 100*a.dsp/Math.max(1,ev.dspAvail);
         return '<tr><td><b>'+esc(a.name)+'</b></td><td class="num">'+a.dsp+'</td><td class="num">'+icFmt(pct)+'% '+boardBadge(pct>85?'fail':pct>60?'warn':'pass')+'</td>'+
-          '<td class="num">'+a.bram+'</td><td class="num">'+a.latCyc+' cyc</td><td style="color:var(--muted)">'+esc(a.notes)+'</td></tr>';
+          '<td class="num">'+a.bram+'</td><td class="num">'+a.latCyc+' cyc</td><td class="u-mut">'+esc(a.notes)+'</td></tr>';
       }).join('')+
-      '<tr><td><b>Multiplierless CSD FIR (symmetric)</b></td><td class="num">0</td><td class="num">0% '+boardBadge('pass','0 DSP')+'</td><td class="num">0</td><td class="num">'+Math.ceil(Math.log2(Math.max(2,csd.half)))+' cyc</td><td style="color:var(--muted)">'+csd.csdDigits+' CSD digits vs '+csd.binOnes+' binary 1s ('+csd.adders+' adders)</td></tr>'+
+      '<tr><td><b>Multiplierless CSD FIR (symmetric)</b></td><td class="num">0</td><td class="num">0% '+boardBadge('pass','0 DSP')+'</td><td class="num">0</td><td class="num">'+Math.ceil(Math.log2(Math.max(2,csd.half)))+' cyc</td><td class="u-mut">'+csd.csdDigits+' CSD digits vs '+csd.binOnes+' binary 1s ('+csd.adders+' adders)</td></tr>'+
     '</tbody></table></div></div>';
   ui('dspHwFpga').onchange=e=>{
     hw.fpga=e.target.value;
@@ -17302,13 +17378,13 @@ function renderDspAdaptive(box,s){
   const ad = s.adaptive, ev = dspEvaluateAdaptive(s), kal = dspEvaluateKalman(s);
   const W=520, H=150;
   const d = ev.mseCurve.map((pt,i)=>(i?'L':'M')+(48+452*(i/(ev.mseCurve.length-1)))+' '+(14+116*(10-Math.max(-60,Math.min(10,pt.db)))/70)).join(' ');
-  const mseSvg = '<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;display:block;margin-top:8px" role="img" aria-label="LMS MSE learning curve">'+
+  const mseSvg = '<svg viewBox="0 0 '+W+' '+H+'" class="u-blk" role="img" aria-label="LMS MSE learning curve">'+
     '<rect x="48" y="14" width="452" height="116" fill="var(--bg)" stroke="var(--border)"/>'+
     '<path d="'+d+'" fill="none" stroke="var(--cyan)" stroke-width="2"/>'+
     '<text x="274" y="144" text-anchor="middle" fill="var(--muted)" font-size="10.5">LMS Iterations (0 → 360) · Steady-state MSE: '+icFmt(ev.finalMseDb)+' dB</text></svg>';
   const kMin=-15, kMax=30, kx=i=>48+452*(i/(kal.traj.length-1)), ky=v=>14+116*(kMax-Math.max(kMin,Math.min(kMax,v)))/(kMax-kMin);
   const kPath = key => kal.traj.map((pt,i)=>(i?'L':'M')+kx(i)+' '+ky(pt[key])).join(' ');
-  const kalSvg = '<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;display:block;margin-top:8px" role="img" aria-label="2-state Kalman filter tracking plot">'+
+  const kalSvg = '<svg viewBox="0 0 '+W+' '+H+'" class="u-blk" role="img" aria-label="2-state Kalman filter tracking plot">'+
     '<rect x="48" y="14" width="452" height="116" fill="var(--bg)" stroke="var(--border)"/>'+
     '<path d="'+kPath('meas')+'" fill="none" stroke="#586a7d" stroke-width="1.1"/>'+
     '<path d="'+kPath('trueX')+'" fill="none" stroke="var(--orange)" stroke-width="1.5" stroke-dasharray="4 3"/>'+
@@ -17355,7 +17431,7 @@ function renderDspRadar(box,s){
   const r = s.radar, ev = dspEvaluateRadar(s);
   const W=520, H=175;
   const patPath = ev.pattern.map((pt,i)=>(i?'L':'M')+(48+452*((pt.deg+90)/180))+' '+(14+134*(0-Math.max(-50,pt.db))/50)).join(' ');
-  const ulaSvg = '<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;display:block;margin-top:8px" role="img" aria-label="ULA array factor beam pattern">'+
+  const ulaSvg = '<svg viewBox="0 0 '+W+' '+H+'" class="u-blk" role="img" aria-label="ULA array factor beam pattern">'+
     '<rect x="48" y="14" width="452" height="134" fill="var(--bg)" stroke="var(--border)"/>'+
     '<path d="'+patPath+'" fill="none" stroke="var(--cyan)" stroke-width="2"/>'+
     '<text x="42" y="20" text-anchor="end" fill="var(--muted)" font-size="10">0 dB</text>'+
@@ -17554,7 +17630,7 @@ function renderDspSchematics(box,s){
     }
     const pStr = pts.map((p,i)=>(i?'L':'M')+p.x.toFixed(1)+','+p.y.toFixed(1)).join(' ');
     plotHtml = '<small>Live Magnitude Response (0 to Fs/2 = '+icFmt(s.fs/2)+' Hz · -80 dB to 0 dB)</small>'+
-      '<svg viewBox="0 0 460 76" role="img" aria-label="DSP schematic magnitude response" style="width:100%;max-height:84px">'+
+      '<svg viewBox="0 0 460 76" role="img" aria-label="DSP schematic magnitude response" class="u-mh84">'+
       '<path d="'+pStr+'" fill="none" stroke="#38bdf8" stroke-width="2"/>'+
       '<text x="26" y="75" fill="#94a3b8" font-size="9">DC</text><text x="396" y="75" fill="#94a3b8" font-size="9">Fs/2</text></svg>';
   } else {
@@ -17609,7 +17685,7 @@ function renderDspExport(box,s){
         icOption('coe','Xilinx Vivado Memory (.coe)',lang)+icOption('mif','Intel Quartus Memory (.mif)',lang)+
         icOption('hex','Verilog $readmemh (.hex)',lang)+'</select>'+
       '<button id="dspCodeCopy">Copy code</button><button id="dspCodeDl">Download .'+ext+' ↓</button></div>'+
-    '<textarea id="dspCodeOut" aria-label="Generated DSP filter code" readonly rows="18" style="width:100%;margin-top:10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;background:var(--bg);color:var(--cyan);padding:10px;border:var(--edge);border-radius:8px">'+esc(code)+'</textarea></div>';
+    '<textarea id="dspCodeOut" aria-label="Generated DSP filter code" readonly rows="18" class="u-code">'+esc(code)+'</textarea></div>';
   ui('dspLangSel').onchange=e=>{ box.dataset.lang=e.target.value; renderDspExport(box,s); };
   ui('dspCodeCopy').onclick=()=>{ navigator.clipboard?.writeText(code); ui('dspCodeCopy').textContent='Copied'; setTimeout(()=>{ if(ui('dspCodeCopy')) ui('dspCodeCopy').textContent='Copy code'; },1200); };
   ui('dspCodeDl').onclick=()=>downloadText('dsp-filter.'+ext,code,'text/plain');
@@ -17707,7 +17783,9 @@ const antNavGroups = [
   {group:'Arrays, Links & EMC',tasks:['array','link','rfchain','emc']},
   {group:'Export',tasks:['export']}
 ];
-const antTasks = {
+const antTasks = {};
+function initAntTasks(){
+Object.assign(antTasks,{
   dashboard:{label:'Dashboard',title:'Antenna & RF verification dashboard'},
   schematics:{label:'Schematics',title:'RF feed network, matching & antenna geometry schematic viewer'},
   patch:{label:'Microstrip Patch',title:'Inset-fed & quarter-wave microstrip patch designer'},
@@ -17722,7 +17800,8 @@ const antTasks = {
   rfchain:{label:'RF Front-End Chain',title:'Cascaded Friis Noise Figure, IIP3, MDS, P1dB & SFDR budget'},
   emc:{label:'EMC & MPE Safety',title:'Antenna factor, field strength & FCC/ICNIRP RF exposure'},
   export:{label:'CAD & EM Export',title:'KiCad .kicad_mod, Touchstone .s1p, NEC2 & openEMS Python'}
-};
+});
+}
 const antSubstrates = {
   ro4350b:{name:'Rogers RO4350B',er:3.48,tand:0.0037},
   ro4003c:{name:'Rogers RO4003C',er:3.38,tand:0.0027},
@@ -18290,7 +18369,7 @@ function renderAntDashboard(box,s){
       '<div class="pb-kpi"><small>Array Directivity</small><strong>'+icFmt(rep.arr.dirDbi)+' dBi ('+rep.arr.M+'×'+rep.arr.N+')</strong></div>'+
     '</div>'+
     '<div class="scroll-x"><table class="pb-table"><thead><tr><th>Verification check</th><th class="num">Calculated</th><th class="num">Target</th><th>Status</th><th>Action</th></tr></thead><tbody>'+
-      rep.checks.map(c=>'<tr class="pb-click" data-ant-jump="'+c.task+'" tabindex="0"><td><b>'+esc(c.name)+'</b></td><td class="num">'+esc(c.calc)+'</td><td class="num">'+esc(c.target)+'</td><td>'+boardBadge(c.status)+'</td><td style="color:var(--muted)">'+esc(c.hint)+' →</td></tr>').join('')+
+      rep.checks.map(c=>'<tr class="pb-click" data-ant-jump="'+c.task+'" tabindex="0"><td><b>'+esc(c.name)+'</b></td><td class="num">'+esc(c.calc)+'</td><td class="num">'+esc(c.target)+'</td><td>'+boardBadge(c.status)+'</td><td class="u-mut">'+esc(c.hint)+' →</td></tr>').join('')+
     '</tbody></table></div>'+
     '<div class="ic-actions" style="margin-top:14px">'+
       '<button id="antLoad5g">Load 28 GHz 5G mmWave 8×8 Preset</button>'+
@@ -18366,7 +18445,7 @@ function renderAntSmith(box,s){
   const swW=460, swH=124, fMin=ev.sweep[0].fMhz, fMax=ev.sweep.at(-1).fMhz;
   const sx=f=>44+400*(f-fMin)/Math.max(1e-6,fMax-fMin), sy=db=>12+92*(0-Math.max(-35,Math.min(0,db)))/35;
   const swPath=ev.sweep.map((p,i)=>(i?'L':'M')+sx(p.fMhz).toFixed(1)+' '+sy(p.db).toFixed(1)).join(' ');
-  const swSvg='<svg viewBox="0 0 '+swW+' '+swH+'" style="width:100%;display:block;margin-top:8px" role="img" aria-label="Matched S11 frequency sweep">'+
+  const swSvg='<svg viewBox="0 0 '+swW+' '+swH+'" class="u-blk" role="img" aria-label="Matched S11 frequency sweep">'+
     '<rect x="44" y="12" width="400" height="92" fill="var(--bg)" stroke="var(--border)"/>'+
     '<line x1="44" y1="'+sy(-10).toFixed(1)+'" x2="444" y2="'+sy(-10).toFixed(1)+'" stroke="var(--orange)" stroke-dasharray="4 3"/>'+
     '<path d="'+swPath+'" fill="none" stroke="var(--cyan)" stroke-width="2"/>'+
@@ -18612,7 +18691,7 @@ function renderAntVna(box,s){
   const s11Path = ev.pts.map((p,i)=>(i?'L':'M')+X(p.fMhz)+' '+Y(p.s11Db)).join(' ');
   const s21Path = ev.is2p ? ev.pts.map((p,i)=>(i?'L':'M')+X(p.fMhz)+' '+Y(p.s21Db)).join(' ') : '';
   const y10 = Y(-10);
-  const sSvg = '<svg viewBox="0 0 520 172" style="width:100%;display:block;margin-top:8px" role="img" aria-label="VNA S11 and S21 sweep">'+
+  const sSvg = '<svg viewBox="0 0 520 172" class="u-blk" role="img" aria-label="VNA S11 and S21 sweep">'+
     '<rect x="48" y="14" width="452" height="132" fill="var(--bg)" stroke="var(--border)"/>'+
     '<line x1="48" y1="'+y10+'" x2="500" y2="'+y10+'" stroke="var(--red)" stroke-dasharray="4 3"/>'+
     '<path d="'+s11Path+'" fill="none" stroke="var(--cyan)" stroke-width="2.1"/>'+
@@ -18851,7 +18930,7 @@ function renderAntExport(box,s){
         icOption('kicad_mod','KiCad Patch Footprint (.kicad_mod)',fmt)+icOption('s1p','Touchstone S-Parameters (.s1p)',fmt)+
         icOption('nec','NEC2 Wire Antenna Deck (.nec)',fmt)+icOption('openems','openEMS 3D FDTD Script (.py)',fmt)+'</select>'+
       '<button id="antExpCopy">Copy</button><button id="antExpDl">Download .'+ext+' ↓</button></div>'+
-    '<textarea id="antExpOut" aria-label="Generated antenna CAD or EM file" readonly rows="16" style="width:100%;margin-top:10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;background:var(--bg);color:var(--cyan);padding:10px;border:var(--edge);border-radius:8px">'+esc(out)+'</textarea></div>';
+    '<textarea id="antExpOut" aria-label="Generated antenna CAD or EM file" readonly rows="16" class="u-code">'+esc(out)+'</textarea></div>';
   ui('antExpFmt').onchange=e=>{ box.dataset.fmt=e.target.value; renderAntExport(box,s); };
   ui('antExpCopy').onclick=()=>{ navigator.clipboard?.writeText(out); ui('antExpCopy').textContent='Copied'; setTimeout(()=>{ if(ui('antExpCopy')) ui('antExpCopy').textContent='Copy'; },1200); };
   ui('antExpDl').onclick=()=>downloadText('antenna.'+ext,out,'text/plain');
@@ -18928,7 +19007,9 @@ const anaNavGroups = [
   {group:'Front-Ends & Power',tasks:['inamp','smps','refldo','adc','sense','osc']},
   {group:'Export',tasks:['spice']}
 ];
-const anaTasks = {
+const anaTasks = {};
+function initAnaTasks(){
+Object.assign(anaTasks,{
   dashboard:{label:'Dashboard',title:'Analog circuit verification dashboard',
     note:'Live verification summary across signal-chain ENOB, active filter GBW margin, TIA phase margin, In-Amp diamond headroom, SMPS efficiency and SAR ADC settling.'},
   schematics:{label:'Schematics',title:'Interactive analog circuit schematic viewer',
@@ -18955,7 +19036,8 @@ const anaTasks = {
     note:'Synthesizes E96/E12 components for Wien-bridge sine oscillators, op-amp relaxation oscillators and 555 astable/monostable timers.'},
   spice:{label:'SPICE Export',title:'LTspice / ngspice .cir netlist generator',
     note:'Generates runnable SPICE .cir decks (.ac, .noise, .tran) for the active filter, photodiode TIA, 3-op-amp In-Amp or Buck power stage.'}
-};
+});
+}
 
 const ANA_E96 = [1.00,1.02,1.05,1.07,1.10,1.13,1.15,1.18,1.21,1.24,1.27,1.30,1.33,1.37,1.40,1.43,1.47,1.50,1.54,1.58,1.62,1.65,1.69,1.74,1.78,1.82,1.87,1.91,1.96,2.00,2.05,2.10,2.15,2.21,2.26,2.32,2.37,2.43,2.49,2.55,2.61,2.67,2.74,2.80,2.87,2.94,3.01,3.09,3.16,3.24,3.32,3.40,3.48,3.57,3.65,3.74,3.83,3.92,4.02,4.12,4.22,4.32,4.42,4.53,4.64,4.75,4.87,4.99,5.11,5.23,5.36,5.49,5.62,5.76,5.90,6.04,6.19,6.34,6.49,6.65,6.81,6.98,7.15,7.32,7.50,7.68,7.87,8.06,8.25,8.45,8.66,8.87,9.09,9.31,9.53,9.76];
 const ANA_E12 = [1.0,1.2,1.5,1.8,2.2,2.7,3.3,3.9,4.7,5.6,6.8,8.2];
@@ -19315,7 +19397,7 @@ const anaSym = {
 
 function anaSchemWrap(id, title, body, h=132){
   return '<div style="margin-top:8px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">'+
-    '<small style="color:var(--muted)">'+esc(title)+'</small>'+
+    '<small class="u-mut">'+esc(title)+'</small>'+
     '<button type="button" data-svg-dl="'+id+'" style="padding:3px 8px;font-size:11px">Download SVG ↓</button></div>'+
     '<svg id="'+id+'" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 '+h+'" role="img" aria-label="'+esc(title)+'" style="width:100%;max-height:'+(h+24)+'px;background:#0b1219;border:var(--edge);border-radius:8px">'+body+'</svg></div>';
 }
@@ -20080,8 +20162,8 @@ function renderAnaSpice(box,s){
       icOption('inamp','3-Op-Amp In-Amp',mode)+icOption('smps','SMPS Power Stage',mode)+
     '</select>'+
     (fmt==='cir'?'<button id="anaSpMc" aria-pressed="'+withMc+'">'+(withMc?'✓ MC .step':'+ MC .step')+'</button><button id="anaSpRun">Run local ngspice</button>':'')+
-    '<button id="anaSpCopy">Copy</button><button id="anaSpDl">Download '+ext+' ↓</button><small id="anaSpMsg" style="color:var(--muted)"></small></div>'+
-    '<textarea id="anaSpOut" aria-label="Generated SPICE or KiCad schematic output" readonly rows="15" style="width:100%;margin-top:10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;background:var(--bg);color:var(--cyan);padding:10px;border:var(--edge);border-radius:8px">'+esc(deck)+'</textarea></section>';
+    '<button id="anaSpCopy">Copy</button><button id="anaSpDl">Download '+ext+' ↓</button><small id="anaSpMsg" class="u-mut"></small></div>'+
+    '<textarea id="anaSpOut" aria-label="Generated SPICE or KiCad schematic output" readonly rows="15" class="u-code">'+esc(deck)+'</textarea></section>';
   ui('anaSpFmt').onchange=e=>{ box.dataset.fmt=e.target.value; renderAnaSpice(box,s); };
   ui('anaSpMode').onchange=e=>{ box.dataset.mode=e.target.value; renderAnaSpice(box,s); };
   if(ui('anaSpMc')) ui('anaSpMc').onclick=()=>{ box.dataset.mc=withMc?'0':'1'; renderAnaSpice(box,s); };
@@ -20118,7 +20200,7 @@ function renderAnaSchematics(box,s){
     const xCm = 60 + ((s.inamp.vcmV - s.inamp.vnV)/span)*340;
     const yOut = 66 - ((r.vOut - s.inamp.vnV)/span)*52;
     plotHtml = '<small>Live 3-Op-Amp In-Amp Diamond-Plot Operating Point (Vcm vs Vout inside Rail Window)</small>'+
-      '<svg viewBox="0 0 460 76" role="img" aria-label="In-Amp diamond plot headroom map" style="width:100%;max-height:84px">'+
+      '<svg viewBox="0 0 460 76" role="img" aria-label="In-Amp diamond plot headroom map" class="u-mh84">'+
       '<polygon points="60,40 230,10 400,40 230,70" fill="#14532d" fill-opacity="0.35" stroke="#4ade80" stroke-width="1.3"/>'+
       '<circle cx="'+Math.max(40,Math.min(420,xCm)).toFixed(1)+'" cy="'+Math.max(10,Math.min(68,yOut)).toFixed(1)+'" r="5" fill="'+(r.pass?'#38bdf8':'#f87171')+'" stroke="#fff" stroke-width="1.2"/>'+
       '<text x="14" y="43" fill="#94a3b8" font-size="9">V- '+s.inamp.vnV+'V</text><text x="406" y="43" fill="#94a3b8" font-size="9">V+ '+s.inamp.vpV+'V</text></svg>';
@@ -20164,7 +20246,7 @@ function renderAnaSchematics(box,s){
       '<div class="pb-kpi"><small>Stage Q / f0</small><strong>'+st.Q.toFixed(2)+' · '+icFmt(st.fs)+' Hz</strong></div>';
     const pDb = r.pts.map((p,i)=>(i?'L':'M')+(26+(i/(r.pts.length-1))*408).toFixed(1)+','+(10+(1-(Math.max(-60,Math.min(10,p.db))+60)/70)*58).toFixed(1)).join(' ');
     plotHtml = '<small>Live Filter Bode Magnitude Response (0.1·f0 to 10·f0 · f0 = '+icFmt(s.filter.f0Hz)+' Hz)</small>'+
-      '<svg viewBox="0 0 460 76" role="img" aria-label="Analog schematic filter Bode plot" style="width:100%;max-height:84px">'+
+      '<svg viewBox="0 0 460 76" role="img" aria-label="Analog schematic filter Bode plot" class="u-mh84">'+
       '<path d="'+pDb+'" fill="none" stroke="#38bdf8" stroke-width="2"/>'+
       '<text x="26" y="75" fill="#94a3b8" font-size="9">0.1·f0</text><text x="220" y="75" fill="#f59e0b" font-size="9">f0</text><text x="404" y="75" fill="#94a3b8" font-size="9">10·f0</text></svg>';
     rows = [['R1, R2','E96 Resistors',icFmt(st.r1)+' Ω / '+icFmt(st.r2)+' Ω',s.filter.topo+' '+s.filter.type.toUpperCase()+' (Q='+st.Q.toFixed(2)+')'],
@@ -20802,6 +20884,12 @@ function bindWorkspace(){
 
 }
 function init(){
+  initIsotopes();
+  initBoardTasks();
+  initIcTasks();
+  initDspTasks();
+  initAntTasks();
+  initAnaTasks();
   prepareAcademy();
   for(const el of ELEMENTS){
     BY_Z.set(el.z,el);
@@ -21937,7 +22025,7 @@ function academyResults(){
     return (s.track==='All'||s.track===track) && terms.every(t=>text.includes(t));
   };
   const groups={
-    lessons:learnLessons.filter(l=>hit(l.track,[l.title,l.summary,l.eq,l.sym,l.pitfall,l.q,learnExamples[l.id][0]])),
+    lessons:learnLessons.filter(l=>hit(l.track,[l.title,l.summary,l.eq,l.sym,l.pitfall,l.q,learnExamples[l.id][0]])&&(!s.unsolved||!(s.done&&s.done[l.id]))),
     symbols:learnSymbols.filter(x=>hit(x.track,[x.name,x.pins,x.eq,x.desc,x.tip,x.caution])),
     notation:learnNotation.filter(n=>hit(n[0],n.slice(0,5)))
   };
@@ -21976,10 +22064,20 @@ function renderLearn(){
     '<div class="row filters" role="group" aria-label="Filter Academy">'+courseTracks.map(t=>
       '<button data-ltrack="'+t+'">'+(t==='All'?'All tracks':t)+'</button>').join('')+
     '<select id="trackPick" aria-label="Academy track">'+courseTracks.map(t=>'<option value="'+t+'">'+(t==='All'?'All tracks':t)+'</option>').join('')+'</select>'+
-    '<input type="search" id="learnSearch" aria-label="Search lessons, symbols and notation" placeholder="Search Academy…"></div><div id="learnBody"></div>';
+    '<input type="search" id="learnSearch" aria-label="Search lessons, symbols and notation" placeholder="Search Academy…">'+
+    '<button id="learnMissed" type="button" aria-pressed="'+!!s.unsolved+'">Unsolved only</button>'+
+    '<button id="learnExp" type="button">Backup</button><button id="learnImp" type="button">Restore</button><input hidden id="learnFile" type="file" accept=".json"></div><div id="learnBody"></div>';
   ui('learnSearch').value=s.q;
   ui('trackPick').onchange=e=>{s.track=e.target.value;academyResults();};
   ui('learnSearch').oninput=e=>{s.q=e.target.value;academyResults();};
+  ui('learnMissed').onclick=()=>{s.unsolved=!s.unsolved;ui('learnMissed').setAttribute('aria-pressed',String(s.unsolved));academyResults();};
+  ui('learnExp').onclick=()=>downloadText('academy-progress.json',JSON.stringify({done:s.done||{}},null,2),'application/json');
+  ui('learnImp').onclick=()=>ui('learnFile').click();
+  ui('learnFile').onchange=async e=>{
+    const f=e.target.files[0];if(!f)return;
+    try{const j=JSON.parse(await f.text());if(j&&typeof j.done==='object'){s.done={...s.done,...j.done};academyResults();}}catch{}
+    e.target.value='';
+  };
   v.onclick=e=>{
     const b=e.target.closest('button');
     if(!b)return;
@@ -22062,7 +22160,7 @@ function openCommandPalette(initial){
   const draw=q=>{
     const toks=q.trim().toLowerCase().split(/\s+/).filter(Boolean);
     shown=cmds.filter(c=>toks.every(t=>(c[0]+' '+c[1]+' '+c[2]).toLowerCase().includes(t))).slice(0,18);
-    list.innerHTML=shown.length?shown.map((c,i)=>'<button type="button" data-ci="'+i+'" style="display:flex;justify-content:space-between;gap:12px;width:100%;text-align:left;padding:7px 10px;border:0;border-bottom:1px solid var(--border);background:transparent;color:var(--text);cursor:pointer"><span><b>'+esc(c[1])+'</b> <small style="color:var(--muted)">'+esc(c[2])+'</small></span><small style="color:var(--cyan);white-space:nowrap">'+esc(c[0])+'</small></button>').join(''):'<div style="padding:12px;color:var(--muted)">No matching tools or exports.</div>';
+    list.innerHTML=shown.length?shown.map((c,i)=>'<button type="button" data-ci="'+i+'" style="display:flex;justify-content:space-between;gap:12px;width:100%;text-align:left;padding:7px 10px;border:0;border-bottom:1px solid var(--border);background:transparent;color:var(--text);cursor:pointer"><span><b>'+esc(c[1])+'</b> <small class="u-mut">'+esc(c[2])+'</small></span><small style="color:var(--cyan);white-space:nowrap">'+esc(c[0])+'</small></button>').join(''):'<div style="padding:12px;color:var(--muted)">No matching tools or exports.</div>';
     list.querySelectorAll('[data-ci]').forEach(btn=>btn.onclick=()=>{dlg.close();shown[+btn.dataset.ci][3]();});
   };
   inp.value=initial||'';
@@ -22116,7 +22214,7 @@ if(typeof elementReady!=='undefined'){
 <dialog id="cmdPal" aria-label="Quick command palette" style="width:min(580px,92vw);padding:0;border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--text);box-shadow:0 18px 48px rgba(0,0,0,.55)">
   <div style="display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--border)">
     <input id="cmdPalIn" type="search" placeholder="Jump to any workbench, calculator, Studio block, or export (⌘⇧K)…" aria-label="Command palette search" style="flex:1;background:transparent;border:0;color:var(--text);font:inherit;font-size:14px;outline:none">
-    <kbd style="font-size:11px;color:var(--muted)">Esc</kbd>
+    <kbd class="u-m11">Esc</kbd>
   </div>
   <div id="cmdPalList" style="max-height:55vh;overflow:auto"></div>
 </dialog>
