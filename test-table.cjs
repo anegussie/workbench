@@ -1994,6 +1994,13 @@ suite('CPU RTL editor and regression workbench',async()=>{
         simulation:simStage
       }}});
     });
+    await page.route('http://127.0.0.1:8765/snapshots',route=>route.fulfill({json:{snapshots:[
+      {id:'snap-b',time:new Date().toISOString(),ok:true,rtlSha256:'a'.repeat(64),stages:2},
+      {id:'snap-a',time:new Date().toISOString(),ok:false,rtlSha256:'b'.repeat(64),stages:2}]}}));
+    await page.route('http://127.0.0.1:8765/diff-snapshots',route=>route.fulfill({json:{rows:[
+      {label:'Verify current program',aStatus:'fail',bStatus:'pass',aFrames:40,bFrames:52,frameDelta:12},
+      {label:'Synthesize + timing',aStatus:'pass',bStatus:'pass',aFrames:null,bFrames:null,frameDelta:null}],regressions:0,improvements:1}}));
+    await page.route('http://127.0.0.1:8765/rtl/**',route=>route.fulfill({json:{sha256:'x',sv:'module rv32i_core;\nassign commit_data=1;\nendmodule\n'}}));
     const run=async(id='Verify')=>{await click(id);await page.waitForSelector('#rtVerify:enabled');};
     await visitTab(page,'cpu');await page.evaluate(()=>cpuGo('rtl'));
     const ref=await ed.inputValue();
@@ -2155,6 +2162,15 @@ suite('CPU RTL editor and regression workbench',async()=>{
     await page.waitForFunction(()=>/Signoff run · PASS/.test(document.querySelector('#rtPanel').innerText),null,{timeout:4500});
     check('signoff run posts verify+suite programs with synth and formal stages',signCalls.length===1&&signCalls[0].programs.length>=1&&signCalls[0].synth&&signCalls[0].formal);
     check('signoff summary renders stage verdicts including cached sim',/Verify current program/.test(await page.innerText('#rtPanel'))&&/cached/.test(await page.innerText('#rtPanel'))&&/Formal \(bounded\)/.test(await page.innerText('#rtPanel')));
+    await click('history');
+    await page.waitForFunction(()=>/snap|Baseline diff/.test(document.querySelector('#rtPanel').innerText)&&document.querySelector('#rtSnapA'));
+    await click('DiffSnaps');
+    await page.waitForFunction(()=>document.querySelector('#rtPanel').innerText.includes('+12'));
+    check('baseline diff renders status transitions and frame deltas',/1 improvements/.test(await page.innerText('#rtPanel'))&&/Verify current program/.test(await page.innerText('#rtPanel')));
+    await click('synth');
+    await click('RevDiff');
+    await page.waitForFunction(()=>document.querySelector('#rtPanel').innerText.includes('revision → current'));
+    check('revision RTL diff loads hash-addressed source into compare view',/RTL diff · revision/.test(await page.innerText('#rtPanel')));
     result='offline';await run();
     check('offline bridge is skipped with setup guidance',await page.isVisible('.rt-skipped')&&/wb-bridge/.test(await page.innerText('#rtPanel')));
     await page.setViewportSize({width:390,height:844});

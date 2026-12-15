@@ -17,16 +17,16 @@ const { runFlow, runDse, runFormal, parseFsm, discoverLibraries } = require('./e
 // Diagnostic logs stay capped and never carry WBTRACE frames.
 function createStore(dir) {
   fs.mkdirSync(dir, { recursive: true });
-  const traces = new Map(), vcds = new Map();
+  const traces = new Map(), vcds = new Map(), snaps = new Map(), sources = new Map();
   let seq = 0;
   const seed = (map, kind, ext) => {
     const files = fs.readdirSync(dir).filter(f => f.startsWith(kind + '-') && f.endsWith(ext))
       .map(f => ({ f, mtime: fs.statSync(path.join(dir, f)).mtimeMs })).sort((a, b) => b.mtime - a.mtime).slice(0, 8);
     for (const { f } of files.reverse()) map.set(f.slice(kind.length + 1, -ext.length), path.join(dir, f));
   };
-  try { seed(traces, 'trace', '.json'); seed(vcds, 'vcd', '.vcd'); } catch {}
-  const prune = map => {
-    while (map.size > 8) {
+  try { seed(traces, 'trace', '.json'); seed(vcds, 'vcd', '.vcd'); seed(snaps, 'snap', '.json'); seed(sources, 'src', '.sv'); } catch {}
+  const prune = (map, cap = 8) => {
+    while (map.size > cap) {
       const [id, file] = map.entries().next().value;
       map.delete(id);
       try { fs.rmSync(file, { force: true }); } catch {}
@@ -45,7 +45,26 @@ function createStore(dir) {
     getTrace: id => { const f = traces.get(id); if (!f) return null; try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } },
     storeVcd: text => put(vcds, 'vcd', 'v', '.vcd', text),
     getVcd: id => { const f = vcds.get(id); if (!f) return null; try { return fs.readFileSync(f, 'utf8'); } catch { return null; } },
-    counts: () => ({ traces: traces.size, vcds: vcds.size })
+    putSnapshot: snap => {
+      const id = 's' + (++seq) + '-' + Date.now().toString(36);
+      const file = path.join(dir, 'snap-' + id + '.json');
+      fs.writeFileSync(file, JSON.stringify(snap));
+      snaps.set(id, file); prune(snaps, 20);
+      return id;
+    },
+    getSnapshot: id => { const f = snaps.get(id); if (!f) return null; try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } },
+    listSnapshots: () => [...snaps.entries()].reverse().map(([id, f]) => {
+      try { const s = JSON.parse(fs.readFileSync(f, 'utf8')); return {id, time: s.time || null, ok: !!s.ok, rtlSha256: s.rtlSha256 || null, stages: (s.stages || []).length}; }
+      catch { return {id, time: null, ok: false, rtlSha256: null, stages: 0}; }
+    }),
+    putSource: (sha, text) => {
+      if (!/^[0-9a-f]{64}$/.test(sha || '')) return;
+      if (sources.has(sha)) return;
+      const file = path.join(dir, 'src-' + sha + '.sv');
+      try { fs.writeFileSync(file, text); sources.set(sha, file); prune(sources, 50); } catch {}
+    },
+    getSource: sha => { const f = sources.get(sha); if (!f) return null; try { return fs.readFileSync(f, 'utf8'); } catch { return null; } },
+    counts: () => ({ traces: traces.size, vcds: vcds.size, snapshots: snaps.size, sources: sources.size })
   };
 }
 const defaultStoreDir = () => process.env.WB_STORE_DIR || path.join(os.tmpdir(), 'wb-bridge-store');
@@ -146,6 +165,7 @@ function createBridgeServer(opts = {}) {
       writeCache(id);
     }
     try {
+      store.putSource(rtlSha, sv);
       fs.writeFileSync(path.join(dir, 'design.sv'), sv);
       if (tb) fs.writeFileSync(path.join(dir, 'bench.sv'), tb);
       check('lint', verilatorBin, [[verilatorBin, ['--lint-only', '-Wall', '-Wno-fatal', '-Wno-DECLFILENAME', 'design.sv']]]);
@@ -197,19 +217,54 @@ function createBridgeServer(opts = {}) {
       }
       if (req.method === 'POST' && req.url === '/dse') {
         const body = await readJson(req);
+        if (Array.isArray(body.runs)) for (const r of body.runs) if (r && typeof r.sv === 'string') store.putSource(shaOf(r.sv), r.sv);
         return send(200, runDse(body, { yosys: yosysBin, sta: staBin, libraries, timeout: opts.timeout }));
       }
       if (req.method === 'POST' && req.url === '/formal') {
         const body = await readJson(req);
+        if (typeof body.sv === 'string') store.putSource(shaOf(body.sv), body.sv);
         return send(200, runFormal(body, { yosys: yosysBin, timeout: opts.timeout }));
       }
       if (req.method === 'POST' && req.url === '/synth') {
         const body = await readJson(req);
+        if (typeof body.sv === 'string') store.putSource(shaOf(body.sv), body.sv);
         if (body.activityId) {
           const vcd = store.getVcd(body.activityId);
           if (vcd) { body.activityVcd = vcd; body.activityBasis = 'VCD toggle activity from Icarus simulation'; }
         }
         return send(200, runFlow(body, { yosys: yosysBin, sta: staBin, libraries, timeout: opts.timeout }));
+      }
+      if (req.method === 'GET' && req.url === '/snapshots') {
+        return send(200, {snapshots: store.listSnapshots()});
+      }
+      if (req.method === 'POST' && req.url === '/snapshot') {
+        const body = await readJson(req);
+        if (!Array.isArray(body.stages)) return send(400, {error: 'Snapshot needs a stages array'});
+        const snap = {time: body.time || new Date().toISOString(), ok: !!body.ok, rtlSha256: body.rtlSha256 || null, stages: body.stages.slice(0, 64)};
+        return send(200, {ok: true, id: store.putSnapshot(snap)});
+      }
+      if (req.method === 'POST' && req.url === '/diff-snapshots') {
+        const body = await readJson(req);
+        const a = store.getSnapshot(body.a || ''), b = store.getSnapshot(body.b || '');
+        if (!a || !b) return send(404, {error: 'Unknown snapshot id (bridge keeps the last 20)'});
+        const byLabel = s => new Map((s.stages || []).map(st => [st.label, st]));
+        const am = byLabel(a), bm = byLabel(b);
+        const labels = [...new Set([...bm.keys(), ...am.keys()])];
+        const rows = labels.map(label => {
+          const sa = am.get(label), sb = bm.get(label);
+          const fa = sa?.detail?.traceFrames ?? null, fb = sb?.detail?.traceFrames ?? null;
+          return {label, aStatus: sa?.status || 'absent', bStatus: sb?.status || 'absent',
+            aFrames: fa, bFrames: fb, frameDelta: fa != null && fb != null ? fb - fa : null};
+        });
+        return send(200, {a: {id: body.a, time: a.time, ok: a.ok}, b: {id: body.b, time: b.time, ok: b.ok}, rows,
+          regressions: rows.filter(r => r.aStatus === 'pass' && r.bStatus === 'fail').length,
+          improvements: rows.filter(r => r.aStatus === 'fail' && r.bStatus === 'pass').length});
+      }
+      if (req.method === 'GET' && req.url.startsWith('/rtl/')) {
+        const sha = decodeURIComponent(req.url.slice(5));
+        const sv = store.getSource(sha);
+        if (!sv) return send(404, {error: 'Unknown RTL hash (bridge keeps the last 50 sources)'});
+        return send(200, {sha256: sha, sv});
       }
       if (req.method === 'POST' && req.url === '/verify-sv') {
         const { sv, tb, activity } = await readJson(req);
@@ -259,7 +314,9 @@ function createBridgeServer(opts = {}) {
         }
         const required = stages.filter(s => s.id === 'verify' || s.id === 'suite');
         const ok = required.every(s => s.status === 'pass') && stages.every(s => s.status !== 'fail');
-        return send(200, {ok, stages, time: new Date().toISOString(), rtlSha256: shaOf(body.sv)});
+        const snapTime = new Date().toISOString();
+        const snapshotId = store.putSnapshot({time: snapTime, ok, rtlSha256: shaOf(body.sv), stages});
+        return send(200, {ok, stages, time: snapTime, snapshotId, rtlSha256: shaOf(body.sv)});
       }
       if (req.method === 'POST' && req.url === '/run-ngspice') {
         const { deck } = await readJson(req);

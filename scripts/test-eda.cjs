@@ -278,6 +278,20 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(log)},'utf8'));`);
       const signBad = await post('/signoff-run', {sv: fsv, tb: 'module tb; endmodule', programs: [{name: 'broken', sv: fsv}]});
       check('signoff-run isolates a failing suite program and reports overall failure',
         signBad.ok === false && signBad.stages.find(s => s.label === 'broken').status === 'fail');
+      const snaps = await (await fetch(cbase + '/snapshots')).json();
+      check('signoff-run auto-snapshots are listed', snaps.snapshots.some(s => s.id === sign.snapshotId) && snaps.snapshots.length >= 2);
+      const manual = await post('/snapshot', {ok: false, rtlSha256: 'x', stages: [
+        {id: 'suite', label: 'prog1', status: 'fail', detail: {traceFrames: 99}},
+        {id: 'synth', label: 'Synthesize + timing', status: 'pass', detail: {cells: 1400}}]});
+      const diff = await post('/diff-snapshots', {a: sign.snapshotId, b: manual.id});
+      const row1 = diff.rows.find(r => r.label === 'prog1');
+      check('snapshot diff reports status transitions and frame deltas',
+        diff.ok !== false && row1.bStatus === 'fail' && row1.frameDelta === 99 - row1.aFrames && diff.regressions === 1);
+      const shaFsv = require('node:crypto').createHash('sha256').update(fsv).digest('hex');
+      const rtlRes = await (await fetch(cbase + '/rtl/' + shaFsv)).json();
+      check('RTL source is retrievable by content hash', rtlRes.sv && rtlRes.sv.includes('module rv32i_core'));
+      const missing = await (await fetch(cbase + '/rtl/' + '0'.repeat(64))).json();
+      check('unknown RTL hash 404s cleanly', !!missing.error);
     } finally { csrv.close(); }
     } finally { vsrv.close(); }
 

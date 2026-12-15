@@ -10,6 +10,7 @@ const RtlStudio=(()=>{
   let formal=null,formalBusy=false,formalDepth=6,formalHistory=[],formalPerProp=false;
   let fsm=null,fsmBusy=false;
   let signoff=null,signoffBusy=false;
+  let snaps=null,snapDiff=null,snapA='',snapB='',revDiff='',revDiffSha='';
   try{formalHistory=JSON.parse(projectFiles.getItem(formalKey))||[];}catch{}
   try{synthHistory=JSON.parse(projectFiles.getItem(synthKey))||[];}catch{}
   try{
@@ -346,12 +347,36 @@ const RtlStudio=(()=>{
       else if(view==='formal')out+=formalPanel();
       else if(view==='synth')out+=synthPanel();
       else if(view==='coverage')out+=coverage(runs,s);
-      else out+=history.map(h=>'<p><b>'+esc(h.status.toUpperCase()+' · '+h.name)+'</b><br>'+esc(sources[h.mode]+' · '+new Date(h.time).toLocaleString())+'<br><small>RTL '+esc(h.rtl?.slice(0,12)||'—')+' · TB '+esc(h.bench?.slice(0,12)||'—')+'</small></p>').join('')||'<p>No checks yet.</p>';
+      else{
+        out+=history.map(h=>'<p><b>'+esc(h.status.toUpperCase()+' · '+h.name)+'</b><br>'+esc(sources[h.mode]+' · '+new Date(h.time).toLocaleString())+'<br><small>RTL '+esc(h.rtl?.slice(0,12)||'—')+' · TB '+esc(h.bench?.slice(0,12)||'—')+'</small></p>').join('')||'<p>No checks yet.</p>';
+        if(snaps&&snaps.length){
+          const dfltA=snaps[1]?.id||snaps[0].id,dfltB=snaps[0].id;
+          const opts=sel=>snaps.map(s2=>'<option value="'+esc(s2.id)+'"'+((sel||dfltB)===s2.id?' selected':'')+'>'+esc(new Date(s2.time).toLocaleString())+' · '+(s2.ok?'PASS':'FAIL')+' · '+s2.stages+' stages</option>').join('');
+          out+='<h4>Baseline diff</h4><div class="ic-actions"><label>Baseline A<select id="rtSnapA">'+opts(snapA||dfltA)+'</select></label><label>Current B<select id="rtSnapB">'+opts(snapB||dfltB)+'</select></label>'+btn('DiffSnaps','Compare snapshots')+'</div>';
+          if(snapDiff)out+=rawTable(['Program / stage','A','B','Frames Δ'],snapDiff.rows.map(r=>[esc(r.label),esc(r.aStatus),esc(r.bStatus),r.frameDelta==null?'—':(r.frameDelta>0?'+':'')+r.frameDelta]))+
+            '<p><small>'+snapDiff.regressions+' regressions · '+snapDiff.improvements+' improvements</small></p>';
+        }else out+='<h4>Baseline diff</h4><p><small>'+(snaps?'No signoff snapshots yet - run Signoff run first.':'Loading snapshots from bridge…')+'</small></p>';
+      }
       panel.innerHTML=out;
       if(view==='synth')bindSynth();
       if(view==='formal')bindFormal();
       if(view==='fsm')bindFsm();
       on('SignoffEvidence',()=>downloadText('signoff.json',JSON.stringify(signoff),'application/json'));
+      if(view==='history'&&!snaps){
+        snaps=[];
+        fetch('http://127.0.0.1:8765/snapshots').then(r=>r.json()).then(d=>{snaps=d.snapshots||[];render();}).catch(()=>render());
+      }
+      on('DiffSnaps',async()=>{
+        const a=ui('rtSnapA')?.value,b=ui('rtSnapB')?.value;
+        if(!a||!b)return;
+        snapA=a;snapB=b;
+        try{
+          const r=await fetch('http://127.0.0.1:8765/diff-snapshots',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({a,b})});
+          snapDiff=await r.json();
+          if(!r.ok)snapDiff=null;
+        }catch{snapDiff=null;}
+        render();
+      });
       panel.querySelectorAll('[data-directed]').forEach(b=>b.onclick=()=>{
         const tpl=directedTemplates[b.dataset.directed];if(!tpl)return;
         const id='case-'+Date.now();
@@ -477,7 +502,8 @@ const RtlStudio=(()=>{
         out+='<div>'+synthHistory.map((h2,i)=>'<button data-revbtn="'+i+'" aria-pressed="'+(synthRev===i)+'">'+esc(h2.name||('Revision '+(i+1)))+'</button>').join(' ')+'</div>';
         const sel=synthHistory[synthRev<0?0:Math.min(synthRev,synthHistory.length-1)];
         if(sel)out+=icTable(['Revision','Cells','Mapped area µm²','Depth','WNS ns','Fmax MHz','RTL'],[[sel.name||('Revision '+(synthRev<0?1:synthRev+1)),sel.cells??'—',sel.area==null?'—':num(sel.area),sel.depth??'—',sel.wns==null?'—':sel.wns.toFixed(2),sel.fmax==null?'—':num(sel.fmax),(sel.rtl||'').slice(0,12)]]);
-        out+='<details><summary>Synthesis history ('+synthHistory.length+')</summary>'+synthHistory.map(h2=>'<p><small>'+esc(new Date(h2.time).toLocaleString())+' · '+esc(h2.name||'Unnamed')+' · '+esc(h2.top||'')+' · cells '+(h2.cells??'—')+' · WNS '+(h2.wns==null?'—':h2.wns.toFixed(2))+' · RTL '+esc((h2.rtl||'').slice(0,12))+'</small></p>').join('')+'</details>';
+        out+='<div class="ic-actions">'+btn('RevDiff','View RTL diff vs current')+'</div>'+(revDiff&&revDiffSha===sel.rtl?'<details open><summary>RTL diff · revision → current</summary><pre>'+revDiff+'</pre></details>':'')+
+        '<details><summary>Synthesis history ('+synthHistory.length+')</summary>'+synthHistory.map(h2=>'<p><small>'+esc(new Date(h2.time).toLocaleString())+' · '+esc(h2.name||'Unnamed')+' · '+esc(h2.top||'')+' · cells '+(h2.cells??'—')+' · WNS '+(h2.wns==null?'—':h2.wns.toFixed(2))+' · RTL '+esc((h2.rtl||'').slice(0,12))+'</small></p>').join('')+'</details>';
       }
       return out;
     }
@@ -553,6 +579,16 @@ const RtlStudio=(()=>{
         entry.name=name;
         try{projectFiles.setItem(synthKey,JSON.stringify(synthHistory));}catch{}
         render();
+      });
+      on('RevDiff',async()=>{
+        const sel2=synthHistory[synthRev<0?0:Math.min(synthRev,synthHistory.length-1)];
+        if(!sel2?.rtl)return;
+        try{
+          const r=await fetch('http://127.0.0.1:8765/rtl/'+sel2.rtl);
+          const d=await r.json();
+          revDiff=d.sv?changes(d.sv,sv):'<span class="rt-fail">'+esc(d.error||'Source expired')+'</span>';
+        }catch(e){revDiff='<span class="rt-fail">Bridge unreachable</span>';}
+        revDiffSha=sel2.rtl;render();
       });
       panel.querySelectorAll('[data-revbtn],[data-revdots]').forEach(b=>b.onclick=()=>{synthRev=+(b.dataset.revbtn??b.dataset.revdots);render();});
       on('DlGen',()=>downloadText('generic.v',synth.reports['generic.v'],'text/plain'));
