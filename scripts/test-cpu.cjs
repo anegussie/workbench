@@ -87,6 +87,10 @@ const sample=cpu.cpuAssemble(cpu.cpuSimPrograms.sum10.asm);
 assert.equal(sample[5].word,0xfe114ce3);
 assert.equal(cpu.cpuAssemble('ADDI x31,x0,0b101')[0].word,0x00500f93);
 assert.equal(cpu.cpuAssemble('00100073')[0].op,'EBREAK');
+// J-type bits 10:1 include the top bit of the ten-bit field.
+assert.equal(cpu.cpuDecode(0xff9ff06f).imm,-8);
+for(const offset of [-1048576,-2048,-1024,-8,1024,2046,1048574])
+  assert.equal(cpu.cpuAssemble('JAL x0,'+offset)[0].imm,offset);
 assert.throws(()=>simulate({asm:'JAL x0,0',stages:1}),/4096/);
 for (const [stages,forwarding] of [[1,false],[5,true],[5,false]]) {
   const coverage=new Set();

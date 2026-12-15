@@ -1837,6 +1837,113 @@ suite('CPU & Digital Processor workspace', async () => {
   } finally { await browser.close(); }
 });
 
+suite('CPU schematic cross-level cycle replay',async()=>{
+  const {browser,page,errs}=await launch(TARGET);
+  page.setDefaultTimeout(4500);
+  const part=id=>page.locator('#dgBoard g[data-id="'+id+'"]');
+  const seek=at=>page.locator('#dgCycle').evaluate((el,i)=>{
+    el.value=i;el.dispatchEvent(new Event('change'));
+  },at);
+  const note=()=>page.innerText('#dgNote');
+  const view=()=>page.innerText('#cpu-view');
+  try{
+    await visitTab(page,'cpu');
+    await page.evaluate(()=>{
+      cpuGo('sim');
+      ui('cpuAsm').value=['ADDI x1,x0,5','ADDI x2,x1,2','ADD x3,x1,x2','XORI x4,x3,4',
+        'SW x4,0(x0)','LW x5,0(x0)','ADD x6,x5,x1'].join('\n');
+      ui('cpuAsm').dispatchEvent(new Event('input'));
+      cpuGo('schematic');
+    });
+    await page.click('#dgRun');
+    const limit=Number(await page.getAttribute('#dgCycle','max'));
+    check('program ends on a recorded cycle with a matching reference',limit===12&&/reference matched/.test(await note()),[limit,await note()]);
+    await seek(5);
+    await part(9).click();
+    check('EX A forwards WB while B forwards MEM',/A ← WB · B ← MEM/.test(await view()));
+    await page.click('#dgCpuGate');
+    check('live forwarding sheet uses WB selector 2',/op_a = 5/.test(await note())&&/0x2/.test(await part(5).textContent()),await note());
+    await page.click('#dgLvl2');
+    check('transistor output mux selects WB',await page.innerText('#txS')==='Sel=1'&&/OUT = 1/.test(await view()));
+    await page.click('#dgPrevCycle');
+    check('rewind follows MEM at cycle four',await page.innerText('#txS')==='Sel=0'&&/A ← MEM/.test(await view())&&/OUT = 1/.test(await view()));
+    await page.click('#txStep');
+    check('step replays without growing history',await page.inputValue('#dgCycle')==='5'&&+await page.getAttribute('#dgCycle','max')===limit);
+    await page.click('#txCpu');
+    await part(11).dblclick();
+    check('ALU sees both forwarded operands',/sum = 12/.test(await note()),await note());
+    await page.click('#dgCpuStep');
+    check('XORI supplies the immediate to AddSub with a preview label',/sum = 16/.test(await note())&&/AddSub preview/.test(await view()),await note());
+    await page.click('#dgLvl2');
+    await page.click('[data-bit="2"]');
+    check('CMOS observes the same immediate bit',await page.innerText('#txB')==='B=1');
+    await page.click('#txLayout');
+    const count=await page.locator('#txSvg [data-mos]').count();
+    check('mirror adder layout has all devices, three contacts each and two body taps',
+      count===28&&await page.locator('[data-terminal]').count()===3*count+2&&await page.isVisible('[data-net="cout"]'));
+    await page.locator('#txSvg [data-mos="Mp1"]').click();
+    check('layout device opens transistor inspector',/MOSFET Mp1/.test(await view()));
+    await page.click('#txSch');
+    check('MOS selection survives switch to schematic',/MOSFET Mp1/.test(await view()));
+    await page.click('#txLayout');
+    await page.locator('[data-net="cin"]').click();
+    await page.click('#dgPrevCycle');
+    check('cycle rewind preserves metal selection and bit',/Net CIN/.test(await view())&&await page.inputValue('#txBit')==='2');
+    await page.click('[data-cell="Xor"]');
+    check('XOR layout has its own eight-device network',await page.locator('#txSvg [data-mos]').count()===8&&!await page.locator('[data-net="cin"]').count());
+    await page.click('#txBack');
+    await part(4).click();
+    await page.click('[data-gbit="0"]');
+    await page.click('#dgFull');
+    await part(4).dblclick();
+    await page.click('#txLayout');
+    await seek(3);
+    check('nested stick view restores parent-slice inputs and breadcrumbs',await page.innerText('#txB')==='B=1'&&await page.isVisible('[data-path="0"]'));
+    await seek(4);
+    check('nested instance follows parent on seek',await page.innerText('#txB')==='B=0');
+    await page.click('#txCpu');
+    await part(14).dblclick();
+    await seek(8);
+    check('store changes visible memory',/rdata = 8/.test(await note()),await note());
+    await page.click('#dgPrevCycle');
+    check('rewind undoes the store',/rdata = 0/.test(await note()),await note());
+    await page.click('#dgCpuStep');
+    check('replay restores the stored word',/rdata = 8/.test(await note()),await note());
+    await page.click('#dgTop');
+    await seek(0);
+    check('cycle zero clears old pipeline state',await page.isDisabled('#dgPrevCycle')&&/idle/.test(await part(11).textContent()));
+    await page.click('#dgReplay');
+    await page.waitForFunction(()=>Number(ui('dgCycle').value)>0);
+    await page.click('#dgReplay');
+    check('automatic replay pauses in history',/Replay/.test(await page.innerText('#dgReplay'))&&+await page.inputValue('#dgCycle')<limit);
+    await page.click('#dgLatest');
+    check('latest returns to the completed reference',/reference matched/.test(await note())&&await page.isDisabled('#dgStep'));
+    await page.click('#dgWave');
+    check('wave count is unchanged after repeated seeks',(await page.innerText('#cpuAt')).includes('of '+limit));
+    await page.click('#cpuBack');
+    await page.click('#dgReset');
+    check('reset discards history',await page.getAttribute('#dgCycle','max')==='0');
+    await page.evaluate(()=>{
+      cpuGo('sim');
+      ui('cpuAsm').value='loop: ADDI x1,x1,1\nSW x1,0(x0)\nJAL x0,loop';
+      ui('cpuAsm').dispatchEvent(new Event('input'));
+      cpuGo('schematic');
+    });
+    await page.click('#dgRun');
+    await page.click('#dgRun');
+    await part(14).dblclick();
+    const end=await note();
+    await seek(4096);
+    check('rolling history retains the previous RAM image after 8192 cycles',
+      /rdata = 1638/.test(end)&&/rdata = 819/.test(await note())&&await page.isDisabled('#dgPrevCycle'),[end,await note()]);
+    await page.click('#dgLatest');
+    await page.click('#dgCpuStep');
+    check('continuing from latest advances the replay window',
+      await page.inputValue('#dgCycle')==='8193'&&await page.getAttribute('#dgCycle','min')==='4097');
+    check('cycle replay has no page exceptions',!errs.length,errs.join(' · '));
+  }finally{await browser.close();}
+});
+
 suite('CPU schematic hierarchy and live probes',async()=>{
   const {browser,page,errs}=await launch(TARGET);
   page.setDefaultTimeout(4000);

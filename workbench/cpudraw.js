@@ -19,10 +19,10 @@ const CpuDraw=(()=>{
   const button=(id,label,disabled=false)=>'<button id="dg'+id+'"'+(disabled?' disabled':'')+'>'+label+'</button>';
   const text=(x,y,label,color='var(--text)',size=12)=>'<text x="'+x+'" y="'+y+'" font-size="'+size+'" fill="'+color+'">'+esc(label)+'</text>';
   const valOf=(ref,pr)=>ref&&pr?(ref.out&&pr.vo?.[ref.id]?pr.vo[ref.id][ref.out]:pr.v[ref.id])>>>0:0;
-  const pinSig=(n,k)=>probe?.pin(n,k)>>>0;
-  function txIn(n){
-    const pin=(...names)=>pinSig(n,names.find(k=>Object.hasOwn(n.i,k)));
-    return {type:n.t,width:n.w,a:pin('a','d'),b:pin('b'),c:pin('c'),d:pin('d'),sel:pin('sel','we','en'),value:probe?.v[n.id]||0,addr:pin('r1','addr')};
+  const pinSig=(n,k,pr=probe)=>pr?.pin(n,k)>>>0;
+  function txIn(n,pr=probe){
+    const pin=(...names)=>pinSig(n,names.find(k=>Object.hasOwn(n.i,k)),pr);
+    return {type:n.t,width:n.w,a:pin('a','d'),b:pin('b'),c:pin('c'),d:pin('d'),sel:pin('sel','we','en'),value:pr?.v[n.id]||0,addr:pin('r1','addr')};
   }
   const supply=()=>cpuNodes[settings.node]?.vdd||1.8;
   let lastHit,hover;
@@ -103,31 +103,65 @@ const CpuDraw=(()=>{
     if(st.bit!=null)activeBit=st.bit;
     draw();
   }
-  function refreshBinding(){
-    live=syncCpuLive(gateCpuId);
-    const top=d.find(s=>s.id===(navStack[0]?.id||sheet)),sim=run.sim;
-    memory={};
-    for(const p of top.n){
-      if(p.t==='RegFile')memory[p.id]=sim.regs;
-      if(p.t==='ROM'&&gateCpuId===3)memory[p.id]={[live.pc_idx]:sim.active?.IF?.word||0};
-      if(p.t==='RAM')memory[p.id]=Object.fromEntries(Array.from({length:16},(_,j)=>[j,sim.mem[((sim.active?.MEM?.addr>>>2)&~15)+j]]));
-      if(p.t==='Register')memory[p.id]=gateCpuId===2?sim.active?.IF?.pc||0:sim.active?.WB?.val||0;
+  // Capture all ports from the same cycle. EX operands include bypasses,
+  // whereas the register inputs of the forwarding mux precede WB writes.
+  function signals(s){
+    const {IF:f,ID:i,EX:x,MEM:m,WB:w}=s?.active||{IF:s?.prog[0]};
+    const source=pin=>s?.bypass?.find(pair=>pair[1]===pin)?.[0]||'RF';
+    const srcA=source('A'),srcB=source('B');
+    const useImm=!!x&&x.f!=='R'&&x.f!=='B',operand=useImm?x.imm:x?.b;
+    const pc=f?.pc??s?.pc??0,write=!!w?.rd&&!w.trap;
+    const pins=[null,
+      {pc,target:x?.target||0,taken:+!!x?.taken},
+      {next_pc:s?.pc||0,en:+!s?.stall},
+      {pc_idx:pc>>>2&15},{word:i?.word||0},
+      {rs1:i?.rs1||0,rs2:i?.rs2||0,rd:w?.rd||0,wd:w?.val||0,we:+write},
+      {word:i?.word||0},
+      {rs1:i?.rs1||0,rs2:i?.rs2||0,ex_rd:x?.rd||0,ex_load:+(x?.f==='L'&&!!x.size),mem_rd:m?.rd||0,fwd:+!!s?.forwarding},
+      {a:x?.a||0,b:x?.b||0,f3:(x?.word>>>12)&7},
+      {reg_a:s?.regA||0,mem_v:m?.val||0,wb_v:w?.val||0,fwd:['RF','MEM','WB'].indexOf(srcA)},
+      {reg_b:x?.b||0,imm:x?.imm||0,use_imm:+useImm},
+      {a:x?.a||0,b:operand||0,sub:+(x?.op==='SUB')},
+      {a:x?.a||0,b:x?.b||0},{base:x?.a||0,off:x?.imm||0},
+      {addr:(m?.size?m.addr>>>2:0)&15,wdata:m?.b||0,we:+(m?.f==='S'&&!m.trap)},
+      {alu_y:(w?.size?w.addr:w?.val)||0,mem_y:w?.f==='L'&&w.size?w.val:0,is_ld:+(w?.f==='L'&&!!w.size)},
+      {val:w?.val||0,trap:+!!w?.trap}
+    ];
+    return {pins,srcA,srcB,operand,useImm,f,i,x,m,w};
+  }
+  function binding(id,sh){
+    const sim=run?.sim,{pins,f,m,w}=signals(sim),input=pins[id],state={};
+    for(const p of sh.n){
+      if(p.t==='RegFile')state[p.id]=sim?.regs||{};
+      if(p.t==='ROM'&&id===3)state[p.id]={[input.pc_idx]:f?.word||0};
+      if(p.t==='RAM')state[p.id]=Object.fromEntries(Array.from({length:16},(_,j)=>[j,sim?.mem[((m?.size?m.addr>>>2:0)&~15)+j]||0]));
+      if(p.t==='Register')state[p.id]=id===2?f?.pc||0:w?.val||0;
     }
+    return {input,state};
+  }
+  function refreshBinding(){
+    const top=d.find(s=>s.id===(navStack[0]?.id||sheet));
+    ({input:live,state:memory}=binding(gateCpuId,top));
     for(const frame of navStack){
       frame.live=live;frame.mem=memory;
-      live=instance(frame,D.compile(d,frame.id).evaluate(live||{},memory));
+      live=instance(frame,D.compile(d,frame.id).evaluate(live,memory));
       memory=memory[frame.part]||{};
     }
   }
-  function syncCpuLive(id){
-    const s=run?.sim,a=s?.active||{},f=a.IF,i=a.ID,x=a.EX,m=a.MEM,w=a.WB;
-    return [,{pc:s?.pc||0,target:x?.target||0,taken:+(!!x?.taken)},{next_pc:s?.pc||0,en:s?.stall?0:1},{pc_idx:(f?.pc||0)>>>2&15},{word:i?.word||0},
-      {rs1:i?.rs1??0,rs2:i?.rs2??0,rd:w?.rd||0,wd:w?.val||0,we:+(!!(w?.rd&&!w?.trap))},i?{word:i.word>>>0}:null,
-      i?{rs1:i.rs1,rs2:i.rs2,ex_rd:x?.rd||0,ex_load:+(x?.f==='L'&&!!x?.size),mem_rd:m?.rd||0,fwd:+!!settings.forwarding}:null,
-      x&&x.f==='B'?{a:x.a>>>0,b:x.b>>>0,f3:(x.word>>>12)&7}:null,{reg_a:x?.a||0,mem_v:m?.val||0,wb_v:w?.val||0,fwd:0},
-      {reg_b:x?.b||0,imm:x?.imm||0,use_imm:x?.f==='R'||x?.f==='B'?0:1},{a:x?.a||0,b:x?.op==='ADDI'?x.imm:x?.b||0,sub:+(x?.op==='SUB')},
-      {a:x?.a||0,b:x?.b||0},{base:x?.a||0,off:x?.imm||0},{addr:(m?.addr||0)>>>2&15,wdata:m?.b||0,we:+(m?.f==='S')},
-      {alu_y:w?.val||0,mem_y:m?.val||0,is_ld:+(!!w?.size)},{val:w?.val||0,trap:+(!!w?.trap)}][id]||null;
+  function stageLabel(id){
+    const {f,i,x,m,w,srcA,srcB,useImm,operand}=signals(run?.sim);
+    const [stage,ins]=id>=15?['WB',w]:id===14?['MEM',m]:id>=8?['EX',x]:id>=4?['ID',i]:['IF',f];
+    let label=stage+' · '+(ins?.text||'idle');
+    if(x&&stage==='EX'){
+      label+=' · A ← '+srcA+' · B ← '+(useImm?'imm':srcB);
+      if(id===11){
+        label+=' · A 0x'+cpuHex(x.a)+' · B 0x'+cpuHex(operand)+' · EX 0x'+cpuHex(x.size?x.addr:x.val);
+        if(!['ADD','ADDI','SUB'].includes(x.op))label+=' · AddSub preview';
+      }
+      if(id===13&&x.f==='S')label+=' · store ← '+srcB;
+      if(id===8&&x.f!=='B')label+=' · comparator idle';
+    }
+    return label;
   }
   const openBound=(cid,sid)=>{navStack=[];gateCpuId=cid;go(sid,true);};
   const openAlu=()=>openBound(11,1);
@@ -147,7 +181,71 @@ const CpuDraw=(()=>{
     if(hazard) sim.hazard=hazard.exec;
     if(immgen) sim.immgen=immgen.exec;
     if(fullAlu) sim.fullAlu=fullAlu.exec;
-    return run={signature:config(),unit:alu,alu,branch,hazard,immgen,fullAlu,sim,ref,waves:[],error:''};
+    run={signature:config(),unit:alu,alu,branch,hazard,immgen,fullAlu,sim,ref,frames:[],error:'',
+      get waves(){
+        return this.frames.filter(f=>f.wave&&f.sim.cycle<=this.sim.cycle).slice(-4096).map(f=>f.wave);
+      }};
+    record(run);
+    return run;
+  }
+  // The simulator replaces its pipeline records each tick. Arrays are
+  // mutable: copy the registers and trace, and share RAM until a store.
+  function capture(s,prev){
+    return {...s,trace:s.trace.slice(),regs:s.regs.slice(),
+      mem:prev&&s.active?.MEM?.f!=='S'?prev.mem:s.mem.slice()};
+  }
+  function record(r){
+    const prev=r.frames.at(-1);
+    r.frames.push({sim:capture(r.sim,prev?.sim),ref:capture(r.ref,prev?.ref),
+      error:r.error,wave:r.sim.cycle?cpuSnapshot(r.sim):null});
+    if(r.frames.length>4097)r.frames.shift();
+  }
+  function restoreCycle(r,at){
+    const frame=r.frames[at-r.frames[0].sim.cycle];
+    if(!frame)return;
+    for(const k of ['sim','ref'])r[k]=capture(frame[k]);
+    r.error=frame.error;
+  }
+  function moveCpu(at){
+    if(at==null)return advance(1,false);
+    restoreCycle(run,at);
+    if(sheet&&gateCpuId)refreshBinding();
+    message='';
+  }
+  function timeline(seek){
+    if(!run)return;
+    const first=run.frames[0].sim.cycle,last=run.frames.at(-1).sim.cycle,now=run.sim.cycle;
+    const bar=document.createElement('div');
+    bar.className='dg-time';
+    bar.innerHTML=button('PrevCycle','◀ Back',now===first)+
+      button('Replay','▶ Replay',last===first)+
+      '<input type="range" id="dgCycle" aria-label="CPU cycle" min="'+first+'" max="'+last+'" value="'+now+'"'+(first===last?' disabled':'')+'>'+
+      '<output id="dgPosition">C'+now+' / '+last+'</output>'+button('Latest','Latest',now===last)+
+      '<small>'+(first?'Last 4096 cycles · ':'')+(now<last?'History':run.error?'Mismatch':run.sim.done?'Complete':'Live')+'</small>';
+    root.firstElementChild.after(bar);
+    const slider=ui('dgCycle'),play=ui('dgReplay');
+    const step=ui('txStep')||ui('dgCpuStep');
+    if(step)step.disabled=!!(run.sim.done||run.error);
+    slider.oninput=()=>ui('dgPosition').textContent='C'+slider.value+' / '+last;
+    slider.onchange=()=>{seek(+slider.value);ui('dgCycle')?.focus({preventScroll:true});};
+    bind('PrevCycle',()=>seek(now-1));
+    bind('Latest',()=>seek(last));
+    // Each render replaces the controls. An old timer cannot advance
+    // another sheet or a different program.
+    play.onclick=()=>{
+      let pos=now===last?first:now;
+      const tick=()=>{
+        seek(pos);
+        const btn=ui('dgReplay');
+        if(!btn||pos===last)return;
+        btn.textContent='Ⅱ Pause';
+        const timer=setTimeout(()=>{
+          if(btn.isConnected&&btn.getClientRects().length){pos++;tick();}
+        },350);
+        btn.onclick=()=>{clearTimeout(timer);seek(pos);};
+      };
+      tick();
+    };
   }
   function hitBreak(s){
     const b=brk.trim().toLowerCase();
@@ -160,18 +258,20 @@ const CpuDraw=(()=>{
   }
   function advance(count,paint=true){
     try{
-      const r=prepare(),s=r.sim;
-      let stopped='';
+      const r=prepare();
+      let s=r.sim,stopped='';
       for(let i=0;i<count&&!s.done&&!r.error;i++){
-        cpuStepSim(s);cpuStepSim(r.ref);
-        r.waves.push(cpuSnapshot(s));
-        const a=s.active.EX,b=r.ref.active.EX;
-        if(a?.val!==b?.val) r.error='Mismatch at '+cpuHex(a.pc)+' · '+a.text+' produced '+fmt(a.val)+', expected '+fmt(b.val);
-        else if(a?.taken!==b?.taken) r.error='Branch Mismatch at '+cpuHex(a.pc)+' · '+a.text+' taken='+!!a.taken+', expected '+!!b.taken;
-        else if(s.stall!==r.ref.stall) r.error='Hazard Mismatch at cycle '+s.cycle+' · stall='+!!s.stall+', expected '+!!r.ref.stall;
+        if(s.cycle<r.frames.at(-1).sim.cycle){restoreCycle(r,s.cycle+1);s=r.sim;}
+        else{
+          cpuStepSim(s);cpuStepSim(r.ref);
+          const a=s.active.EX,b=r.ref.active.EX;
+          if(a?.val!==b?.val) r.error='Mismatch at '+cpuHex(a.pc)+' · '+a.text+' produced '+fmt(a.val)+', expected '+fmt(b.val);
+          else if(a?.taken!==b?.taken) r.error='Branch Mismatch at '+cpuHex(a.pc)+' · '+a.text+' taken='+!!a.taken+', expected '+!!b.taken;
+          else if(s.stall!==r.ref.stall) r.error='Hazard Mismatch at cycle '+s.cycle+' · stall='+!!s.stall+', expected '+!!r.ref.stall;
+          record(r);
+        }
         if(count>1&&!r.error&&hitBreak(s)){stopped='Breakpoint hit ('+brk+') at cycle '+s.cycle;break;}
       }
-      r.waves=r.waves.slice(-4096);
       if(sheet&&gateCpuId)refreshBinding();
       message=stopped||(count>1&&!s.done&&!r.error?'Paused after 4096 cycles. Run to continue.':'');
     }catch(e){message=e.message;}
@@ -200,17 +300,17 @@ const CpuDraw=(()=>{
     return '<svg class="dg-topology" viewBox="0 0 '+(cols.length*78-13)+' '+height+'" aria-label="'+esc(s.name)+' gates">'+links+nodes+'</svg>';
   }
   function blockPreview(id){
-    const s=blockSheet(id),pins=syncCpuLive(id);
+    const s=blockSheet(id),pins=signals(run?.sim).pins[id];
     if(!s)return '';
-    return topology(s)+(pins?icTable(['Input','Live'],D.inputs(s).filter(n=>Object.hasOwn(pins,n.name)).map(n=>[n.name,fmt(pins[n.name],n.w)])):'<small>Idle · sheet test inputs</small>');
+    return topology(s)+'<small>'+esc(stageLabel(id))+'</small>'+(pins?icTable(['Input','Live'],D.inputs(s).filter(n=>Object.hasOwn(pins,n.name)).map(n=>[n.name,fmt(pins[n.name],n.w)])):'<small>Idle · sheet test inputs</small>');
   }
   function cpuMap(){
-    const s=run?.sim, a=s?.active||{IF:s?.prog[0]}, {IF:f,ID:i,EX:x,MEM:m,WB:w}=a;
+    const s=run?.sim,{f,i,x,m,w,operand,srcA,srcB}=signals(s);
     const stall=s?.stall,flush=s?.redirect,pipe=settings.stages===5;
-    const op=x?.op,operand=x?.f==='R'||x?.f==='B'?x.b:x?.imm;
+    const op=x?.op;
     const add=['ADD','ADDI','SUB'].includes(op);
     const control=x?.f==='B'||op==='JAL'||op==='JALR';
-    const fromReg=pin=>!s?.bypass?.some(([,p])=>p===pin);
+    const fromReg=pin=>(pin==='A'?srcA:srcB)==='RF';
     const blocks=[],links=[];
     const bxy='|28,76,Next PC|28,202,PC|28,328,Instruction ROM|246,76,Control|246,202,Registers|246,328,Immediate ↗|246,454,Interlock ↗|480,76,Branch / jump ↗|480,202,Operand A|480,328,Operand B|686,202,ALU ↗|686,454,MUL / DIV|908,202,Load / store|908,328,Data RAM|1134,202,Writeback MUX|1134,76,Retire'.split('|');
     const b=(id,v,inf,act,tone=cyan)=>{const [X,Y,nm]=bxy[id].split(',');blocks.push({id,X:+X,Y:+Y,name:nm,value:v,info:inf,active:!!act,tone});};
@@ -226,13 +326,13 @@ const CpuDraw=(()=>{
     b(10,fmt(operand),'Register B or immediate',x);
     b(11,fmt(x?.size?x.addr:x?.val),x?.text,x&&!/^(MUL|DIV|REM)/.test(op),add?gold:cyan);
     b(12,fmt(x?.val),op,x&&/^(MUL|DIV|REM)/.test(op));
-    b(13,fmt(m?.addr),m?.text,m?.size);
+    b(13,fmt(x?.addr),x?.text,x?.size);
     b(14,fmt(m?.f==='S'?m.b:m?.val),m?.size+' bytes',m?.size);
     b(15,fmt(w?.val),w?.text,w?.rd&&!w.trap);
     b(16,w?.trap||w?.op,w?.text,w,w?.trap?red:cyan);
     const wire=(path,active,group='data',color=cyan)=>links.push({path,active,group,color});
     const wp='M105 140V202|M105 266V328|M182 360H211V108H246|M211 234H246|M211 360H246|M400 108H480|M480 95H445V36H105V76|M400 234H480|M400 244H426V342H480|M400 360H480|M634 234H686|M634 360H658V250H686|M840 234H908|M985 266V328|M1062 360H1098V250H1134|M840 212H865V168H1110V220H1134|M1211 202V140|M1288 234H1312V585H12V175H323V202|M246 486H194V253H182|M634 246H644V475H686|M634 370H644V494H686|M840 486H875V168'.split('|');
-    const wa=[f,f,i,i,i,control,x?.taken,x&&fromReg('A'),(x?.f==='R'||x?.f==='B')&&fromReg('B'),x&&x.f!=='R'&&x.f!=='B',x,x,m?.size,m?.size,m?.size&&m.f==='L',w&&!w.size,w,w?.rd&&!w.trap,stall,blocks[11].active,blocks[11].active,blocks[11].active];
+    const wa=[f,f,i,i,i,control,x?.taken,x&&fromReg('A'),(x?.f==='R'||x?.f==='B')&&fromReg('B'),x&&x.f!=='R'&&x.f!=='B',x,x,x?.size,m?.size,m?.size&&m.f==='L',w&&!w.size,w,w?.rd&&!w.trap,stall,blocks[11].active,blocks[11].active,blocks[11].active];
     wp.forEach((p,k)=>wire(p,wa[k],k===5||k===6||k===18?'control':'data',k===5?blue:k===6?red:k===18?gold:cyan));
     for(const [j,stage] of ['MEM','WB'].entries()) for(const [k,pin] of ['A','B'].entries()){
       if(pipe&&settings.forwarding) wire('M'+(j?1210:1050)+' 266V'+(555-j*16-k*7)+'H'+(448+j*10+k*5)+'V'+(216+126*k)+'H480',s?.bypass?.some(([s,p])=>s===stage&&p===pin&&(pin==='A'||x.f!=='S')),'bypass',gold);
@@ -473,12 +573,21 @@ const CpuDraw=(()=>{
     openBound(id,sh.id);
   }
   function cpuTxData(id){
-    const s=run?.sim,a=s?.active||{},f=a.IF,i=a.ID,x=a.EX,m=a.MEM,w=a.WB,opB=x?.f==='R'||x?.f==='B'?x.b:x?.imm;
-    const meta='|Add,Next_PC,32|Register,PC,32|ROM,Instr_ROM,32|Nand,Control_PLA,7|RegFile,Registers,32|Mux,ImmGen,32|And,Interlock,1|Xor,Branch_Cmp,32|Mux,OpA_MUX,32|Mux,OpB_MUX,32|Add,ALU,32|Mul,MUL_DIV,32|Add,LSU_Adder,32|RAM,Data_RAM,32|Mux,WB_MUX,32|Register,Retire,32'.split('|')[id];
-    if(!meta)return null;
-    const [type,partName,bw]=meta.split(',');
-    const vals=[,[s?.pc||0,4,0],[f?.pc||0,0,1],[f?.word||0,0,1],[i?.word||0,(i?.word||0)>>>1,0],[s?.regs[i?.rs1||0]||0,s?.regs[i?.rs2||0]||0,+(!!w?.rd&&!w.trap)],[i?.word||0,i?.imm||0,1],[s?.stall?1:0,1,0],[x?.a||0,x?.b||0,x?.taken?1:0],[x?.a||0,m?.val||0,0],[x?.b||0,x?.imm||0,x?.f==='R'||x?.f==='B'?0:1],[x?.a||0,opB||0,x?.op==='SUB'?1:0],[x?.a||0,x?.b||0,0],[x?.a||0,x?.imm||0,0],[m?.val||0,m?.b||0,m?.size?1:0],[w?.val||0,m?.val||0,w?.size?1:0],[w?.val||0,0,1]][id];
-    return {type,partName,sheetName:blockSheet(id)?.name||'Gates',node:settings.node,width:+bw,a:vals[0],b:vals[1],sel:vals[2],value:vals[0],addr:id===14?m?.addr>>>2:id===3?f?.pc>>>2:i?.rs1||0,block:id,bit:activeBit,cycle:s?.cycle||0,instr:x?.text||f?.text||''};
+    const partName='|Next_PC|PC|Instr_ROM|Control_PLA|Registers|ImmGen|Interlock|Branch_Cmp|OpA_MUX|OpB_MUX|ALU|MUL_DIV|LSU_Adder|Data_RAM|WB_MUX|Retire'.split('|')[id];
+    if(!partName)return;
+    const sh=blockSheet(id);
+    if(!sh)return;
+    const {input,state}=binding(id,sh);
+    const base={partName,sheetName:sh.name,node:settings.node,block:id,bit:activeBit,cycle:run?.sim?.cycle||0,instr:stageLabel(id)};
+    // Composite tabs use the block's input bus. Other blocks start on
+    // their output stage, with exactly the pins a gate double-click sees.
+    if(id===11)return {...base,type:'Add',width:32,a:input.a,b:input.b,sel:input.sub};
+    if(id===4)return {...base,type:'And',width:7,a:input.word};
+    try{
+      const pr=D.compile(d.includes(sh)?d:[...d,sh],sh.id).evaluate(input,state);
+      const p=sh.n.filter(isGateTx).at(-1);
+      if(p)return {...base,...txIn(p,pr)};
+    }catch(e){say(e.message);}
   }
   function gatePicker(s,selected,cpu){
     return {
@@ -490,7 +599,7 @@ const CpuDraw=(()=>{
         const p=find(key);
         if(p){sel=key;selSet=new Set([key]);selWire=null;openTxPart(p,layout);}
       },
-      blockCells:!!cpu
+      timeline,blockCells:!!cpu
     };
   }
   function openCpuTx(id,layout=false){
@@ -498,16 +607,21 @@ const CpuDraw=(()=>{
     const data=cpuTxData(id);
     if(data){
       data.layout=layout;data.onBit=b=>{activeBit=b;};
-      CmosTx.open(root,{...data,...gatePicker(blockSheet(id),0,id)},toTop=>{if(toTop)go(0);else openCpuGate(id);},()=>{advance(1,false);return cpuTxData(id);});
+      CmosTx.open(root,{...data,...gatePicker(blockSheet(id),0,id)},toTop=>{if(toTop)go(0);else openCpuGate(id);},at=>{moveCpu(at);return cpuTxData(id);});
     }
   }
   function openTxPart(n,layout=false,wire){
     const data=()=>wire?{type:'Buffer',a:pinSig(n,wire),partName:n.name+'.'+wire+' · probe buffer',width:D.ports(d,n).pins[wire]}:txIn(n);
     if(typeof CmosTx==='undefined'||!n)return;
-    const stepFn=gateCpuId?()=>{advance(1,false);const r=run;probe=D.compile(d,sheet).evaluate(live||{},memory);return {...data(),cycle:r.sim.cycle,instr:r.sim.active?.EX?.text||r.sim.active?.IF?.text||''};}:null;
+    const stepFn=gateCpuId?at=>{
+      moveCpu(at);
+      if(!run)return;
+      probe=D.compile(d,sheet).evaluate(live||{},memory);
+      return {...data(),cycle:run.sim.cycle,instr:stageLabel(gateCpuId)};
+    }:null;
     const back=res=>{if(res===true)go(0);else if(typeof res==='number')popStack(res);else draw();};
     CmosTx.open(root,{type:n.t,partName:n.name,sheetName:get().name,path:navStack.map(x=>x.name+(x.bit==null?'':' · B'+x.bit)),node:settings.node,width:n.w,
-      ...data(),...gatePicker(get(),wire?-1:n.id,navStack.length?0:gateCpuId),bit:activeBit,layout,onBit:b=>{activeBit=b;},cycle:run?.sim?.cycle||0,instr:run?.sim?.active?.EX?.text||run?.sim?.active?.IF?.text||''},back,stepFn);
+      ...data(),...gatePicker(get(),wire?-1:n.id,navStack.length?0:gateCpuId),bit:activeBit,layout,onBit:b=>{activeBit=b;},cycle:run?.sim?.cycle||0,instr:stageLabel(gateCpuId)},back,stepFn);
   }
   function inspector(){
     const n=find(sel);
@@ -598,7 +712,7 @@ const CpuDraw=(()=>{
       tip.dataset.part=id;
       tip.innerHTML=sheet?'<strong>'+esc(p.name)+' · '+esc(p.t)+'</strong>'+
         (isGateTx(p)?CmosTx.mini(txIn(p),activeBit<p.w?activeBit:0,supply()):topology(D.child(d,p))||'<p>'+fmt(probe?.v[id],geometry(p).width)+'</p>'):
-        '<strong>'+esc(cpuTxData(id).partName)+'</strong>'+blockPreview(id);
+        '<strong>'+esc(blockSheet(id)?.name||'Block')+'</strong>'+blockPreview(id);
     }
     tip.hidden=false;
     tip.style.left=Math.max(4,Math.min(innerWidth-tip.offsetWidth-6,x+14))+'px';
@@ -885,7 +999,7 @@ const CpuDraw=(()=>{
     const lvlBar='<div class="ic-actions"><small>Level:</small><button id="dgLvl0" '+onCls(top)+'>1. Arch</button> › '+stackHtml+
       '<button id="dgLvl1" '+onCls(!top)+'>2. Gates'+(top?'':' ('+esc(s.name)+')')+'</button> › <button id="dgLvl2">3. CMOS ↘</button> › <button id="dgLvl3">4. Stick</button>'+
       '<button id="dgXrayBtn" '+onCls(xray)+'>X-Ray</button>'+
-      (!top&&gateCpuId?'<button id="dgCpuStep">Step CPU ⏭</button><small class="u-mut">C'+(run?.sim?.cycle||0)+' · '+esc(run?.sim?.active?.EX?.text||run?.sim?.active?.IF?.text||'idle')+'</small>':'')+'</div>';
+      (!top&&gateCpuId?'<button id="dgCpuStep">Step CPU ⏭</button><small class="u-mut">C'+(run?.sim?.cycle||0)+' · '+esc(stageLabel(gateCpuId))+'</small>':'')+'</div>';
     const pills='<div class="ic-actions"><small>Sheets:</small>'+[[0,'CPU'],...d.map(x=>[x.id,x.name])].map(([id,nm])=>'<button data-go="'+id+'" '+onCls(id===sheet)+'>'+esc(nm)+'</button>').join('')+'</div>';
     const stimBar=!top&&!live?D.inputs(s).slice(0,6).map(n=>n.w===1?'<button data-stim="'+n.id+'">'+esc(n.name)+'='+n.v+'</button>':'<label>'+esc(n.name)+'<input data-stim="'+n.id+'" style="width:68px" value="'+n.v+'"></label>').join(''):'';
     const tpls=[['','+ Template…'],['Ripple4','4-bit Ripple Adder'],['Bht2','2-bit Branch Predictor'],['RegBench','32x32 RegFile ALU'],['ImmGen','RV32I ImmGen'],['FullAlu','Full RV32I ALU']].map(([v,l])=>'<option value="'+v+'">'+l+'</option>').join('');
@@ -910,6 +1024,7 @@ const CpuDraw=(()=>{
       '<p>'+(top?'Editable AddSub (1), BranchCmp (4), HazardUnit (5). Run compares EX, branch and stall against the golden core.':
       'Registers, counters and RAM share the rising edge; ROM is combinational. Critical path FO4/GE updates live.')+'</p>';
     controls(unit);
+    if(top||gateCpuId)timeline(at=>{moveCpu(at);draw();});
     const bar=root.querySelector('.dg-word');
     if(bar){
       const active=bar.querySelector('.dg-on');

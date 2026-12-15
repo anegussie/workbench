@@ -33,7 +33,7 @@ function cpuDecode(word,pc=0,isa='RV32I') {
   const rd = 'RIHLUJ'.includes(f) ? word>>>7 & 31 : 0;
   const rs1 = 'RIHLSB'.includes(f) ? word>>>15 & 31 : 0;
   const rs2 = 'RSB'.includes(f) ? word>>>20 & 31 : 0;
-  const imm = f==='J' ? (word>>31<<20 | word&0xff000 | word>>9&2048 | word>>20&1022)
+  const imm = f==='J' ? (word>>31<<20 | word&0xff000 | word>>9&2048 | word>>20&2046)
     : f==='B' ? (word>>31<<12 | word<<4&2048 | word>>20&2016 | word>>7&30)
     : f==='S' ? (word>>25<<5 | word>>7&31) : f==='U' ? word&-4096
     : f==='H' ? word>>20&31 : word>>20;
@@ -180,6 +180,7 @@ function cpuStepSim(s) {
     return s.regs[r];
   }
   const xi=x&&s.immgen&&!'RFT'.includes(x.f)?{...x,imm:x.f==='H'?s.immgen(x.word)&31:s.immgen(x.word)}:x;
+  s.regA=xi?s.regs[xi.rs1]||0:0; // EX register port before forwarding and WB
   const ex=xi?cpuExecute(xi,read(xi.rs1,'A'),read(xi.rs2,'B')):null;
   if (s.fullAlu && ex) {
     const code={ADD:0,ADDI:0,SUB:1,SLL:2,SLLI:2,SLT:3,SLTI:3,SLTU:4,SLTIU:4,XOR:5,XORI:5,SRL:6,SRLI:6,SRA:7,SRAI:7,OR:8,ORI:8,AND:9,ANDI:9}[ex.op];

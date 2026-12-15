@@ -136,15 +136,70 @@ const CmosTx=(()=>{
     }
     return {svg,box:'0 0 '+left+' '+ht,width:left};
   }
-  function stickSvg(t,a,b,sel,outVal,vdd){
-    const g1=a?cyan:red,g2=b?cyan:red,go=outVal?cyan:dim;
-    const cols=t==='Not'?[['A='+a,g1,240,a]]:[['A='+a,g1,190,a],['B='+b,g2,330,b],...(t==='And'||t==='Or'||/Mux|RAM|Reg/.test(t)?[['S='+sel,sel?cyan:red,470,sel]]:[])];
-    const r=(x,y,w,h,f,ex='')=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" fill="'+f+'"'+ex+'/>';
-    return r(50,54,560,106,'rgba(238,179,81,.09)',' rx="8" stroke="#eeb351" stroke-dasharray="5 4"')+txt(58,70,'N-Well (PMOS)',gold,10)+
-      r(50,24,560,14,'#4f83f1')+txt(58,35,'M1 VDD '+vdd+'V','#fff',10)+r(50,324,560,14,'#4f83f1')+txt(58,335,'M1 GND','#fff',10)+
-      r(110,96,440,24,'#38a169',' rx="4"')+txt(116,112,'P-Diff','#000',10)+r(110,236,440,24,'#d69e2e',' rx="4"')+txt(116,252,'N-Diff','#000',10)+
-      cols.map(([lb,cl,x,v])=>r(x,72,14,214,cl,' rx="2"')+txt(x+7,68,lb,cl,11,'middle')+r(x-34,103,10,10,'#fff')+r(x-34,243,10,10,'#fff')+r(x-2,v?234:94,18,28,'none',' rx="3" stroke="'+cyan+'" stroke-width="2.5"')).join('')+
-      '<path d="M510 108V248M510 178H590" stroke="'+go+'" stroke-width="5" fill="none"/>'+txt(596,182,'OUT='+outVal,go,12);
+  // Align complementary gates. Each FET gets an isolated diffusion island.
+  // P and N terminal columns have distinct offsets so vertical M1 runs
+  // can cross any horizontal M2 track without connecting except at a via.
+  function stickSvg(cell,selected,net,vdd){
+    const cols=[],tracks=new Map(),contacts=[];
+    let labels='';
+    const colors={poly:'#f07178',p:'#4fb783',n:'#dfaa4a',m1:'#669aff',m2:'#ac92ee'};
+    const rect=(x,y,w,h,fill,extra='')=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" fill="'+fill+'" '+extra+'/>';
+    for(const dev of cell.devices){
+      const row=dev.p?'p':'n';
+      let col=cols.find(c=>c.g===dev.g&&!c[row]);
+      if(!col){col={g:dev.g};cols.push(col);}
+      col[row]=dev;
+      for(const k of ['g','s','d']){
+        const key=dev[k];
+        if(key!=='0'&&key!=='vdd'&&!tracks.has(key))tracks.set(key,144+tracks.size*22);
+      }
+    }
+    const w=194+cols.length*96,h=266+tracks.size*22;
+    tracks.set('vdd',23);tracks.set('0',h-23);
+    let svg=rect(8,42,w-16,85,'rgba(79,183,131,.07)','rx="5" stroke="'+colors.p+'" stroke-dasharray="5 4"')+
+      txt(16,59,'N-Well (PMOS)',colors.p,11)+txt(16,h-54,'P-Substrate (NMOS)',colors.n,11);
+    const matches=dev=>[dev.g,dev.s,dev.d].includes(net);
+    cols.forEach((col,i)=>{
+      const x=155+i*96;
+      for(const dev of [col.p,col.n]){
+        if(!dev)continue;
+        const {name,p,g,s,d,on}=dev,y=p?87:h-87,off=p?32:18,dir=p?1:-1;
+        const highlight=selected===name||matches(dev);
+        labels+=txt(x,y-dir*22+(p?0:8),name+' · '+g.toUpperCase(),on?cyan:dim,12,'middle');
+        svg+='<g data-mos="'+name+'" data-gate="'+g+'" data-source="'+s+'" data-drain="'+d+'" style="cursor:pointer"><title>'+
+          name+' · G '+g+' · S '+s+' · D '+d+' · '+(on?'ON':'OFF')+'</title>'+
+          rect(x-44,y-34,88,68,highlight?'rgba(238,179,81,.14)':'transparent','rx="5" stroke="'+(highlight?gold:'none')+'" stroke-width="2"')+
+          rect(x-off-8,y-12,off*2+16,24,p?colors.p:colors.n,'rx="2"')+
+          rect(x-5,p?y-17:y-34,10,51,colors.poly)+
+          (on?rect(x-7,y-14,14,28,'none','stroke="'+cyan+'" stroke-width="2"'):'')+'</g>';
+        for(const [pin,key,cx,cy] of [['s',s,x-off,y],['d',d,x+off,y],['g',g,x,y+dir*29]])
+          contacts.push({name,pin,key,x:cx,y:cy});
+      }
+    });
+    const tap=(key,y,c)=>{
+      svg+=rect(w-68,y-10,50,20,c,'rx="3"')+txt(w-43,y+(key==='0'?-17:25),'Tap',dim,10,'middle');
+      contacts.push({key,x:w-43,y,name:'body',pin:key});
+    };
+    tap('vdd',77,colors.n);tap('0',h-87,colors.p);
+    let metal='',vias='';
+    for(const [key,y] of tracks){
+      const high=key===net,rail=key==='vdd'||key==='0',color=high?gold:colors.m2;
+      const label=rail?(key==='vdd'?'VDD '+vdd+' V':'GND'):key.toUpperCase()+(key in cell.v?' = '+cell.v[key]:'');
+      const taps=contacts.filter(c=>c.key===key);
+      metal+='<g data-net="'+key+'" style="cursor:pointer"><title>'+label+' · '+taps.length+' contacts</title>'+
+        rect(10,y-9,w-20,18,'transparent')+txt(17,y+4,label,high?gold:'var(--text)',12)+
+        ln(105,y,w-15,y,color,rail?9:high?5:3)+'</g>';
+      for(const c of taps){
+        svg+=ln(c.x,c.y,c.x,y,high?gold:colors.m1,high?5:3,' pointer-events="none"');
+        vias+='<g data-terminal="'+c.name+'.'+c.pin+'" data-track="'+key+'">'+
+          rect(c.x-4,c.y-4,8,8,'#fff','stroke="#172239"')+
+          rect(c.x-4,y-4,8,8,high?gold:colors.m1,'stroke="#fff" stroke-width="1.3"')+'</g>';
+      }
+    }
+    svg='<g class="tx-devices">'+svg+'</g>'+metal+'<g pointer-events="none">'+vias+'<g stroke="var(--bg2)" stroke-width="3" paint-order="stroke">'+labels+'</g></g>';
+    const legend=[['p','P diffusion'],['n','N diffusion'],['poly','Poly'],['m1','M1'],['m2','M2']].map(([k,label])=>
+      '<span><i style="background:'+colors[k]+'"></i>'+label+'</span>').join('');
+    return {svg,width:w,box:'0 0 '+w+' '+h,legend:'<div class="tx-key">'+legend+'<span>□ Contact / via</span></div>'};
   }
   function vtcSvg(vdd,vin,vout){
     const pts=[];for(let i=0;i<=16;i++){const x=i/16,y=0.5*(1-Math.tanh((x-0.5)*9));pts.push((22+x*136).toFixed(0)+','+(78-y*64).toFixed(0));}
@@ -222,7 +277,7 @@ const CmosTx=(()=>{
     const nd=cpuNodes[ctx.node]||cpuNodes.sky130;
     const L=lMin[ctx.node]||130,Wn=L*3,Wp=L*6,vdd=nd.vdd,w=ctx.width||1;
     const grpMap=cells(ctx);
-    let bit=Math.min(w-1,Math.max(0,ctx.bit||0)),id=grpMap[0][0],selMos=null,layoutMode=!!ctx.layout;
+    let bit=Math.min(w-1,Math.max(0,ctx.bit||0)),id=grpMap[0][0],selMos=null,selNet=null,layoutMode=!!ctx.layout;
     let a,b,sel,qLat,mLat;
     function read(){
       [a,b,sel]=slice(ctx,bit,id);
@@ -234,8 +289,8 @@ const CmosTx=(()=>{
       if(isDff){if(!sel)mLat=a;else qLat=mLat;}
       const cell=circuit(t,a,b,sel,qLat,mLat),tPerBit=cell.devices.length;
       const cellName=tPerBit+'T '+({RegFile:'2R1W RF Bitcell',RAM:'SRAM Bitcell',Register:'Master-Slave DFF',Mux:'TG MUX',Add:'Mirror FA',Xor:'TG-XOR',Xnor:'TG-XNOR',Sense:'Sense Amp'}[t]||t);
-      const view=schematic(cell,selMos),deck=spiceNetlist(cell,nd,L);
-      const outVal=cell.v[id==='Carry'?'cout':cell.out],note=cell.note+' Matching net labels connect stages. Cyan = enabled.';
+      const view=layoutMode?stickSvg(cell,selMos,selNet,vdd):schematic(cell,selMos),deck=spiceNetlist(cell,nd,L);
+      const outVal=cell.v[id==='Carry'?'cout':cell.out],note=layoutMode?'Select a device or metal track to trace connections. Cyan marks enabled gates. Conceptual layout. Dimensions are illustrative.':cell.note+' Matching net labels connect stages. Cyan = enabled.';
       const dm=cell.devices.find(d=>d.name===selMos);
       if(dm){
         dm.type=dm.p?'PMOS':'NMOS';dm.W=dm.p?Wp:Wn;
@@ -251,8 +306,9 @@ const CmosTx=(()=>{
         (ctx.blockCells?'<option value="0">Block cells</option>':'')+
         (ctx.selected===-1?'<option selected disabled>Wire probe</option>':'')+
         ctx.gates.map(([key,name])=>icOption(key,name,ctx.selected)).join('')+'</select></label>':'';
-      const bitStrip=w>1?'<div class="dg-word"><small>A</small>'+
-        Array.from({length:w},(_,j)=>{const i=w-1-j,v=(ctx.a>>>i)&1;return '<button data-bit="'+i+'" '+act(i===bit,'dg-bit')+'>'+v+'</button>';}).join('')+'</div>':'';
+      const bitWord=/RegFile|RAM|ROM/.test(ctx.type)?ctx.value:ctx.a;
+      const bitStrip=w>1?'<div class="dg-word"><small>'+(/RegFile|RAM|ROM/.test(ctx.type)?'Q':'A')+'</small>'+
+        Array.from({length:w},(_,j)=>{const i=w-1-j,v=(bitWord>>>i)&1;return '<button data-bit="'+i+'" '+act(i===bit,'dg-bit')+'>'+v+'</button>';}).join('')+'</div>':'';
       const pathHtml=(ctx.path||[]).map((p,idx)=>'<button data-path="'+idx+'">'+esc(p)+'</button> › ').join('');
       const cellStrip=grpMap.length>1?'<div class="ic-actions"><small>Sub-cell:</small>'+grpMap.map(([ct,lb])=>'<button data-cell="'+ct+'" '+act(id===ct)+'>'+lb+'</button>').join('')+'</div>':'';
       const sx=root.querySelector('.tx-scroll')?.scrollLeft||0;
@@ -265,8 +321,8 @@ const CmosTx=(()=>{
         '<button id="txA">'+(isSram||isRf?'Q':isDff?'D':'A')+'='+a+'</button>'+(!['Not','Buffer','Sense'].includes(t)&&!isSram&&!isRf&&!isDff?'<button id="txB">B='+b+'</button>':'')+
         (isSram||isRf||isMux||isDff||isArith?'<button id="txS">'+(isRf?'WWL':isSram?'WL':isDff?'CLK':isMux?'Sel':'Cin')+'='+sel+'</button>':'')+
         '<span>'+(id==='Carry'?'COUT':'OUT')+' = <strong style="color:var(--cyan)">'+outVal+'</strong> ('+(outVal?vdd:0)+'V)'+(isArith?' · '+(id==='Carry'?'Sum = '+cell.v.y:'Cout = '+cell.v.cout):'')+'</span></div>'+
-        '<div class="dg-layout"><section class="dg-grid"><div class="tx-scroll" style="overflow:auto"><svg id="txSvg" viewBox="'+(layoutMode?'0 0 660 364':view.box)+'" aria-label="CMOS transistors" style="display:block;width:100%;min-width:'+(layoutMode?370:view.width*.84)+'px;max-height:490px">'+(layoutMode?stickSvg(t,a,b,sel,outVal,vdd):view.svg)+'</svg></div><p>'+esc(note)+'</p></section>'+
-        '<aside class="dg-info">'+(dm?'<h4>MOSFET '+esc(dm.name)+' ('+dm.type+')</h4>'+icTable(['Param','Val'],[['State',dm.on?'ON':'OFF'],['Gate',dm.gLabel],['Drain / source',dm.d+' / '+dm.s],['V_GS',dm.vgs],['W/L',dm.W+'/'+dm.L+' nm'],['R_on',dm.on?dm.ron+' Ω':'∞']]):'')+
+        '<div class="dg-layout"><section class="dg-grid"><div class="tx-scroll" style="overflow:auto"><svg id="txSvg" viewBox="'+view.box+'" aria-label="CMOS transistors" style="display:block;width:100%;min-width:'+(view.width*.84)+'px;max-height:490px">'+view.svg+'</svg></div>'+(view.legend||'')+'<p>'+esc(note)+'</p></section>'+
+        '<aside class="dg-info">'+(layoutMode&&selNet?'<h4>Net '+selNet.toUpperCase()+'</h4>'+icTable(['Device','Terminal'],cell.devices.flatMap(d=>['g','s','d'].filter(k=>d[k]===selNet).map(k=>[d.name,k.toUpperCase()]))):'')+(dm?'<h4>MOSFET '+esc(dm.name)+' ('+dm.type+')</h4>'+icTable(['Param','Val'],[['State',dm.on?'ON':'OFF'],['Gate',dm.gLabel],['Drain / source',dm.d+' / '+dm.s],['V_GS',dm.vgs],['W/L',dm.W+'/'+dm.L+' nm'],['R_on',dm.on?dm.ron+' Ω':'∞']]):'')+
         '<h4>Inverter VTC reference</h4>'+vtcSvg(vdd,a,outVal)+'<h4>Silicon & Sizing</h4>'+
         icTable(['Param','Val'],[['Node',nd.name],['L_min',L+' nm'],['Wn/Wp',Wn+'/'+Wp+' nm'],['V_DD',vdd+' V'],['Selected cell',tPerBit+'T'],['Area',areaUm2+' µm²'],['C/E',cFf+' fF · '+eFj+' fJ'],['t_pd',Math.round(nd.fo4Ps*(tPerBit/4))+' ps']])+
         '<p><small>Click any MOSFET for V_GS/R_on.</small></p></aside></div>';
@@ -279,9 +335,18 @@ const CmosTx=(()=>{
       if(q('txB')) q('txB').onclick=()=>{b^=1;render();};if(q('txS')) q('txS').onclick=()=>{sel^=1;render();};
       if(q('txBit')) q('txBit').onchange=e=>setBit(+e.target.value);if(q('txPrev')) q('txPrev').onclick=()=>setBit(bit-1);if(q('txNext')) q('txNext').onclick=()=>setBit(bit+1);
       if(q('txLayout')) q('txLayout').onclick=()=>{layoutMode=true;render();};
-      if(q('txStep')&&onStep) q('txStep').onclick=()=>{const nx=onStep();if(nx){Object.assign(ctx,nx);read();}render();};
-      qa('[data-path]',el=>el.onclick=()=>onBack(+el.dataset.path));qa('[data-cell]',el=>el.onclick=()=>{id=el.dataset.cell;selMos=null;read();render();});
-      qa('[data-bit]',el=>el.onclick=()=>setBit(+el.dataset.bit));qa('[data-mos]',g=>{g.onclick=()=>{selMos=g.dataset.mos;render();};});
+      if(onStep){
+        const move=at=>{
+          const nx=onStep(at);
+          if(nx){Object.assign(ctx,nx);read();}
+          render();
+        };
+        q('txStep').onclick=()=>move();
+        ctx.timeline?.(move);
+      }
+      qa('[data-path]',el=>el.onclick=()=>onBack(+el.dataset.path));qa('[data-cell]',el=>el.onclick=()=>{id=el.dataset.cell;selMos=selNet=null;read();render();});
+      qa('[data-bit]',el=>el.onclick=()=>setBit(+el.dataset.bit));qa('[data-mos]',g=>{g.onclick=()=>{selNet=null;selMos=g.dataset.mos;render();};});
+      qa('[data-net]',el=>el.onclick=()=>{selMos=null;selNet=selNet===el.dataset.net?null:el.dataset.net;render();});
       q('txSpice').onclick=()=>downloadText(ctx.partName+'_'+t.toLowerCase()+'.cir',deck,'text/plain');
       q('txRun').onclick=()=>typeof WorkbenchHub!=='undefined'&&WorkbenchHub.runLocalSpice(deck,q('txMsg'));
       q('txStudio').onclick=()=>{const p=typeof StudioExport!=='undefined'&&StudioExport.importSpice?.(deck);if(p&&typeof SchematicStudio!=='undefined'){p.name=ctx.partName;SchematicStudio.openProject(p);document.querySelector('[data-tab="studio"]')?.click();}};

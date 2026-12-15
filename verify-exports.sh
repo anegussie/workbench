@@ -31,6 +31,16 @@ if (!pw) throw new Error("Playwright not found");
           const transistors = (cells[name].match(/^M\w+/gm)||[]).sort();
           if (new Set(ids).size!==count || ids.sort().join()!==transistors.join())
             throw Error(name+": device list differs from schematic");
+          root.querySelector("#txLayout").click();
+          const tracks=new Set([...root.querySelectorAll("[data-net]")].map(el=>el.dataset.net));
+          const pins=new Map([...root.querySelectorAll("[data-terminal]")].map(el=>[el.dataset.terminal,el.dataset.track]));
+          if (root.querySelectorAll("[data-mos]").length!==count || pins.size!==count*3+2)
+            throw Error(name+": incomplete layout");
+          for(const line of cells[name].split("\n").filter(l=>l.startsWith("M"))){
+            const [dev,d,g,s,bulk]=line.split(" ");
+            for(const [pin,key] of [[dev+".d",d],[dev+".g",g],[dev+".s",s],["body."+bulk,bulk]])
+              if(!tracks.has(key)||pins.get(pin)!==key)throw Error(name+": wrong track for "+pin);
+          }
         }
       }
     } finally { downloadText = save; }

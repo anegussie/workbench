@@ -356,6 +356,14 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 #cpu-view .dg-layout h4{margin:10px 0 5px}
 #cpu-view .dg-layout button{font-size:12px;padding:5px 7px;margin:2px}
 #cpu-view .dg-info{flex:0 0 226px;overflow:auto}
+#cpu-view .dg-time{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0 12px;background:var(--bg2);border:var(--edge);padding:7px 10px;border-radius:9px}
+#cpu-view .dg-time button{font-size:12px;padding:4px 9px}
+#cpu-view #dgCycle{min-width:96px;flex:1 1 140px;width:auto;accent-color:var(--cyan);cursor:pointer;margin:0}
+#cpu-view #dgPosition{font:12px ui-monospace,monospace;color:var(--cyan)}
+#cpu-view .dg-time small{color:var(--muted)}
+#cpu-view .tx-key{display:flex;gap:6px 14px;flex-wrap:wrap;padding:8px 0;color:var(--muted);font-size:12px}
+#cpu-view .tx-key i{display:inline-block;width:11px;height:11px;margin-right:5px;border-radius:2px}
+#cpu-view #txSvg :is([data-net],[data-mos]):hover rect:first-of-type{stroke:var(--cyan)}
 #cpu-view .dg-xray{position:fixed;z-index:99;pointer-events:none;background:var(--bg2);border:1px solid var(--cyan);border-radius:8px;padding:8px;width:min(286px,92vw);max-height:80vh;overflow:hidden;font-size:11px;box-shadow:0 6px 20px rgba(0,0,0,.45)}
 #cpu-view .dg-word{display:flex;align-items:center;overflow-x:auto;gap:2px;padding:4px 0 8px;white-space:nowrap;font-family:ui-monospace,monospace}
 #cpu-view .dg-word button{flex:1 0 16px;margin:0;padding:3px 1px!important}
