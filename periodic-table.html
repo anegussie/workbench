@@ -1491,6 +1491,7 @@ body[data-theme=light] .flag{color:var(--text)}
 <script src="workbench/cpudraw.js"></script>
 <script src="workbench/cpu.js"></script>
 <script src="workbench/projects.js"></script>
+<script src="workbench/hub.js"></script>
 <script src="workbench/layout.js"></script>
 <script src="studio/parts.js"></script>
 <script src="studio/solver.js"></script>
@@ -3752,6 +3753,7 @@ function showDetail(el){
       ionSection(el)+
       redoxSection(el)+
       section('Notes', '<p style="font-size:10px;line-height:1.45">'+esc(el.summary||'')+'</p>'+
+        (isNum(el.cond)&&el.cond>0?'<div class="ic-actions" style="margin:6px 0"><button type="button" data-elgo="pcb">Use in PCB →</button><button type="button" data-elgo="ant">Use in RF →</button></div>':'')+
         '<div style="font-size:9px;color:var(--muted);margin-top:4px">data source: <a href="'+el.src+'" target="_blank" rel="noopener" style="color:var(--cyan)">'+el.n+' on Wikipedia</a></div>')+
     '</div>';
 
@@ -3761,6 +3763,7 @@ function showDetail(el){
   if(closeBtn) closeBtn.focus();
   document.getElementById('prevEl').onclick = () => step(-1);
   document.getElementById('nextEl').onclick = () => step(1);
+  db.querySelectorAll('[data-elgo]').forEach(b=>b.onclick=()=>typeof WorkbenchHub!=='undefined'&&WorkbenchHub.elementToTool(el,b.dataset.elgo));
   document.getElementById('cmpAdd').onclick = () => {
     closeDetail();
     setInspector(false);
@@ -20076,12 +20079,13 @@ function renderAnaSpice(box,s){
       icOption('filter','Active Filter',mode)+icOption('tia','Photodiode TIA',mode)+
       icOption('inamp','3-Op-Amp In-Amp',mode)+icOption('smps','SMPS Power Stage',mode)+
     '</select>'+
-    (fmt==='cir'?'<button id="anaSpMc" aria-pressed="'+withMc+'">'+(withMc?'✓ MC .step':'+ MC .step')+'</button>':'')+
-    '<button id="anaSpCopy">Copy</button><button id="anaSpDl">Download '+ext+' ↓</button></div>'+
+    (fmt==='cir'?'<button id="anaSpMc" aria-pressed="'+withMc+'">'+(withMc?'✓ MC .step':'+ MC .step')+'</button><button id="anaSpRun">Run local ngspice</button>':'')+
+    '<button id="anaSpCopy">Copy</button><button id="anaSpDl">Download '+ext+' ↓</button><small id="anaSpMsg" style="color:var(--muted)"></small></div>'+
     '<textarea id="anaSpOut" aria-label="Generated SPICE or KiCad schematic output" readonly rows="15" style="width:100%;margin-top:10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;background:var(--bg);color:var(--cyan);padding:10px;border:var(--edge);border-radius:8px">'+esc(deck)+'</textarea></section>';
   ui('anaSpFmt').onchange=e=>{ box.dataset.fmt=e.target.value; renderAnaSpice(box,s); };
   ui('anaSpMode').onchange=e=>{ box.dataset.mode=e.target.value; renderAnaSpice(box,s); };
   if(ui('anaSpMc')) ui('anaSpMc').onclick=()=>{ box.dataset.mc=withMc?'0':'1'; renderAnaSpice(box,s); };
+  if(ui('anaSpRun')) ui('anaSpRun').onclick=()=>typeof WorkbenchHub!=='undefined'&&WorkbenchHub.runLocalSpice(deck,ui('anaSpMsg'));
   ui('anaSpCopy').onclick=()=>{ navigator.clipboard?.writeText(deck); ui('anaSpCopy').textContent='Copied'; setTimeout(()=>{ if(ui('anaSpCopy')) ui('anaSpCopy').textContent='Copy'; },1200); };
   ui('anaSpDl').onclick=()=>downloadText('analog-'+mode+ext,deck,'text/plain');
 }

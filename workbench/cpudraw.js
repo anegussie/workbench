@@ -5,8 +5,9 @@ const CpuDraw=(()=>{
   const baseUnit=D.arithmetic(D.initial());
   let d=D.initial(),sheet=0,sel=0,selSet=new Set(),selWire=null,pending=null,undo=[],redo=[],memory={},cycle=0,run,settings,root;
   let layer='all',zoom=1,radix='hex',showCrit=true,brk='',message='',fault,probe,history=[],sheetWaves=[],live,keyBound=false;
+  const store=()=>typeof projectFiles!=='undefined'?projectFiles:localStorage;
   try {
-    const saved=localStorage.getItem(key);
+    const saved=store().getItem(key);
     if(saved){
       d=D.validate(JSON.parse(saved));
       for(const def of D.initial()) if(!d.some(s=>s.id===def.id)) d.push(def);
@@ -374,12 +375,13 @@ const CpuDraw=(()=>{
     bind('CutWire',deleteSel);
     const setFault=val=>{
       if(!selWire)return;
-      const [wid,wk]=selWire.split(':'),wn=find(+wid);
+      const keep=selWire,[wid,wk]=selWire.split(':'),wn=find(+wid);
       if(!wn)return;
       change(()=>{
         if(val==null){if(wn.f){delete wn.f[wk];if(!Object.keys(wn.f).length)delete wn.f;}}
         else{wn.f=wn.f||{};wn.f[wk]=val;}
       });
+      selWire=keep;draw();
     };
     bind('Sa0',()=>setFault(0));
     bind('Sa1',()=>setFault(1));
@@ -599,7 +601,7 @@ const CpuDraw=(()=>{
     bind('Undo',()=>restore(undo,redo));
     bind('Redo',()=>restore(redo,undo));
     bind('Save',()=>{
-      try{localStorage.setItem(key,JSON.stringify(d));say('Saved all digital sheets on this device.');}
+      try{store().setItem(key,JSON.stringify(d));say('Saved all digital sheets on this device.');}
       catch{say('Local storage unavailable. Export JSON to keep your work.');}
     });
     bind('Json',()=>downloadText('cpu-sheets.json',JSON.stringify(d,null,2),'application/json'));

@@ -50,7 +50,7 @@ const projectFiles=(()=>{
   }
   function capture(){
     const data={};
-    for(const k of [icStorage,icProjKey,boardKey,boardProjKey,dspKey,dspProjKey,antKey,antProjKey,'pt.ana.v1','ptStudio1',SHEET_KEY,TOOLS_KEY,'pt.library.v1']){
+    for(const k of [icStorage,icProjKey,boardKey,boardProjKey,dspKey,dspProjKey,antKey,antProjKey,'pt.ana.v1','ptStudio1','pt.cpu.sheets.1',SHEET_KEY,TOOLS_KEY,'pt.library.v1']){
       const raw=getItem(k);
       if(raw!==null) data[k]=JSON.parse(raw);
     }
@@ -125,6 +125,9 @@ const projectFiles=(()=>{
       StudioParts.connect(s);
     }
     data.ptStudio1=studio;
+    if(d['pt.cpu.sheets.1']!=null){
+      if(typeof Digital!=='undefined') data['pt.cpu.sheets.1']=Digital.validate(d['pt.cpu.sheets.1']);
+    }
     const sheet=d[SHEET_KEY];
     if(!Array.isArray(sheet)||sheet.length>200)invalid();
     for(const e of sheet){
@@ -144,10 +147,53 @@ const projectFiles=(()=>{
     return {format:source.format,name:source.name.slice(0,71)+' (import)',rev:source.rev.slice(0,24),
       requirements:source.requirements.slice(0,4000),shared:{length:shared.length,area:shared.area},data};
   }
+  function buildReport(snap){
+    const m=snap||capture(),rows=[];
+    if(typeof cpuEvaluate==='function'&&typeof cpuState!=='undefined'){
+      const e=cpuEvaluate(cpuState);
+      rows.push(['CPU Core',cpuState.isa+' · '+cpuState.stages+'-stage @ '+cpuState.targetMhz+' MHz ('+e.nd.name+')',
+        'fmax '+e.fmaxMhz.toFixed(0)+' MHz · '+e.totalMw.toFixed(2)+' mW · '+e.totalAreaMm2.toFixed(3)+' mm²',e.timingPass?'PASS':'FAIL']);
+    }
+    if(typeof icEvaluate==='function'&&typeof icState!=='undefined'){
+      const e=icEvaluate(icState);
+      rows.push(['IC Analog OTA',icState.node+' · '+(icState.topology||'miller'),
+        'Gain '+(e.dcGainDb||0).toFixed(1)+' dB · UGF '+(e.ugfMhz||0).toFixed(1)+' MHz · PM '+(e.pmDeg||0).toFixed(1)+'°',e.pass?'PASS':'CHECK']);
+    }
+    if(typeof board!=='undefined') rows.push(['PCB Stackup',(board.layers||4)+'-layer · '+((board.er||4.2))+' εr','Z0 target '+(board.z0Target||50)+' Ω','INFO']);
+    if(typeof anaState!=='undefined') rows.push(['Analog Chain','SMPS '+(anaState.smps?.vout||3.3)+' V / '+(anaState.smps?.ioutA||1)+' A','Filter fc '+(anaState.filter?.fcHz||1000)+' Hz','INFO']);
+    const tr=rows.map(r=>'<tr>'+r.map(c=>'<td>'+esc(String(c))+'</td>').join('')+'</tr>').join('');
+    const ds=(m.data[SHEET_KEY]||[]).map(e=>'<tr><td>'+esc(e.title)+'</td><td>'+esc(e.inputs)+'</td><td>'+esc(e.verdict)+'</td></tr>').join('');
+    const svgs=[['CPU Datapath','#cpu-view svg'],['Analog Plot','#ana-view svg'],['RF Plot','#ant-view svg'],['Schematic Studio','#studio-view svg']]
+      .map(([lbl,sel])=>{const el=document.querySelector(sel);return el?'<h3>'+lbl+'</h3><div style="background:#101622;padding:8px;border-radius:8px;overflow:auto">'+el.outerHTML+'</div>':'';}).join('');
+    return '<!doctype html><html><head><meta charset="utf-8"><title>Design Review · '+esc(m.name)+'</title>'+
+      '<style>body{font-family:system-ui,sans-serif;max-width:920px;margin:24px auto;padding:0 16px;color:#111}table{width:100%;border-collapse:collapse;margin:12px 0}th,td{border:1px solid #ccc;padding:7px 9px;text-align:left;font-size:13px}th{background:#f4f4f6}svg{max-width:100%;height:auto}@media print{body{margin:0}}</style></head><body>'+
+      '<h1>Engineering Design Review — '+esc(m.name)+' ('+esc(m.rev)+')</h1>'+
+      (m.requirements?'<p><strong>Requirements:</strong> '+esc(m.requirements)+'</p>':'')+
+      '<h2>Multi-Domain Summary</h2><table><thead><tr><th>Domain</th><th>Configuration</th><th>Key Metrics</th><th>Status</th></tr></thead><tbody>'+tr+'</tbody></table>'+
+      (ds?'<h2>Design Sheet Log</h2><table><thead><tr><th>Item</th><th>Inputs</th><th>Verdict</th></tr></thead><tbody>'+ds+'</tbody></table>':'')+
+      (svgs?'<h2>Embedded Visuals</h2>'+svgs:'')+
+      '</body></html>';
+  }
+  function compareRows(otherId){
+    if(!otherId)return '';
+    let o;try{o=JSON.parse(localStorage.getItem(otherId));}catch{return '';}
+    if(!o?.data)return '';
+    const cur=capture(),a=cur.data,b=o.data;
+    const rows=[
+      ['IC Node',a[icStorage]?.node||'—',b[icStorage]?.node||'—'],
+      ['PCB Layers',(a[boardKey]?.layers||'—')+'L',(b[boardKey]?.layers||'—')+'L'],
+      ['Analog SMPS',(a['pt.ana.v1']?.smps?.vout||'—')+' V',(b['pt.ana.v1']?.smps?.vout||'—')+' V'],
+      ['CPU Sheets',String((a['pt.cpu.sheets.1']||[]).length),String((b['pt.cpu.sheets.1']||[]).length)],
+      ['Studio Projects',String((a.ptStudio1?.projects||[]).length),String((b.ptStudio1?.projects||[]).length)],
+      ['Design Sheet',String((a[SHEET_KEY]||[]).length),String((b[SHEET_KEY]||[]).length)]
+    ];
+    return '<table><thead><tr><th>Metric</th><th>'+esc(cur.name)+'</th><th>'+esc(o.name)+'</th></tr></thead><tbody>'+
+      rows.map(r=>'<tr>'+r.map(c=>'<td>'+esc(c)+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+  }
   function display(host){
     const m=meta();
     host.innerHTML='<div class="pj-line"><b>'+esc(m.name)+'</b><span>'+esc(m.rev)+'</span>'+
-      '<button data-act="export">Export JSON</button><button data-act="import">Import copy</button>'+
+      '<button data-act="export">Export JSON</button><button data-act="report">Review HTML</button><button data-act="import">Import copy</button>'+
       '<input hidden type="file" aria-label="Project archive" accept=".json" data-archive></div>'+
       '<div class="pj-line"><label>Open project <select aria-label="Open project" data-open>'+
       [['','Local workspace'],...list()].map(([k,n])=>'<option value="'+esc(k)+'" '+(k===key?'selected':'')+'>'+esc(n)+'</option>').join('')+
@@ -159,7 +205,9 @@ const projectFiles=(()=>{
       '<div class="pj-line">'+['length','area'].map(k=>'<label>'+(k==='length'?'Length (mm)':'Area (mm²)')+' <input data-param="'+k+'" aria-label="Shared '+k+'" inputmode="decimal" value="'+(m.shared[k]??'')+'"></label>').join('')+'</div></details>'+
       '<div class="pj-line"><button data-act="copy" class="primary">Create from current</button>'+
       (file?'<button data-act="save">Apply changes</button>':'')+'<span role="status"></span></div>'+
-      '<p>Creating a copy includes all six design workspaces, calculator inputs, the design sheet and custom grades. Imports open separately.</p>';
+      (list().length?'<div class="pj-line"><label>Compare with <select data-cmp><option value="">Select saved project…</option>'+
+        list().map(([k,n])=>'<option value="'+esc(k)+'">'+esc(n)+'</option>').join('')+'</select></label></div><div data-cmpout></div>':'')+
+      '<p>Creating a copy includes all six design workspaces, CPU sheets, calculator inputs, the design sheet and custom grades. Imports open separately.</p>';
     const q=selector=>host.querySelector(selector);
     const status=msg=>q('[role=status]').textContent=msg;
     let dirty=false;
@@ -196,6 +244,7 @@ const projectFiles=(()=>{
           activate(key);
         }
         if(act==='export') downloadText('workbench-project.json',JSON.stringify(dirty?read():capture(),null,2),'application/json');
+        if(act==='report') downloadText('design-review.html',buildReport(dirty?read():capture()),'text/html');
         if(act==='import') q('[data-archive]').click();
       }catch(err){status(err.message)}
     };
@@ -205,6 +254,8 @@ const projectFiles=(()=>{
       try{create(parse(await upload.text()))}catch(err){status(err.message)}
       input.value='';
     };
+    const cmpSel=q('[data-cmp]');
+    if(cmpSel) cmpSel.onchange=e=>{q('[data-cmpout]').innerHTML=compareRows(e.target.value);};
   }
   return {getItem,setItem,display,meta,parse,capture,active:()=>!!key};
 })();

@@ -1082,7 +1082,10 @@ const SchematicStudio=(()=>{
       revPass+' checks passed'+(revWarn?' · '+revWarn+' review':'')+
       ' <button type="button" data-qtab="review" style="margin-left:8px;padding:2px 7px;font-size:11px">Review</button>'+
       ' <button type="button" data-qtab="pcb" style="padding:2px 7px;font-size:11px">PCB Handoff</button>'+
-      ' <button type="button" data-qtab="export" style="padding:2px 7px;font-size:11px">Export</button>';
+      ' <button type="button" data-qtab="export" style="padding:2px 7px;font-size:11px">Export</button>'+
+      ' <button type="button" id="stRunSpice" style="padding:2px 7px;font-size:11px">Local ngspice</button><small id="stSpiceMsg" style="margin-left:6px;color:var(--muted)"></small>';
+    const spBtn=box.querySelector('#stRunSpice');
+    if(spBtn) spBtn.onclick=()=>typeof WorkbenchHub!=='undefined'&&WorkbenchHub.runLocalSpice(StudioExport.spice(s,m),box.querySelector('#stSpiceMsg'));
     box.querySelectorAll('[data-qtab]').forEach(el=>el.onclick=()=>{
       if($('design').hidden)$('designMenu').click();
       const target=box.querySelector('[data-d="'+el.dataset.qtab+'"]');

@@ -322,6 +322,7 @@ function renderCpu() {
           ['Total Power', `${ev.totalMw.toFixed(2)} mW`, `Dyn ${ev.dynLogicMw.toFixed(2)} + Clk ${ev.clkMw.toFixed(2)} + SRAM ${ev.sramDynMw.toFixed(2)} + Leak ${ev.leakMw.toFixed(3)} mW`],
           ['Energy Efficiency', `${ev.mipsPerMw.toFixed(1)} MIPS/mW`, `${ev.pjPerInstr.toFixed(1)} pJ / instruction`]
         ]) +
+        '<div class="ic-actions" style="margin-top:8px"><button id="cpuToPwr">Design Buck/LDO →</button><button id="cpuToPcb">Design PCB PDN →</button></div>' +
       '</section></div>';
     if (available) {
       const units=[['adder','ADD / SUB',['native','ripple','prefix']],['shifter','Shifter',['native','staged']]];
@@ -338,6 +339,8 @@ function renderCpu() {
     ui('cpuAlpha').onchange = e => { if (e.target.valueAsNumber > 0) { s.alpha = e.target.valueAsNumber; renderCpu(); } };
     ui('cpuIkb').onchange = e => { if (e.target.value && e.target.checkValidity()) { s.icacheKb = e.target.valueAsNumber; renderCpu(); } };
     ui('cpuDkb').onchange = e => { if (e.target.value && e.target.checkValidity()) { s.dcacheKb = e.target.valueAsNumber; renderCpu(); } };
+    if (ui('cpuToPwr')) ui('cpuToPwr').onclick = () => typeof WorkbenchHub !== 'undefined' && WorkbenchHub.cpuToPower();
+    if (ui('cpuToPcb')) ui('cpuToPcb').onclick = () => typeof WorkbenchHub !== 'undefined' && WorkbenchHub.cpuToPcb();
   } else if (cpuTask === 'cache') {
     body.innerHTML = '<div class="pb-split">' +
       '<section class="ic-box"><h3>L1 Cache &amp; SRAM Geometry</h3><div class="ic-grid">' +
