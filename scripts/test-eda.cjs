@@ -8,7 +8,7 @@ const path = require('node:path');
 const zlib = require('node:zlib');
 const {spawnSync} = require('node:child_process');
 const eda = require('./eda-flow.cjs');
-const {createBridgeServer, createStore, icSnapshotSummary, _storeTrace, _parseVcd} = require('./wb-bridge.cjs');
+const {createBridgeServer, createStore, icSnapshotSummary, pdnProposal, _storeTrace, _parseVcd} = require('./wb-bridge.cjs');
 
 let passed = 0, failed = 0;
 function check(label, ok, detail) {
@@ -322,6 +322,11 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(log)},'utf8'));`);
       check('IC diff of identical snapshots has zero/null deltas', icDiff.a.id === signIc.icSnapshotId && icDiff.worstGainDbDelta === 0 || icDiff.worstGainDbDelta === null);
       const reviewIc = await post('/review', {revision: {name: 'x', rtlSha256: shaFsv}, currentRtlSha256: shaCur, icSnapshotId: signIc.icSnapshotId});
       check('review export embeds IC signoff section from snapshot', reviewIc.markdown.includes('## IC PVT signoff') && reviewIc.markdown.includes('mode:'));
+      const pdn = pdnProposal({dynLogicMw: 60, clkMw: 15, sramDynMw: 10, leakMw: 5, vdd: 1.8, vin: 3.3});
+      check('PDN proposal derives current, impedance and regulator from CPU power',
+        Math.abs(pdn.avgMa - 50) < 0.01 && pdn.targetImpedanceMohm > 0 && pdn.regulator.type === 'buck' && pdn.bulkCapacitanceUf > 0);
+      const pdnHttp = await post('/pdn-proposal', {totalMw: 1800, vdd: 0.9});
+      check('PDN proposal endpoint answers over HTTP', pdnHttp.ok && pdnHttp.avgMa === 2000 && pdnHttp.regulator.type === 'buck');
       csrv._store.putSource(shaCur, uniq + sv);
       const review = await post('/review', {revision: {name: 'prefix adder', rtlSha256: shaFsv, cells: 900, area: 1200, depth: 20, wns: 0.5, fmax: 120},
         currentRtlSha256: shaCur,
