@@ -2082,9 +2082,10 @@ suite('CPU RTL editor and regression workbench',async()=>{
     check('paged trace fetches every bridge page instead of parsing a truncated log',traceCalls.length===3&&traceCalls[0][0]===0&&traceCalls[2][0]===2000);
     const formalCalls=[];
     await page.route('http://127.0.0.1:8765/formal',route=>{
-      formalCalls.push(route.request().postDataJSON());
-      return route.fulfill({json:{ok:true,top:'rv32i_core',bounded:true,depth:6,success:false,summary:'ERROR: Assertion failed x0',rtlSha256:'formal-rtl-1',
-        properties:[{label:'x0 remains zero',expr:'rf[0]==0',line:213,status:'fail'},{label:'PC stays aligned',expr:'pc[1:0]==0',line:214,status:'unknown'}],
+      const body=route.request().postDataJSON();formalCalls.push(body);
+      const per=!!body.perProperty;
+      return route.fulfill({json:{ok:true,top:'rv32i_core',bounded:true,depth:6,perProperty:per,success:false,summary:'ERROR: Assertion failed x0',rtlSha256:'formal-rtl-1',
+        properties:[{label:'x0 remains zero',expr:'rf[0]==0',line:213,status:'fail'},{label:'PC stays aligned',expr:'pc[1:0]==0',line:214,status:per?'pass':'unknown'}],
         counterexample:[{cycle:0,text:'rst_n = 0'},{cycle:2,text:'rf0 = 7'}],reports:{'formal.log':'ERROR fixture'}}});
     });
     await click('formal');
@@ -2094,7 +2095,22 @@ suite('CPU RTL editor and regression workbench',async()=>{
     check('formal results label bounded failure, unknown properties and counterexample',/FAILURE/.test(await page.innerText('#rtPanel'))&&/x0 remains zero/.test(await page.innerText('#rtPanel'))&&/UNKNOWN/.test(await page.innerText('#rtPanel'))&&/rf0 = 7/.test(await page.innerText('#rtPanel'))&&/not a complete proof/.test(await page.innerText('#rtPanel')));
     await page.evaluate(()=>document.querySelector('[data-formalline="213"]').click());
     check('formal property navigates to its RTL assertion line',await ed.evaluate(e=>e.value.slice(0,e.selectionStart).split('\n').length===213)||await ed.evaluate(e=>e.value.slice(0,e.selectionStart).split('\n').length)>200);
-    check('formal history persists',await page.evaluate(()=>JSON.parse(projectFiles.getItem('pt.cpu.rtl.1.formal')).length===1));
+    await page.locator('#rtPerProp').check();await click('RunFormal');
+    await page.waitForFunction(()=>/PC stays aligned[\s\S]*?PASS/.test(document.querySelector('#rtPanel').innerText),null,{timeout:4500});
+    check('per-property formal toggles independent verdicts',formalCalls.at(-1).perProperty===true&&/PC stays aligned[\s\S]*?PASS/.test(await page.innerText('#rtPanel')));
+    await page.route('http://127.0.0.1:8765/fsm',route=>route.fulfill({json:{ok:true,time:'fixture',machines:[{reg:'state',line:10,initial:'IDLE',
+      states:[{name:'IDLE',line:12},{name:'RUN',line:13},{name:'DEAD',line:14,unreachable:true}],
+      transitions:[{from:'IDLE',to:'RUN',line:12},{from:'RUN',to:'IDLE',line:13}]}]}}));
+    await click('fsm');await click('RunFsm');
+    await page.waitForSelector('[data-fsmline]');
+    check('FSM tab renders graph, unreachable warning and transitions',/Unreachable: DEAD/.test(await page.innerText('#rtPanel'))&&/IDLE → RUN/.test(await page.innerText('#rtPanel'))&&await page.locator('#rtPanel svg ellipse').count()>=3);
+    await page.locator('[data-fsmline="14"]').first().click({force:true});
+    check('FSM state click navigates to its RTL line',await ed.evaluate(e=>e.value.slice(0,e.selectionStart).split('\n').length)>=10);
+    await page.route('http://127.0.0.1:8765/fsm',route=>route.fulfill({json:{ok:true,time:'fixture',machines:[]}}));
+    await click('RunFsm');
+    await page.waitForFunction(()=>document.querySelector('#rtPanel').innerText.includes('valid-bit pipeline'));
+    check('stateless RTL falls back to the derived pipeline valid-flow view',/valid-bit pipeline/.test(await page.innerText('#rtPanel'))&&/xv/.test(await page.innerText('#rtPanel')));
+    check('formal history persists',await page.evaluate(()=>JSON.parse(projectFiles.getItem('pt.cpu.rtl.1.formal')).length>=1));
     check('project archive preserves working copy, saved cases and run history',await page.evaluate(()=>{
       const saved=projectFiles.parse(JSON.stringify(projectFiles.capture())).data;
       const key='pt.cpu.rtl.1';

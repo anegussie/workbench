@@ -11,7 +11,7 @@ const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
 const { runPvtSignoffAgent } = require('./ic-signoff-agent.cjs');
 const { codesignSystem } = require('./sys-agent.cjs');
-const { runFlow, runFormal, discoverLibraries } = require('./eda-flow.cjs');
+const { runFlow, runFormal, parseFsm, discoverLibraries } = require('./eda-flow.cjs');
 // Full simulation traces are kept server-side and paged by the browser;
 // diagnostic logs stay capped and never carry WBTRACE frames.
 const traceStore = new Map(); let traceSeq = 0;
@@ -95,6 +95,11 @@ function createBridgeServer(opts = {}) {
         if (!frames) return send(404, { error: 'Unknown or expired trace id (bridge keeps the last 8 runs)' });
         const from = Math.max(0, q.get('from') | 0), to = Math.min(frames.length, Math.max(from, q.get('to') | 0 || from + 1000), from + 2000);
         return send(200, { id: q.get('id'), from, to, total: frames.length, frames: frames.slice(from, to) });
+      }
+      if (req.method === 'POST' && req.url === '/fsm') {
+        const body = await readJson(req);
+        if (typeof body.sv !== 'string' || !body.sv.trim()) return send(400, { error: 'Missing SystemVerilog source' });
+        return send(200, {ok: true, machines: parseFsm(body.sv), time: new Date().toISOString()});
       }
       if (req.method === 'POST' && req.url === '/formal') {
         const body = await readJson(req);

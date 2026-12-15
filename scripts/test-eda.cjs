@@ -106,7 +106,8 @@ const fs=require('fs');const a=process.argv.slice(2);
 if(a[0]==='-V'){console.log('Yosys 0.99 (fixture)');process.exit(0);}
 if(a[0]==='-p'){
   const src=fs.readFileSync('design.sv','utf8');
-  if(src.includes('MODEL_FAIL')){console.log('ERROR: Assertion failed in rv32i_core (design.sv:3:1)');console.log('Counterexample:');console.log('  0: rst_n = 0');console.log('  1: rst_n = 1 commit_valid = 1 rf0 = 7');}
+  const nassert=(src.match(/assert\\s*\\(/g)||[]).length;
+  if(src.includes('MODEL_FAIL')||(nassert===1&&src.includes('assert(rf[0]==0)'))){console.log('ERROR: Assertion failed in rv32i_core (design.sv:3:1)');console.log('Counterexample:');console.log('  0: rst_n = 0');console.log('  1: rst_n = 1 commit_valid = 1 rf0 = 7');}
   else {console.log('Executing SAT...');console.log('SUCCESS!');}
   process.exit(0);
 }
@@ -252,6 +253,25 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(log)},'utf8'));`);
         sim.status === 'pass' && sim.activityId && sim.activity.transitions === 5 && sim.activity.basis.includes('VCD') && _vcdStore.has(sim.activityId));
     } finally { vsrv.close(); }
 
+    console.log('\nFSM parser and per-property formal');
+    const fsmSv = 'localparam [1:0] IDLE=0, RUN=1, DONE=2, DEAD=3;\nreg [1:0] state;\nalways @(posedge clk) begin\n if (!rst_n) state <= IDLE;\n else case (state)\n  IDLE: if (start) state <= RUN;\n  RUN: if (done) state <= DONE;\n  DONE: state <= IDLE;\n  DEAD: state <= IDLE;\n endcase\nend\n';
+    const machines = eda.parseFsm(fsmSv);
+    check('FSM parser finds states, reset target and transitions',
+      machines.length === 1 && machines[0].reg === 'state' && machines[0].initial === 'IDLE' &&
+      machines[0].states.map(x => x.name).join() === 'IDLE,RUN,DONE,DEAD' &&
+      machines[0].transitions.map(x => x.from + '>' + x.to).join() === 'IDLE>RUN,RUN>DONE,DONE>IDLE,DEAD>IDLE');
+    check('FSM parser flags states no transition reaches as unreachable',
+      machines[0].states.find(x => x.name === 'DEAD').unreachable === true && machines[0].states.find(x => x.name === 'RUN').unreachable === false);
+    check('FSM parser finds nothing in a stateless module', eda.parseFsm('module m; wire x; endmodule').length === 0);
+    check('FSM parser handles comma-separated localparam declarations',
+      machines[0].states.find(x => x.name === 'RUN').value === '1' && machines[0].states.find(x => x.name === 'IDLE').line > 3);
+    const masked = eda.maskAssertions(fsv, 1);
+    check('maskAssertions keeps only the chosen assertion and preserves line count',
+      masked.includes('assert(pc[1:0]==0)') && !masked.includes('assert(rf[0]==0)') && masked.split('\n').length === fsv.split('\n').length);
+    const pp = eda.runFormal({sv: fsv, depth: 4, perProperty: true}, bins);
+    check('per-property formal proves each assertion independently',
+      pp.ok && pp.perProperty && !pp.success && pp.properties.map(x => x.status).join() === 'fail,pass,pass' && /@@PROP 0/.test(pp.reports['formal.log']));
+
     const srv = createBridgeServer({yosys: bins.yosys, sta: bins.sta, liberty: gz});
     await new Promise(r => srv.listen(0, '127.0.0.1', r));
     try {
@@ -270,6 +290,8 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(log)},'utf8'));`);
       const page2 = await (await fetch(base + '/trace?id=nope')).json();
       check('bridge /trace pages stored frames and follows the requested window', page1.total === 4500 && page1.frames.length === 500 && page1.frames[0].cycle === 4001 && page2.error);
       check('health advertises formal capability', health.formal === true);
+      const fsmRes = await (await fetch(base + '/fsm', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({sv: fsmSv})})).json();
+      check('bridge /fsm returns parsed machines without tools', fsmRes.ok && fsmRes.machines.length === 1 && fsmRes.machines[0].states.length === 4);
     } finally { srv.close(); }
 
     // Real tools, when installed, must accept the generated scripts and demo library.

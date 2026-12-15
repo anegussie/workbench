@@ -7,7 +7,8 @@ const RtlStudio=(()=>{
   const synthKey=key+'.synth';
   let synth=null,synthBusy=false,libs=null,libErr='',synthSdc='',synthPath=0,synthLib='',synthTiming=true,synthHistory=[],synthRev=-1;
   const formalKey=key+'.formal';
-  let formal=null,formalBusy=false,formalDepth=6,formalHistory=[];
+  let formal=null,formalBusy=false,formalDepth=6,formalHistory=[],formalPerProp=false;
+  let fsm=null,fsmBusy=false;
   try{formalHistory=JSON.parse(projectFiles.getItem(formalKey))||[];}catch{}
   try{synthHistory=JSON.parse(projectFiles.getItem(synthKey))||[];}catch{}
   try{
@@ -190,7 +191,7 @@ const RtlStudio=(()=>{
       '<div class="rt-editor"><pre id="rtLines" aria-hidden="true"></pre><pre id="rtInk" aria-hidden="true"></pre>'+
       '<textarea id="cpuExpOut" wrap="off" spellcheck="false" autocorrect="off" autocapitalize="off" aria-label="RTL source"></textarea></div>'+
       '<pre id="rtCompare" hidden></pre><div class="rt-foot"><small id="rtPosition"></small><output id="cpuExpError" role="alert"></output></div></div>'+
-      '<aside><div class="ic-actions rt-tabs">'+Object.entries({tests:'Tests',issues:'Problems',coverage:'Coverage',history:'History',synth:'Synthesis',formal:'Formal'}).map(([k,v])=>btn(k,v)).join('')+'</div>'+
+      '<aside><div class="ic-actions rt-tabs">'+Object.entries({tests:'Tests',issues:'Problems',coverage:'Coverage',history:'History',synth:'Synthesis',formal:'Formal',fsm:'FSM'}).map(([k,v])=>btn(k,v)).join('')+'</div>'+
       '<div id="rtPanel"></div></aside></div>'+
       '<details><summary>Local tools &amp; export commands</summary><p>Verify SV runs the active RTL and current program. Run suite checks selected programs against that same RTL. Start the local bridge with <code>node scripts/wb-bridge.cjs</code>. Only simulate trusted code.</p>'+
       '<pre class="scroll-x">iverilog -g2012 -o cpu.vvp rv32i_core.sv tb_rv32i.sv &amp;&amp; vvp cpu.vvp</pre>'+
@@ -315,7 +316,7 @@ const RtlStudio=(()=>{
       hideBusy();
       const row=runs[chosen],issues=runs.flatMap((r,i)=>diagnostics(r.stages).map(p=>({...p,i})));
       el('issues').textContent='Problems · '+issues.length;
-      for(const id of ['tests','issues','coverage','history','synth','formal'])el(id).setAttribute('aria-pressed',id===view);
+      for(const id of ['tests','issues','coverage','history','synth','formal','fsm'])el(id).setAttribute('aria-pressed',id===view);
       const stale=row&&(sv!==row.sv||mode!==row.mode||row.config!==config(s));
       let out=stale?'<p class="rt-del">Stale · source or configuration changed</p>':'';
       if(view==='tests'){
@@ -333,13 +334,15 @@ const RtlStudio=(()=>{
         }
       }else if(view==='issues'){
         out+=issues.map((p,i)=>'<button class="rt-issue" data-issue="'+i+'"><small>'+esc(runs[p.i].name+' · '+p.tool)+'</small><br>'+esc(p.text)+'</button>').join('')||'<p>No source diagnostics recorded.</p>';
-      }else if(view==='formal')out+=formalPanel();
+      }else if(view==='fsm')out+=fsmPanel();
+      else if(view==='formal')out+=formalPanel();
       else if(view==='synth')out+=synthPanel();
       else if(view==='coverage')out+=coverage(runs,s);
       else out+=history.map(h=>'<p><b>'+esc(h.status.toUpperCase()+' · '+h.name)+'</b><br>'+esc(sources[h.mode]+' · '+new Date(h.time).toLocaleString())+'<br><small>RTL '+esc(h.rtl?.slice(0,12)||'—')+' · TB '+esc(h.bench?.slice(0,12)||'—')+'</small></p>').join('')||'<p>No checks yet.</p>';
       panel.innerHTML=out;
       if(view==='synth')bindSynth();
       if(view==='formal')bindFormal();
+      if(view==='fsm')bindFsm();
       panel.querySelectorAll('[data-directed]').forEach(b=>b.onclick=()=>{
         const tpl=directedTemplates[b.dataset.directed];if(!tpl)return;
         const id='case-'+Date.now();
@@ -512,13 +515,15 @@ const RtlStudio=(()=>{
       if(libErr)out+='<p class="rt-fail">'+esc(libErr)+'</p>';
       out+='<p><small>Yosys '+(libs?(libs.yosys?'available':'missing'):'status unknown')+' · proves the `ifdef FORMAL assertions in the active RTL to a bounded depth. A pass is a bounded result, not a complete proof.</small></p>'+
         '<div class="ic-grid"><label>Proof depth (cycles)<input id="rtDepth" type="number" min="1" max="12" value="'+formalDepth+'"></label></div>'+
+        '<label style="display:inline-flex;gap:6px"><input id="rtPerProp" type="checkbox"'+(formalPerProp?' checked':'')+'> Prove each property separately (slower, no UNKNOWN masking)</label>'+
+
         '<div class="ic-actions">'+btn('RunFormal',formalBusy?'Proving…':'Run formal')+'</div>';
       if(formalBusy)out+='<p>Running Yosys SAT on the local bridge…</p>';
       if(formal&&!formal.ok)out+='<p class="rt-fail">'+esc(formal.error||'Formal run failed')+'</p>';
       if(formal?.ok){
         const stale=formalSentSv&&formalSentSv!==sv;
         out+='<p><b>'+esc(formal.top)+'</b> · depth '+formal.depth+' · '+(formal.success?'<span class="rt-pass">SUCCESS</span>':'<span class="rt-fail">FAILURE</span>')+'<br><small>'+esc(formal.summary)+' · RTL '+esc((formal.rtlSha256||'').slice(0,12))+(stale?' · <span class="rt-del">stale - RTL changed since this run</span>':'')+'</small></p>';
-        out+=rawTable(['Property','Assertion','RTL','Result'],(formal.properties||[]).map(p=>['<strong>'+esc(p.label)+'</strong>','<code>'+esc(p.expr)+'</code>','<button data-formalline="'+p.line+'">L'+p.line+'</button>',p.status==='pass'?'<span class="rt-pass">PASS</span>':p.status==='fail'?'<span class="rt-fail">FAIL</span>':'UNKNOWN (proof stopped earlier)']));
+        out+=rawTable(['Property','Assertion','RTL','Result'],(formal.properties||[]).map(p=>['<strong>'+esc(p.label)+'</strong>','<code>'+esc(p.expr)+'</code>','<button data-formalline="'+p.line+'">L'+p.line+'</button>',p.status==='pass'?'<span class="rt-pass">PASS</span>':p.status==='fail'?'<span class="rt-fail">FAIL</span>':(formal.perProperty?'UNKNOWN (solver inconclusive)':'UNKNOWN (proof stopped earlier)')]));
         const steps=formal.counterexample||[];
         if(steps.length)out+='<h4>Counterexample</h4>'+rawTable(['Cycle','Signals'],steps.map(s2=>[s2.cycle,'<code>'+esc(s2.text)+'</code>']));
         else if(!formal.success)out+='<p class="rt-fail">'+esc(formal.summary)+'</p>';
@@ -531,13 +536,14 @@ const RtlStudio=(()=>{
     let formalSentSv='';
     function bindFormal(){
       const d=el('Depth');if(d)d.onchange=()=>{formalDepth=Math.max(1,Math.min(12,d.valueAsNumber||6));};
+      const pp=el('PerProp');if(pp)pp.addEventListener('change',()=>{formalPerProp=pp.checked;});
       panel.querySelectorAll('[data-formalline]').forEach(b=>b.onclick=()=>locate({sv,name:'Formal'},{file:'design',line:+b.dataset.formalline,col:1}));
       const run=el('RunFormal');
       if(run)run.onclick=async()=>{
         if(formalBusy||!sv.trim())return;
         formalBusy=true;render();
         try{
-          const r=await fetch('http://127.0.0.1:8765/formal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sv,depth:formalDepth})});
+          const r=await fetch('http://127.0.0.1:8765/formal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sv,depth:formalDepth,perProperty:formalPerProp})});
           formal=await r.json();
           if(!r.ok)formal={ok:false,error:formal.error||'Bridge error'};
         }catch(e){formal={ok:false,error:e.message+' · Start node scripts/wb-bridge.cjs'};}
@@ -551,6 +557,60 @@ const RtlStudio=(()=>{
         render();
       };
       on('FormalEvidence',()=>downloadText('formal.json',JSON.stringify(formal),'application/json'));
+    }
+    function fsmSvg(m) {
+      const W=560,H=270,cx=280,cy=135,rx=215,ry=95,n=m.states.length;
+      const pos={};
+      m.states.forEach((st,i)=>{const a=-Math.PI/2+2*Math.PI*i/Math.max(1,n);pos[st.name]={x:cx+rx*Math.cos(a),y:cy+ry*Math.sin(a),st};});
+      const edges=m.transitions.map(tr=>{
+        const a=pos[tr.from],b=pos[tr.to];if(!a||!b)return '';
+        if(tr.from===tr.to)return '<circle cx="'+a.x.toFixed(1)+'" cy="'+(a.y-38).toFixed(1)+'" r="11" fill="none" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#rtArr)"/>';
+        const mx=(a.x+b.x)/2,my=(a.y+b.y)/2,dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy)||1;
+        const bend=18,ox=-dy/len*bend,oy=dx/len*bend;
+        return '<path d="M'+a.x.toFixed(1)+' '+a.y.toFixed(1)+' Q'+(mx+ox).toFixed(1)+' '+(my+oy).toFixed(1)+' '+b.x.toFixed(1)+' '+b.y.toFixed(1)+'" fill="none" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#rtArr)"/>';
+      }).join('');
+      const nodes=m.states.map(st=>{const p=pos[st.name];
+        return '<g data-fsmline="'+st.line+'" style="cursor:pointer"><ellipse cx="'+p.x.toFixed(1)+'" cy="'+p.y.toFixed(1)+'" rx="'+Math.max(34,st.name.length*4.2)+'" ry="17" fill="'+(st.unreachable?'#3a1717':'var(--bg)')+'" stroke="'+(st.unreachable?'#ef4444':st.name===m.initial?'var(--cyan)':'var(--muted)')+'" stroke-width="'+(st.name===m.initial?2.6:1.4)+'"/><text x="'+p.x.toFixed(1)+'" y="'+(p.y+4).toFixed(1)+'" text-anchor="middle" fill="var(--text)" font-size="12">'+esc(st.name)+'</text><title>'+esc(st.name+' · line '+st.line+(st.unreachable?' · unreachable':''))+'</title></g>';}).join('');
+      return '<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="State machine graph" style="width:100%;max-width:640px"><defs><marker id="rtArr" markerWidth="7" markerHeight="7" refX="6" refY="2.5" orient="auto"><path d="M0 0L6 2.5L0 5z" fill="var(--muted)"/></marker></defs>'+edges+nodes+'</svg>';
+    }
+    function fsmPanel() {
+      let out='<h4>Control FSM · parsed from active RTL</h4>'+
+        '<p><small>Explicit state registers (case-driven) are extracted bridge-side from the active source. Click a state to jump to its RTL line.</small></p>'+
+        '<div class="ic-actions">'+btn('RunFsm',fsmBusy?'Analyzing…':'Analyze FSM')+'</div>';
+      if(fsmBusy)out+='<p>Parsing active RTL…</p>';
+      if(fsm?.error)out+='<p class="rt-fail">'+esc(fsm.error)+' · Start node scripts/wb-bridge.cjs</p>';
+      if(fsm?.ok){
+        if(!fsm.machines?.length){
+          out+='<p>No explicit state register found in the active RTL. The generated core is a valid-bit pipeline, not a case-driven FSM - derived flow:</p>';
+          const stages=s.stages===1?[['EX','xv']]:[['IF','pc'],['ID','dv'],['EX','xv'],['MEM','mv'],['WB','wv']];
+          out+='<svg viewBox="0 0 560 90" role="img" aria-label="Pipeline valid flow" style="width:100%;max-width:640px">'+stages.map((st,i)=>{
+            const x=10+i*138;
+            return (i?'<path d="M'+(x-16)+' 45h12" stroke="var(--muted)" stroke-width="2" marker-end="url(#rtArr)"/>':'')+
+              '<g><defs><marker id="rtArr" markerWidth="7" markerHeight="7" refX="6" refY="2.5" orient="auto"><path d="M0 0L6 2.5L0 5z" fill="var(--muted)"/></marker></defs><rect x="'+x+'" y="22" width="112" height="46" rx="8" stroke="var(--muted)" fill="var(--bg)"/><text x="'+(x+56)+'" y="42" text-anchor="middle" fill="var(--text)" font-size="13">'+st[0]+'</text><text x="'+(x+56)+'" y="60" text-anchor="middle" fill="var(--muted)" font-size="11">valid: '+st[1]+'</text></g>';}).join('')+'</svg>'+
+            '<p><small>Stalls hold ID/EX back; redirects flush younger stages. Use the Waveforms tab to watch valid bits per cycle.</small></p>';
+        }
+        for(const m of fsm.machines){
+          const unreach=m.states.filter(x=>x.unreachable);
+          out+='<h4>'+esc(m.reg)+' · initial '+esc(m.initial||'—')+'</h4>'+fsmSvg(m)+
+            (unreach.length?'<p class="rt-fail">Unreachable: '+esc(unreach.map(x=>x.name).join(', '))+'</p>':'<p><small>All states reachable from reset.</small></p>')+
+            rawTable(['State','RTL line','Value','Reachable'],m.states.map(st=>[esc(st.name),'<button data-fsmline="'+st.line+'">L'+st.line+'</button>',st.value||'—',st.unreachable?'No':'Yes']))+
+            rawTable(['Transition','RTL line'],m.transitions.map(tr=>[esc(tr.from+' → '+tr.to),'<button data-fsmline="'+tr.line+'">L'+tr.line+'</button>']));
+        }
+      }
+      return out;
+    }
+    function bindFsm() {
+      panel.querySelectorAll('[data-fsmline]').forEach(b=>b.onclick=()=>locate({sv,name:'FSM'},{file:'design',line:+b.getAttribute('data-fsmline'),col:1}));
+      on('RunFsm',async()=>{
+        if(fsmBusy||!sv.trim())return;
+        fsmBusy=true;render();
+        try{
+          const r=await fetch('http://127.0.0.1:8765/fsm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sv})});
+          fsm=await r.json();
+          if(!r.ok)fsm={ok:false,error:fsm.error||'Bridge error'};
+        }catch(e){fsm={ok:false,error:e.message};}
+        fsmBusy=false;render();
+      });
     }
     let synthPathCount=10;
     function config(s){
@@ -587,7 +647,7 @@ const RtlStudio=(()=>{
     }
     on('Verify',()=>start(['current']));
     on('Suite',()=>start([...selected]));
-    for(const id of ['tests','issues','coverage','history','synth','formal'])on(id,()=>{view=id;render();if(view==='synth'||view==='formal')loadLibs();});
+    for(const id of ['tests','issues','coverage','history','synth','formal','fsm'])on(id,()=>{view=id;render();if(view==='synth'||view==='formal')loadLibs();});
     redraw=render;load();
   }
   return {open,verify,schematic(){mode='schematic';cpuState.exportFmt='sv_core';cpuGo('rtl');}};

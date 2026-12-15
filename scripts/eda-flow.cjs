@@ -422,6 +422,62 @@ function parseFormalLog(log, props) {
   return {success, properties, steps, errorLine,
     summary: success ? 'SUCCESS - all assertions proved within the bound' : (errorLine || 'Assertion failure (see log)')};
 }
+// Blank out every assertion except the keep-th inside the FORMAL block
+// (newlines preserved so line numbers still match the original source).
+function maskAssertions(sv, keep) {
+  const blockMatch = sv.match(/`ifdef FORMAL[\s\S]*?`endif/);
+  const start = blockMatch ? sv.indexOf(blockMatch[0]) : 0;
+  const end = blockMatch ? start + blockMatch[0].length : sv.length;
+  let seen = -1;
+  const masked = sv.slice(0, start) + sv.slice(start, end).replace(/assert\s*\([^;]*?\)\s*;/g, m => {
+    seen++;
+    return seen === keep ? m : m.replace(/[^\n]/g, ' ');
+  }) + sv.slice(end);
+  return masked;
+}
+
+// Explicit state machines in one SV source: localparam states, case arms and
+// next-state assignments. Purely textual - no tool required.
+function parseFsm(sv) {
+  const text = String(sv || '');
+  const lineOf = idx => text.slice(0, idx).split('\n').length;
+  const params = new Map();
+  for (const m of text.matchAll(/localparam\s+(?:\[[^\]]*\]\s*)?([^;\n]+);/g))
+    for (const decl of m[1].split(',')) {
+      const d = decl.match(/^\s*([A-Za-z_]\w*)\s*(?:=\s*(.+))?$/);
+      if (d) params.set(d[1], {value: (d[2] || '').trim(), line: lineOf(m.index)});
+    }
+  const machines = [];
+  for (const cm of text.matchAll(/case\s*\(\s*([A-Za-z_]\w*)\s*\)([\s\S]*?)endcase/g)) {
+    const reg = cm[1];
+    const body = cm[2], bodyStart = cm.index + cm[0].indexOf(cm[2]);
+    const states = [], transitions = [];
+    const armRe = /(?:^|\n)(\s*)([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*|[0-9][0-9a-fA-F'_xXzZ]*)\s*:/g;
+    const arms = [...body.matchAll(armRe)].filter(a => a[2] !== 'default');
+    for (let i = 0; i < arms.length; i++) {
+      const arm = arms[i];
+      const segStart = arm.index + arm[0].length;
+      const seg = body.slice(segStart, i + 1 < arms.length ? arms[i + 1].index : undefined);
+      for (const name of arm[2].split(',').map(x => x.trim()).filter(Boolean)) {
+        const at = bodyStart + arm.index + arm[0].indexOf(name);
+        states.push({...(params.get(name) || {}), name, line: lineOf(at)});
+        for (const am of seg.matchAll(new RegExp('\\b' + reg + '\\s*(?:<=|=)\\s*([A-Za-z_]\\w*)', 'g')))
+          transitions.push({from: name, to: am[1], line: lineOf(bodyStart + segStart + am.index)});
+      }
+    }
+    if (!states.length) continue;
+    // Reset/initial target: first assignment to the state reg outside the case.
+    let initial = null;
+    const outside = text.slice(0, cm.index) + text.slice(cm.index + cm[0].length);
+    const im = outside.match(new RegExp('\\b' + reg + '\\s*(?:<=|=)\\s*([A-Za-z_]\\w*)'));
+    if (im) initial = im[1];
+    const targeted = new Set(transitions.map(t => t.to));
+    for (const s2 of states) s2.unreachable = s2.name !== initial && !targeted.has(s2.name);
+    machines.push({reg, line: lineOf(cm.index), initial, states, transitions});
+  }
+  return machines;
+}
+
 function runFormal(req, env) {
   const {sv} = req;
   if (typeof sv !== 'string' || !sv.trim()) throw Error('Missing SystemVerilog source');
@@ -431,19 +487,40 @@ function runFormal(req, env) {
   const depth = Math.max(1, Math.min(12, req.depth | 0 || 6));
   const props = formalProperties(sv);
   const reset = /rst_n/.test(sv) ? ' -set-at 1 rst_n 0 -set rst_n 1' : '';
-  const script = 'read_verilog -formal -sv design.sv; prep -top ' + top + ' -flatten; memory_map; opt; chformal -lower; sat -verify -seq ' + depth + reset + ' -prove-asserts';
+  const mkScript = () => 'read_verilog -formal -sv design.sv; prep -top ' + top + ' -flatten; memory_map; opt; chformal -lower; sat -verify -seq ' + depth + reset + ' -prove-asserts';
+  const runOnce = (source, dir) => {
+    fs.writeFileSync(path.join(dir, 'design.sv'), source);
+    const r = spawnSync(env.yosys, ['-p', mkScript()], {cwd: dir, encoding: 'utf8', timeout: env.timeout || 300000, maxBuffer: 64 * 1024 * 1024});
+    return (r.stdout || '') + (r.stderr || '') + (r.error ? '\n' + r.error.message : '');
+  };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-formal-'));
   try {
-    fs.writeFileSync(path.join(dir, 'design.sv'), sv);
-    const r = spawnSync(env.yosys, ['-p', script], {cwd: dir, encoding: 'utf8', timeout: env.timeout || 300000, maxBuffer: 64 * 1024 * 1024});
-    const log = (r.stdout || '') + (r.stderr || '') + (r.error ? '\n' + r.error.message : '');
+    if (req.perProperty && props.length) {
+      const logs = [], properties = [];
+      let steps = [], firstError = null;
+      props.forEach((p, i) => {
+        const log = runOnce(maskAssertions(sv, i), dir);
+        const parsed = parseFormalLog(log, [p]);
+        const status = parsed.success ? 'pass' : (parsed.properties[0].status === 'fail' ? 'fail' : 'unknown');
+        properties.push({...p, status});
+        if (status === 'fail' && !steps.length) steps = parsed.steps;
+        if (status === 'fail' && !firstError) firstError = parsed.errorLine || ('Assertion failed: ' + p.label);
+        logs.push('@@PROP ' + i + ' ' + p.label + '\n' + log.slice(-20000));
+      });
+      const success = properties.every(p => p.status === 'pass');
+      return {ok: true, top, bounded: true, depth, perProperty: true, properties, success,
+        summary: success ? 'SUCCESS - all assertions proved within the bound (proved individually)' : firstError,
+        counterexample: steps, rtlSha256: sha256(sv), tools: {yosys: version(env.yosys, ['-V'])},
+        time: new Date().toISOString(), reports: {'formal.log': logs.join('\n').slice(-REPORT_LIMIT), 'formal.ys': mkScript()}};
+    }
+    const log = runOnce(sv, dir);
     const parsed = parseFormalLog(log, props);
     return {ok: true, top, bounded: true, depth, properties: parsed.properties, success: parsed.success,
       summary: parsed.summary, counterexample: parsed.steps, rtlSha256: sha256(sv),
       tools: {yosys: version(env.yosys, ['-V'])}, time: new Date().toISOString(),
-      reports: {'formal.log': log.slice(-REPORT_LIMIT), 'formal.ys': script}, exitStatus: r.status};
+      reports: {'formal.log': log.slice(-REPORT_LIMIT), 'formal.ys': mkScript()}};
   } finally { fs.rmSync(dir, {recursive: true, force: true}); }
 }
 
-module.exports = {runFlow, runFormal, formalProperties, parseFormalLog, discoverLibraries, demoLiberty, libertyInfo, parseStat, inferred, parseDepth, crossReference,
+module.exports = {runFlow, runFormal, formalProperties, parseFormalLog, maskAssertions, parseFsm, discoverLibraries, demoLiberty, libertyInfo, parseStat, inferred, parseDepth, crossReference,
   nameIndex, parsePaths, parseEndpoints, parseTiming, diagnostics, srcLines, yosysScript, staScript, topOf};
