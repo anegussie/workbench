@@ -251,6 +251,34 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(log)},'utf8'));`);
       const sim = vres.stages.simulation;
       check('verify-sv captures VCD activity and stores it for /synth',
         sim.status === 'pass' && sim.activityId && sim.activity.transitions === 5 && sim.activity.basis.includes('VCD') && !!vsrv._store.getVcd(sim.activityId));
+    console.log('\nverify caching and signoff pipeline');
+    const csrv = createBridgeServer({yosys: bins.yosys, sta: bins.sta, iverilog: fakeIcarus, vvp: fakeVvp, liberty: gz, storeDir: path.join(dir, 'cache-store')});
+    await new Promise(r => csrv.listen(0, '127.0.0.1', r));
+    try {
+      const cbase = 'http://127.0.0.1:' + csrv.address().port;
+      const uniq = '// cache-test-' + Date.now() + '\n';
+      const payload = {sv: uniq + sv, tb: 'module tb; endmodule', activity: true};
+      const post = async (url, body) => (await fetch(cbase + url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})).json();
+      const first = await post('/verify-sv', payload);
+      const second = await post('/verify-sv', payload);
+      check('identical verify is served from hash-keyed stage cache',
+        first.stages.simulation.status === 'pass' && !first.stages.simulation.cached &&
+        second.stages.simulation.cached === true && second.stages.simulation.activityId === first.stages.simulation.activityId);
+      const edited = await post('/verify-sv', {...payload, tb: 'module tb; // edited\nendmodule'});
+      check('changed testbench misses the simulation cache', edited.stages.simulation.cached !== true);
+      const sign = await post('/signoff-run', {sv: fsv, tb: 'module tb; endmodule', activity: true,
+        programs: [{name: 'prog1', sv: fsv, tb: 'module tb; endmodule'}],
+        synth: {library: 'demo', timing: true, periodNs: 10, sdc: 'create_clock -period 10 [get_ports clk]\n'},
+        formal: {depth: 4}});
+      const byId = Object.fromEntries(sign.stages.map(s => [s.id + ':' + s.label, s.status]));
+      check('signoff-run chains verify, suite, synth and formal with summaries',
+        sign.ok === true && byId['verify:Verify current program'] === 'pass' && byId['suite:prog1'] === 'pass' &&
+        byId['synth:Synthesize + timing'] === 'pass' && byId['formal:Formal (bounded)'] === 'pass' &&
+        sign.stages.find(s => s.id === 'synth').detail.cells === 1500);
+      const signBad = await post('/signoff-run', {sv: fsv, tb: 'module tb; endmodule', programs: [{name: 'broken', sv: fsv}]});
+      check('signoff-run isolates a failing suite program and reports overall failure',
+        signBad.ok === false && signBad.stages.find(s => s.label === 'broken').status === 'fail');
+    } finally { csrv.close(); }
     } finally { vsrv.close(); }
 
     console.log('\nFSM parser and per-property formal');

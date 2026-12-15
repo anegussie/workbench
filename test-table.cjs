@@ -2142,6 +2142,19 @@ suite('CPU RTL editor and regression workbench',async()=>{
     check('functional coverage rows render with directed-test actions',/Functional coverage/.test(await page.innerText('#rtPanel'))&&/Branch taken/.test(await page.innerText('#rtPanel'))&&await page.locator('[data-directed="stores"]').count()>=1);
     await page.locator('[data-directed="stores"]').first().click();
     check('directed template becomes a saved regression case',/Directed: SB\/SH\/SW/.test(await page.innerText('#rtPanel'))&&await page.evaluate(()=>JSON.parse(projectFiles.getItem('pt.cpu.rtl.1.programs')).some(c=>c.name.includes('SB/SH/SW'))));
+    const signCalls=[];
+    await page.route('http://127.0.0.1:8765/signoff-run',route=>{
+      const body=route.request().postDataJSON();signCalls.push(body);
+      return route.fulfill({json:{ok:true,time:'fixture',rtlSha256:'sign-1',stages:[
+        {id:'verify',label:'Verify current program',status:'pass',detail:{lint:'pass',simulation:'pass',simCached:true,traceFrames:52}},
+        {id:'suite',label:'Sum 1..10 (x3 = 55)',status:'pass',detail:{lint:'pass',simulation:'pass',simCached:false,traceFrames:40}},
+        {id:'synth',label:'Synthesize + timing',status:'pass',detail:{cells:1500,wns:-0.21,fmaxMhz:97.9,powerBasis:'VCD toggle activity from Icarus simulation'}},
+        {id:'formal',label:'Formal (bounded)',status:'pass',detail:{depth:6,passed:5,total:5}}]}});
+    });
+    await click('SignoffRun');
+    await page.waitForFunction(()=>/Signoff run · PASS/.test(document.querySelector('#rtPanel').innerText),null,{timeout:4500});
+    check('signoff run posts verify+suite programs with synth and formal stages',signCalls.length===1&&signCalls[0].programs.length>=1&&signCalls[0].synth&&signCalls[0].formal);
+    check('signoff summary renders stage verdicts including cached sim',/Verify current program/.test(await page.innerText('#rtPanel'))&&/cached/.test(await page.innerText('#rtPanel'))&&/Formal \(bounded\)/.test(await page.innerText('#rtPanel')));
     result='offline';await run();
     check('offline bridge is skipped with setup guidance',await page.isVisible('.rt-skipped')&&/wb-bridge/.test(await page.innerText('#rtPanel')));
     await page.setViewportSize({width:390,height:844});

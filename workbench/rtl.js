@@ -9,6 +9,7 @@ const RtlStudio=(()=>{
   const formalKey=key+'.formal';
   let formal=null,formalBusy=false,formalDepth=6,formalHistory=[],formalPerProp=false;
   let fsm=null,fsmBusy=false;
+  let signoff=null,signoffBusy=false;
   try{formalHistory=JSON.parse(projectFiles.getItem(formalKey))||[];}catch{}
   try{synthHistory=JSON.parse(projectFiles.getItem(synthKey))||[];}catch{}
   try{
@@ -184,7 +185,7 @@ const RtlStudio=(()=>{
     body.innerHTML='<section id="rtStudio" class="ic-box"><div class="ic-actions rt-top"><b>RTL &amp; Verification</b>'+
       '<select id="rtSource" aria-label="Active RTL source">'+options(sources,mode)+'</select>'+
       btn('Edit','Create working copy')+btn('Diff','Compare')+
-      '<small id="rtState"></small>'+btn('Verify','Verify SV')+btn('Suite','Run suite')+'</div>'+
+      '<small id="rtState"></small>'+btn('Verify','Verify SV')+btn('Suite','Run suite')+btn('SignoffRun',signoffBusy?'Signing off…':'Signoff run')+'</div>'+
       '<div class="rt-split"><div class="rt-code"><div class="ic-actions">'+
       '<select id="cpuExpFmt" aria-label="CPU export format">'+options(files,file)+'</select>'+
       '<button id="cpuExpCopy">Copy</button><button id="cpuExpDl">Download</button>'+btn('Return','Back to active file')+'</div>'+
@@ -319,6 +320,13 @@ const RtlStudio=(()=>{
       for(const id of ['tests','issues','coverage','history','synth','formal','fsm'])el(id).setAttribute('aria-pressed',id===view);
       const stale=row&&(sv!==row.sv||mode!==row.mode||row.config!==config(s));
       let out=stale?'<p class="rt-del">Stale · source or configuration changed</p>':'';
+      if(signoff){
+        const det=d=>d.error?esc(d.error):d.cells!=null?('cells '+d.cells+(d.wns!=null?' · WNS '+Number(d.wns).toFixed(2)+' ns':'')+(d.fmaxMhz!=null?' · Fmax '+Number(d.fmaxMhz).toFixed(1)+' MHz':'')):
+          d.passed!=null?('depth '+d.depth+' · '+d.passed+'/'+d.total+' properties pass'):d.simulation?('lint '+d.lint+' · sim '+d.simulation+(d.simCached?' · cached':'')+' · frames '+(d.traceFrames||0)):'';
+        out+='<h4>Signoff run · '+(signoff.ok?'<span class="rt-pass">PASS</span>':'<span class="rt-fail">FAIL</span>')+'</h4>'+
+          rawTable(['Stage','Status','Detail'],(signoff.stages||[]).map(s2=>[esc(s2.label),s2.status==='pass'?'<span class="rt-pass">PASS</span>':s2.status==='fail'?'<span class="rt-fail">FAIL</span>':'SKIPPED',det(s2.detail||{})]))+
+          '<div class="ic-actions">'+btn('SignoffEvidence','Signoff evidence JSON')+'</div>';
+      }
       if(view==='tests'){
         out+='<div class="rt-checks">'+Object.entries(tests).map(([k,name])=>'<div><label><input type="checkbox" value="'+esc(k)+'" '+(selected.has(k)?'checked':'')+'> '+esc(name)+'</label>'+
           (k.startsWith('case-')?'<button data-remove="'+esc(k)+'" aria-label="Remove test">×</button>':'')+'</div>').join('')+'</div>'+
@@ -330,7 +338,7 @@ const RtlStudio=(()=>{
             '<div class="ic-actions">'+(row.frames.length?btn('Replay','Replay C'+row.frames.at(-1).cycle):'')+(row.tb?btn('Retry','Rerun snapshot'):'')+btn('Evidence','Evidence')+'</div>'+
             '<div id="rtTrace"></div><p role="status">'+esc(row.error||row.warning||'')+'</p>'+
             (row.baseline?'<small>Previous pass · RTL '+esc(row.baseline.slice(0,12))+'</small>':'')+
-            Object.entries(row.stages).map(([k,v])=>'<details><summary>'+esc(k+' · '+v.status.toUpperCase()+' · '+v.tool)+'</summary><pre>'+esc((v.log||'Tool unavailable').replace(/^WBTRACE .*\n?/gm,''))+'</pre></details>').join('');
+            Object.entries(row.stages).map(([k,v])=>'<details><summary>'+esc(k+' · '+v.status.toUpperCase()+' · '+v.tool+(v.cached?' · cached':''))+'</summary><pre>'+esc((v.log||'Tool unavailable').replace(/^WBTRACE .*\n?/gm,''))+'</pre></details>').join('');
         }
       }else if(view==='issues'){
         out+=issues.map((p,i)=>'<button class="rt-issue" data-issue="'+i+'"><small>'+esc(runs[p.i].name+' · '+p.tool)+'</small><br>'+esc(p.text)+'</button>').join('')||'<p>No source diagnostics recorded.</p>';
@@ -343,6 +351,7 @@ const RtlStudio=(()=>{
       if(view==='synth')bindSynth();
       if(view==='formal')bindFormal();
       if(view==='fsm')bindFsm();
+      on('SignoffEvidence',()=>downloadText('signoff.json',JSON.stringify(signoff),'application/json'));
       panel.querySelectorAll('[data-directed]').forEach(b=>b.onclick=()=>{
         const tpl=directedTemplates[b.dataset.directed];if(!tpl)return;
         const id='case-'+Date.now();
@@ -687,6 +696,32 @@ const RtlStudio=(()=>{
     }
     on('Verify',()=>start(['current']));
     on('Suite',()=>start([...selected]));
+    on('SignoffRun',async()=>{
+      if(signoffBusy||!sv.trim())return;
+      let tb;
+      try{tb=cpuBench(s,cpuSource(s),[]);}catch(e){warn.textContent=e.message;return;}
+      const programs=[];
+      for(const k of selected){
+        if(k==='current')continue;
+        const saved=cases.find(c=>c.id===k);
+        if((k==='dot'||saved?.isa==='RV32IM')&&s.isa!=='RV32IM')continue;
+        const asm=k==='current'?cpuSource(s):saved?.asm??cpuSimPrograms[k].asm;
+        try{programs.push({name:tests[k],sv,tb:cpuBench(s,asm,[])});}catch{}
+      }
+      const actRow=[...runs].reverse().find(r=>r.activityId);
+      const body={sv,tb,activity:true,programs,
+        synth:{library:synthLib||undefined,timing:synthTiming&&!!synthLib,periodNs:1000/Math.max(1,s.targetMhz),sdc:synthSdc||defaultSdc(),paths:synthPathCount,activityId:actRow?.activityId||undefined},
+        formal:{depth:formalDepth,perProperty:formalPerProp}};
+      signoffBusy=true;view='tests';render();
+      try{
+        const r=await fetch('http://127.0.0.1:8765/signoff-run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+        signoff=await r.json();
+        if(!r.ok)signoff={ok:false,stages:[{id:'signoff',label:'Signoff run',status:'fail',detail:{error:signoff.error||'Bridge error'}}]};
+      }catch(e){
+        signoff={ok:false,stages:[{id:'signoff',label:'Signoff run',status:'fail',detail:{error:e.message+' · Start node scripts/wb-bridge.cjs'}}]};
+      }
+      signoffBusy=false;render();
+    });
     for(const id of ['tests','issues','coverage','history','synth','formal','fsm'])on(id,()=>{view=id;render();if(view==='synth'||view==='formal')loadLibs();});
     redraw=render;load();
   }

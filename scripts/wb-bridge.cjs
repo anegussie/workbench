@@ -96,6 +96,76 @@ function createBridgeServer(opts = {}) {
   const yosysBin = findBin('yosys', opts.yosys), staBin = findBin('sta', opts.sta);
   const libraries = discoverLibraries(typeof opts.liberty === 'string' ? opts.liberty.split(',') : []);
   const store = opts.storeDir || process.env.WB_STORE_DIR ? createStore(opts.storeDir || process.env.WB_STORE_DIR) : defaultStore;
+
+  const shaOf = text => require('node:crypto').createHash('sha256').update(text).digest('hex');
+  function verifySv(sv, tb, activity) {
+    const simulation = !!(iverilogBin && vvpBin && tb);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-sv-'));
+    const rtlSha = shaOf(sv), benchSha = tb ? shaOf(tb) : null;
+    const stages = {};
+    const cacheFile = id => path.join(store.dir, 'cache-' + id + '-' + (id === 'lint' ? rtlSha : rtlSha + '-' + benchSha) + '.json');
+    function readCache(id, version) {
+      try {
+        const e = JSON.parse(fs.readFileSync(cacheFile(id), 'utf8'));
+        if (e.version !== version) return null;
+        if (e.traceId && !store.getTrace(e.traceId)) return null;
+        if (e.activityId && !store.getVcd(e.activityId)) return null;
+        if (id === 'simulation' && activity && !e.activityId && !e.activityNote) return null;
+        return e;
+      } catch { return null; }
+    }
+    function writeCache(id) {
+      const s = stages[id];
+      try { fs.writeFileSync(cacheFile(id), JSON.stringify({status: s.status, tool: s.tool, version: s.version, log: s.log, traceId: s.traceId, traceFrames: s.traceFrames, activityId: s.activityId, activity: s.activity, activityNote: s.activityNote})); } catch {}
+    }
+    function check(id, bin, commands, required) {
+      const copts = {cwd: dir, encoding: 'utf8', timeout: 30000, maxBuffer: id === 'simulation' ? 64 * 1024 * 1024 : 1024 * 1024};
+      const stage = stages[id] = {status: 'skipped', tool: id === 'lint' ? 'Verilator' : 'Icarus Verilog'};
+      if (!bin) return;
+      const version = spawnSync(bin, [id === 'lint' ? '--version' : '-V'], copts);
+      stage.version = version.stdout?.split('\n')[0] || 'unknown';
+      const hit = readCache(id, stage.version);
+      if (hit) { Object.assign(stage, hit, {cached: true}); return; }
+      let log = '';
+      for (const [file, args] of commands) {
+        const r = spawnSync(file, args, copts);
+        log += (r.stdout || '') + (r.stderr || '') + (r.error?.message || '');
+        if (file === vvpBin) {
+          const frames = [];
+          for (const line of log.split('\n')) { if (line.startsWith('WBTRACE ')) { const [, c, ...bus] = line.trim().split(/\s+/); frames.push({cycle: +c, bus}); } }
+          if (frames.length) { stage.traceId = store.storeTrace(frames); stage.traceFrames = frames.length; }
+          log = log.replace(/^WBTRACE .*\n?/gm, '');
+        }
+        stage.log = log.slice(-16000);
+        if (r.status !== 0) { stage.status = 'fail'; writeCache(id); return; }
+        if (file === vvpBin && required && !/^PASS\s+\S+/m.test(r.stdout)) {
+          stage.status = 'fail'; stage.log += '\nMissing testbench PASS marker'; writeCache(id); return;
+        }
+      }
+      stage.status = id === 'lint' && /^%Warning/m.test(log) ? 'warnings' : 'pass';
+      writeCache(id);
+    }
+    try {
+      fs.writeFileSync(path.join(dir, 'design.sv'), sv);
+      if (tb) fs.writeFileSync(path.join(dir, 'bench.sv'), tb);
+      check('lint', verilatorBin, [[verilatorBin, ['--lint-only', '-Wall', '-Wno-fatal', '-Wno-DECLFILENAME', 'design.sv']]]);
+      check('simulation', simulation && iverilogBin, [
+        [iverilogBin, ['-g2012', '-o', 'sim.vvp', 'design.sv', 'bench.sv']], [vvpBin, activity ? ['sim.vvp', '+vcd'] : ['sim.vvp']]
+      ], true);
+      if (activity && stages.simulation.status !== 'skipped' && !stages.simulation.cached) {
+        try {
+          const text = fs.readFileSync(path.join(dir, 'rtl.vcd'), 'utf8');
+          stages.simulation.activity = {...parseVcd(text), bytes: text.length, basis: 'VCD toggle activity from Icarus simulation'};
+          if (text.length <= 16 * 1024 * 1024) stages.simulation.activityId = store.storeVcd(text);
+          else stages.simulation.activityNote = 'VCD exceeds 16 MB bridge capture limit';
+        } catch {}
+        writeCache('simulation');
+      }
+      return {ok: stages.simulation.status === 'pass' && stages.lint.status !== 'fail', stages, rtlSha256: rtlSha, benchSha256: benchSha, time: new Date().toISOString()};
+    } finally {
+      fs.rmSync(dir, {recursive: true, force: true});
+    }
+  }
   const server = http.createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
@@ -144,57 +214,52 @@ function createBridgeServer(opts = {}) {
       if (req.method === 'POST' && req.url === '/verify-sv') {
         const { sv, tb, activity } = await readJson(req);
         if (typeof sv !== 'string' || !sv.trim()) return send(400, { error: 'Missing SystemVerilog source' });
-        if(tb!=null&&typeof tb!=='string')return send(400,{error:'Invalid testbench'});
-        const simulation=!!(iverilogBin&&vvpBin&&tb);
-        const dir=fs.mkdtempSync(path.join(os.tmpdir(),'wb-sv-'));
-        const sha=text=>require('node:crypto').createHash('sha256').update(text).digest('hex');
-        const stages={};
-        function check(id,bin,commands,required){
-          const opts={cwd:dir,encoding:'utf8',timeout:30000,maxBuffer:id==='simulation'?64*1024*1024:1024*1024};
-          const stage=stages[id]={status:'skipped',tool:id==='lint'?'Verilator':'Icarus Verilog'};
-          if(!bin)return;
-          const version=spawnSync(bin,[id==='lint'?'--version':'-V'],opts);
-          stage.version=version.stdout?.split('\n')[0]||'unknown';
-          let log='';
-          for(const [file,args] of commands){
-            const r=spawnSync(file,args,opts);
-            log+=(r.stdout||'')+(r.stderr||'')+(r.error?.message||'');
-            if(file===vvpBin){
-              const frames=[];
-              for(const line of log.split('\n')){ if(line.startsWith('WBTRACE ')){ const [,c,...bus]=line.trim().split(/\s+/); frames.push({cycle:+c,bus}); } }
-              if(frames.length){ stage.traceId=storeTrace(frames); stage.traceFrames=frames.length; }
-              log=log.replace(/^WBTRACE .*\n?/gm,'');
-            }
-            stage.log=log.slice(-16000);
-            if(r.status!==0){stage.status='fail';return;}
-            if(file===vvpBin&&required&&!/^PASS\s+\S+/m.test(r.stdout)){
-              stage.status='fail';stage.log+='\nMissing testbench PASS marker';return;
-            }
-          }
-          stage.status=id==='lint'&&/^%Warning/m.test(log)?'warnings':'pass';
+        if (tb != null && typeof tb !== 'string') return send(400, { error: 'Invalid testbench' });
+        return send(200, verifySv(sv, tb, activity));
+      }
+      if (req.method === 'POST' && req.url === '/signoff-run') {
+        const body = await readJson(req);
+        if (typeof body.sv !== 'string' || !body.sv.trim()) return send(400, { error: 'Missing SystemVerilog source' });
+        const stages = [];
+        const push = (id, label, status, detail) => stages.push({id, label, status, detail: detail || {}});
+        const summarizeVerify = v => ({lint: v.stages.lint.status, simulation: v.stages.simulation.status,
+          lintCached: !!v.stages.lint.cached, simCached: !!v.stages.simulation.cached,
+          traceFrames: v.stages.simulation.traceFrames || 0, rtlSha256: v.rtlSha256, benchSha256: v.benchSha256});
+        const verifyStatus = v => v.stages.simulation.status === 'skipped' ? 'skipped' : (v.ok ? 'pass' : 'fail');
+        const cur = verifySv(body.sv, body.tb || null, body.activity !== false);
+        push('verify', 'Verify current program', verifyStatus(cur), summarizeVerify(cur));
+        for (const prog of (Array.isArray(body.programs) ? body.programs.slice(0, 24) : [])) {
+          if (typeof prog.sv !== 'string' || typeof prog.tb !== 'string') { push('suite', prog.name || 'suite', 'fail', {error: 'Missing sv/tb'}); continue; }
+          const v = verifySv(prog.sv, prog.tb, false);
+          push('suite', prog.name || 'suite', verifyStatus(v), summarizeVerify(v));
         }
-        try{
-          fs.writeFileSync(path.join(dir,'design.sv'),sv);
-          if(tb)fs.writeFileSync(path.join(dir,'bench.sv'),tb);
-          check('lint',verilatorBin,[[verilatorBin,['--lint-only','-Wall','-Wno-fatal','-Wno-DECLFILENAME','design.sv']]]);
-          check('simulation',simulation&&iverilogBin,[
-            [iverilogBin,['-g2012','-o','sim.vvp','design.sv','bench.sv']],[vvpBin,activity?['sim.vvp','+vcd']:['sim.vvp']]
-          ],true);
-          if(activity&&stages.simulation.status!=='skipped'){
-            const vcdPath=path.join(dir,'rtl.vcd');
-            try{
-              const text=fs.readFileSync(vcdPath,'utf8');
-              const summary=parseVcd(text);
-              stages.simulation.activity={...summary,bytes:text.length,basis:'VCD toggle activity from Icarus simulation'};
-              if(text.length<=16*1024*1024)stages.simulation.activityId=store.storeVcd(text);
-              else stages.simulation.activityNote='VCD exceeds 16 MB bridge capture limit';
-            }catch{}
-          }
-          return send(200,{ok:stages.simulation.status==='pass'&&stages.lint.status!=='fail',stages,
-            rtlSha256:sha(sv),benchSha256:tb?sha(tb):null,time:new Date().toISOString()});
-        } finally {
-          fs.rmSync(dir, { recursive: true, force: true });
+        if (body.synth) {
+          try {
+            const synthReq = {...body.synth, sv: body.sv};
+            if (synthReq.activityId) {
+              const vcd = store.getVcd(synthReq.activityId);
+              if (vcd) { synthReq.activityVcd = vcd; synthReq.activityBasis = 'VCD toggle activity from Icarus simulation'; }
+            }
+            const r = runFlow(synthReq, {yosys: yosysBin, sta: staBin, libraries, timeout: opts.timeout});
+            if (!r.ok && /Yosys not found/.test(r.error || '')) push('synth', 'Synthesize + timing', 'skipped', {error: r.error});
+            else if (!r.ok) push('synth', 'Synthesize + timing', 'fail', {error: r.error});
+            else push('synth', 'Synthesize + timing', r.timingError ? 'fail' : 'pass',
+              {cells: r.generic?.cells, areaUm2: r.mapped?.areaUm2 ?? null, wns: r.timing?.wns ?? null, fmaxMhz: r.timing?.fmaxMhz ?? null,
+               powerBasis: r.timing?.power?.basis || null, error: r.timingError || null});
+          } catch (e) { push('synth', 'Synthesize + timing', 'fail', {error: e.message}); }
         }
+        if (body.formal) {
+          try {
+            const r = runFormal({sv: body.sv, ...body.formal}, {yosys: yosysBin, timeout: opts.timeout});
+            if (!r.ok) push('formal', 'Formal (bounded)', /Yosys not found/.test(r.error || '') ? 'skipped' : 'fail', {error: r.error});
+            else push('formal', 'Formal (bounded)', r.success ? 'pass' : 'fail',
+              {depth: r.depth, perProperty: !!r.perProperty, passed: (r.properties || []).filter(p => p.status === 'pass').length,
+               total: (r.properties || []).length, summary: r.summary});
+          } catch (e) { push('formal', 'Formal (bounded)', 'fail', {error: e.message}); }
+        }
+        const required = stages.filter(s => s.id === 'verify' || s.id === 'suite');
+        const ok = required.every(s => s.status === 'pass') && stages.every(s => s.status !== 'fail');
+        return send(200, {ok, stages, time: new Date().toISOString(), rtlSha256: shaOf(body.sv)});
       }
       if (req.method === 'POST' && req.url === '/run-ngspice') {
         const { deck } = await readJson(req);
