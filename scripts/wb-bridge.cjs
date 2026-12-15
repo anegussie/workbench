@@ -11,21 +11,22 @@ const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
 const { runPvtSignoffAgent } = require('./ic-signoff-agent.cjs');
 const { codesignSystem } = require('./sys-agent.cjs');
-const { runFlow, runDse, runFormal, parseFsm, discoverLibraries } = require('./eda-flow.cjs');
+const { runFlow, runDse, runFormal, runFormalAsync, parseFsm, discoverLibraries } = require('./eda-flow.cjs');
 // Full simulation traces and VCD captures are kept server-side, paged by the
 // browser, and persisted on disk so a bridge restart does not lose them.
 // Diagnostic logs stay capped and never carry WBTRACE frames.
 function createStore(dir) {
   fs.mkdirSync(dir, { recursive: true });
   const traces = new Map(), vcds = new Map(), snaps = new Map(), sources = new Map();
+  const keep = Math.max(0, parseInt(process.env.WB_STORE_KEEP || '0', 10) || 0);
   let seq = 0;
   const seed = (map, kind, ext) => {
     const files = fs.readdirSync(dir).filter(f => f.startsWith(kind + '-') && f.endsWith(ext))
-      .map(f => ({ f, mtime: fs.statSync(path.join(dir, f)).mtimeMs })).sort((a, b) => b.mtime - a.mtime).slice(0, 8);
+      .map(f => ({ f, mtime: fs.statSync(path.join(dir, f)).mtimeMs })).sort((a, b) => b.mtime - a.mtime).slice(0, kind === 'snap' ? (keep || 20) : kind === 'src' ? (keep || 50) : (keep || 8));
     for (const { f } of files.reverse()) map.set(f.slice(kind.length + 1, -ext.length), path.join(dir, f));
   };
   try { seed(traces, 'trace', '.json'); seed(vcds, 'vcd', '.vcd'); seed(snaps, 'snap', '.json'); seed(sources, 'src', '.sv'); } catch {}
-  const prune = (map, cap = 8) => {
+  const prune = (map, cap = 8) => { cap = keep || cap;
     while (map.size > cap) {
       const [id, file] = map.entries().next().value;
       map.delete(id);
@@ -186,6 +187,7 @@ function createBridgeServer(opts = {}) {
       fs.rmSync(dir, {recursive: true, force: true});
     }
   }
+  const jobs = new Map(); let jobSeq = 0;
   const server = http.createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
@@ -219,6 +221,25 @@ function createBridgeServer(opts = {}) {
         const body = await readJson(req);
         if (Array.isArray(body.runs)) for (const r of body.runs) if (r && typeof r.sv === 'string') store.putSource(shaOf(r.sv), r.sv);
         return send(200, runDse(body, { yosys: yosysBin, sta: staBin, libraries, timeout: opts.timeout }));
+      }
+      if (req.method === 'POST' && req.url === '/formal-job') {
+        const body = await readJson(req);
+        if (typeof body.sv !== 'string' || !body.sv.trim()) return send(400, {error: 'Missing SystemVerilog source'});
+        store.putSource(shaOf(body.sv), body.sv);
+        const id = 'job' + (++jobSeq) + '-' + Date.now().toString(36);
+        const job = {id, kind: 'formal', status: 'running', started: new Date().toISOString(), result: null, error: null};
+        jobs.set(id, job);
+        while (jobs.size > 20) jobs.delete(jobs.keys().next().value);
+        runFormalAsync(body, {yosys: yosysBin, timeout: opts.timeout})
+          .then(r => { job.status = 'done'; job.result = r; job.finished = new Date().toISOString(); })
+          .catch(e => { job.status = 'error'; job.error = e.message; job.finished = new Date().toISOString(); });
+        return send(200, {id, status: job.status, started: job.started});
+      }
+      if (req.method === 'GET' && req.url.startsWith('/formal-job')) {
+        const q = new URL(req.url, 'http://127.0.0.1').searchParams;
+        const job = jobs.get(q.get('id') || '');
+        if (!job) return send(404, {error: 'Unknown or expired job id (bridge keeps the last 20)'});
+        return send(200, job);
       }
       if (req.method === 'POST' && req.url === '/formal') {
         const body = await readJson(req);
@@ -360,7 +381,7 @@ function createBridgeServer(opts = {}) {
           ...(formal ? (formal.properties || []).map(pr => '- ' + pr.label + ': ' + String(pr.status).toUpperCase()) : ['- not run for this revision']),
           '',
           '## Signoff snapshots',
-          ...((body.snapshots || []).length ? body.snapshots.map(s => '- ' + (s.time || '') + ' · ' + (s.ok ? 'PASS' : 'FAIL') + ' · ' + (s.id || '')) : ['- none recorded']),
+          ...((body.snapshots && body.snapshots.length ? body.snapshots : store.listSnapshots().slice(0, 5)).map(s => '- ' + (s.time || '') + ' · ' + (s.ok ? 'PASS' : 'FAIL') + ' · ' + (s.id || ''))),
           '',
           '## RTL diff (revision → current)',
           diff ? '```diff\n' + diff.join('\n').slice(0, 60000) + '\n```' : '(source snapshot unavailable for one side)'

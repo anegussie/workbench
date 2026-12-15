@@ -291,7 +291,24 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(log)},'utf8'));`);
       const rtlRes = await (await fetch(cbase + '/rtl/' + shaFsv)).json();
       check('RTL source is retrievable by content hash', rtlRes.sv && rtlRes.sv.includes('module rv32i_core'));
       const missing = await (await fetch(cbase + '/rtl/' + '0'.repeat(64))).json();
+      const jobStart = await post('/formal-job', {sv: fsv, depth: 4, perProperty: true});
+      let job = null;
+      for (let i = 0; i < 50 && (!job || job.status === 'running'); i++) {
+        await new Promise(r => setTimeout(r, 100));
+        job = await (await fetch(cbase + '/formal-job?id=' + jobStart.id)).json();
+      }
+      check('async formal job completes and stays pollable while other endpoints respond',
+        jobStart.status === 'running' && job.status === 'done' && job.result.ok && job.result.perProperty &&
+        job.result.properties.map(x => x.status).join() === 'fail,pass,pass');
       const shaCur = require('node:crypto').createHash('sha256').update(uniq + sv).digest('hex');
+      const review2 = await post('/review', {revision: {name: 'enriched', rtlSha256: shaFsv, cells: 1}, currentRtlSha256: shaCur});
+      check('review export enriches snapshots from the bridge store', review2.markdown.includes(sign.snapshotId));
+      const savedKeep = process.env.WB_STORE_KEEP;
+      process.env.WB_STORE_KEEP = '2';
+      const kstore = createStore(path.join(dir, 'keep-store'));
+      kstore.storeTrace([{cycle: 1}]); kstore.storeTrace([{cycle: 2}]); kstore.storeTrace([{cycle: 3}]);
+      if (savedKeep === undefined) delete process.env.WB_STORE_KEEP; else process.env.WB_STORE_KEEP = savedKeep;
+      check('WB_STORE_KEEP bounds retention', kstore.counts().traces === 2);
       csrv._store.putSource(shaCur, uniq + sv);
       const review = await post('/review', {revision: {name: 'prefix adder', rtlSha256: shaFsv, cells: 900, area: 1200, depth: 20, wns: 0.5, fmax: 120},
         currentRtlSha256: shaCur,

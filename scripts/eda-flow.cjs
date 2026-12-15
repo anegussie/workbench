@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const crypto = require('node:crypto');
-const {spawnSync} = require('node:child_process');
+const {spawnSync, spawn} = require('node:child_process');
 
 const sha256 = text => crypto.createHash('sha256').update(text).digest('hex');
 const REPORT_LIMIT = 3_000_000;
@@ -545,5 +545,62 @@ function runDse(req, env) {
   return {ok: results.some(r => r.ok), results, time: new Date().toISOString()};
 }
 
-module.exports = {runFlow, runDse, runFormal, formalProperties, parseFormalLog, maskAssertions, parseFsm, discoverLibraries, demoLiberty, libertyInfo, parseStat, inferred, parseDepth, crossReference,
+// Async formal runs for bridge job control: the event loop stays free so
+// polling (and every other endpoint) keeps responding during long proofs.
+function spawnText(bin, args, opts) {
+  return new Promise(resolve => {
+    const child = spawn(bin, args, opts);
+    let out = '', err = '', done = false;
+    const timer = setTimeout(() => { if (!done) { done = true; try { child.kill('SIGKILL'); } catch {} resolve({stdout: out, stderr: err + '\nTIMEOUT', status: -1}); } }, opts.timeout || 300000);
+    child.stdout.on('data', d => { out += d; if (out.length > 64 * 1024 * 1024) out = out.slice(-64 * 1024 * 1024); });
+    child.stderr.on('data', d => { err += d; });
+    child.on('error', e => { if (!done) { done = true; clearTimeout(timer); resolve({stdout: out, stderr: err + '\n' + e.message, status: -1}); } });
+    child.on('close', code => { if (!done) { done = true; clearTimeout(timer); resolve({stdout: out, stderr: err, status: code}); } });
+  });
+}
+async function runFormalAsync(req, env) {
+  const {sv} = req;
+  if (typeof sv !== 'string' || !sv.trim()) throw Error('Missing SystemVerilog source');
+  if (!env.yosys) return {ok: false, error: 'Yosys not found on PATH', tools: {yosys: null}};
+  const top = req.top && /^[A-Za-z_]\w*$/.test(req.top) ? req.top : topOf(sv);
+  if (!top) throw Error('No module found');
+  const depth = Math.max(1, Math.min(12, req.depth | 0 || 6));
+  const props = formalProperties(sv);
+  const reset = /rst_n/.test(sv) ? ' -set-at 1 rst_n 0 -set rst_n 1' : '';
+  const script = 'read_verilog -formal -sv design.sv; prep -top ' + top + ' -flatten; memory_map; opt; chformal -lower; sat -verify -seq ' + depth + reset + ' -prove-asserts';
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-formal-'));
+  try {
+    const runOnce = async source => {
+      fs.writeFileSync(path.join(dir, 'design.sv'), source);
+      const r = await spawnText(env.yosys, ['-p', script], {cwd: dir, timeout: env.timeout || 300000});
+      return r.stdout + r.stderr;
+    };
+    if (req.perProperty && props.length) {
+      const logs = [], properties = [];
+      let steps = [], firstError = null;
+      for (let i = 0; i < props.length; i++) {
+        const log = await runOnce(maskAssertions(sv, i));
+        const parsed = parseFormalLog(log, [props[i]]);
+        const status = parsed.success ? 'pass' : (parsed.properties[0].status === 'fail' ? 'fail' : 'unknown');
+        properties.push({...props[i], status});
+        if (status === 'fail' && !steps.length) steps = parsed.steps;
+        if (status === 'fail' && !firstError) firstError = parsed.errorLine || ('Assertion failed: ' + props[i].label);
+        logs.push('@@PROP ' + i + ' ' + props[i].label + '\n' + log.slice(-20000));
+      }
+      const success = properties.every(p2 => p2.status === 'pass');
+      return {ok: true, top, bounded: true, depth, perProperty: true, properties, success,
+        summary: success ? 'SUCCESS - all assertions proved within the bound (proved individually)' : firstError,
+        counterexample: steps, rtlSha256: sha256(sv), tools: {yosys: version(env.yosys, ['-V'])},
+        time: new Date().toISOString(), reports: {'formal.log': logs.join('\n').slice(-REPORT_LIMIT), 'formal.ys': script}};
+    }
+    const log = await runOnce(sv);
+    const parsed = parseFormalLog(log, props);
+    return {ok: true, top, bounded: true, depth, properties: parsed.properties, success: parsed.success,
+      summary: parsed.summary, counterexample: parsed.steps, rtlSha256: sha256(sv),
+      tools: {yosys: version(env.yosys, ['-V'])}, time: new Date().toISOString(),
+      reports: {'formal.log': log.slice(-REPORT_LIMIT), 'formal.ys': script}};
+  } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+}
+
+module.exports = {runFlow, runDse, runFormal, runFormalAsync, formalProperties, parseFormalLog, maskAssertions, parseFsm, discoverLibraries, demoLiberty, libertyInfo, parseStat, inferred, parseDepth, crossReference,
   nameIndex, parsePaths, parseEndpoints, parseTiming, diagnostics, srcLines, yosysScript, staScript, topOf};
