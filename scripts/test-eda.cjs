@@ -8,7 +8,7 @@ const path = require('node:path');
 const zlib = require('node:zlib');
 const {spawnSync} = require('node:child_process');
 const eda = require('./eda-flow.cjs');
-const {createBridgeServer, createStore, _storeTrace, _parseVcd} = require('./wb-bridge.cjs');
+const {createBridgeServer, createStore, icSnapshotSummary, _storeTrace, _parseVcd} = require('./wb-bridge.cjs');
 
 let passed = 0, failed = 0;
 function check(label, ok, detail) {
@@ -309,6 +309,19 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(log)},'utf8'));`);
       kstore.storeTrace([{cycle: 1}]); kstore.storeTrace([{cycle: 2}]); kstore.storeTrace([{cycle: 3}]);
       if (savedKeep === undefined) delete process.env.WB_STORE_KEEP; else process.env.WB_STORE_KEEP = savedKeep;
       check('WB_STORE_KEEP bounds retention', kstore.counts().traces === 2);
+      const ana = icSnapshotSummary({mode: 'analytical-only', ota: {topo: 'miller', targetGain: 60},
+        margins: [['Gain', '≥ 60 dB', '65 dB', '62 dB', '+2.0 dB', 'TT'], ['GBW', '≥ 40 MHz', '50 MHz', '38 MHz', '-2.0 MHz', 'SS']]});
+      check('IC summary parses analytical margin rows', ana.ok === false && ana.margins.length === 2 && ana.margins[0].margin === 2);
+      const ng = icSnapshotSummary({mode: 'ngspice-pvt-signoff', allPass: false, ota: {topo: 'folded'},
+        corners: [{corner: 'TT', pass: true, gainDb: 66, gbwMhz: 45, pmDeg: 62}, {corner: 'SS', pass: false, gainDb: 58, gbwMhz: 39, pmDeg: 55}]});
+      check('IC summary extracts ngspice worst corners', ng.worstGainDb === 58 && ng.worstGbwMhz === 39 && ng.worstPmDeg === 55 && ng.cornersPass === 1 && ng.ok === false);
+      const signIc = await post('/signoff', {spec: 'SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 400 uW'});
+      const icList = await (await fetch(cbase + '/ic-snapshots')).json();
+      check('IC signoff auto-snapshots and lists', !!signIc.icSnapshotId && icList.snapshots.some(s => s.id === signIc.icSnapshotId));
+      const icDiff = await post('/ic-diff', {a: signIc.icSnapshotId, b: signIc.icSnapshotId});
+      check('IC diff of identical snapshots has zero/null deltas', icDiff.a.id === signIc.icSnapshotId && icDiff.worstGainDbDelta === 0 || icDiff.worstGainDbDelta === null);
+      const reviewIc = await post('/review', {revision: {name: 'x', rtlSha256: shaFsv}, currentRtlSha256: shaCur, icSnapshotId: signIc.icSnapshotId});
+      check('review export embeds IC signoff section from snapshot', reviewIc.markdown.includes('## IC PVT signoff') && reviewIc.markdown.includes('mode:'));
       csrv._store.putSource(shaCur, uniq + sv);
       const review = await post('/review', {revision: {name: 'prefix adder', rtlSha256: shaFsv, cells: 900, area: 1200, depth: 20, wns: 0.5, fmax: 120},
         currentRtlSha256: shaCur,

@@ -17,7 +17,7 @@ const { runFlow, runDse, runFormal, runFormalAsync, parseFsm, discoverLibraries 
 // Diagnostic logs stay capped and never carry WBTRACE frames.
 function createStore(dir) {
   fs.mkdirSync(dir, { recursive: true });
-  const traces = new Map(), vcds = new Map(), snaps = new Map(), sources = new Map();
+  const traces = new Map(), vcds = new Map(), snaps = new Map(), sources = new Map(), icSnaps = new Map();
   const keep = Math.max(0, parseInt(process.env.WB_STORE_KEEP || '0', 10) || 0);
   let seq = 0;
   const seed = (map, kind, ext) => {
@@ -25,7 +25,7 @@ function createStore(dir) {
       .map(f => ({ f, mtime: fs.statSync(path.join(dir, f)).mtimeMs })).sort((a, b) => b.mtime - a.mtime).slice(0, kind === 'snap' ? (keep || 20) : kind === 'src' ? (keep || 50) : (keep || 8));
     for (const { f } of files.reverse()) map.set(f.slice(kind.length + 1, -ext.length), path.join(dir, f));
   };
-  try { seed(traces, 'trace', '.json'); seed(vcds, 'vcd', '.vcd'); seed(snaps, 'snap', '.json'); seed(sources, 'src', '.sv'); } catch {}
+  try { seed(traces, 'trace', '.json'); seed(vcds, 'vcd', '.vcd'); seed(snaps, 'snap', '.json'); seed(sources, 'src', '.sv'); seed(icSnaps, 'ic', '.json'); } catch {}
   const prune = (map, cap = 8) => { cap = keep || cap;
     while (map.size > cap) {
       const [id, file] = map.entries().next().value;
@@ -65,13 +65,42 @@ function createStore(dir) {
       try { fs.writeFileSync(file, text); sources.set(sha, file); prune(sources, 50); } catch {}
     },
     getSource: sha => { const f = sources.get(sha); if (!f) return null; try { return fs.readFileSync(f, 'utf8'); } catch { return null; } },
-    counts: () => ({ traces: traces.size, vcds: vcds.size, snapshots: snaps.size, sources: sources.size })
+    putIcSnapshot: snap => {
+      const id = 'ic' + (++seq) + '-' + Date.now().toString(36);
+      const file = path.join(dir, 'ic-' + id + '.json');
+      fs.writeFileSync(file, JSON.stringify(snap));
+      icSnaps.set(id, file); prune(icSnaps, 20);
+      return id;
+    },
+    getIcSnapshot: id => { const f = icSnaps.get(id); if (!f) return null; try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } },
+    listIcSnapshots: () => [...icSnaps.entries()].reverse().map(([id, f]) => {
+      try { const s = JSON.parse(fs.readFileSync(f, 'utf8')); return {id, time: s.time || null, mode: s.mode || null, ok: !!s.ok, worstGainDb: s.worstGainDb ?? null, worstGbwMhz: s.worstGbwMhz ?? null, worstPmDeg: s.worstPmDeg ?? null, cornersPass: s.cornersPass ?? null, cornersTotal: s.cornersTotal ?? null}; }
+      catch { return {id, time: null, ok: false}; }
+    }),
+    counts: () => ({ traces: traces.size, vcds: vcds.size, snapshots: snaps.size, sources: sources.size, icSnapshots: icSnaps.size })
   };
 }
 const defaultStoreDir = () => process.env.WB_STORE_DIR || path.join(os.tmpdir(), 'wb-bridge-store');
 const defaultStore = createStore(defaultStoreDir());
 const storeTrace = frames => defaultStore.storeTrace(frames);
 const storeVcd = text => defaultStore.storeVcd(text);
+const numOrNull = v => (typeof v === 'number' && Number.isFinite(v)) ? v : null;
+// Compact numeric summary of an IC PVT signoff result, for trending/diffing.
+function icSnapshotSummary(result) {
+  const ota = result.ota || {};
+  const base = {time: new Date().toISOString(), mode: result.mode || null,
+    ota: {topo: ota.topo || null, targetGainDb: numOrNull(ota.targetGain), targetGbwMhz: numOrNull(ota.targetGbw), targetPmDeg: numOrNull(ota.targetPm), powerUw: numOrNull(ota.powerUw ?? ota.power)}};
+  if (Array.isArray(result.corners) && result.corners.length) {
+    const min = k => { const vs = result.corners.map(c => numOrNull(c[k])).filter(v => v != null); return vs.length ? Math.min(...vs) : null; };
+    return {...base, ok: !!result.allPass, worstGainDb: min('gainDb'), worstGbwMhz: min('gbwMhz'), worstPmDeg: min('pmDeg'),
+      cornersPass: result.corners.filter(c => c.pass).length, cornersTotal: result.corners.length,
+      corners: result.corners.map(c => ({corner: c.corner, pass: !!c.pass, gainDb: numOrNull(c.gainDb), gbwMhz: numOrNull(c.gbwMhz), pmDeg: numOrNull(c.pmDeg)}))};
+  }
+  const margins = (result.margins || []).map(row => ({metric: row[0], worst: row[3], margin: parseFloat(String(row[4]).replace(',', '')) || null, corner: row[5]}));
+  const byLabel = l => margins.find(m => String(m.metric).includes(l))?.margin ?? null;
+  return {...base, ok: margins.every(m => m.margin == null || m.margin >= 0),
+    worstGainDb: null, worstGbwMhz: null, worstPmDeg: null, cornersPass: null, cornersTotal: null, margins};
+}
 function parseVcd(text) {
   const names = new Map(), counts = new Map(); let scope = '', inValues = false, transitions = 0;
   for (const raw of String(text).split('\n')) {
@@ -383,6 +412,15 @@ function createBridgeServer(opts = {}) {
           '## Signoff snapshots',
           ...((body.snapshots && body.snapshots.length ? body.snapshots : store.listSnapshots().slice(0, 5)).map(s => '- ' + (s.time || '') + ' · ' + (s.ok ? 'PASS' : 'FAIL') + ' · ' + (s.id || ''))),
           '',
+          '## IC PVT signoff',
+          ...(() => {
+            const ic = body.icSnapshotId ? store.getIcSnapshot(body.icSnapshotId) : body.ic;
+            if (!ic) return ['- not run / no IC snapshot referenced'];
+            return ['- mode: ' + (ic.mode || '—') + ' · ok: ' + (ic.ok ? 'PASS' : 'FAIL'),
+              '- worst gain: ' + (ic.worstGainDb ?? '—') + ' dB · worst GBW: ' + (ic.worstGbwMhz ?? '—') + ' MHz · worst PM: ' + (ic.worstPmDeg ?? '—') + '°',
+              '- corners passing: ' + (ic.cornersPass ?? '—') + '/' + (ic.cornersTotal ?? '—')];
+          })(),
+          '',
           '## RTL diff (revision → current)',
           diff ? '```diff\n' + diff.join('\n').slice(0, 60000) + '\n```' : '(source snapshot unavailable for one side)'
         ];
@@ -409,7 +447,28 @@ function createBridgeServer(opts = {}) {
       }
       if (req.method === 'POST' && req.url === '/signoff') {
         const body = await readJson(req);
-        return send(200, runPvtSignoffAgent({ ...body, ngspice: ngspiceBin, env: opts.env }));
+        const result = runPvtSignoffAgent({ ...body, ngspice: ngspiceBin, env: opts.env });
+        const summary = icSnapshotSummary(result);
+        const snapshotId = store.putIcSnapshot(summary);
+        return send(200, {...result, icSnapshotId: snapshotId, icSummary: summary});
+      }
+      if (req.method === 'GET' && req.url === '/ic-snapshots') {
+        return send(200, {snapshots: store.listIcSnapshots()});
+      }
+      if (req.method === 'POST' && req.url === '/ic-diff') {
+        const body = await readJson(req);
+        const a = store.getIcSnapshot(body.a || ''), b = store.getIcSnapshot(body.b || '');
+        if (!a || !b) return send(404, {error: 'Unknown IC snapshot id (bridge keeps the last 20)'});
+        const delta = k => (a[k] != null && b[k] != null) ? +(b[k] - a[k]).toFixed(4) : null;
+        const cornerRows = (b.corners && a.corners) ? b.corners.map(c => {
+          const ca = a.corners.find(x => x.corner === c.corner);
+          return {corner: c.corner, aPass: ca?.pass ?? null, bPass: c.pass,
+            gainDelta: ca && c.gainDb != null && ca.gainDb != null ? +(c.gainDb - ca.gainDb).toFixed(3) : null};
+        }) : [];
+        return send(200, {a: {id: body.a, time: a.time, mode: a.mode}, b: {id: body.b, time: b.time, mode: b.mode},
+          worstGainDbDelta: delta('worstGainDb'), worstGbwMhzDelta: delta('worstGbwMhz'), worstPmDegDelta: delta('worstPmDeg'),
+          cornersPassDelta: (a.cornersPass != null && b.cornersPass != null) ? b.cornersPass - a.cornersPass : null,
+          cornerRows});
       }
       if (req.method === 'POST' && req.url === '/codesign') {
         const { spec } = await readJson(req);
@@ -436,4 +495,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createBridgeServer, createStore, _storeTrace: storeTrace, _storeVcd: storeVcd, _parseVcd: parseVcd };
+module.exports = { createBridgeServer, createStore, icSnapshotSummary, _storeTrace: storeTrace, _storeVcd: storeVcd, _parseVcd: parseVcd };
