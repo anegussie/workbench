@@ -1,0 +1,238 @@
+#!/usr/bin/env node
+// Synthesis and timing bridge tests. Fixture binaries stand in for Yosys and OpenSTA
+// so report parsing and plumbing are checked on machines without the tools.
+'use strict';
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const zlib = require('node:zlib');
+const {spawnSync} = require('node:child_process');
+const eda = require('./eda-flow.cjs');
+const {createBridgeServer} = require('./wb-bridge.cjs');
+
+let passed = 0, failed = 0;
+function check(label, ok, detail) {
+  if (ok) { passed++; console.log('  ok   ' + label); }
+  else { failed++; console.log('  FAIL ' + label + (detail ? ' — ' + detail : '')); }
+}
+
+// OpenSTA right-aligns values under their header columns.
+const HEAD = 'Fanout     Cap    Slew   Delay    Time   Description';
+const END = {fanout: 6, cap: 14, slew: 21, delay: 29, time: 37};
+function row(v, edge, desc) {
+  const chars = Array(38).fill(' ');
+  for (const [k, x] of Object.entries(v)) {
+    const s = String(x);
+    for (let i = 0; i < s.length; i++) chars[END[k] - s.length + i] = s[i];
+  }
+  return chars.join('').replace(/\s+$/, '').padEnd(38) + ' ' + (edge || ' ') + ' ' + desc;
+}
+const STA_LOG = [
+  'OpenSTA 2.6.0', '@@WB max',
+  'Startpoint: _812_ (rising edge-triggered flip-flop clocked by clk)',
+  'Endpoint: _901_ (rising edge-triggered flip-flop clocked by clk)', 'Path Group: clk', 'Path Type: max', '', HEAD, '-'.repeat(70),
+  row({delay: '0.000', time: '0.000'}, '', 'clock clk (rise edge)'),
+  row({delay: '0.000', time: '0.000'}, '', 'clock network delay (ideal)'),
+  row({slew: '0.000', delay: '0.000', time: '0.000'}, '^', '_812_/CK (DFF_X1)'),
+  row({slew: '0.160', delay: '0.320', time: '0.320'}, '^', '_812_/Q (DFF_X1)'),
+  row({fanout: '6', cap: '0.012'}, '', 'ex_a[3] (net)'),
+  row({slew: '0.160', delay: '0.000', time: '0.320'}, '^', '_300_/A (MUX2_X1)'),
+  row({slew: '0.200', delay: '1.240', time: '1.560'}, 'v', '_300_/Y (MUX2_X1)'),
+  row({fanout: '2', cap: '0.004'}, '', '_044_ (net)'),
+  row({slew: '0.200', delay: '0.000', time: '1.560'}, 'v', '_410_/B (XOR2_X1)'),
+  row({slew: '0.300', delay: '6.810', time: '8.370'}, '^', '_410_/Y (XOR2_X1)'),
+  row({fanout: '1', cap: '0.002'}, '', 'sum[3] (net)'),
+  row({slew: '0.300', delay: '0.000', time: '8.370'}, '^', '_520_/A (MUX2_X1)'),
+  row({slew: '0.250', delay: '1.530', time: '9.900'}, 'v', '_520_/Y (MUX2_X1)'),
+  row({fanout: '1', cap: '0.002'}, '', '_061_ (net)'),
+  row({slew: '0.250', delay: '0.000', time: '9.900'}, 'v', '_901_/D (DFF_X1)'),
+  row({time: '9.900'}, '', 'data arrival time'), '',
+  row({delay: '10.000', time: '10.000'}, '', 'clock clk (rise edge)'),
+  row({delay: '-0.200', time: '9.800'}, '', 'clock uncertainty'),
+  row({time: '9.800'}, '^', '_901_/CK (DFF_X1)'),
+  row({delay: '-0.110', time: '9.690'}, '', 'library setup time'),
+  row({time: '9.690'}, '', 'data required time'), '-'.repeat(70),
+  row({time: '9.690'}, '', 'data required time'),
+  row({time: '-9.900'}, '', 'data arrival time'), '-'.repeat(70),
+  row({time: '-0.210'}, '', 'slack (VIOLATED)'), '',
+  '@@WB min',
+  'Startpoint: imem_rdata[3] (input port clocked by clk)', 'Endpoint: _700_ (rising edge-triggered flip-flop clocked by clk)',
+  'Path Group: clk', 'Path Type: min', '', '  Delay    Time   Description', '-'.repeat(40),
+  '   0.000   0.000   clock clk (rise edge)', '   2.000   2.000 v input external delay',
+  '   0.000   2.000 v imem_rdata[3] (in)', '   0.090   2.090 ^ _700_/D (DFF_X1)', '           2.090   data arrival time', '',
+  '   0.000   0.000   clock clk (rise edge)', '           0.000 ^ _700_/CK (DFF_X1)', '   0.030   0.030   library hold time',
+  '           0.030   data required time', '-'.repeat(40), '           0.030   data required time',
+  '          -2.090   data arrival time', '-'.repeat(40), '           2.060   slack (MET)', '',
+  '@@WB endmax', 'Endpoint                       Required    Arrival      Slack', '-'.repeat(60),
+  '_901_/D (DFF_X1)                  9.690      9.900     -0.210 (VIOLATED)',
+  '_902_/D (DFF_X1)                  9.690      9.750     -0.060 (VIOLATED)',
+  'dmem_addr[2] (out)                8.000      5.000      3.000 (MET)',
+  '@@WB endmin', '_700_/D (DFF_X1)                  0.030      2.090      2.060 (MET)',
+  '@@WB wns', 'wns -0.210', '@@WB tns', 'tns -0.270', '@@WB wsmax', 'worst slack -0.210', '@@WB whs', 'worst slack 2.060',
+  '@@WB setup', 'Warning: There are 2 unconstrained endpoints.', '  dbg_x3[0]', '  dbg_x3[1]',
+  '@@WB limits', 'max fanout', 'pin  limit  fanout  slack', '_812_/Q 4 6 -2 (VIOLATED)',
+  '@@WB power', 'Group                  Internal  Switching    Leakage      Total', '-'.repeat(60),
+  'Total                  1.20e-03   4.00e-04   1.00e-08   1.60e-03 100.0%', ''
+].join('\n');
+
+const FIXTURES = {
+  'coarse.json': {design: {num_cells: 120, num_memories: 1, num_memory_bits: 1024,
+    num_cells_by_type: {'$alu': 3, '$mul': 1, '$pmux': 4, '$mux': 40, '$sdff': 10, '$eq': 12, '$shl': 1, '$sshr': 1, '$mem_v2': 1}}},
+  'generic.json': {modules: {'\\rv32i_core': {num_cells: 1300, num_wires: 900, num_cells_by_type: {'$_AND_': 400}},
+    '\\sheet_alu': {num_cells: 200, num_wires: 90, num_cells_by_type: {'$_XOR_': 200}}},
+    design: {num_cells: 1500, num_wires: 990, num_cells_by_type: {'$_AND_': 400, '$_OR_': 300, '$_XOR_': 200, '$_MUX_': 250,
+      '$_NOT_': 150, '$_SDFF_PP0_': 168, '$_DFFE_PP_': 32}}},
+  'depth.txt': 'Longest topological path in rv32i_core (length=28):\n    0 wire \\pc\n',
+  'netlist.json': {modules: {rv32i_core: {
+    cells: {
+      '$abc$1': {type: '$_XOR_', attributes: {src: 'design.sv:120.3-120.30'}, port_directions: {A: 'input', B: 'input', Y: 'output'}, connections: {A: [2], B: [3], Y: [4]}},
+      '$abc$2': {type: '$_AND_', attributes: {src: 'design.sv:120.3-120.30|design.sv:96.1-96.9'}, port_directions: {A: 'input', B: 'input', Y: 'output'}, connections: {A: [2], B: [4], Y: [6]}},
+      '$abc$3': {type: '$_MUX_', attributes: {}, port_directions: {A: 'input', B: 'input', S: 'input', Y: 'output'}, connections: {A: [2], B: ['0'], S: [3], Y: [7]}}},
+    netnames: {ex_a: {hide_name: 0, bits: [2, 5], attributes: {src: 'design.sv:80.12-80.16'}}, '$auto$9': {hide_name: 1, bits: [3]}}}}},
+  'generic.v': 'module rv32i_core(clk);\nendmodule\n',
+  'mapped.json': {design: {num_cells: 910, area: 4321.5, num_cells_by_type: {NAND2_X1: 500, DFF_X1: 200, MUX2_X1: 90, XOR2_X1: 120}}},
+  'mapped-netlist.json': {modules: {rv32i_core: {cells: {_812_: {type: 'DFF_X1', attributes: {src: 'design.sv:169.1-185.4'}}, _410_: {type: 'XOR2_X1', attributes: {}}},
+    netnames: {ex_a: {bits: [2], attributes: {src: 'design.sv:80.12-80.16'}}, sum: {bits: [9, 10, 11, 12], attributes: {src: 'design.sv:120.3-120.30'}}}}}},
+  'mapped.v': 'module rv32i_core(clk);\nendmodule\n'
+};
+
+function fakeTools(dir) {
+  const fx = path.join(dir, 'fixtures.json'), log = path.join(dir, 'sta.log');
+  fs.writeFileSync(fx, JSON.stringify(FIXTURES));
+  fs.writeFileSync(log, STA_LOG);
+  const yosys = path.join(dir, 'yosys'), sta = path.join(dir, 'sta');
+  fs.writeFileSync(yosys, `#!/usr/bin/env node
+const fs=require('fs');const a=process.argv.slice(2);
+if(a[0]==='-V'){console.log('Yosys 0.99 (fixture)');process.exit(0);}
+const fx=JSON.parse(fs.readFileSync(${JSON.stringify(fx)},'utf8'));
+const script=fs.readFileSync(a[a.indexOf('-s')+1],'utf8');
+fs.writeFileSync('script.seen',script);
+if(fs.readFileSync('design.sv','utf8').includes('syntax_error')){console.log('design.sv:3: ERROR: syntax error, unexpected TOK_ID');process.exit(1);}
+console.log('Warning: Replacing memory \\\\rf with list of registers. See design.sv:44.3-44.20');
+console.log('Warning: Wire rv32i_core.\\\\dbg is used but has no driver. design.sv:12');
+for(const m of script.matchAll(/(?:-o|write_json|write_verilog(?: -\\S+)*) (\\S+)/g)){
+  const v=fx[m[1]];if(v!=null)fs.writeFileSync(m[1],typeof v==='string'?v:JSON.stringify(v));
+}`);
+  fs.writeFileSync(sta, `#!/usr/bin/env node
+const fs=require('fs');const a=process.argv.slice(2);
+if(a[0]==='-version'){console.log('2.6.0');process.exit(0);}
+const tcl=fs.readFileSync(a.at(-1),'utf8');
+if(!fs.existsSync('constraints.sdc')||!fs.existsSync('cells.lib')||!tcl.includes('link_design rv32i_core')){console.log('Error: missing inputs');process.exit(1);}
+process.stdout.write(fs.readFileSync(${JSON.stringify(log)},'utf8'));`);
+  fs.chmodSync(yosys, 0o755); fs.chmodSync(sta, 0o755);
+  return {yosys, sta};
+}
+
+(async () => {
+  console.log('eda-flow parsers');
+  const lib = eda.demoLiberty(), info = eda.libertyInfo(lib);
+  const depth = [...lib].reduce((d, c) => d < 0 ? d : d + (c === '{') - (c === '}'), 0);
+  check('demo Liberty is balanced, labelled and has two sequential cells',
+    depth === 0 && /Not a foundry library/.test(lib) && info.cells === 13 && info.sequential.size === 2 &&
+    info.sequential.has('DFF_X1') && info.sequential.has('DFFR_X1') && !info.sequential.has('MUX2_X1'));
+  const ys = eda.yosysScript('rv32i_core', {id: 'demo', demo: true}, {periodNs: 10});
+  check('Yosys script separates generic statistics from technology mapping',
+    ys.indexOf('generic.json') < ys.indexOf('dfflibmap') && /abc -liberty cells\.lib -D 10000/.test(ys) && /hilomap/.test(ys) &&
+    !/hilomap/.test(eda.yosysScript('top', {id: 'lib1'}, {})) && !/dfflibmap/.test(eda.yosysScript('top', null, {})));
+  check('top module prefers rv32i_core, else the last module',
+    eda.topOf('module a; endmodule\nmodule rv32i_core; endmodule\nmodule z; endmodule') === 'rv32i_core' &&
+    eda.topOf('module sheet_a; endmodule\nmodule top_b; endmodule') === 'top_b');
+  const stat = eda.parseStat(FIXTURES['generic.json']);
+  check('generic statistics count flops, muxes and modules',
+    stat.cells === 1500 && stat.flops === 200 && stat.muxes === 250 && stat.modules.map(m => m.name).join() === 'rv32i_core,sheet_alu');
+  const mapped = eda.parseStat(FIXTURES['mapped.json'], info.sequential);
+  check('mapped statistics use Liberty sequential cells and area', mapped.flops === 200 && mapped.muxes === 90 && mapped.area === 4321.5);
+  const inf = eda.inferred(eda.parseStat(FIXTURES['coarse.json']));
+  check('coarse netlist reports inferred arithmetic and memory',
+    inf.adders === 3 && inf.multipliers === 1 && inf.shifters === 2 && inf.comparators === 12 && inf.muxes === 44 &&
+    inf.registers === 10 && inf.memories === 1 && inf.memoryBits === 1024);
+  const xref = eda.crossReference(FIXTURES['netlist.json']);
+  check('cross reference maps cells to every RTL source line',
+    xref.lines[120].n === 2 && xref.lines[96].n === 1 && xref.lines[120].t.$_XOR_ === 1 && xref.cells.length === 3 && xref.cells[0][3] === 120);
+  check('fanout prefers public net names and keeps their RTL line',
+    xref.fanout[0].net === 'ex_a[0]' && xref.fanout[0].fanout === 3 && xref.fanout[0].line === 80);
+  const diags = eda.diagnostics('Warning: Replacing memory. See design.sv:44.3-44.20\nWarning: Replacing memory. See design.sv:44.3-44.20\ndesign.sv:3: ERROR: syntax error\nWarning: no location');
+  check('Yosys warnings and errors keep RTL line and column, without duplicates',
+    diags.length === 3 && diags[0].line === 44 && diags[0].col === 3 && diags[1].kind === 'error' && diags[1].line === 3 && diags[2].line === null);
+
+  const index = eda.nameIndex(FIXTURES['mapped-netlist.json']);
+  const t = eda.parseTiming(STA_LOG, index, 10);
+  const p = t.setup[0];
+  check('setup summary reads worst slack, TNS and violating endpoints',
+    t.wns === -0.21 && t.whs === 2.06 && t.tns === -0.27 && t.violating === 2 && t.endpoints === 3 && t.unconstrained === 2 && t.limitViolations === 1);
+  check('fmax follows the clock period and worst setup slack', Math.abs(t.fmaxMhz - 1000 / 10.21) < 1e-9 && t.stage === 'pre-layout');
+  check('critical path keeps pins, cells, delays and arrival in order',
+    p.points.length === 9 && p.points.map(x => x.inst).join() === '_812_,_812_,_300_,_300_,_410_,_410_,_520_,_520_,_901_' &&
+    p.points[5].incr === 6.81 && p.points[5].time === 8.37 && p.points[5].edge === 'rise' && p.points[3].edge === 'fall' &&
+    p.arrival === 9.9 && p.required === 9.69 && p.slack === -0.21 && !p.met && p.setup === -0.11 && p.uncertainty === -0.2);
+  check('net rows attach fanout, capacitance and net name to the driving pin',
+    p.points[1].net === 'ex_a[3]' && p.points[1].fanout === 6 && p.points[1].cap === 0.012 && p.points[1].slew === 0.16 && p.points[2].fanout === null);
+  check('path points map back to RTL through cells or nets',
+    p.points[0].line === 169 && p.points[1].line === 169 && p.points[5].line === 120 && p.points[3].line === null);
+  const h = t.hold[0];
+  check('hold report without extra fields parses input ports',
+    h.type === 'min' && h.slack === 2.06 && h.met && h.points[0].cell === 'in' && h.points[1].incr === 0.09 && h.setup === 0.03);
+  check('power totals carry their activity basis', t.power.total === 1.6e-3 && /default activity/.test(t.power.basis));
+  check('endpoint slack is indexed for revision comparison', t.endpointSlack['_901_/D'] === -0.21 && t.slackHistogram.length === 3);
+  const sta = eda.staScript('rv32i_core', 10);
+  check('STA script falls back to older report_checks options', /-group_path_count 10/.test(sta) && /-group_count 10/.test(sta) && /read_sdc constraints\.sdc/.test(sta));
+
+  console.log('\neda-flow runner with fixture tools');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-eda-test-'));
+  try {
+    const bins = fakeTools(dir);
+    const gz = path.join(dir, 'tiny.lib.gz');
+    fs.writeFileSync(gz, zlib.gzipSync('library (tiny) { cell (INVX1) { area : 1; pin (A) { direction : input; } } cell (DFFX1) { area : 4; ff (IQ,IQN) { next_state : "D"; clocked_on : "CK"; } } }'));
+    const libs = eda.discoverLibraries([gz, path.join(dir, 'missing.lib')]);
+    check('library discovery keeps demo first and skips missing files', libs.length === 2 && libs[0].demo && libs[1].name === 'tiny.lib');
+    const env = {...bins, libraries: libs};
+    const sv = 'module rv32i_core(input clk);\nendmodule\n';
+    const g = eda.runFlow({sv}, env);
+    check('generic run reports cells, depth, inferred resources and diagnostics',
+      g.ok && g.mapping === 'generic' && !g.library && g.generic.cells === 1500 && g.generic.logicDepth === 28 &&
+      g.inferred.memoryBits === 1024 && g.diagnostics.length === 2 && g.diagnostics[0].line === 44 && !g.timing && g.reports['generic.v']);
+    const m = eda.runFlow({sv, library: 'lib1', timing: true, periodNs: 10, sdc: 'create_clock -period 10 [get_ports clk]\n'}, env);
+    check('technology mapping decompresses Liberty and reports area',
+      m.ok && m.mapping === 'technology' && m.library.name === 'tiny' && m.mapped.areaUm2 === 4321.5 && m.mapped.cells === 910 && m.mapped.muxes === 90);
+    check('timing run returns paths, summary, reports and identities',
+      m.timing && m.timing.wns === -0.21 && m.timing.setup[0].points[5].line === 120 && m.reports['timing.log'] &&
+      m.reports['constraints.sdc'].includes('create_clock') && m.sdcSha256.length === 64 && m.rtlSha256.length === 64 && m.tools.sta === '2.6.0');
+    const noClock = eda.runFlow({sv, library: 'demo', timing: true, sdc: '# empty'}, env);
+    check('timing requires a clock and keeps synthesis results', noClock.ok && noClock.mapped && /clock/.test(noClock.timingError) && !noClock.timing);
+    const bad = eda.runFlow({sv: 'module syntax_error\n'}, env);
+    check('Yosys errors surface the RTL line without statistics', !bad.ok && /syntax error/.test(bad.error) && bad.diagnostics.some(d => d.line === 3) && !bad.generic);
+    check('missing Yosys is reported, not thrown', eda.runFlow({sv}, {libraries: libs}).error === 'Yosys not found on PATH');
+    let threw = false;
+    try { eda.runFlow({sv, library: 'nope'}, env); } catch { threw = true; }
+    check('unknown library ids are rejected', threw);
+
+    const srv = createBridgeServer({yosys: bins.yosys, sta: bins.sta, liberty: gz});
+    await new Promise(r => srv.listen(0, '127.0.0.1', r));
+    try {
+      const base = 'http://127.0.0.1:' + srv.address().port;
+      const health = await (await fetch(base + '/health')).json();
+      const res = await (await fetch(base + '/synth', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({sv, library: 'demo', timing: true, periodNs: 10, sdc: 'create_clock -period 10 [get_ports clk]'})})).json();
+      check('bridge advertises Yosys, OpenSTA and libraries without file paths',
+        health.yosys && health.sta && health.libraries.length === 2 && !JSON.stringify(health).includes(dir));
+      check('bridge /synth runs the demo library flow', res.ok && res.library.demo && res.timing.violating === 2);
+    } finally { srv.close(); }
+
+    // Real tools, when installed, must accept the generated scripts and demo library.
+    const which = n => spawnSync('which', [n], {encoding: 'utf8'}).stdout.trim();
+    const realY = which('yosys'), realS = which('sta');
+    if (realY) {
+      const counter = 'module rv32i_core(input clk, input rst_n, input [7:0] a, b, output reg [7:0] q);\n' +
+        'always @(posedge clk) if (!rst_n) q <= 0; else q <= q + a * b;\nendmodule\n';
+      const r = eda.runFlow({sv: counter, library: 'demo', timing: !!realS, periodNs: 5,
+        sdc: 'create_clock -name clk -period 5 [get_ports clk]\nset_input_delay 1 -clock clk [get_ports {a b rst_n}]\nset_output_delay 1 -clock clk [all_outputs]\n'},
+        {yosys: realY, sta: realS || null, libraries: eda.discoverLibraries()});
+      check('installed Yosys maps the demo library', r.ok && r.generic.flops >= 8 && r.inferred.multipliers >= 1 && r.mapped.areaUm2 > 0, r.error);
+      if (realS) check('installed OpenSTA reports a constrained critical path', r.timing && r.timing.setup.length > 0 && r.timing.setup[0].points.length > 2, r.timingError);
+    } else console.log('  skip real Yosys/OpenSTA (not on PATH)');
+  } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+
+  console.log('------------------------------------------------------------');
+  console.log(passed + ' passed, ' + failed + ' failed');
+  if (failed) process.exit(1);
+})().catch(e => { console.error(e); process.exit(1); });

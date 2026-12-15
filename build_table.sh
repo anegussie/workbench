@@ -145,13 +145,14 @@ def pool_render_text(block):
     return '\n'.join(out)
 
 body = re.sub(r'^([ \t]*)function \w+\([^\n]*\{(?:\n.*?\n\1\}|[^\n]+\})', pool_render_text, body, flags=re.M | re.S)
+body = re.sub(r'^const (?:icSym|anaSym) = \{\n.*?\n\};', pool_render_text, body, flags=re.M | re.S)
 body = re.sub(r'(?ms)^[ \t]*/\*(?:(?!\*/).)*\*/[ \t]*$', '', body)
 # Academy data is initialized after elementReady. Pool long static labels,
 # descriptions and SVG only. Formula functions stay in the plain script.
 def pool_course(match):
     def text_literal(token):
         quoted = token[0]
-        if quoted.startswith("'") and len(quoted) >= 28 and chr(92) not in quoted:
+        if quoted.startswith("'") and len(quoted) >= 32 and chr(92) not in quoted:
             return 'uiMarkup[%d]' % fragments.setdefault(quoted[1:-1], len(fragments))
         return quoted
     return literal.sub(text_literal, match[0])
@@ -171,7 +172,7 @@ def inline_module(match):
     return '<script>\n' + fold(compact(source.rstrip())) + '\n</script>'
 
 html = re.sub(r'<script src="((?:studio|workbench)/[a-z]+\.js)"></script>', inline_module, html)
-# Assign lowest indices to the most frequently referenced fragments to shorten uiMarkup[N].
+# Use the shortest property names for frequent static fragments (bijective base 52).
 import collections
 counts = collections.Counter(int(m) for m in re.findall(r'uiMarkup\[(\d+)\]', html))
 rev = [None] * len(fragments)
@@ -180,7 +181,16 @@ for k, i in fragments.items():
 order = sorted(range(len(rev)), key=lambda i: (-counts[i], i))
 remap = {old: new for new, old in enumerate(order)}
 ordered = [rev[i] for i in order]
-html = re.sub(r'uiMarkup\[(\d+)\]', lambda m: '$m[%d]' % remap[int(m[1])], html)
+letters = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'
+def fragment_name(i):
+    result = ''
+    while i >= 0:
+        i, digit = divmod(i, 52)
+        result = letters[digit] + result
+        i -= 1
+    return '$m.' + result
+
+html = re.sub(r'uiMarkup\[(\d+)\]', lambda m: fragment_name(remap[int(m[1])]), html)
 markup = pack(json.dumps(ordered, ensure_ascii=False, separators=(',', ':')).encode())
 
 # Only data and styles are compressed. All executable code stays in plain script tags.
@@ -193,7 +203,7 @@ for row in rows.splitlines():
     values.append(json.loads(quoted))
 raw = json.dumps(values, ensure_ascii=False, separators=(',', ':')).encode()
 encoded = pack(raw)
-data = (prefix + 'const ELEMENTS = [], $m = [];\n'
+data = (prefix + 'const ELEMENTS = [], $m = Object.create(null);\n'
         'const elementReady = (async()=>{'
         'const unpack=s=>{const out=new Uint8Array(Math.floor(s.length*4/5));'
         'for(let i=0,j=0;i<s.length;i+=5){let v=0;'
@@ -205,7 +215,8 @@ data = (prefix + 'const ELEMENTS = [], $m = [];\n'
         'const css=typeof document!=="undefined"&&document.querySelector("style[data-gzip]");'
         'try{const [styles,rows,markup]=await Promise.all([css?unpack(css.dataset.gzip).text():null,'
         'unpack("' + encoded + '").json(),unpack("' + markup + '").json()]);'
-        'ELEMENTS.push(...rows);$m.push(...markup);'
+        'ELEMENTS.push(...rows);markup.forEach((v,i)=>{let k="";'
+        'do{k="' + letters + '"[i%52]+k;i=Math.floor(i/52)-1}while(i>=0);$m[k]=v});'
         'if(css){css.textContent=styles;delete css.dataset.gzip}}'
         'catch(e){if(css)css.remove();throw e}})();' + suffix)
 if '</script' in data.lower():

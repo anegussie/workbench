@@ -4,6 +4,9 @@ const RtlStudio=(()=>{
   const sources={reference:'Reference core',schematic:'Schematic CPU',draft:'Working copy'};
   const casesKey=key+'.programs';
   let cases=[],mode='reference',draft,history=[],runs=[],busy=false,redraw,chosen=0,view='tests';
+  const synthKey=key+'.synth';
+  let synth=null,synthBusy=false,libs=null,libErr='',synthSdc='',synthPath=0,synthLib='',synthTiming=true,synthHistory=[];
+  try{synthHistory=JSON.parse(projectFiles.getItem(synthKey))||[];}catch{}
   try{
     cases=JSON.parse(projectFiles.getItem(casesKey))||[];
     draft=JSON.parse(projectFiles.getItem(key));
@@ -139,7 +142,7 @@ const RtlStudio=(()=>{
       '<div class="rt-editor"><pre id="rtLines" aria-hidden="true"></pre><pre id="rtInk" aria-hidden="true"></pre>'+
       '<textarea id="cpuExpOut" wrap="off" spellcheck="false" autocorrect="off" autocapitalize="off" aria-label="RTL source"></textarea></div>'+
       '<pre id="rtCompare" hidden></pre><div class="rt-foot"><small id="rtPosition"></small><output id="cpuExpError" role="alert"></output></div></div>'+
-      '<aside><div class="ic-actions rt-tabs">'+Object.entries({tests:'Tests',issues:'Problems',coverage:'Coverage',history:'History'}).map(([k,v])=>btn(k,v)).join('')+'</div>'+
+      '<aside><div class="ic-actions rt-tabs">'+Object.entries({tests:'Tests',issues:'Problems',coverage:'Coverage',history:'History',synth:'Synthesis'}).map(([k,v])=>btn(k,v)).join('')+'</div>'+
       '<div id="rtPanel"></div></aside></div>'+
       '<details><summary>Local tools &amp; export commands</summary><p>Verify SV runs the active RTL and current program. Run suite checks selected programs against that same RTL. Start the local bridge with <code>node scripts/wb-bridge.cjs</code>. Only simulate trusted code.</p>'+
       '<pre class="scroll-x">iverilog -g2012 -o cpu.vvp rv32i_core.sv tb_rv32i.sv &amp;&amp; vvp cpu.vvp</pre>'+
@@ -264,7 +267,7 @@ const RtlStudio=(()=>{
       hideBusy();
       const row=runs[chosen],issues=runs.flatMap((r,i)=>diagnostics(r.stages).map(p=>({...p,i})));
       el('issues').textContent='Problems · '+issues.length;
-      for(const id of ['tests','issues','coverage','history'])el(id).setAttribute('aria-pressed',id===view);
+      for(const id of ['tests','issues','coverage','history','synth'])el(id).setAttribute('aria-pressed',id===view);
       const stale=row&&(sv!==row.sv||mode!==row.mode||row.config!==config(s));
       let out=stale?'<p class="rt-del">Stale · source or configuration changed</p>':'';
       if(view==='tests'){
@@ -282,9 +285,11 @@ const RtlStudio=(()=>{
         }
       }else if(view==='issues'){
         out+=issues.map((p,i)=>'<button class="rt-issue" data-issue="'+i+'"><small>'+esc(runs[p.i].name+' · '+p.tool)+'</small><br>'+esc(p.text)+'</button>').join('')||'<p>No source diagnostics recorded.</p>';
-      }else if(view==='coverage')out+=coverage(runs,s);
+      }else if(view==='synth')out+=synthPanel();
+      else if(view==='coverage')out+=coverage(runs,s);
       else out+=history.map(h=>'<p><b>'+esc(h.status.toUpperCase()+' · '+h.name)+'</b><br>'+esc(sources[h.mode]+' · '+new Date(h.time).toLocaleString())+'<br><small>RTL '+esc(h.rtl?.slice(0,12)||'—')+' · TB '+esc(h.bench?.slice(0,12)||'—')+'</small></p>').join('')||'<p>No checks yet.</p>';
       panel.innerHTML=out;
+      if(view==='synth')bindSynth();
       on('Add',()=>{
         const name=prompt('Test name')?.trim();
         if(!name)return;
@@ -311,6 +316,109 @@ const RtlStudio=(()=>{
       on('Retry',()=>run([row]));
       on('Evidence',()=>downloadText('rtl-results.json',JSON.stringify(runs),'application/json'));
     }
+    const num=v=>v==null?'—':(+v).toPrecision(4).replace(/\.0+$|\.(\d*?)0+$/,'$1');
+    const delta=(a,b)=>a==null||b==null||!b?'—':((a-b)/Math.abs(b)*100).toFixed(1)+'%';
+    function loadLibs(){
+      if(libs)return;
+      fetch('http://127.0.0.1:8765/health').then(r=>r.json()).then(h=>{libs=h;render();}).catch(()=>{libErr='Local bridge unreachable · start node scripts/wb-bridge.cjs';render();});
+    }
+    function defaultSdc(){
+      try{return cpuExportCode(s,'sdc');}catch(e){return 'create_clock -name clk -period '+(1000/Math.max(1,s.targetMhz)).toFixed(2)+' [get_ports clk]\n';}
+    }
+    function synthPanel(){
+      if(!synthSdc)synthSdc=defaultSdc();
+      const periodNs=1000/Math.max(1,s.targetMhz);
+      let out='<h4>Synthesis &amp; static timing · Yosys + OpenSTA via local bridge</h4>';
+      if(libErr)out+='<p class="rt-fail">'+esc(libErr)+'</p>';
+      const tools=libs?('Yosys '+(libs.yosys?'available':'missing')+' · OpenSTA '+(libs.sta?'available':'missing')):'Bridge status unknown';
+      out+='<p><small>'+esc(tools)+' · Active source: '+esc(sources[mode])+' · Clock '+(1000/periodNs).toFixed(0)+' MHz ('+periodNs.toFixed(2)+' ns)</small></p>';
+      out+='<div class="ic-grid"><label>Library<select id="rtLib"><option value="">Generic (no mapping)</option>'+(libs?.libraries||[]).map(l=>'<option value="'+esc(l.id)+'"'+(synthLib===l.id?' selected':'')+'>'+esc(l.name)+(l.demo?' (synthetic delays, workflow only)':'')+'</option>').join('')+'</select></label>'+
+        '<label>Paths reported<input id="rtPaths" type="number" min="1" max="50" value="'+synthPathCount+'"></label></div>'+
+        '<label style="display:inline-flex;gap:6px"><input id="rtTiming" type="checkbox"'+(synthTiming?' checked':'')+'> Run OpenSTA timing</label>'+
+        '<details'+(synthTiming?' open':'')+'><summary>SDC constraints</summary><textarea id="rtSdc" rows="7" spellcheck="false" aria-label="SDC constraints" style="width:100%">'+esc(synthSdc)+'</textarea></details>'+
+        '<div class="ic-actions">'+btn('RunSynth',synthBusy?'Synthesizing…':'Synthesize active RTL')+'</div>';
+      if(synthBusy)out+='<p>Running Yosys'+(synthTiming&&synthLib?' and OpenSTA':'')+' on the local bridge…</p>';
+      if(synth&&!synth.ok)out+='<p class="rt-fail">'+esc(synth.error||'Synthesis failed')+'</p>';
+      if(synth?.ok){
+        const g=synth.generic||{},m=synth.mapped,t=synth.timing;
+        out+='<p><b>'+esc(synth.top)+'</b> · '+esc(synth.mapping==='technology'?'Technology-mapped':'Generic synthesis')+(synth.library?' · '+esc(synth.library.name):'')+'<br><small>RTL '+esc((synth.rtlSha256||'').slice(0,12))+' · '+esc(synth.tools?.yosys||'')+(synth.tools?.sta?' · OpenSTA '+esc(synth.tools.sta):'')+'</small></p>';
+        out+='<h4>Utilization</h4>'+icTable(['Metric','Generic','Mapped'],[
+          ['Cells',g.cells??'—',m?m.cells:'—'],['Flip-flops',g.flops??'—',m?m.flops:'—'],['Multiplexers',g.muxes??'—',m?m.muxes:'—'],
+          ['Wires / logic depth',g.wires??'—',g.logicDepth==null?'—':g.logicDepth+' levels'],['Mapped area (µm²)',m?(m.areaUm2==null?'library has no area':num(m.areaUm2)):'—',''],
+          ['Memories',g.modules?g.modules.reduce((n,x)=>n+(x.memories||0),0):'—',synth.inferred?(synth.inferred.memoryBits+' bits'):'']
+        ]);
+        const inf=synth.inferred;
+        if(inf)out+='<h4>Inferred resources (word level)</h4><p>adders '+inf.adders+' · multipliers '+inf.multipliers+' · dividers '+inf.dividers+' · shifters '+inf.shifters+' · comparators '+inf.comparators+' · muxes '+inf.muxes+' · registers '+inf.registers+' · memories '+inf.memories+'</p>';
+        const types=Object.entries((m?m.types:g.types)||{}).sort((a,b)=>b[1]-a[1]).slice(0,12);
+        if(types.length)out+='<details><summary>Cell types (top '+types.length+')</summary>'+icTable(['Cell','Count'],types)+'</details>';
+        const xs=Object.entries(synth.xref?.lines||{}).sort((a,b)=>b[1].n-a[1].n).slice(0,10);
+        if(xs.length)out+='<h4>RTL cross-probe · busiest lines</h4><p>'+xs.map(([ln,v])=>'<button data-synthline="'+ln+'">L'+ln+' · '+v.n+' cells</button>').join(' ')+'</p>';
+        const fan=synth.xref?.fanout||[];
+        if(fan.length)out+='<details><summary>Highest-fanout nets</summary>'+icTable(['Net','Fanout','RTL line'],fan.slice(0,8).map(f=>[esc(f.net),f.fanout,f.line==null?'—':'<button data-synthline="'+f.line+'">L'+f.line+'</button>']))+'</details>';
+        if(synth.diagnostics?.length)out+='<h4>Synthesis diagnostics</h4>'+synth.diagnostics.slice(0,20).map(d=>'<button class="rt-issue" data-synthdiag="'+esc(JSON.stringify([d.line||0,d.col||1]))+'">'+esc(d.kind)+' · L'+(d.line??'—')+' · '+esc(d.text)+'</button>').join('');
+        if(t){
+          const slack=v=>v==null?'—':(v>0?'+':'')+v.toFixed(2)+' ns';
+          out+='<h4>Static timing · pre-layout</h4>'+icTable(['Metric','Value'],[
+            ['Clock period',periodNs.toFixed(2)+' ns ('+(1000/periodNs).toFixed(0)+' MHz)'],
+            ['Worst setup slack (WNS)',slack(t.wns)+' '+(t.wns!=null&&t.wns>=0?'PASS':'FAIL')],
+            ['Worst hold slack (WHS)',slack(t.whs)+(t.whs!=null&&t.whs<0?' FAIL':'')],
+            ['Total negative slack',slack(t.tns)],['Violating endpoints',t.violating+' setup · '+t.holdViolating+' hold'],
+            ['Endpoints / unconstrained',t.endpoints+' / '+t.unconstrained],['Limit violations (slew/cap/fanout)',t.limitViolations],
+            ['Implied fmax',t.fmaxMhz==null?'—':t.fmaxMhz.toFixed(1)+' MHz'],
+            ['Power (OpenSTA default activity)',t.power?num(t.power.total)+' W · '+esc(t.power.basis):'—']
+          ]);
+          const paths=t.setup||[];
+          if(paths.length){
+            out+='<label>Critical path<select id="rtPathSel">'+paths.map((p,i)=>'<option value="'+i+'"'+(i===synthPath?' selected':'')+'>#'+(i+1)+' '+esc(p.slack==null?'':p.slack.toFixed(2)+' ns ')+esc(p.start)+' → '+esc(p.end)+'</option>').join('')+'</select></label>';
+            const p=paths[Math.min(synthPath,paths.length-1)];
+            out+=icTable(['Pin / cell','Delay','Arrival','Slew','RTL'],p.points.map(pt=>[esc(pt.pin)+' ('+esc(pt.cell)+')'+(pt.net?' · '+esc(pt.net):''),pt.incr==null?'—':pt.incr.toFixed(3),pt.time==null?'—':pt.time.toFixed(3),pt.slew==null?'—':pt.slew.toFixed(3),pt.line==null?'—':'<button data-synthline="'+pt.line+'">L'+pt.line+'</button>']));
+            out+='<p><small>Arrival '+num(p.arrival)+' ns · required '+num(p.required)+' ns · slack '+slack(p.slack)+' · setup '+num(p.setup)+' ns · uncertainty '+num(p.uncertainty)+' ns</small></p>';
+          }
+          if(t.issues?.length)out+='<p class="rt-fail">'+t.issues.map(i=>esc(i.text)).join('<br>')+'</p>';
+        }else if(synth.timingError)out+='<p class="rt-fail">'+esc(synth.timingError)+'</p>';
+        const prev=synthHistory.find(h2=>h2.rtl!==synth.rtlSha256);
+        if(prev)out+='<h4>vs previous revision</h4>'+icTable(['Metric','Previous','Current','Change'],[
+          ['Generic cells',prev.cells??'—',g.cells??'—',delta(g.cells,prev.cells)],['Mapped area µm²',prev.area??'—',m?num(m.areaUm2):'—',delta(m?.areaUm2,prev.area)],
+          ['Logic depth',prev.depth??'—',g.logicDepth??'—',delta(g.logicDepth,prev.depth)],['WNS ns',prev.wns??'—',t?num(t.wns):'—',delta(t?.wns,prev.wns)],
+          ['fmax MHz',prev.fmax==null?'—':num(prev.fmax),t?.fmaxMhz==null?'—':num(t.fmaxMhz),delta(t?.fmaxMhz,prev.fmax)]
+        ])+'<p><small>Previous RTL '+esc(prev.rtl.slice(0,12))+' · '+esc(new Date(prev.time).toLocaleString())+'</small></p>';
+        out+='<div class="ic-actions">'+btn('SynthEvidence','Evidence JSON')+(synth.reports?.['generic.v']?btn('DlGen','generic.v'):'')+(synth.reports?.['mapped.v']?btn('DlMapped','mapped.v'):'')+(synth.reports?.['synthesis.log']?btn('DlLog','synthesis.log'):'')+'</div>';
+      }
+      if(synthHistory.length)out+='<details><summary>Synthesis history ('+synthHistory.length+')</summary>'+synthHistory.map(h2=>'<p><small>'+esc(new Date(h2.time).toLocaleString())+' · '+esc(h2.top||'')+' · cells '+(h2.cells??'—')+' · WNS '+(h2.wns==null?'—':h2.wns.toFixed(2))+' · RTL '+esc((h2.rtl||'').slice(0,12))+'</small></p>').join('')+'</details>';
+      return out;
+    }
+    function bindSynth(){
+      const lib=el('Lib'),tm=el('Timing'),run=el('RunSynth'),sdcEl=el('Sdc');
+      if(lib)lib.onchange=()=>{synthLib=lib.value;};
+      if(tm)tm.onchange=()=>{synthTiming=tm.checked;};
+      if(sdcEl)sdcEl.onchange=()=>{synthSdc=sdcEl.value;};
+      const pc=el('Paths');if(pc)pc.onchange=()=>{synthPathCount=Math.max(1,Math.min(50,pc.valueAsNumber||10));};
+      const sel=el('PathSel');if(sel)sel.onchange=()=>{synthPath=+sel.value;render();};
+      panel.querySelectorAll('[data-synthline]').forEach(b=>b.onclick=()=>locate({sv,name:'Synthesis'}, {file:'design',line:+b.dataset.synthline,col:1}));
+      panel.querySelectorAll('[data-synthdiag]').forEach(b=>b.onclick=()=>{const [line,col]=JSON.parse(b.dataset.synthdiag);locate({sv,name:'Synthesis'},{file:'design',line,col});});
+      if(run)run.onclick=async()=>{
+        if(synthBusy||!sv.trim())return;
+        synthBusy=true;render();
+        const body={sv,library:synthLib||undefined,timing:synthTiming&&!!synthLib,periodNs:1000/Math.max(1,s.targetMhz),sdc:synthSdc,paths:synthPathCount};
+        try{
+          const r=await fetch('http://127.0.0.1:8765/synth',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+          synth=await r.json();
+          if(!r.ok)synth={ok:false,error:synth.error||'Bridge error'};
+        }catch(e){synth={ok:false,error:e.message+' · Start node scripts/wb-bridge.cjs'};}
+        synthBusy=false;synthPath=0;
+        if(synth.ok){
+          synthHistory.unshift({time:new Date().toISOString(),rtl:synth.rtlSha256,top:synth.top,cells:synth.generic?.cells,depth:synth.generic?.logicDepth,area:synth.mapped?.areaUm2,wns:synth.timing?.wns,fmax:synth.timing?.fmaxMhz});
+          synthHistory.length=Math.min(synthHistory.length,10);
+          try{projectFiles.setItem(synthKey,JSON.stringify(synthHistory));}catch{}
+        }
+        render();
+      };
+      on('SynthEvidence',()=>downloadText('synthesis.json',JSON.stringify(synth),'application/json'));
+      on('DlGen',()=>downloadText('generic.v',synth.reports['generic.v'],'text/plain'));
+      on('DlMapped',()=>downloadText('mapped.v',synth.reports['mapped.v'],'text/plain'));
+      on('DlLog',()=>downloadText('synthesis.log',synth.reports['synthesis.log'],'text/plain'));
+    }
+    let synthPathCount=10;
     function config(s){
       return JSON.stringify([s.isa,s.stages,s.forwarding,s.targetMhz,cpuSource(s)]);
     }
@@ -345,7 +453,7 @@ const RtlStudio=(()=>{
     }
     on('Verify',()=>start(['current']));
     on('Suite',()=>start([...selected]));
-    for(const id of ['tests','issues','coverage','history'])on(id,()=>{view=id;render();});
+    for(const id of ['tests','issues','coverage','history','synth'])on(id,()=>{view=id;render();if(view==='synth')loadLibs();});
     redraw=render;load();
   }
   return {open,verify,schematic(){mode='schematic';cpuState.exportFmt='sv_core';cpuGo('rtl');}};

@@ -170,7 +170,7 @@ function cpuExplorer(body,s) {
       const wait=ic.wait+dc.wait,first=rows[0];
       const bars=rows.map((r,i)=>{
         const y=i*28+6,x=150+405*r.base/max;
-        return `<text x="0" y="${y+13}">${title(r)}</text><rect x="150" y="${y}" height="16" width="${x-150}" fill="var(--cyan)"/><rect x="${x}" y="${y}" height="16" width="${405*wait/max}" fill="#e5ad50"/><text x="${x+405*wait/max+7}" y="${y+13}">${r.cycles}</text>`;
+        return '<text x="0" y="'+(y+13)+'">'+title(r)+'</text><rect x="150" y="'+y+'" height="16" width="'+(x-150)+'" fill="var(--cyan)"/><rect x="'+x+'" y="'+y+'" height="16" width="'+(405*wait/max)+'" fill="#e5ad50"/><text x="'+(x+405*wait/max+7)+'" y="'+(y+13)+'">'+r.cycles+'</text>';
       }).join('');
       result.innerHTML='<div class="pb-split" style="margin:12px 0"><section class="ic-box"><h3>Cycles by design</h3>'+
         '<p><strong style="color:var(--cyan)">Core</strong> + <strong style="color:#e5ad50">memory wait</strong> · '+first.retired+' retired · '+(first.trap?'stopped on '+first.trap:'matching final state')+'</p>'+
@@ -212,18 +212,18 @@ function cpuWaveView(body,sim) {
     cursor.value=idx;
     ui('cpuAt').textContent='Cycle '+(idx+offset)+' of '+sim.cycle;
     const start=Math.max(0,Math.min(n-12,idx-6)),window=waves.slice(start,start+12);
-    const label=(x,y,t,c='var(--text)')=>`<text x="${x}" y="${y}" fill="${c}">${t}</text>`;
+    const label=(x,y,t,c='var(--text)')=>'<text x="'+x+'" y="'+y+'" fill="'+c+'">'+t+'</text>';
     const chart=Object.entries(cpuSignals).map(([k,b],j)=>{
       const y=46+30*j;
       return label(12,y,k)+window.map((row,i)=>{
         const x=134+77*i,v=row[j];
         if(b>1) return label(x+6,y,v==null?'–':b===5?'x'+v:cpuHex(v),v==null?'var(--muted)':'var(--text)');
         const level=y+(v?-12:4),prev=i?window[i-1][j]:v;
-        return `<path d="M${x} ${y+(prev?-12:4)}V${level}h77" stroke="${v?'var(--cyan)':'var(--muted)'}" stroke-width="2" fill="none"/>`;
+        return '<path d="M'+x+' '+(y+(prev?-12:4))+'V'+level+'h77" stroke="'+(v?'var(--cyan)':'var(--muted)')+'" stroke-width="2" fill="none"/>';
       }).join('');
     }).join('');
     const cols=window.map((_,i)=>label(140+77*i,17,start+i+offset)+
-      `<rect data-index="${start+i}" x="${134+i*77}" y="0" width="77" height="330" fill="var(--cyan)" fill-opacity="${idx===start+i ? 0.16 : 0}" stroke="var(--muted)" stroke-opacity=".14" style="cursor:pointer"/>`).join('');
+      '<rect data-index="'+(start+i)+'" x="'+(134+i*77)+'" y="0" width="77" height="330" fill="var(--cyan)" fill-opacity="'+(idx===start+i?0.16:0)+'" stroke="var(--muted)" stroke-opacity=".14" style="cursor:pointer"/>').join('');
     const box=ui('cpuTiming');
     box.innerHTML='<svg style="display:block;min-width:850px;width:100%;font:12px monospace" viewBox="0 0 1060 330" aria-label="Cycle signal waveforms">'+chart+cols+'</svg>';
     box.querySelectorAll('rect').forEach(r=>r.onclick=()=>draw(+r.dataset.index));

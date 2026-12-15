@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Strictly loopback-only (127.0.0.1) Local-EDA HTTP bridge for periodic-table.html.
 // Lets the offline browser app run local ngspice, 5-corner PVT sign-off, or system co-design on demand.
-// Usage: node scripts/wb-bridge.cjs [--port 8765] [--ngspice /path/to/ngspice]
+// Usage: node scripts/wb-bridge.cjs [--port 8765] [--ngspice /path/to/ngspice] [--yosys bin] [--sta bin] [--liberty a.lib,b.lib.gz]
 'use strict';
 
 const http = require('http');
@@ -11,6 +11,7 @@ const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
 const { runPvtSignoffAgent } = require('./ic-signoff-agent.cjs');
 const { codesignSystem } = require('./sys-agent.cjs');
+const { runFlow, discoverLibraries } = require('./eda-flow.cjs');
 
 function findBin(name, explicit) {
   if (explicit && fs.existsSync(explicit)) return explicit;
@@ -35,6 +36,8 @@ function readJson(req, maxBytes = 2_000_000) {
 function createBridgeServer(opts = {}) {
   const ngspiceBin = findBin('ngspice', opts.ngspice);
   const iverilogBin = findBin('iverilog'), vvpBin = findBin('vvp'), verilatorBin = findBin('verilator');
+  const yosysBin = findBin('yosys', opts.yosys), staBin = findBin('sta', opts.sta);
+  const libraries = discoverLibraries(typeof opts.liberty === 'string' ? opts.liberty.split(',') : []);
   return http.createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
@@ -48,7 +51,12 @@ function createBridgeServer(opts = {}) {
 
     try {
       if (req.method === 'GET' && req.url === '/health') {
-        return send(200, { ok: true, service: 'wb-bridge', ngspice: !!ngspiceBin, iverilog: !!(iverilogBin && vvpBin), verilator: !!verilatorBin });
+        return send(200, { ok: true, service: 'wb-bridge', ngspice: !!ngspiceBin, iverilog: !!(iverilogBin && vvpBin), verilator: !!verilatorBin,
+          yosys: !!yosysBin, sta: !!staBin, libraries: libraries.map(({ id, name, demo }) => ({ id, name, demo: !!demo })) });
+      }
+      if (req.method === 'POST' && req.url === '/synth') {
+        const body = await readJson(req);
+        return send(200, runFlow(body, { yosys: yosysBin, sta: staBin, libraries, timeout: opts.timeout }));
       }
       if (req.method === 'POST' && req.url === '/verify-sv') {
         const { sv, tb } = await readJson(req);

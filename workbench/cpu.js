@@ -213,11 +213,11 @@ function cpuExportCode(s, fmt) {
   const periodNs = (1000 / Math.max(1, s.targetMhz)).toFixed(2);
   if (fmt === 'sdc') {
     const ioNs = (periodNs * 0.2).toFixed(2);
-    return `# OpenSTA / LibreLane SDC Timing Constraints — ${s.isa} (${nd.name})\n` +
-      `create_clock -name clk -period ${periodNs} [get_ports clk]\n` +
-      `set_clock_uncertainty ${(nd.skewPs / 1000).toFixed(3)} [get_clocks clk]\n` +
-      `set_input_delay  -clock clk -max ${ioNs} [get_ports {rst_n imem_valid imem_rdata* dmem_rdata*}]\n` +
-      `set_output_delay -clock clk -max ${ioNs} [all_outputs]\n`;
+    return '# OpenSTA / LibreLane SDC Timing Constraints — '+s.isa+' ('+nd.name+')\n' +
+      'create_clock -name clk -period '+periodNs+' [get_ports clk]\n' +
+      'set_clock_uncertainty '+(nd.skewPs / 1000).toFixed(3)+' [get_clocks clk]\n' +
+      'set_input_delay  -clock clk -max '+ioNs+' [get_ports {rst_n imem_valid imem_rdata* dmem_rdata*}]\n' +
+      'set_output_delay -clock clk -max '+ioNs+' [all_outputs]\n';
   }
   if (fmt === 'librelane') {
     if (nd.pdk.startsWith('generic')) throw Error('Select SKY130 or GF180 for LibreLane.');
@@ -266,14 +266,13 @@ function cpuStageSvg(ev) {
     const w = Math.max(4, 340 * (ns / maxNs));
     const y = 18 + i * 34;
     const col = ns > ev.targetNs ? '#ef4444' : ns > ev.targetNs * 0.85 ? '#f59e0b' : 'var(--cyan)';
-    return `<text x="168" y="${y + 16}" text-anchor="end" fill="var(--text)" font-size="12">${esc(st.name)}</text>` +
-      `<rect x="175" y="${y + 3}" width="${w.toFixed(1)}" height="18" rx="4" fill="${col}" opacity="0.85"/>` +
-      `<text x="${(181 + w).toFixed(1)}" y="${y + 16}" fill="var(--muted)" font-size="11">${st.fo4} FO4 · ${ns.toFixed(2)} ns</text>`;
+    return '<text x="168" y="'+(y+16)+'" text-anchor="end" fill="var(--text)" font-size="12">'+esc(st.name)+'</text>'+
+      '<rect x="175" y="'+(y+3)+'" width="'+w.toFixed(1)+'" height="18" rx="4" fill="'+col+'" opacity="0.85"/>'+
+      '<text x="'+(181+w).toFixed(1)+'" y="'+(y+16)+'" fill="var(--muted)" font-size="11">'+st.fo4+' FO4 · '+ns.toFixed(2)+' ns</text>';
   }).join('');
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Pipeline stage timing" style="width:100%;max-width:640px">` +
-    bars +
-    `<line x1="${tx.toFixed(1)}" y1="10" x2="${tx.toFixed(1)}" y2="${H - 12}" stroke="#f59e0b" stroke-width="1.8" stroke-dasharray="4 3"/>` +
-    `<text x="${(tx + 4).toFixed(1)}" y="${H - 2}" fill="#f59e0b" font-size="11">Target ${ev.targetNs.toFixed(2)} ns (${ev.fmaxMhz >= 1000 ? (ev.fmaxMhz / 1000).toFixed(2) + ' GHz' : ev.fmaxMhz.toFixed(0) + ' MHz max'})</text></svg>`;
+  return '<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Pipeline stage timing" style="width:100%;max-width:640px">'+bars+
+    '<line x1="'+tx.toFixed(1)+'" y1="10" x2="'+tx.toFixed(1)+'" y2="'+(H-12)+'" stroke="#f59e0b" stroke-width="1.8" stroke-dasharray="4 3"/>'+
+    '<text x="'+(tx+4).toFixed(1)+'" y="'+(H-2)+'" fill="#f59e0b" font-size="11">Target '+ev.targetNs.toFixed(2)+' ns ('+(ev.fmaxMhz>=1000?(ev.fmaxMhz/1000).toFixed(2)+' GHz':ev.fmaxMhz.toFixed(0)+' MHz max')+')</text></svg>';
 }
 
 function renderCpu() {
@@ -281,7 +280,7 @@ function renderCpu() {
   v.innerHTML = '<div class="ic-title"><h2>CPU &amp; Digital Processor Workbench</h2>' +
     '<button id="cpuPreTiny">Single-cycle RV32I</button><button id="cpuPreBal">5-stage RV32I</button><button id="cpuPre65">65 nm RV32IMC</button><button id="cpuPre28">28 nm RV64GC</button></div>' +
     '<nav class="ic-tabs" aria-label="CPU design views">' +
-    Object.entries(cpuTasks).map(([k, t]) => `<button data-cputask="${k}" aria-pressed="${cpuTask === k}">${t.label}</button>`).join('') +
+    Object.entries(cpuTasks).map(([k, t]) => '<button data-cputask="'+k+'" aria-pressed="'+(cpuTask === k)+'">'+t.label+'</button>').join('') +
     '</nav><div id="cpuBody"></div>' +
     '<p class="ic-source">FO4 delay, CPI, cache AMAT and power are analytical estimates for architectural exploration. Verify final timing and area with Yosys, OpenROAD/LibreLane and OpenSTA.</p>';
 
@@ -303,25 +302,25 @@ function renderCpu() {
   if (cpuTask === 'dashboard') {
     body.innerHTML = '<div class="pb-split">' +
       '<section class="ic-box"><h3>Architecture &amp; Process Parameters</h3><div class="ic-grid">' +
-        `<label>Process Node<select id="cpuNode">${Object.entries(cpuNodes).map(([k, n]) => icOption(k, n.name, s.node)).join('')}</select></label>` +
-        `<label>ISA<select id="cpuIsa">${Object.keys(cpuIsas).map(k => icOption(k, k, s.isa)).join('')}</select></label>` +
-        `<label>Pipeline Stages<select id="cpuStages">${[1, 3, 5, 7].map(n => icOption(n, n + (n === 1 ? ' (Single-cycle)' : ' stages'), s.stages)).join('')}</select></label>` +
-        `<label>Branch Predictor<select id="cpuBpred">${icOption('none', 'Fall-through', s.bpred)}${icOption('static', 'Static (BTFN)', s.bpred)}${icOption('bht2', '2-bit BHT', s.bpred)}</select></label>` +
-        `<label>Target Clock (MHz)<input id="cpuMhz" type="number" min="1" max="4000" step="10" value="${s.targetMhz}"></label>` +
-        `<label>Activity Factor (α)<input id="cpuAlpha" type="number" min="0.02" max="0.6" step="0.02" value="${s.alpha}"></label>` +
-        `<label>L1 I-Cache (KB)<input id="cpuIkb" type="number" min="0" max="256" step="1" value="${s.icacheKb}"></label>` +
-        `<label>L1 D-Cache (KB)<input id="cpuDkb" type="number" min="0" max="256" step="1" value="${s.dcacheKb}"></label>` +
+        '<label>Process Node<select id="cpuNode">'+Object.entries(cpuNodes).map(([k, n]) => icOption(k, n.name, s.node)).join('')+'</select></label>' +
+        '<label>ISA<select id="cpuIsa">'+Object.keys(cpuIsas).map(k => icOption(k, k, s.isa)).join('')+'</select></label>' +
+        '<label>Pipeline Stages<select id="cpuStages">'+[1, 3, 5, 7].map(n => icOption(n, n + (n === 1 ? ' (Single-cycle)' : ' stages'), s.stages)).join('')+'</select></label>' +
+        '<label>Branch Predictor<select id="cpuBpred">'+icOption('none', 'Fall-through', s.bpred)+icOption('static', 'Static (BTFN)', s.bpred)+icOption('bht2', '2-bit BHT', s.bpred)+'</select></label>' +
+        '<label>Target Clock (MHz)<input id="cpuMhz" type="number" min="1" max="4000" step="10" value="'+s.targetMhz+'"></label>' +
+        '<label>Activity Factor (α)<input id="cpuAlpha" type="number" min="0.02" max="0.6" step="0.02" value="'+s.alpha+'"></label>' +
+        '<label>L1 I-Cache (KB)<input id="cpuIkb" type="number" min="0" max="256" step="1" value="'+s.icacheKb+'"></label>' +
+        '<label>L1 D-Cache (KB)<input id="cpuDkb" type="number" min="0" max="256" step="1" value="'+s.dcacheKb+'"></label>' +
       '</div><label style="display:inline-flex;align-items:center;gap:6px;margin-top:10px"><input id="cpuFwd" type="checkbox"' + (s.forwarding ? ' checked' : '') + (s.stages===1?' disabled':'') + '>Data Forwarding / Bypass Network</label>' +
       '<h4 style="margin-top:14px">Pipeline Stage Critical-Path Breakdown</h4>' + cpuStageSvg(ev) + '</section>' +
       '<section class="ic-box"><h3>Preliminary PPA estimates</h3>' +
         icTable(['Metric', 'Estimate', 'Status / Notes'], [
-          ['Critical Path / fmax', `${ev.critNs.toFixed(2)} ns · ${ev.fmaxMhz.toFixed(0)} MHz`, ev.timingPass ? `Estimated margin (+${ev.slackNs.toFixed(2)} ns slack)` : `Estimated shortfall (${ev.slackNs.toFixed(2)} ns slack) — ${ev.critStage.name}`],
-          ['Effective CPI / IPC', `${ev.cpi.toFixed(2)} CPI · ${ev.ipc.toFixed(2)} IPC`, `Load-use +${ev.loadUseStall.toFixed(2)}, Br +${ev.branchStall.toFixed(2)}, Mem +${ev.memStall.toFixed(2)}`],
-          ['Throughput & CoreMark projection', `${ev.mips.toFixed(1)} MIPS · ${ev.coremark.toFixed(0)} CM`, `${ev.coremarkPerMhz.toFixed(2)} CoreMark/MHz`],
-          ['Core Logic Area', `${ev.logicKge.toFixed(1)} kGE · ${ev.logicAreaMm2.toFixed(3)} mm²`, `68% util @ ${ev.nd.kgePerMm2} kGE/mm²`],
-          ['L1 SRAM + Total Die', `${ev.sramAreaMm2.toFixed(3)} mm² SRAM · ${ev.totalAreaMm2.toFixed(3)} mm²`, `${(ev.ic.totalKb + ev.dc.totalKb).toFixed(1)} KB total SRAM`],
-          ['Total Power', `${ev.totalMw.toFixed(2)} mW`, `Dyn ${ev.dynLogicMw.toFixed(2)} + Clk ${ev.clkMw.toFixed(2)} + SRAM ${ev.sramDynMw.toFixed(2)} + Leak ${ev.leakMw.toFixed(3)} mW`],
-          ['Energy Efficiency', `${ev.mipsPerMw.toFixed(1)} MIPS/mW`, `${ev.pjPerInstr.toFixed(1)} pJ / instruction`]
+          ['Critical Path / fmax', ev.critNs.toFixed(2)+' ns · '+ev.fmaxMhz.toFixed(0)+' MHz', ev.timingPass ? 'Estimated margin (+'+ev.slackNs.toFixed(2)+' ns slack)' : 'Estimated shortfall ('+ev.slackNs.toFixed(2)+' ns slack) — '+ev.critStage.name],
+          ['Effective CPI / IPC', ev.cpi.toFixed(2)+' CPI · '+ev.ipc.toFixed(2)+' IPC', 'Load-use +'+ev.loadUseStall.toFixed(2)+', Br +'+ev.branchStall.toFixed(2)+', Mem +'+ev.memStall.toFixed(2)],
+          ['Throughput & CoreMark projection', ev.mips.toFixed(1)+' MIPS · '+ev.coremark.toFixed(0)+' CM', ev.coremarkPerMhz.toFixed(2)+' CoreMark/MHz'],
+          ['Core Logic Area', ev.logicKge.toFixed(1)+' kGE · '+ev.logicAreaMm2.toFixed(3)+' mm²', '68% util @ '+ev.nd.kgePerMm2+' kGE/mm²'],
+          ['L1 SRAM + Total Die', ev.sramAreaMm2.toFixed(3)+' mm² SRAM · '+ev.totalAreaMm2.toFixed(3)+' mm²', (ev.ic.totalKb + ev.dc.totalKb).toFixed(1)+' KB total SRAM'],
+          ['Total Power', ev.totalMw.toFixed(2)+' mW', 'Dyn '+ev.dynLogicMw.toFixed(2)+' + Clk '+ev.clkMw.toFixed(2)+' + SRAM '+ev.sramDynMw.toFixed(2)+' + Leak '+ev.leakMw.toFixed(3)+' mW'],
+          ['Energy Efficiency', ev.mipsPerMw.toFixed(1)+' MIPS/mW', ev.pjPerInstr.toFixed(1)+' pJ / instruction']
         ]) +
         '<div class="ic-actions" style="margin-top:8px"><button id="cpuToPwr">Design Buck/LDO →</button><button id="cpuToPcb">Design PCB PDN →</button><button id="cpuLogSheet">Log to Design Sheet</button></div>' +
       '</section></div>';
@@ -345,26 +344,26 @@ function renderCpu() {
     if (ui('cpuLogSheet')) ui('cpuLogSheet').onclick = () => {
       if (typeof logDesign === 'function') {
         logDesign({ title: 'CPU · ' + s.isa + ' (' + s.stages + '-stage)', verdict: ev.timingPass ? 'PASS' : 'FAIL', cls: ev.timingPass ? 'ok' : 'bad',
-          inputs: `${ev.nd.name} · ${s.targetMhz} MHz · L1 ${s.icacheKb}/${s.dcacheKb} KB`,
-          notes: `fmax ${ev.fmaxMhz.toFixed(0)} MHz · ${ev.totalMw.toFixed(2)} mW · ${ev.totalAreaMm2.toFixed(3)} mm² · ${ev.coremark.toFixed(0)} CM` });
+          inputs: ev.nd.name+' · '+s.targetMhz+' MHz · L1 '+s.icacheKb+'/'+s.dcacheKb+' KB',
+          notes: 'fmax '+ev.fmaxMhz.toFixed(0)+' MHz · '+ev.totalMw.toFixed(2)+' mW · '+ev.totalAreaMm2.toFixed(3)+' mm² · '+ev.coremark.toFixed(0)+' CM' });
         ui('cpuLogSheet').textContent = 'Logged ✓';
       }
     };
   } else if (cpuTask === 'cache') {
     body.innerHTML = '<div class="pb-split">' +
       '<section class="ic-box"><h3>L1 Cache &amp; SRAM Geometry</h3><div class="ic-grid">' +
-        `<label>I-Cache Size (KB)<input id="cpuCI" type="number" min="0" max="256" step="1" value="${s.icacheKb}"></label>` +
-        `<label>D-Cache Size (KB)<input id="cpuCD" type="number" min="0" max="256" step="1" value="${s.dcacheKb}"></label>` +
-        `<label>Associativity<select id="cpuWays">${[1, 2, 4, 8].map(w => icOption(w, w + '-way', s.ways)).join('')}</select></label>` +
-        `<label>Line Size (Bytes)<select id="cpuLine">${[16, 32, 64].map(b => icOption(b, b + ' B', s.lineBytes)).join('')}</select></label>` +
-        `<label>Miss Penalty (cycles)<input id="cpuMissP" type="number" min="0" max="1000" value="${s.missPenalty}"></label>` +
+        '<label>I-Cache Size (KB)<input id="cpuCI" type="number" min="0" max="256" step="1" value="'+s.icacheKb+'"></label>' +
+        '<label>D-Cache Size (KB)<input id="cpuCD" type="number" min="0" max="256" step="1" value="'+s.dcacheKb+'"></label>' +
+        '<label>Associativity<select id="cpuWays">'+[1, 2, 4, 8].map(w => icOption(w, w + '-way', s.ways)).join('')+'</select></label>' +
+        '<label>Line Size (Bytes)<select id="cpuLine">'+[16, 32, 64].map(b => icOption(b, b + ' B', s.lineBytes)).join('')+'</select></label>' +
+        '<label>Miss Penalty (cycles)<input id="cpuMissP" type="number" min="0" max="1000" value="'+s.missPenalty+'"></label>' +
       '</div></section>' +
       '<section class="ic-box"><h3>Address Split, AMAT &amp; OpenRAM Macros</h3>' +
         icTable(['Cache', 'Sets', 'Tag / Idx / Off', 'Miss %', 'AMAT (cyc)', 'Total KB', 'Area (mm²)'], [
-          ['L1 I$', ev.ic.sets, `${ev.ic.tagBits} / ${ev.ic.indexBits} / ${ev.ic.offsetBits}`, ev.ic.missRatePct.toFixed(2) + '%', ev.ic.amat.toFixed(3), ev.ic.totalKb.toFixed(2), ev.ic.areaMm2.toFixed(3)],
-          ['L1 D$', ev.dc.sets, `${ev.dc.tagBits} / ${ev.dc.indexBits} / ${ev.dc.offsetBits}`, ev.dc.missRatePct.toFixed(2) + '%', ev.dc.amat.toFixed(3), ev.dc.totalKb.toFixed(2), ev.dc.areaMm2.toFixed(3)]
+          ['L1 I$', ev.ic.sets, ev.ic.tagBits+' / '+ev.ic.indexBits+' / '+ev.ic.offsetBits, ev.ic.missRatePct.toFixed(2) + '%', ev.ic.amat.toFixed(3), ev.ic.totalKb.toFixed(2), ev.ic.areaMm2.toFixed(3)],
+          ['L1 D$', ev.dc.sets, ev.dc.tagBits+' / '+ev.dc.indexBits+' / '+ev.dc.offsetBits, ev.dc.missRatePct.toFixed(2) + '%', ev.dc.amat.toFixed(3), ev.dc.totalKb.toFixed(2), ev.dc.areaMm2.toFixed(3)]
         ]) +
-        `<p>OpenRAM 4 KB macro estimate: <strong>${ev.ic.macros + ev.dc.macros}</strong> macros (${ev.ic.macros} I$ + ${ev.dc.macros} D$) on ${ev.nd.name}.</p>` +
+        '<p>OpenRAM 4 KB macro estimate: <strong>'+(ev.ic.macros + ev.dc.macros)+'</strong> macros ('+ev.ic.macros+' I$ + '+ev.dc.macros+' D$) on '+ev.nd.name+'.</p>' +
       '</section></div>';
     ui('cpuCI').onchange = e => { if (e.target.value && e.target.checkValidity()) { s.icacheKb = e.target.valueAsNumber; renderCpu(); } };
     ui('cpuCD').onchange = e => { if (e.target.value && e.target.checkValidity()) { s.dcacheKb = e.target.valueAsNumber; renderCpu(); } };
@@ -460,14 +459,14 @@ function cpuDiagram(sim,s) {
   const keys=['IF','ID','EX','MEM','WB'], names=['Fetch','Decode','ALU','Data RAM','Writeback'];
   const active=sim.active||{IF:sim.prog[0]};
   const selected=box.dataset.stage||(active.EX?'EX':active.WB?'WB':active.MEM?'MEM':active.ID?'ID':'IF');
-  const arrow=(d,on)=>`<path d="${d}" fill="none" stroke="${on?'var(--cyan)':'var(--muted)'}" opacity="${on?1:.35}" stroke-width="2"/>`;
+  const arrow=(d,on)=>'<path d="'+d+'" fill="none" stroke="'+(on?'var(--cyan)':'var(--muted)')+'" opacity="'+(on?1:.35)+'" stroke-width="2"/>';
   const map=keys.map((k,i)=>{
     const x=6+i*130, e=active[k], c=e?'var(--cyan)':'var(--muted)';
-    return (i?arrow(`M${x-20} 82h18l-5 -4m5 4l-5 4`,!!e):'')+
-      `<g role="button" tabindex="0" aria-label="Inspect ${names[i]}" data-stage="${k}" transform="translate(${x} 38)">
-      <rect width="110" height="88" rx="9" stroke="${c}" stroke-width="${selected===k?3:1}" fill="${selected===k?'#143834':'var(--bg)'}"/>
-      <text x="55" y="22" fill="${c}">${k} · ${names[i]}</text><text x="55" y="47" fill="var(--text)" font-size="15">${e?.op||'—'}</text>
-      <text x="55" y="70" fill="var(--muted)">${e?cpuHex(e.pc):'idle'}</text></g>`;
+    return (i?arrow('M'+(x-20)+' 82h18l-5 -4m5 4l-5 4',!!e):'')+
+      '<g role="button" tabindex="0" aria-label="Inspect '+names[i]+'" data-stage="'+k+'" transform="translate('+x+' 38)">'+
+      '<rect width="110" height="88" rx="9" stroke="'+c+'" stroke-width="'+(selected===k?3:1)+'" fill="'+(selected===k?'#143834':'var(--bg)')+'"/>'+
+      '<text x="55" y="22" fill="'+c+'">'+k+' · '+names[i]+'</text><text x="55" y="47" fill="var(--text)" font-size="15">'+(e?.op||'—')+'</text>'+
+      '<text x="55" y="70" fill="var(--muted)">'+(e?cpuHex(e.pc):'idle')+'</text></g>';
   }).join('');
   const e=active[selected], stage=ev.stageMap[s.stages===1?0:keys.indexOf(selected)];
   const signals=e?[['PC',e.pc],['Word',e.word]]:[];
@@ -479,7 +478,7 @@ function cpuDiagram(sim,s) {
     if (e.taken) signals.push(['Target',e.target]);
     if (e.rd && e.val!=null && !e.trap && !(e.size&&selected==='EX')) signals.push(['→ x'+e.rd,e.val]);
   }
-  box.innerHTML=`<p aria-live="polite"><strong>${sim.done?sim.trap?'Trapped':'Complete':sim.cycle?'Paused':'Ready'}</strong> · Cycle ${sim.cycle} · Retired ${sim.retired} · Stalls ${sim.stalls} · Flushes ${sim.flushes} · CPI ${sim.retired?(sim.cycle/sim.retired).toFixed(2):'—'}</p>`+
+  box.innerHTML='<p aria-live="polite"><strong>'+(sim.done?sim.trap?'Trapped':'Complete':sim.cycle?'Paused':'Ready')+'</strong> · Cycle '+sim.cycle+' · Retired '+sim.retired+' · Stalls '+sim.stalls+' · Flushes '+sim.flushes+' · CPI '+(sim.retired?(sim.cycle/sim.retired).toFixed(2):'—')+'</p>'+
     '<div class="scroll-x"><svg class="cpu-map" viewBox="0 0 642 174" font-size="12" text-anchor="middle" aria-label="RV32I datapath">'+
     arrow('M321 38V12H61V36l-4 -5m4 5l4 -5',active.EX?.taken)+
     map+arrow('M581 126V154H191V128l-4 5m4 -5l4 5',active.WB?.rd && !active.WB.trap)+

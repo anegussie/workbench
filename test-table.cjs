@@ -2038,6 +2038,31 @@ suite('CPU RTL editor and regression workbench',async()=>{
     check('instruction coverage and runtime checks scoped to passing traces',/7 \/ 40/.test(await page.innerText('#rtPanel'))&&/221 cycles/.test(await page.innerText('#rtPanel')));
     await click('history');
     check('history records testbench and RTL identities',/TB tb-52/.test(await page.innerText('#rtPanel')));
+    await page.route('http://127.0.0.1:8765/health',route=>route.fulfill({json:{ok:true,yosys:true,sta:true,libraries:[{id:'demo',name:'Illustrative demo library (synthetic delays)',demo:true}]}}));
+    const synthCalls=[];
+    await page.route('http://127.0.0.1:8765/synth',route=>{
+      synthCalls.push(route.request().postDataJSON());
+      return route.fulfill({json:{ok:true,top:'rv32i_core',mapping:'technology',rtlSha256:'synth-rtl-1',periodNs:20,
+        library:{id:'demo',name:'wb_demo',demo:true},tools:{yosys:'Yosys 0.99 (fixture)',sta:'2.6.0'},
+        generic:{cells:1500,flops:200,muxes:250,wires:990,logicDepth:28,types:{'$_SDFF_PP0_':168},modules:[{name:'rv32i_core',memories:1}]},
+        mapped:{cells:910,flops:200,muxes:90,areaUm2:4321.5,types:{DFF_X1:200}},
+        inferred:{adders:3,multipliers:1,dividers:0,shifters:2,comparators:12,muxes:44,registers:10,memories:1,memoryBits:1024},
+        xref:{lines:{'120':{n:42,t:{}},'80':{n:9,t:{}}},fanout:[{net:'ex_a[0]',fanout:3,line:80}],cells:[]},
+        diagnostics:[{kind:'warning',text:'Warning: unused wire',line:12,col:1}],
+        timing:{periodNs:20,wns:-0.21,whs:2.06,tns:-0.27,violating:2,holdViolating:0,endpoints:3,unconstrained:2,limitViolations:1,fmaxMhz:97.9,power:{total:0.0016,basis:'OpenSTA default activity'},issues:[],setup:[{start:'_812_',end:'_901_',arrival:9.9,required:9.69,slack:-0.21,setup:-0.11,uncertainty:-0.2,points:[{pin:'_410_/Y',cell:'XOR2_X1',incr:6.81,time:8.37,slew:0.3,line:120}]}],hold:[]},
+        reports:{'generic.v':'module rv32i_core; endmodule','mapped.v':'module rv32i_core; endmodule','synthesis.log':'synth log'}}});
+    });
+    await click('synth');
+    await page.waitForSelector('option[value="demo"]',{state:'attached'});
+    await page.selectOption('#rtLib','demo');
+    check('synthesis tab shows bridge libraries and editable SDC',/create_clock/.test(await page.inputValue('#rtSdc'))&&await page.isEnabled('#rtRunSynth'));
+    await click('RunSynth');
+    await page.waitForSelector('#rtSynthEvidence');
+    check('synthesis run posts active RTL, SDC and timing request',synthCalls.length===1&&synthCalls[0].timing===true&&/create_clock/.test(synthCalls[0].sdc)&&synthCalls[0].periodNs>0);
+    check('synthesis results rank generic vs mapped and timing closure',/1,500|1500/.test(await page.innerText('#rtPanel'))&&/4322/.test(await page.innerText('#rtPanel'))&&/Worst setup slack/.test(await page.innerText('#rtPanel'))&&/-0.21 ns FAIL/.test(await page.innerText('#rtPanel')));
+    await page.locator('[data-synthline="120"]').first().click();
+    check('timing cross-probe navigates to the originating RTL line',await ed.evaluate(e=>e.value.slice(0,e.selectionStart).split('\n').length===120));
+    check('synthesis history persists for revision comparison',await page.evaluate(()=>JSON.parse(projectFiles.getItem('pt.cpu.rtl.1.synth')).length===1));
     check('project archive preserves working copy, saved cases and run history',await page.evaluate(()=>{
       const saved=projectFiles.parse(JSON.stringify(projectFiles.capture())).data;
       const key='pt.cpu.rtl.1';
@@ -4251,7 +4276,14 @@ suite('bundle guard', async () => {
     return require('node:zlib').gunzipSync(out.subarray(0,Math.floor(src.length*4/5))).toString();
   }
   const fragments = JSON.parse(inflate(pool[1]));
-  const html = packed.replace(/\$m\[(\d+)\]/g,(_,i)=>"'"+fragments[i]+"'").replace(/<style data-gzip="([^"]+)">body\{visibility:hidden\}<\/style>/,
+  const letters='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  // Base85 payloads can contain "$m.X" by chance, so expand fragment references outside the data block only.
+  const dataBlock = packed.match(/<script>\n<!-- elements\.js inlined[\s\S]*?\n<\/script>/)[0];
+  const expand = text=>text.replace(/\$m\.([a-zA-Z]+)/g,(_,id)=>{
+    const index=[...id].reduce((n,c)=>n*52+letters.indexOf(c)+1,0)-1;
+    return "'"+fragments[index]+"'";
+  });
+  const html = packed.split(dataBlock).map(expand).join(dataBlock).replace(/<style data-gzip="([^"]+)">body\{visibility:hidden\}<\/style>/,
     (_,bytes)=>'<style>'+inflate(bytes)+'</style>');
   const pack=body=>{
     let safe=true;
