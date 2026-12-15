@@ -1893,6 +1893,12 @@ suite('CPU schematic digital design',async()=>{
     await page.click('#txA');
     await page.click('#txB');
     check('CMOS AND transistor view switches OUT to 1 when A=1 B=1',(await page.locator('#cpu-view').innerText()).includes('OUT = 1'));
+    await page.locator('#txSvg [data-mos="Mp1"]').click();
+    check('clicking MOSFET displays V_GS and R_on inspector',(await page.locator('#cpu-view').innerText()).includes('MOSFET Mp1'));
+    await page.click('#txCpu');
+    await page.locator('#dgBoard g[data-id="5"]').click();
+    await page.click('#dgCpuTx');
+    check('CPU Registers drills down to 8T 2R1W RF bitcell with 32-bit slice selector',await page.isVisible('#txBit')&&(await page.locator('#cpu-view').innerText()).includes('8T 2R1W'));
     await page.click('#txBack');
     await page.selectOption('#dgSelect','2');
     await page.click('#dgStep');

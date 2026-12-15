@@ -187,8 +187,7 @@ const CpuDraw=(()=>{
         text(12,23,b.name,c,14)+text(12,46,b.active?b.value||'—':'idle')+'</g>';
     }).join('');
     const b=blocks.find(n=>n.id===sel);
-    const txMap={2:['Register','PC',32],3:['ROM','Instruction_ROM',32],5:['RegFile','Registers',32],14:['RAM','Data_RAM',32],15:['Mux','Writeback_MUX',32]};
-    const info=b?'<h4>'+b.name+'</h4><p>'+esc(b.active?b.info||b.value:'Inactive this cycle')+'</p>'+(txMap[b.id]?button('CpuTx','Transistors ↗'):''):'<h4>Inspect a block</h4><p>Click ALU ↗, Branch ↗, Interlock ↗, or Immediate ↗ to edit live sheets, or select Registers / RAM / PC to inspect CMOS transistors.</p>';
+    const info=b?'<h4>'+b.name+'</h4><p>'+esc(b.active?b.info||b.value:'Inactive this cycle')+'</p>'+button('CpuTx','Transistors ↗'):'<h4>Inspect a block</h4><p>Click any block to inspect or drill down to gate sheets and CMOS transistors.</p>';
     const boundInfo=run?'<p><small>Active sheets · ALU '+run.alu.fo4+' FO4 / '+run.alu.ge+' GE'+(run.branch?' · Branch '+run.branch.fo4+' FO4':'')+(run.hazard?' · Hazard '+run.hazard.fo4+' FO4':'')+'</small></p>':'';
     return {svg:stages+regs+lines+parts,width:1330,height:606,info:info+
       '<div class="ic-actions">'+button('Alu','ALU')+button('Br','Branch',!d.some(s=>s.id===4))+button('Hz','Hazard',!d.some(s=>s.id===5))+'</div>'+boundInfo+
@@ -362,11 +361,25 @@ const CpuDraw=(()=>{
     const out='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+svg.getAttribute('viewBox')+'" style="'+vars+';background:'+cs.getPropertyValue('--bg2').trim()+';font-family:system-ui,sans-serif">'+svg.innerHTML+'</svg>';
     downloadText((sheet?'sheet_'+sheet:'cpu_datapath')+'.svg',out,'image/svg+xml');
   }
+  function openCpuTx(id){
+    if(typeof CmosTx==='undefined')return;
+    const s=run?.sim,a=s?.active||{},f=a.IF,i=a.ID,x=a.EX,m=a.MEM,w=a.WB;
+    const opB=x?.f==='R'||x?.f==='B'?x.b:x?.imm;
+    const map={1:['Add','Next_PC',32,s?.pc||0,4,0],2:['Register','PC',32,f?.pc||0,0,1],3:['ROM','Instruction_ROM',32,f?.word||0,0,1],
+      4:['Nand','Control_PLA',7,i?.word||0,(i?.word||0)>>>1,0],5:['RegFile','Registers',32,x?.a||0,x?.b||0,1],
+      6:['Mux','ImmGen',32,i?.word||0,i?.imm||0,1],7:['And','Interlock',1,s?.stall?1:0,1,0],
+      8:['Xor','Branch_Cmp',32,x?.a||0,x?.b||0,x?.taken?1:0],9:['Mux','Operand_A_MUX',32,x?.a||0,m?.val||0,0],
+      10:['Mux','Operand_B_MUX',32,x?.b||0,x?.imm||0,x?.f==='R'||x?.f==='B'?0:1],11:['Add','ALU',32,x?.a||0,opB||0,x?.op==='SUB'?1:0],
+      12:['Mul','MUL_DIV_CSA',32,x?.a||0,x?.b||0,0],13:['Add','LSU_Addr_Adder',32,x?.a||0,x?.imm||0,0],
+      14:['RAM','Data_RAM',32,m?.val||0,m?.b||0,m?.size?1:0],15:['Mux','Writeback_MUX',32,w?.val||0,m?.val||0,w?.size?1:0],
+      16:['Register','Retire_Latch',32,w?.val||0,0,1]}[id];
+    if(map) CmosTx.open(root,{type:map[0],partName:map[1],sheetName:'CPU · '+settings.isa,node:settings.node,width:map[2],a:map[3],b:map[4],sel:map[5]},()=>draw());
+  }
   function openTxPart(n){
     if(typeof CmosTx==='undefined'||!n)return;
-    const rd=k=>{if(!probe||n.i[k]==null)return 0;const r=D.parseRef(n.i[k]);return (r.out&&probe.vo?.[r.id]?probe.vo[r.id][r.out]:probe.v[r.id])&1;};
+    const rd=k=>{if(!probe||n.i[k]==null)return 0;const r=D.parseRef(n.i[k]);return (r.out&&probe.vo?.[r.id]?probe.vo[r.id][r.out]:probe.v[r.id])>>>0;};
     CmosTx.open(root,{type:n.t,partName:n.name,sheetName:get().name,node:settings.node,width:D.ports(d,n).width,
-      a:rd('a')||rd('d'),b:rd('b'),sel:rd('sel')||rd('we')||rd('en')},toTop=>{if(toTop)go(0);else draw();});
+      a:rd('a')||rd('d'),b:rd('b'),sel:(rd('sel')||rd('we')||rd('en'))&1},toTop=>{if(toTop)go(0);else draw();});
   }
   function inspector(){
     const n=find(sel);
@@ -520,8 +533,10 @@ const CpuDraw=(()=>{
       if(sheet&&(Object.values(D.library).join(' ').split(' ').includes(t)||d.some(m=>t==='@'+m.id))) add(t,local(e));
     };
     svg.ondblclick=e=>{
-      if(!sheet)return;
-      const g=e.target.closest('g[data-id]'),p=g&&find(+g.dataset.id);
+      const g=e.target.closest('g[data-id]'),id=+g?.dataset.id;
+      if(!id)return;
+      if(!sheet){openCpuTx(id);return;}
+      const p=find(id);
       if(!p)return;
       if(D.child(d,p)) go(D.child(d,p).id);
       else if(!['Input','Output','Constant','Slice','Join','SignExt','Assert'].includes(p.t)) openTxPart(p);
@@ -659,10 +674,7 @@ const CpuDraw=(()=>{
     bind('Alu',openAlu);
     bind('Br',openBranch);
     bind('Hz',openHazard);
-    bind('CpuTx',()=>{
-      const m={2:['Register','PC',32],3:['ROM','Instruction_ROM',32],5:['RegFile','Registers',32],14:['RAM','Data_RAM',32],15:['Mux','Writeback_MUX',32]}[sel];
-      if(m&&typeof CmosTx!=='undefined') CmosTx.open(root,{type:m[0],partName:m[1],sheetName:'CPU · '+settings.isa,node:settings.node,width:m[2],a:1,b:0,sel:1},()=>draw());
-    });
+    bind('CpuTx',()=>openCpuTx(sel));
     bind('UseInputs',()=>{live=null;draw();});
     bind('Wave',()=>{
       if(sheet) return sheetWaveView(unit);

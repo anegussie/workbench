@@ -4126,7 +4126,9 @@ function renderChemistry(){
 }
 
 /* ---------- engineering reference ---------- */
-const GOALS = [
+const GOALS = [];
+function initGoals(){
+GOALS.push(
     ['Hardness per mass (Vickers proxy)', e => (e.phase !== 'gas' && isNum(e.vickers) && isNum(e.rho) && e.rho > 0) ? e.vickers / e.rho : null, ['vickers','rho'], 'Vickers / density'],
     ['Light stiff beam (E^1/3 / rho)', e => (e.phase !== 'gas' && isNum(e.young) && isNum(e.rho) && e.rho > 0) ? Math.cbrt(e.young) / e.rho : null, ['young','rho'], 'E^(1/3) / density'],
     ['Light stiff column (E^1/2 / rho)', e => (e.phase !== 'gas' && isNum(e.young) && isNum(e.rho) && e.rho > 0) ? Math.sqrt(e.young) / e.rho : null, ['young','rho'], 'E^(1/2) / density'],
@@ -4138,7 +4140,8 @@ const GOALS = [
     ['Best electrical conductor', e => isNum(e.cond) ? e.cond : null, ['cond','rho'], 'conductivity'],
     ['Wear resistant', e => isNum(e.vickers) ? e.vickers : null, ['vickers','rho'], 'Vickers hardness'],
     ['Low thermal expansion', e => isNum(e.texp) ? -e.texp : null, ['texp','young'], 'negative alpha']
-  ];
+  );
+}
 /* Capture the current controls before replacing a view, including on unit changes. */
 function retainSelections(view){
   const saved = [...view.querySelectorAll('input[id],select[id]')].map(el => [el.id,el.value]);
@@ -12754,7 +12757,9 @@ const boardFabPresets = {
   proto2:{name:'Low-Cost 2L Prototype (6 mil)',minTrace:0.150,minSpace:0.150,minHole:0.30,minAnnular:0.150,maxAspect:6,minMaskWeb:0.12,edgeClear:0.40,minBgaPad:0.30,viaInPad:false}
 };
 
-const boardHsPresets = {
+const boardHsPresets = {};
+function initBoardHs(){
+Object.assign(boardHsPresets,{
   usb2:{name:'USB 2.0 High-Speed',mode:'diff',zDiff:90,zSe:45,tolPct:15,maxSkewPs:10,interSkewPs:100,routeMm:120,mismatchMm:0.5,vias:2,stubMm:0.8,dataRateGbps:0.48,risePs:500,lossMaxDb:3,topology:'Point-to-point diff pair',termination:'45 Ω internal driver, 90 Ω diff receiver',notes:'Keep D+/D− tightly coupled over solid GND; minimize stub length on ESD diodes.'},
   usb3:{name:'USB 3.2 Gen 1/2',mode:'diff',zDiff:90,zSe:45,tolPct:10,maxSkewPs:5,interSkewPs:50,routeMm:100,mismatchMm:0.3,vias:2,stubMm:0.4,dataRateGbps:10,risePs:45,lossMaxDb:8.5,topology:'Point-to-point dual-simplex diff',termination:'100 nF AC-coupled TX, 90 Ω diff RX',notes:'Back-drill or keep via stubs < 0.4 mm at 10 Gbps; add GND return vias adjacent to signal vias.'},
   usb4:{name:'USB4 / Thunderbolt 4',mode:'diff',zDiff:85,zSe:42.5,tolPct:7,maxSkewPs:2,interSkewPs:25,routeMm:75,mismatchMm:0.15,vias:2,stubMm:0.25,dataRateGbps:20,risePs:25,lossMaxDb:10,topology:'High-speed PAM3/NRZ diff',termination:'220 nF AC-coupled TX, 85 Ω diff RX',notes:'Use low-loss dielectric (Df < 0.008) and glass-weave skew mitigation (zig-zag or 10° routing).'},
@@ -12773,7 +12778,8 @@ const boardHsPresets = {
   spi:{name:'High-Speed SPI (50 MHz)',mode:'se',zDiff:100,zSe:50,tolPct:15,maxSkewPs:250,interSkewPs:250,routeMm:120,mismatchMm:10,vias:2,stubMm:1.0,dataRateGbps:0.05,risePs:1500,lossMaxDb:2,topology:'Single-ended point-to-point / star',termination:'22–33 Ω series source R on SCK/MOSI/MISO',notes:'Series damping resistor at driver suppresses ringing on fast-edge CMOS SPI clocks.'},
   i2c:{name:'I²C Fast / Fast+ (1 MHz)',mode:'se',zDiff:100,zSe:50,tolPct:20,maxSkewPs:2000,interSkewPs:2000,routeMm:150,mismatchMm:25,vias:4,stubMm:1.6,dataRateGbps:0.001,risePs:120000,lossMaxDb:1,topology:'Open-drain multi-drop bus',termination:'1.5–4.7 kΩ pull-up to Vdd (Cb ≤ 400 pF)',notes:'Total bus capacitance (traces + pins) sets rise time t_r ≈ 0.8473 · R_pu · C_bus.'},
   can:{name:'CAN / CAN-FD (5 Mbps)',mode:'diff',zDiff:120,zSe:60,tolPct:10,maxSkewPs:500,interSkewPs:500,routeMm:150,mismatchMm:10,vias:2,stubMm:1.0,dataRateGbps:0.005,risePs:15000,lossMaxDb:2,topology:'Linear bus with short stubs',termination:'120 Ω split (2×60 Ω + 4.7 nF to GND)',notes:'Keep transceiver-to-connector stub short and use 120 Ω differential impedance.'}
-};
+});
+}
 
 const boardBgaPresets = {
   fbga256:{name:'FBGA-256 (0.8 mm, 16×16)',rows:16,cols:16,pitch:0.8,padDia:0.40,maskExp:0.05,viaHole:0.20,viaPad:0.40,traceW:0.10,traceS:0.10,style:'dogbone',pwrPct:30,hollow:0},
@@ -20885,6 +20891,8 @@ function bindWorkspace(){
 }
 function init(){
   initIsotopes();
+  initGoals();
+  initBoardHs();
   initBoardTasks();
   initIcTasks();
   initDspTasks();

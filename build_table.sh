@@ -102,7 +102,7 @@ def pool_render_text(block):
         if '`' not in line:
             def rep(m):
                 q = m[0]
-                if q.startswith("'") and len(q) >= 34 and '\\' not in q and not re.match(r'[ \t]*:', line[m.end():]):
+                if q.startswith("'") and len(q) >= 30 and '\\' not in q and not re.match(r'[ \t]*:', line[m.end():]):
                     return 'uiMarkup[%d]' % fragments.setdefault(q[1:-1], len(fragments))
                 return q
             line = literal.sub(rep, line)
