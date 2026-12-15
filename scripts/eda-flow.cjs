@@ -206,7 +206,7 @@ function sections(text) {
   return out;
 }
 
-function parseTiming(log, index, periodNs) {
+function parseTiming(log, index, periodNs, powerBasis) {
   const s = sections(log);
   const value = (key, re) => { const m = (s[key] || '').match(re); return m ? num(m[1]) : null; };
   const setup = parsePaths(s.max, index), hold = parsePaths(s.min, index);
@@ -223,7 +223,7 @@ function parseTiming(log, index, periodNs) {
     violating: endMax.filter(e => e.slack < 0).length, holdViolating: endMin.filter(e => e.slack < 0).length,
     unconstrained, issues, limitViolations: limits, endpoints: endMax.length,
     fmaxMhz: periodNs && worst != null ? 1000 / (periodNs - worst) : null,
-    power: power ? {internal: +power[1], switching: +power[2], leakage: +power[3], total: +power[4], basis: 'OpenSTA default activity'} : null,
+    power: power ? {internal: +power[1], switching: +power[2], leakage: +power[3], total: +power[4], basis: powerBasis || 'OpenSTA default activity'} : null,
     setup, hold, slackHistogram: endMax.map(e => e.slack), endpointSlack: Object.fromEntries(endMax.slice(0, 2000).map(e => [e.end, e.slack]))};
 }
 
@@ -293,9 +293,10 @@ function yosysScript(top, lib, opts) {
   return s.join('\n') + '\n';
 }
 
-function staScript(top, paths) {
+function staScript(top, paths, activity) {
   const checks = (n, args) => 'if {[catch {report_checks -group_path_count ' + n + ' ' + args + '}]} {report_checks -group_count ' + n + ' ' + args + '}';
   return ['read_liberty cells.lib', 'read_verilog mapped.v', 'link_design ' + top, 'read_sdc constraints.sdc', 'set_cmd_units -time ns',
+    ...(activity ? ['catch {read_vcd activity.vcd}', 'catch {set_power_activity -input activity.vcd}'] : []),
     'puts "@@WB max"', checks(paths, '-path_delay max -endpoint_path_count 1 -fields {slew capacitance input_pins nets fanout} -digits 3'),
     'puts "@@WB min"', checks(5, '-path_delay min -endpoint_path_count 1 -fields {slew capacitance input_pins nets fanout} -digits 3'),
     'puts "@@WB endmax"', checks(2000, '-path_delay max -endpoint_path_count 1 -format end -digits 3'),
@@ -365,7 +366,9 @@ function runFlow(req, env) {
       if (!env.sta) { out.timingError = 'OpenSTA (sta) not found on PATH'; return out; }
       if (typeof sdc !== 'string' || !/create_clock/.test(sdc)) { out.timingError = 'SDC must define a clock'; return out; }
       fs.writeFileSync(path.join(dir, 'constraints.sdc'), sdc);
-      const tcl = staScript(top, Math.max(1, Math.min(50, req.paths | 0 || 10)));
+      const activityVcd = typeof req.activityVcd === 'string' && req.activityVcd ? req.activityVcd : null;
+      if (activityVcd) fs.writeFileSync(path.join(dir, 'activity.vcd'), activityVcd);
+      const tcl = staScript(top, Math.max(1, Math.min(50, req.paths | 0 || 10)), activityVcd);
       fs.writeFileSync(path.join(dir, 'timing.tcl'), tcl);
       const r = spawnSync(env.sta, ['-no_splash', '-exit', 'timing.tcl'], opts);
       const staLog = (r.stdout || '') + (r.stderr || '');
@@ -376,7 +379,10 @@ function runFlow(req, env) {
       out.sdcSha256 = sha256(sdc);
       const errors = staLog.split('\n').filter(l => /^Error\b/.test(l));
       if (r.status !== 0 || errors.length) { out.timingError = errors[0] || 'OpenSTA failed'; return out; }
-      out.timing = parseTiming(staLog, nameIndex(JSON.parse(read('mapped-netlist.json', Infinity))), periodNs);
+      out.timing = parseTiming(staLog, nameIndex(JSON.parse(read('mapped-netlist.json', Infinity))), periodNs,
+        activityVcd ? (req.activityBasis || 'VCD toggle activity from Icarus simulation') : null);
+      if (activityVcd) out.activity = {basis: req.activityBasis || 'VCD toggle activity from Icarus simulation', bytes: activityVcd.length};
+      else if (req.activityId) out.activityError = 'Activity id unknown or expired (bridge keeps the last 8 VCD captures)';
     }
     return out;
   } finally {

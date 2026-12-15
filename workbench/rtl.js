@@ -22,7 +22,7 @@ const RtlStudio=(()=>{
   const options=(o,val)=>Object.entries(o).map(([k,v])=>icOption(k,v,val)).join('');
   const fileName=k=>k==='bench'?'bench.sv':'design.sv';
   async function verify(sv,tb){
-    const r=await fetch('http://127.0.0.1:8765/verify-sv',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sv,tb})});
+    const r=await fetch('http://127.0.0.1:8765/verify-sv',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sv,tb,activity:true})});
     const data=await r.json();
     if(!r.ok||!data.stages)throw Error(data.error||'Update the local bridge');
     return data;
@@ -94,6 +94,8 @@ const RtlStudio=(()=>{
   async function check(row){
     try{
       row.data=await verify(row.sv,row.tb);
+      row.activityId=row.data.stages?.simulation?.activityId||null;
+      row.activity=row.data.stages?.simulation?.activity||null;
       row.stages=row.data.stages;
       row.frames=trace(row.stages.simulation?.log||'');
       row.status=summarize(row);
@@ -390,6 +392,8 @@ const RtlStudio=(()=>{
       out+='<div class="ic-grid"><label>Library<select id="rtLib"><option value="">Generic (no mapping)</option>'+(libs?.libraries||[]).map(l=>'<option value="'+esc(l.id)+'"'+(synthLib===l.id?' selected':'')+'>'+esc(l.name)+(l.demo?' (synthetic delays, workflow only)':'')+'</option>').join('')+'</select></label>'+
         '<label>Paths reported<input id="rtPaths" type="number" min="1" max="50" value="'+synthPathCount+'"></label></div>'+
         '<label style="display:inline-flex;gap:6px"><input id="rtTiming" type="checkbox"'+(synthTiming?' checked':'')+'> Run OpenSTA timing</label>'+
+        (()=>{const a=[...runs].reverse().find(r=>r.activityId);return '<label style="display:inline-flex;gap:6px"><input id="rtActivity" type="checkbox"'+(a?' checked':'')+(a?'':' disabled')+'> Use VCD activity from last simulation</label>'+(a?'<small>VCD · '+esc(a.activity?.transitions??'—')+' transitions · '+esc(a.activity?.signals??'—')+' signals</small>':'<small>No VCD captured yet - run Verify (activity is captured automatically)</small>');})()+
+
         '<details'+(synthTiming?' open':'')+'><summary>SDC constraints</summary><textarea id="rtSdc" rows="7" spellcheck="false" aria-label="SDC constraints" style="width:100%">'+esc(synthSdc)+'</textarea></details>'+
         '<div class="ic-actions">'+btn('RunSynth',synthBusy?'Synthesizing…':'Synthesize active RTL')+'</div>';
       if(synthBusy)out+='<p>Running Yosys'+(synthTiming&&synthLib?' and OpenSTA':'')+' on the local bridge…</p>';
@@ -411,6 +415,7 @@ const RtlStudio=(()=>{
         const fan=synth.xref?.fanout||[];
         if(fan.length)out+='<details><summary>Highest-fanout nets</summary>'+rawTable(['Net','Fanout','RTL line'],fan.slice(0,8).map(f=>[esc(f.net),f.fanout,f.line==null?'—':'<button data-synthline="'+f.line+'">L'+f.line+'</button>']))+'</details>';
         if(synth.diagnostics?.length)out+='<h4>Synthesis diagnostics</h4>'+synth.diagnostics.slice(0,20).map(d=>'<button class="rt-issue" data-synthdiag="'+esc(JSON.stringify([d.line||0,d.col||1]))+'">'+esc(d.kind)+' · L'+(d.line??'—')+' · '+esc(d.text)+'</button>').join('');
+        if(synth.activityError)out+='<p>Activity unavailable · '+esc(synth.activityError)+' · power uses OpenSTA default activity.</p>';
         if(t){
           const slack=v=>v==null?'—':(v>0?'+':'')+v.toFixed(2)+' ns';
           out+='<h4>Static timing · pre-layout</h4>'+icTable(['Metric','Value'],[
@@ -420,7 +425,7 @@ const RtlStudio=(()=>{
             ['Total negative slack',slack(t.tns)],['Violating endpoints',t.violating+' setup · '+t.holdViolating+' hold'],
             ['Endpoints / unconstrained',t.endpoints+' / '+t.unconstrained],['Limit violations (slew/cap/fanout)',t.limitViolations],
             ['Implied fmax',t.fmaxMhz==null?'—':t.fmaxMhz.toFixed(1)+' MHz'],
-            ['Power (OpenSTA default activity)',t.power?num(t.power.total)+' W · '+esc(t.power.basis):'—']
+            ['Power',t.power?num(t.power.total)+' W · '+esc(t.power.basis):'—']
           ]);
           const paths=t.setup||[];
           if(paths.length){
@@ -462,7 +467,7 @@ const RtlStudio=(()=>{
       return out;
     }
     function bindSynth(){
-      const lib=el('Lib'),tm=el('Timing'),run=el('RunSynth'),sdcEl=el('Sdc');
+      const lib=el('Lib'),tm=el('Timing'),run=el('RunSynth'),sdcEl=el('Sdc'),act=el('Activity');
       if(lib)lib.onchange=()=>{synthLib=lib.value;};
       if(tm)tm.onchange=()=>{synthTiming=tm.checked;};
       if(sdcEl)sdcEl.onchange=()=>{synthSdc=sdcEl.value;};
@@ -473,7 +478,8 @@ const RtlStudio=(()=>{
       if(run)run.onclick=async()=>{
         if(synthBusy||!sv.trim())return;
         synthBusy=true;render();
-        const body={sv,library:synthLib||undefined,timing:synthTiming&&!!synthLib,periodNs:1000/Math.max(1,s.targetMhz),sdc:synthSdc,paths:synthPathCount};
+        const actRow=act?.checked?[...runs].reverse().find(r=>r.activityId):null;
+        const body={sv,library:synthLib||undefined,timing:synthTiming&&!!synthLib,periodNs:1000/Math.max(1,s.targetMhz),sdc:synthSdc,paths:synthPathCount,activityId:actRow?.activityId||undefined};
         try{
           const r=await fetch('http://127.0.0.1:8765/synth',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
           synth=await r.json();

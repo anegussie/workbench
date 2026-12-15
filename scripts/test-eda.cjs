@@ -8,7 +8,7 @@ const path = require('node:path');
 const zlib = require('node:zlib');
 const {spawnSync} = require('node:child_process');
 const eda = require('./eda-flow.cjs');
-const {createBridgeServer, _storeTrace} = require('./wb-bridge.cjs');
+const {createBridgeServer, _storeTrace, _parseVcd, _vcdStore} = require('./wb-bridge.cjs');
 
 let passed = 0, failed = 0;
 function check(label, ok, detail) {
@@ -123,7 +123,7 @@ for(const m of script.matchAll(/(?:-o|write_json|write_verilog(?: -\\S+)*) (\\S+
 const fs=require('fs');const a=process.argv.slice(2);
 if(a[0]==='-version'){console.log('2.6.0');process.exit(0);}
 const tcl=fs.readFileSync(a.at(-1),'utf8');
-if(!fs.existsSync('constraints.sdc')||!fs.existsSync('cells.lib')||!tcl.includes('link_design rv32i_core')){console.log('Error: missing inputs');process.exit(1);}
+if(!fs.existsSync('constraints.sdc')||!fs.existsSync('cells.lib')||!tcl.includes('link_design rv32i_core')||(tcl.includes('read_vcd')&&!fs.existsSync('activity.vcd'))){console.log('Error: missing inputs');process.exit(1);}
 process.stdout.write(fs.readFileSync(${JSON.stringify(log)},'utf8'));`);
   fs.chmodSync(yosys, 0o755); fs.chmodSync(sta, 0o755);
   return {yosys, sta};
@@ -227,6 +227,30 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(log)},'utf8'));`);
     const frBad = eda.runFormal({sv: fsv + '// MODEL_FAIL x0\n'}, bins);
     check('runFormal fixture failure maps line 3 property with counterexample steps', frBad.ok && !frBad.success && frBad.properties[0].status === 'fail' && frBad.properties[1].status === 'unknown' && frBad.counterexample.length === 2);
     check('missing Yosys formal is reported, not thrown', eda.runFormal({sv: fsv}, {}).error === 'Yosys not found on PATH');
+
+    console.log('\nactivity-based power');
+    const vcdSample = '$timescale 1ns $end\n$scope module tb $end\n$scope module dut $end\n$var wire 1 ! clk $end\n$var wire 8 " result [7:0] $end\n$upscope $end\n$upscope $end\n$enddefinitions $end\n#0\n0!\n#5\n1!\nb101 "\n#10\n0!\nb111 "\n';
+    const parsed = _parseVcd(vcdSample);
+    check('VCD parser counts transitions per scoped signal', parsed.transitions === 5 && parsed.signals === 2 && parsed.top[0].name === 'tb.dut.clk' && parsed.top[0].transitions === 3);
+    const actRun = eda.runFlow({sv, library: 'demo', timing: true, periodNs: 10, sdc: 'create_clock -period 10 [get_ports clk]\n', activityVcd: vcdSample, activityBasis: 'VCD toggle activity from Icarus simulation'}, env);
+    check('timing run with VCD activity labels power basis and writes activity file',
+      actRun.timing && /VCD toggle activity/.test(actRun.timing.power.basis) && actRun.activity.bytes === vcdSample.length && actRun.reports['timing.tcl'].includes('set_power_activity'));
+    const noAct = eda.runFlow({sv, library: 'demo', timing: true, periodNs: 10, sdc: 'create_clock -period 10 [get_ports clk]\n'}, env);
+    check('timing without activity keeps default power basis and no activity file commands',
+      noAct.timing && /default activity/.test(noAct.timing.power.basis) && !noAct.reports['timing.tcl'].includes('read_vcd'));
+    const fakeIcarus = path.join(dir, 'iverilog'), fakeVvp = path.join(dir, 'vvp');
+    fs.writeFileSync(fakeIcarus, '#!/usr/bin/env node\nprocess.exit(0);\n');
+    fs.writeFileSync(fakeVvp, '#!/usr/bin/env node\nconst fs=require("fs");\nfs.writeFileSync("rtl.vcd", ' + JSON.stringify(vcdSample) + ');\nconsole.log("PASS fixture cycles=3");\n');
+    fs.chmodSync(fakeIcarus, 0o755); fs.chmodSync(fakeVvp, 0o755);
+    const vsrv = createBridgeServer({iverilog: fakeIcarus, vvp: fakeVvp});
+    await new Promise(r => vsrv.listen(0, '127.0.0.1', r));
+    try {
+      const vbase = 'http://127.0.0.1:' + vsrv.address().port;
+      const vres = await (await fetch(vbase + '/verify-sv', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({sv, tb: 'module tb; endmodule', activity: true})})).json();
+      const sim = vres.stages.simulation;
+      check('verify-sv captures VCD activity and stores it for /synth',
+        sim.status === 'pass' && sim.activityId && sim.activity.transitions === 5 && sim.activity.basis.includes('VCD') && _vcdStore.has(sim.activityId));
+    } finally { vsrv.close(); }
 
     const srv = createBridgeServer({yosys: bins.yosys, sta: bins.sta, liberty: gz});
     await new Promise(r => srv.listen(0, '127.0.0.1', r));

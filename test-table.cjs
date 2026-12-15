@@ -1987,7 +1987,7 @@ suite('CPU RTL editor and regression workbench',async()=>{
         result==='paged'?'PASS mock':
         fail?'WBTRACE 4 0 0 0 0 0 0 0 0 0\nWBTRACE 5 1 0 1 0 0 0 0 0 0\nFATAL: bench.sv:27: Mismatch cycle 5 PC 00000000':
         'WBTRACE '+cycles+' 1 0 0 0 0 0 0 0 0\nPASS mock';
-      const simStage={status:syntax||fail?'fail':'pass',tool:'Icarus Verilog',log};
+      const simStage={status:syntax||fail?'fail':'pass',tool:'Icarus Verilog',log,activityId:'mock-vcd',activity:{transitions:1234,signals:42,basis:'VCD toggle activity from Icarus simulation'}};
       if(result==='paged'){simStage.traceId='mock-trace';simStage.traceFrames=2500;}
       return route.fulfill({json:{time:'fixture',rtlSha256:'rtl-'+calls.length,benchSha256:'tb-'+cycles,stages:{
         lint:{status:syntax?'fail':'pass',tool:'Verilator',log:syntax?'%Error: design.sv:4:3: unexpected name':''},
@@ -2052,7 +2052,7 @@ suite('CPU RTL editor and regression workbench',async()=>{
         inferred:{adders:3,multipliers:1,dividers:0,shifters:2,comparators:12,muxes:44,registers:10,memories:1,memoryBits:1024},
         xref:{lines:{'120':{n:42,t:{}},'80':{n:9,t:{}}},fanout:[{net:'ex_a[0]',fanout:3,line:80}],cells:[]},
         diagnostics:[{kind:'warning',text:'Warning: unused wire',line:12,col:1}],
-        timing:{periodNs:20,wns:-0.21,whs:2.06,tns:-0.27,violating:2,holdViolating:0,endpoints:3,unconstrained:2,limitViolations:1,fmaxMhz:97.9,power:{total:0.0016,basis:'OpenSTA default activity'},issues:[],setup:[{start:'_812_',end:'_901_',arrival:9.9,required:9.69,slack:-0.21,setup:-0.11,uncertainty:-0.2,points:[{pin:'_410_/Y',cell:'XOR2_X1',incr:6.81,time:8.37,slew:0.3,line:120}]}],hold:[]},
+        timing:{periodNs:20,wns:-0.21,whs:2.06,tns:-0.27,violating:2,holdViolating:0,endpoints:3,unconstrained:2,limitViolations:1,fmaxMhz:97.9,power:{total:0.0016,basis:route.request().postDataJSON().activityId?'VCD toggle activity from Icarus simulation':'OpenSTA default activity'},issues:[],setup:[{start:'_812_',end:'_901_',arrival:9.9,required:9.69,slack:-0.21,setup:-0.11,uncertainty:-0.2,points:[{pin:'_410_/Y',cell:'XOR2_X1',incr:6.81,time:8.37,slew:0.3,line:120}]}],hold:[]},
         reports:{'generic.v':'module rv32i_core; endmodule','mapped.v':'module rv32i_core; endmodule','synthesis.log':'synth log'}}});
     });
     await click('synth');
@@ -2062,6 +2062,7 @@ suite('CPU RTL editor and regression workbench',async()=>{
     await click('RunSynth');
     await page.waitForSelector('#rtSynthEvidence');
     check('synthesis run posts active RTL, SDC and timing request',synthCalls.length===1&&synthCalls[0].timing===true&&/create_clock/.test(synthCalls[0].sdc)&&synthCalls[0].periodNs>0);
+    check('synthesis forwards captured VCD activity id and reports its power basis',synthCalls[0].activityId==='mock-vcd'&&/VCD toggle activity/.test(await page.innerText('#rtPanel')));
     check('synthesis results rank generic vs mapped and timing closure',/1,500|1500/.test(await page.innerText('#rtPanel'))&&/4322/.test(await page.innerText('#rtPanel'))&&/Worst setup slack/.test(await page.innerText('#rtPanel'))&&/-0.21 ns FAIL/.test(await page.innerText('#rtPanel')));
     await page.locator('[data-synthline="120"]').first().click();
     check('timing cross-probe navigates to the originating RTL line',await ed.evaluate(e=>e.value.slice(0,e.selectionStart).split('\n').length===120));

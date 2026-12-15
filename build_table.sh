@@ -137,7 +137,7 @@ def pool_render_text(block):
             def rep(m):
                 q = m[0]
                 f = global_freq.get(q, 0)
-                if q.startswith("'") and '\\' not in q and (len(q) >= 28 or (len(q) >= 16 and f >= 2) or (len(q) >= 14 and f >= 3) or (len(q) >= 13 and f >= 8)) and not (re.match(r'[ \t]*:', line[m.end():]) and re.search(r'(?:^|[{,])[ \t]*$', line[:m.start()])):
+                if q.startswith("'") and '\\' not in q and (len(q) >= 24 or (len(q) >= 16 and f >= 2) or (len(q) >= 14 and f >= 3) or (len(q) >= 13 and f >= 8)) and not (re.match(r'[ \t]*:', line[m.end():]) and re.search(r'(?:^|[{,])[ \t]*$', line[:m.start()])):
                     return 'uiMarkup[%d]' % fragments.setdefault(q[1:-1], len(fragments))
                 return q
             line = literal.sub(rep, line)

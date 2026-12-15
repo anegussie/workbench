@@ -21,6 +21,31 @@ function storeTrace(frames) {
   while (traceStore.size > 8) traceStore.delete(traceStore.keys().next().value);
   return id;
 }
+// VCD captures for activity-based power, kept beside traces (last 8).
+const vcdStore = new Map(); let vcdSeq = 0;
+function storeVcd(text) {
+  const id = 'v' + (++vcdSeq) + '-' + Date.now().toString(36);
+  vcdStore.set(id, text);
+  while (vcdStore.size > 8) vcdStore.delete(vcdStore.keys().next().value);
+  return id;
+}
+function parseVcd(text) {
+  const names = new Map(), counts = new Map(); let scope = '', inValues = false, transitions = 0;
+  for (const raw of String(text).split('\n')) {
+    const line = raw.trim();
+    if (!inValues) {
+      if (line.startsWith('$scope')) scope = (scope ? scope + '.' : '') + line.split(/\s+/)[2];
+      else if (line.startsWith('$upscope')) scope = scope.split('.').slice(0, -1).join('.');
+      else if (line.startsWith('$var')) { const p = line.split(/\s+/); names.set(p[3], (scope ? scope + '.' : '') + p[4]); }
+      else if (line.startsWith('$enddefinitions')) inValues = true;
+      continue;
+    }
+    const m = line.match(/^[01xz](\S+)$/i) || line.match(/^b[01xz]+\s+(\S+)$/i) || line.match(/^r[\d.e+-]+\s+(\S+)$/i);
+    if (m) { transitions++; counts.set(m[1], (counts.get(m[1]) || 0) + 1); }
+  }
+  const signals = [...counts.entries()].map(([code, n]) => ({name: names.get(code) || code, transitions: n})).sort((a, b) => b.transitions - a.transitions);
+  return {transitions, signals: signals.length, top: signals.slice(0, 8)};
+}
 
 function findBin(name, explicit) {
   if (explicit && fs.existsSync(explicit)) return explicit;
@@ -44,7 +69,7 @@ function readJson(req, maxBytes = 2_000_000) {
 
 function createBridgeServer(opts = {}) {
   const ngspiceBin = findBin('ngspice', opts.ngspice);
-  const iverilogBin = findBin('iverilog'), vvpBin = findBin('vvp'), verilatorBin = findBin('verilator');
+  const iverilogBin = findBin('iverilog', opts.iverilog), vvpBin = findBin('vvp', opts.vvp), verilatorBin = findBin('verilator', opts.verilator);
   const yosysBin = findBin('yosys', opts.yosys), staBin = findBin('sta', opts.sta);
   const libraries = discoverLibraries(typeof opts.liberty === 'string' ? opts.liberty.split(',') : []);
   return http.createServer(async (req, res) => {
@@ -77,10 +102,14 @@ function createBridgeServer(opts = {}) {
       }
       if (req.method === 'POST' && req.url === '/synth') {
         const body = await readJson(req);
+        if (body.activityId) {
+          const vcd = vcdStore.get(body.activityId);
+          if (vcd) { body.activityVcd = vcd; body.activityBasis = 'VCD toggle activity from Icarus simulation'; }
+        }
         return send(200, runFlow(body, { yosys: yosysBin, sta: staBin, libraries, timeout: opts.timeout }));
       }
       if (req.method === 'POST' && req.url === '/verify-sv') {
-        const { sv, tb } = await readJson(req);
+        const { sv, tb, activity } = await readJson(req);
         if (typeof sv !== 'string' || !sv.trim()) return send(400, { error: 'Missing SystemVerilog source' });
         if(tb!=null&&typeof tb!=='string')return send(400,{error:'Invalid testbench'});
         const simulation=!!(iverilogBin&&vvpBin&&tb);
@@ -116,8 +145,18 @@ function createBridgeServer(opts = {}) {
           if(tb)fs.writeFileSync(path.join(dir,'bench.sv'),tb);
           check('lint',verilatorBin,[[verilatorBin,['--lint-only','-Wall','-Wno-fatal','-Wno-DECLFILENAME','design.sv']]]);
           check('simulation',simulation&&iverilogBin,[
-            [iverilogBin,['-g2012','-o','sim.vvp','design.sv','bench.sv']],[vvpBin,['sim.vvp']]
+            [iverilogBin,['-g2012','-o','sim.vvp','design.sv','bench.sv']],[vvpBin,activity?['sim.vvp','+vcd']:['sim.vvp']]
           ],true);
+          if(activity&&stages.simulation.status!=='skipped'){
+            const vcdPath=path.join(dir,'rtl.vcd');
+            try{
+              const text=fs.readFileSync(vcdPath,'utf8');
+              const summary=parseVcd(text);
+              stages.simulation.activity={...summary,bytes:text.length,basis:'VCD toggle activity from Icarus simulation'};
+              if(text.length<=16*1024*1024)stages.simulation.activityId=storeVcd(text);
+              else stages.simulation.activityNote='VCD exceeds 16 MB bridge capture limit';
+            }catch{}
+          }
           return send(200,{ok:stages.simulation.status==='pass'&&stages.lint.status!=='fail',stages,
             rtlSha256:sha(sv),benchSha256:tb?sha(tb):null,time:new Date().toISOString()});
         } finally {
@@ -170,4 +209,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createBridgeServer, _traceStore: traceStore, _storeTrace: storeTrace };
+module.exports = { createBridgeServer, _traceStore: traceStore, _storeTrace: storeTrace, _vcdStore: vcdStore, _parseVcd: parseVcd };
