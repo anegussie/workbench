@@ -179,3 +179,72 @@ assert.equal(simulate({...settings,asm:cpu.cpuElf(elf)}).regs[10],42);
 elf.writeUInt32LE(88,56);
 assert.throws(()=>cpu.cpuElf(elf),/Invalid/);
 console.log('RV32IM · 8 M instructions, three arithmetic configurations, ELF, VCD, predictors and caches',rtlDir?'with RTL':'');
+
+// Exercise the digital graph independently of the DOM and of the RV32 core.
+const dig=cpu.Digital;
+const drawings=dig.initial();
+const unit=dig.arithmetic(drawings);
+assert.equal(unit.exec(0x7fffffff,1,false),-2147483648);
+assert.equal(unit.exec(-1,2,true),-3);
+const accumulator=dig.compile(drawings,2);
+let step=accumulator.evaluate({increment:10});
+step=accumulator.evaluate({increment:3},step.next);
+assert.equal(step.out.value,10);
+step=accumulator.evaluate({enable:0},step.next);
+assert.equal(step.out.value,13);
+assert.equal(accumulator.evaluate({},step.next).out.value,13);
+assert.equal(dig.compile(drawings,3).evaluate({a:1,b:1}).out.result,2);
+const bad=(edit,re)=>{
+  const draft=dig.initial();
+  edit(draft[0].n);
+  assert.throws(()=>dig.arithmetic(draft),re);
+};
+bad(n=>delete n[3].i.a,/Floating/);
+bad(n=>n[3].i.b=3,/32 bits/);
+bad(n=>n[3].i.a=6,/loop/);
+bad(n=>n[3].t='@1',/Recursive/);
+bad(n=>n[3].name=n[4].name,/Duplicate/);
+bad(n=>n[3].t='X<Y',/Invalid/);
+const wrong=dig.initial();
+wrong[0].n[5].i.a=5;
+const wrongUnit=dig.arithmetic(wrong);
+assert.throws(()=>simulate({...settings,asm:cpu.cpuSimPrograms.sum10.asm,unit:wrongUnit}),/val mismatch/);
+
+const gate=(id,t,w,name,i={},v=0)=>dig.item(id,t,0,0,w,name,i,v);
+const parts=[gate(1,'Input',8,'data'),gate(2,'Input',8,'other'),gate(3,'Input',4,'addr'),gate(4,'Input',1,'enable'),
+  gate(5,'RAM',8,'ram',{d:1,addr:3,we:4}),gate(6,'Output',8,'read',{a:5}),
+  gate(7,'Counter',4,'counter',{en:4}),gate(8,'Output',4,'count',{a:7}),
+  {...gate(9,'Slice',8,'upper',{a:1},4),q:4},gate(10,'Output',4,'high',{a:9})];
+for(const op of ['And','Or','Xor','Nand','Nor','Xnor','Mul','Equal','Less','Shl','Shr','Not']){
+  const id=parts.length+1;
+  parts.push(gate(id,op,8,'gate'+id,op==='Not'?{a:1}:{a:1,b:2}),
+    gate(id+1,'Output',['Equal','Less'].includes(op)?1:8,'port'+id,{a:id}));
+}
+drawings.push({id:4,name:'All',n:parts});
+const ram=dig.compile(drawings,4);
+const vec={data:0xf5,other:2,addr:5,enable:1};
+const written=ram.evaluate(vec);
+assert.equal(written.out.high,15);
+assert.equal(ram.evaluate(vec,written.next).out.read,245);
+assert.equal(ram.evaluate({...vec,addr:2},written.next).out.read,0);
+assert.equal(ram.evaluate(vec,written.next).out.count,1);
+if(rtlDir){
+  function verify(code,expected,negative=false){
+    const cwd=path.resolve(rtlDir);
+    fs.writeFileSync(path.join(cwd,'digital.sv'),code);
+    execFileSync('iverilog',['-g2012','-o','digital.vvp','digital.sv'],{cwd});
+    const run=require('node:child_process').spawnSync('vvp',['digital.vvp'],{cwd,encoding:'utf8'});
+    assert.equal(run.status,negative?1:0,run.stdout+run.stderr);
+    assert.match(run.stdout,expected);
+  }
+  for(const {id} of drawings){
+    const m=dig.compile(drawings,id);
+    verify(m.rtl()+dig.bench(m,[vec,{data:77,other:9,addr:5,enable:0,increment:4},{a:1,b:1,sub:1}]),/PASS sheet/);
+  }
+  for(const [stages,forwarding] of [[1,false],[5,true],[5,false]]){
+    const cfg={...settings,isa:'RV32IM',stages,forwarding,asm:mProgram};
+    verify(cpu.cpuRtl(cfg,unit)+cpu.cpuExportCode(cfg,'sv_tb'),/PASS RV32IM/);
+  }
+  verify(cpu.cpuRtl(settings,wrongUnit)+cpu.cpuExportCode(settings,'sv_tb'),/Mismatch cycle/,true);
+}
+console.log('Digital schematics · gate and bus logic, nested accumulator, RAM, diagnostics and incorrect ALU detection',rtlDir?'with RTL':'');

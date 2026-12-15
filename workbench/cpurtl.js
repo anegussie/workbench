@@ -58,7 +58,7 @@ wire [31:0] quotient=b==0?32'hffffffff:((signed_op && (a[31]^b[31]))?-quot:quot)
 wire [31:0] remainder=b==0?a:((signed_op && a[31])?-remn:remn);`;
 }
 
-function cpuRtl(s) {
+function cpuRtl(s,arithmetic=null) {
   const pipe=s.stages===5;
   const instructions=cpuInstructions(s.isa);
   const cases=instructions.map(({op,code,mask,format:f})=>{
@@ -112,13 +112,14 @@ wire [31:0] addr=a+(xi[6:0]==35?{{20{xi[31]}},xi[31:25],xi[11:7]}:k);
 wire load=xi[6:0]==3, access=load || xi[6:0]==35;
 wire [31:0] target=op==OP_JALR?(addr & 32'hfffffffe):xp+(op==OP_JAL?j:br);
 ${cpuUnits(s)}
+${arithmetic?'wire [31:0] edited_sum; sheet_1 alu_sheet(.p_a(a), .p_b(v), .p_sub(sub), .p_sum(edited_sum));':''}
 reg taken;
 reg [31:0] y;
 always @* begin
 taken=0;
 y=0;
 case(op)
-OP_ADD,OP_ADDI,OP_SUB: y=sum;
+OP_ADD,OP_ADDI,OP_SUB: y=${arithmetic?'edited_sum':'sum'};
 ${s.isa==='RV32IM'?`OP_MUL: y=product[31:0];
 OP_MULHU: y=product[63:32];
 OP_MULHSU: y=hi;
@@ -207,7 +208,7 @@ end
 end
 \x60endif
 endmodule
-`;
+${arithmetic?arithmetic.rtl():''}`;
 }
 
 function cpuBench(s,asm) {

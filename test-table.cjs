@@ -1837,6 +1837,54 @@ suite('CPU & Digital Processor workspace', async () => {
   } finally { await browser.close(); }
 });
 
+suite('CPU schematic digital design',async()=>{
+  const {browser,page,errs}=await launch(TARGET);
+  page.setDefaultTimeout(4000);
+  try {
+    await visitTab(page,'cpu');
+    await page.click('[data-cputask="schematic"]');
+    const note=()=>page.locator('#dgNote').innerText();
+    const pin=(node,k)=>page.locator('#dgBoard [data-id="'+node+'"] [data-pin="'+k+'"]').click();
+    for(let i=0;i<3;i++)await page.click('#dgStep');
+    await page.click('#dgAlu');
+    check('ALU drill-down shows live execute operands',/Live EX inputs.*sum = 10/.test(await note()),await note());
+    await page.click('#dgTop');
+    await page.click('#dgRun');
+    check('CPU reference program and edited-ALU engine agree',(await note()).includes('reference matched'));
+    await page.click('#dgWave');
+    check('schematic waveforms cover program execution',(await page.innerText('#cpuAt')).includes('of 52'));
+    await page.click('#cpuBack');
+    await page.click('#dgAlu');
+    await pin(6,'a');
+    check('floating input blocks export and identifies offending pin',/Floating input a/.test(await note())&&await page.isDisabled('#dgRtl'));
+    await pin(3,'source-port');
+    await pin(6,'a');
+    check('rejects different bus widths',(await note()).includes('Width mismatch'));
+    await pin(5,'source-port');
+    await pin(6,'a');
+    await page.click('#dgTop');
+    await page.click('#dgRun');
+    check('rewiring the adder changes CPU execution',(await note()).includes('Mismatch at'));
+    await page.click('#dgUndo');
+    await page.click('#dgUndo');
+    await page.selectOption('#dgSelect','2');
+    await page.click('#dgStep');
+    await page.click('#dgStep');
+    check('undo repairs nested accumulator',/value = 2/.test(await note()),await note());
+    await page.click('#dgSave');
+    await page.reload();
+    await page.waitForSelector('#dgSelect');
+    await page.selectOption('#dgSelect','1');
+    await page.click('[data-addpart="And"]');
+    check('new part opens editable pins and diagnostic',/Floating/.test(await note())&&await page.isVisible('#dgBits'));
+    await page.click('#dgDelete');
+    check('removal restores a valid digital sheet',(await note()).includes('sum = 17'));
+    await page.setViewportSize({width:390,height:844});
+    check('narrow screen scroll stays inside canvas',await page.evaluate(()=>document.body.scrollWidth<=innerWidth));
+    check('schematic workspace ran without exceptions',!errs.length,errs.join(' · '));
+  }finally{await browser.close();}
+});
+
 suite('Academy lessons, labs and progress',async()=>{
   const {browser,page,errs}=await launch(TARGET);
   page.setDefaultTimeout(5000);

@@ -347,6 +347,25 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 #cpu-view .cpu-status{padding:10px 14px;background:var(--panel);border:var(--edge);border-radius:8px;margin-bottom:12px;font-size:13px}
 #cpu-view .cpu-status strong,#cpu-view output{color:var(--cyan)}
 #cpu-view [role=alert]{color:#f59e0b}
+#cpu-view .dg-tools{margin-bottom:10px}
+#cpu-view .dg-layout{display:flex;gap:10px;align-items:stretch}
+#cpu-view .dg-layout aside,.dg-grid{background:var(--bg2);border:var(--edge);border-radius:10px;padding:12px;min-width:0}
+.dg-grid{flex:1}
+#cpu-view .dg-grid .ic-actions{margin:0 0 8px}
+#cpu-view .dg-parts{flex:0 0 154px;max-height:550px;overflow:auto}
+#cpu-view .dg-layout h4{margin:10px 0 5px}
+#cpu-view .dg-layout button{font-size:12px;padding:5px 7px;margin:2px}
+#cpu-view .dg-info{flex:0 0 188px;overflow:auto}
+#cpu-view .dg-info input{margin:4px 0 9px}
+#cpu-view .ic-bar #dgLayer{width:auto}
+#dgNote{flex:1;min-width:138px;font-size:13px}
+#dgScroll{overflow:auto;max-height:65vh;background:radial-gradient(var(--border) 1px,transparent 1px) 0 0/16px 16px}
+#dgBoard{display:block;touch-action:none;user-select:none;font-family:ui-monospace,monospace}
+#dgBoard g{cursor:pointer}
+#dgBoard g:hover rect,#dgBoard g:focus rect{stroke:var(--text)}
+#dgBoard circle{cursor:crosshair}
+#dgBoard circle:hover{stroke-width:5}
+@media(max-width:1000px){#cpu-view .dg-layout{flex-direction:column}#cpu-view .dg-layout aside{flex:auto;max-height:220px}#cpu-view .dg-parts h4{display:inline-block;margin:4px 5px}}
 #cpu-view .cpu-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:8px;margin:12px 0}
 #cpu-view .cpu-controls :is(select,input){margin-top:4px}
 #cpu-view #cpuCursor{accent-color:var(--cyan)}
@@ -1468,6 +1487,8 @@ body[data-theme=light] .flag{color:var(--text)}
 <script src="workbench/cpuisa.js"></script>
 <script src="workbench/cpurtl.js"></script>
 <script src="workbench/cpulab.js"></script>
+<script src="workbench/digital.js"></script>
+<script src="workbench/cpudraw.js"></script>
 <script src="workbench/cpu.js"></script>
 <script src="workbench/projects.js"></script>
 <script src="workbench/layout.js"></script>
@@ -20777,6 +20798,7 @@ function bindWorkspace(){
 
 }
 function init(){
+  prepareAcademy();
   for(const el of ELEMENTS){
     BY_Z.set(el.z,el);
     BY_S.set(el.s,el);
@@ -20971,7 +20993,9 @@ function init(){
   });
 }
 
-const learnSymbols = [
+let learnSymbols,learnLessons,learnNotation,learnExamples,learnDiagrams;
+function prepareAcademy(){
+learnSymbols = [
   {track:'IC',lesson:'ic-gmid',tip:'Subtract the source voltage first. A gate at 1.2 V over a source at 0.4 V gives Vgs = 0.8 V.',
     name:'NMOS Transistor (M)',pins:'G (Gate) · D (Drain) · S (Source)',eq:'ID = ½·μnCox·(W/L)·(Vgs−Vth)²·(1+λVds)',
     desc:'Arrow points outward at Source. Conducts when Vgs > Vth; stays in saturation (high ro) when Vds ≥ Vgs − Vth. Used in diff pairs, current mirrors, and pull-down networks.',
@@ -21077,7 +21101,7 @@ const learnSymbols = [
     desc:'The crossed signal-flow graph of the Cooley–Tukey FFT. Recursively combines even/odd sub-DFTs using complex twiddle factors W_N^k.',
     svg:'<svg viewBox="0 0 120 68" width="120" height="68" stroke="#38bdf8" fill="none" stroke-width="1.9"><path d="M18 18H102M18 50H102M38 18L82 50M38 50L82 18"/><circle cx="38" cy="18" r="2.5" fill="#38bdf8"/><circle cx="38" cy="50" r="2.5" fill="#38bdf8"/><text x="8" y="21" fill="var(--text)" stroke="none" font-size="10">A</text><text x="8" y="53" fill="var(--text)" stroke="none" font-size="10">B</text><text x="52" y="63" fill="var(--muted)" stroke="none" font-size="9">W_N^k</text></svg>'}
 ];
-const learnLessons = [
+learnLessons = [
   {id:'ic-gmid',track:'IC',title:'gm/ID Methodology & Inversion Regions',
     summary:'Use gm/ID to compare how much transconductance a MOSFET delivers per ampere of bias current. Higher gm/ID favours power efficiency. Lower gm/ID can improve speed but requires more voltage headroom. Move the overdrive slider to see the strong-inversion tradeoff.',
     eq:'gm/ID = 2 / Vov (strong inv.)  |  gm/ID ≈ 1 / (n·VT) ≈ 28 V⁻¹ (weak inv.)  |  Av = (gm/ID)·VA',
@@ -21187,7 +21211,7 @@ const learnLessons = [
     why:'Lower ESR raises fESR = 1/(2π·RESR·C) past crossover, removing the phase boost that was countering the LC double pole.',
     cta:'Open SMPS Designer →',go:()=>anaGoto('smps')}
 ];
-const learnNotation = [
+learnNotation = [
   ['IC','gm','Transconductance','S (A/V)','Small-signal ΔID / ΔVgs; sets amplifier gain (gm·ro), UGBW (gm/2πC), and thermal noise (4kTγ/gm).'],
   ['IC','ro (1/gds)','Output Resistance','Ω','Finite drain-source resistance in saturation: ro ≈ 1/(λ·ID); grows with channel length L.'],
   ['IC','gm / ID','Transconductance Efficiency','V⁻¹','Normalized biasing knob: 6–10 V⁻¹ = strong inv. (fast fT), 15–22 V⁻¹ = weak/mod. inv. (low power).'],
@@ -21226,7 +21250,7 @@ const learnNotation = [
   ['Analog','IIP3 / P1dB','Linearity Intercepts','dBm','Input 3rd-order intercept (where IMD3 equals fundamental) & 1-dB compression point (IIP3 ≈ P1dB + 10 dB).']
 ];
 // Each example defines slider ranges in display units and a corresponding model.
-const learnExamples = {
+learnExamples = {
   'ic-gmid': ['Sizing & inversion','Strong inversion, square-law model','gm/ID','V⁻¹',
     [['Overdrive','mV',150,500,5,250]],v=>2000/v],
   'ic-miller': ['Miller compensation','gm₁ = 1 mS, dominant-pole approximation','Unity-gain bandwidth','MHz',
@@ -21252,6 +21276,8 @@ const learnExamples = {
   'ana-smps': ['Buck compensation','Ideal undamped LC filter','Resonant frequency','kHz',
     [['Inductance','µH',1,50,1,10],['Capacitance','µF',1,220,1,100]],(l,c)=>1000/(2*Math.PI*Math.sqrt(l*c))]
 };
+  extendAcademy();
+}
 function binPower(d){
   // Squared magnitude of the normalized 64-point rectangular-window response.
   return d===0 ? 1 : (Math.sin(Math.PI*d)/(64*Math.sin(Math.PI*d/64)))**2;
@@ -21300,6 +21326,7 @@ function addCourse(track,rows){
     learnNotation.push([track,symbol,label,unit,eq+' · '+sym,id]);
   }
 }
+function extendAcademy(){
 addCourse('Semiconductors',[
  ['thermal','Thermal voltage','How temperature sets the junction voltage scale','Thermal voltage and transconductance',
   'Thermal voltage sets the scale for exponential junction current. Compare room temperature with a warm die. A fixed change in bias represents fewer thermal volts at higher temperature.',
@@ -21658,7 +21685,7 @@ addCourse('Materials',[
 ]);
 // Schematic symbols and physical diagrams share a 160 × 90 drawing area.
 // Labels are separate from paths so they remain searchable and readable.
-const learnDiagrams=[
+learnDiagrams=[
  ['semiconductors-led','Light-emitting diode','A = anode · K = cathode',
   'The bar marks the cathode. The two arrows point away from the junction to represent emitted light. A series resistor sets the current.',
   'Arrows pointing toward a diode indicate a light detector.','I = (Vs − Vf) / R',
@@ -21763,6 +21790,7 @@ for(const [lesson,name,pins,desc,caution,eq,path,labels] of learnDiagrams){
   learnSymbols.push({track,name,pins,desc,caution,eq,svg,lesson});
 }
 for(const list of [learnLessons,learnSymbols])list.sort((a,b)=>courseTracks.indexOf(a.track)-courseTracks.indexOf(b.track));
+}
 const learnViews={lessons:'Lessons',symbols:'Symbol Atlas',notation:'Notation & Units'};
 function examplePanel(id){
   const [,note,label,unit,controls,calc]=learnExamples[id];

@@ -49,6 +49,7 @@ const cpuTasks = {
   dashboard: { label: 'PPA & Timing' },
   cache:     { label: 'Cache & SRAM' },
   sim:       { label: 'Program & Datapath' },
+  schematic: { label: 'Schematic' },
   waves:     { label: 'Waveforms' },
   compare:   { label: 'Design Explorer' },
   rtl:       { label: 'RTL & Verification' }
@@ -359,6 +360,7 @@ function renderCpu() {
     ui('cpuMissP').onchange = e => { if (e.target.value && e.target.checkValidity()) { s.missPenalty = e.target.valueAsNumber; renderCpu(); } };
   } else if (available) {
     if (cpuTask==='sim') cpuEditor(body,s);
+    else if (cpuTask==='schematic') CpuDraw.open(body,s);
     else if (cpuTask==='compare') cpuExplorer(body,s);
     else if (cpuTask==='waves') cpuWaveView(body,cpuSimObj);
     else cpuExports(body,s);

@@ -98,7 +98,19 @@ def pool_markup(block):
 
 body = re.sub(r'^function (?:render\w+|\w+Report|(?:ic|sch|ana|ant|dsp|pcb|eng)\w+)\([^\n]*\{\n.*?^\}', pool_markup, body, flags=re.M | re.S)
 body = re.sub(r'(?ms)^[ \t]*/\*(?:(?!\*/).)*\*/[ \t]*$', '', body)
-html = prefix + '<script>\n' + compact(body) + '\n</script>' + suffix
+# Academy data is initialized after elementReady. Pool long static labels,
+# descriptions and SVG only. Formula functions stay in the plain script.
+def pool_course(match):
+    def text_literal(token):
+        quoted = token[0]
+        if quoted.startswith("'") and len(quoted) >= 32 and chr(92) not in quoted:
+            return 'uiMarkup[%d]' % fragments.setdefault(quoted[1:-1], len(fragments))
+        return quoted
+    return literal.sub(text_literal, match[0])
+
+body = re.sub(r'^function (?:prepareAcademy|extendAcademy)\(\)\{.*?(?=^function binPower|^const learnViews)',
+              pool_course, compact(body), flags=re.M | re.S)
+html = prefix + '<script>\n' + body + '\n</script>' + suffix
 
 def inline_module(match):
     path = os.path.join(os.path.dirname(src_path), match.group(1))

@@ -172,13 +172,16 @@ function cpuStepSim(s) {
   const mem=single?null:cpuMemory(s,p.EX);
   const wb=single?null:p.MEM;
   const paths=[];
-  function read(r) {
+  s.bypass=[];
+  function read(r,operand) {
     if (!r) return 0;
-    if (s.forwarding && mem?.rd===r) { paths.push('MEM → EX x'+r); return mem.val; }
-    if (wb?.rd===r) { paths.push('WB → EX x'+r); return wb.val; }
+    if (s.forwarding && mem?.rd===r) { s.bypass.push(['MEM',operand,r]); paths.push('MEM → EX x'+r); return mem.val; }
+    if (s.forwarding && wb?.rd===r) { s.bypass.push(['WB',operand,r]); paths.push('WB → EX x'+r); return wb.val; }
     return s.regs[r];
   }
-  const ex=x?cpuExecute(x,read(x.rs1),read(x.rs2)):null;
+  const ex=x?cpuExecute(x,read(x.rs1,'A'),read(x.rs2,'B')):null;
+  if (s.arithmetic && ex && ['ADD','ADDI','SUB'].includes(ex.op))
+    ex.val=s.arithmetic(ex.a,ex.op==='ADDI'?ex.imm:ex.b,ex.op==='SUB');
   const commit=single?cpuMemory(s,ex):wb;
   const redirect=ex&&(ex.trap||ex.taken!==!!ex.predicted);
   const next=ex?.taken?ex.target:ex?.pc+4;

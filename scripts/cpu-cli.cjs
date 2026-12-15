@@ -9,14 +9,15 @@ const {parseArgs} = require('node:util');
 const assert = require('node:assert/strict');
 
 function loadCpu() {
-  const code = ['cpuisa','cpurtl','cpulab','cpu'].map(name =>
+  const code = ['cpuisa','cpurtl','cpulab','digital','cpu'].map(name =>
     fs.readFileSync(path.join(__dirname,'..','workbench',name+'.js'),'utf8')).join('\n');
-  return vm.runInNewContext(code + '\n({cpuCompare,cpuElf,cpuSnapshot,cpuVcd,cpuExecutable,cpuCacheTrace,cpuDefaults,cpuNodes,cpuOps,cpuSimPrograms,cpuCreateSim,cpuStepSim,cpuHex,cpuExportCode,cpuAssemble,cpuDecode})');
+  return vm.runInNewContext(code + '\n({Digital,cpuRtl,cpuCompare,cpuElf,cpuSnapshot,cpuVcd,cpuExecutable,cpuCacheTrace,cpuDefaults,cpuNodes,cpuOps,cpuSimPrograms,cpuCreateSim,cpuStepSim,cpuHex,cpuExportCode,cpuAssemble,cpuDecode})');
 }
 const cpu = loadCpu();
 
 function simulate(s,waves=[],pcs=[]) {
   const model = cpu.cpuCreateSim(s.asm,s.forwarding,s.stages,s.isa);
+  if (s.unit) model.arithmetic=s.unit.exec;
   const reference = cpu.cpuCreateSim(s.asm,false,1,s.isa);
   const coverage = new Set();
   while (!model.done && model.cycle < 4096) {
@@ -69,9 +70,9 @@ function main() {
   const {values:a} = parseArgs({options:{file:str,sample:str,c:str,elf:str,stages:str,node:str,mhz:str,out:str,
     isa:str,adder:str,shifter:str,multiplier:str,compare:flag,unicorn:flag,icache:str,dcache:str,
     ways:str,line:str,penalty:str,bus:str,replacement:str,
-    'no-forwarding':flag,verify:flag,synth:flag,formal:flag,liberty:str,help:flag}});
+    schematic:str,'no-forwarding':flag,verify:flag,synth:flag,formal:flag,liberty:str,help:flag}});
   if (a.help) return console.log(`node scripts/cpu-cli.cjs [--file program.s | --sample sum10|fib8|hazard|dot | --elf program.elf | --c main.c]
-  [--isa RV32I|RV32IM] [--stages 1|5] [--no-forwarding] [--node sky130|gf180|n65|n28] [--mhz 100]
+  [--schematic cpu-sheets.json] [--isa RV32I|RV32IM] [--stages 1|5] [--no-forwarding] [--node sky130|gf180|n65|n28] [--mhz 100]
   [--adder native|ripple|prefix] [--shifter native|staged] [--multiplier native|array]
   [--compare] [--icache 4 --dcache 4 --ways 2 --line 32 --penalty 12 --bus 4 --replacement lru|fifo]
   [--out NEW_DIR [--verify] [--unicorn] [--formal] [--synth] [--liberty cells.lib]]
@@ -84,6 +85,10 @@ function main() {
   s.node=a.node??s.node;
   s.targetMhz=Number(a.mhz??s.targetMhz);
   cpu.cpuExecutable(s);
+  if (a.schematic) {
+    s.sheets=JSON.parse(fs.readFileSync(a.schematic,'utf8'));
+    s.unit=cpu.Digital.arithmetic(s.sheets);
+  }
   for (const [key,values] of Object.entries({adder:['native','ripple','prefix'],shifter:['native','staged'],
     multiplier:['native','array'],replacement:['lru','fifo']})) {
     s[key]=a[key]??values[0];
@@ -111,13 +116,17 @@ function main() {
     else s.asm=a.file?fs.readFileSync(a.file,'utf8'):cpu.cpuSimPrograms[a.sample??s.simProg]?.asm;
     if (typeof s.asm!=='string') throw Error('Unknown sample');
     const waves=[],pcs=[];
+    if (s.unit) {
+      report.adder='schematic · '+s.unit.s.name;
+      if(cwd) write('cpu-sheets.json',JSON.stringify(s.sheets,null,2));
+    }
     Object.assign(report,simulate(s,waves,pcs));
     if (a.compare) report.comparison=cpu.cpuCompare(s);
     if (!cwd) return console.log(JSON.stringify(report,null,2));
     write('simulation.vcd',cpu.cpuVcd(waves));
     const exports = {sv_core:'rv32i_core.sv',sv_tb:'tb_rv32i.sv',hex:'program.hex',asm:'program.s',sdc:'rv32i_core.sdc'};
     if (!cpu.cpuNodes[s.node].pdk.startsWith('generic')) exports.librelane='config.json';
-    for (const [fmt,file] of Object.entries(exports)) write(file,cpu.cpuExportCode(s,fmt));
+    for (const [fmt,file] of Object.entries(exports)) write(file,fmt==='sv_core' && s.unit?cpu.cpuRtl(s,s.unit):cpu.cpuExportCode(s,fmt));
     if (a.unicorn) {
       if (report.trap) throw Error('Unicorn comparison requires a trap-free program');
       write('expected.json',JSON.stringify({pcs,regs:report.regs,memory:report.memory,
@@ -132,13 +141,13 @@ function main() {
       report.rtl='pass';
     }
     if (a.formal) {
-      const script='read_verilog -formal -sv rv32i_core.sv; prep -top rv32i_core; memory_map; opt; chformal -lower; sat -verify -seq 6 -set-at 1 rst_n 0 -set rst_n 1 -prove-asserts';
+      const script='read_verilog -formal -sv rv32i_core.sv; prep -top rv32i_core -flatten; memory_map; opt; chformal -lower; sat -verify -seq 6 -set-at 1 rst_n 0 -set rst_n 1 -prove-asserts';
       const proof=run('yosys',['-p',script],'formal.log');
       assert.match(proof,/SUCCESS/);
       report.boundedAssertions='pass (6 steps including reset)';
     }
     if (a.synth||a.liberty) {
-      const script='read_verilog -sv rv32i_core.sv; synth -top rv32i_core -noabc; check -assert; stat; ltp -noff; write_verilog -noattr generic.v';
+      const script='read_verilog -sv rv32i_core.sv; synth -top rv32i_core -flatten -noabc; check -assert; stat; ltp -noff; write_verilog -noattr generic.v';
       const log=run('yosys',['-p',script],'synthesis.log');
       assert.ok(fs.statSync(path.join(cwd,'generic.v')).size>0);
       const cells=log.match(/^\s*(\d+)\s+cells\s*$/m);
@@ -149,7 +158,7 @@ function main() {
       const lib=path.join(cwd,'cells.lib');
       fs.copyFileSync(a.liberty,lib);
       try {
-        run('yosys',['-p','read_verilog -sv rv32i_core.sv; synth -top rv32i_core -noabc; dfflibmap -liberty cells.lib; abc -liberty cells.lib; clean; stat -liberty cells.lib; write_verilog -noattr mapped.v'],'mapping.log');
+        run('yosys',['-p','read_verilog -sv rv32i_core.sv; synth -top rv32i_core -flatten -noabc; dfflibmap -liberty cells.lib; abc -liberty cells.lib; clean; stat -liberty cells.lib; write_verilog -noattr mapped.v'],'mapping.log');
         write('timing.tcl',[
           'read_liberty cells.lib','read_verilog mapped.v','link_design rv32i_core','set_cmd_units -time ns',
           'read_sdc rv32i_core.sdc','check_setup','report_checks -path_delay min_max','report_worst_slack -max','exit'
