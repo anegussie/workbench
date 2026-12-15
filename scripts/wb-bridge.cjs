@@ -8,7 +8,7 @@ const http = require('http');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const { execFileSync, spawnSync } = require('child_process');
 const { runPvtSignoffAgent } = require('./ic-signoff-agent.cjs');
 const { codesignSystem } = require('./sys-agent.cjs');
 
@@ -53,19 +53,38 @@ function createBridgeServer(opts = {}) {
       if (req.method === 'POST' && req.url === '/verify-sv') {
         const { sv, tb } = await readJson(req);
         if (typeof sv !== 'string' || !sv.trim()) return send(400, { error: 'Missing SystemVerilog source' });
-        if (!(iverilogBin && vvpBin) && !verilatorBin) {
-          return send(503, { ok: false, tool: 'none', error: 'Install iverilog or verilator on PATH for local RTL verification' });
-        }
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-sv-'));
-        try {
-          fs.writeFileSync(path.join(dir, 'design.sv'), sv + '\n' + (tb || ''), 'utf8');
-          if (iverilogBin && vvpBin && tb) {
-            execFileSync(iverilogBin, ['-g2012', '-o', 'sim.vvp', 'design.sv'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-            const out = execFileSync(vvpBin, ['sim.vvp'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-            return send(200, { ok: /PASS/.test(out), tool: 'iverilog', summary: out.split('\n').pop() || 'OK', log: out });
+        if(tb!=null&&typeof tb!=='string')return send(400,{error:'Invalid testbench'});
+        const simulation=!!(iverilogBin&&vvpBin&&tb);
+        const dir=fs.mkdtempSync(path.join(os.tmpdir(),'wb-sv-'));
+        const sha=text=>require('node:crypto').createHash('sha256').update(text).digest('hex');
+        const stages={};
+        function check(id,bin,commands,required){
+          const opts={cwd:dir,encoding:'utf8',timeout:30000,maxBuffer:1024*1024};
+          const stage=stages[id]={status:'skipped',tool:id==='lint'?'Verilator':'Icarus Verilog'};
+          if(!bin)return;
+          const version=spawnSync(bin,[id==='lint'?'--version':'-V'],opts);
+          stage.version=version.stdout?.split('\n')[0]||'unknown';
+          let log='';
+          for(const [file,args] of commands){
+            const r=spawnSync(file,args,opts);
+            log+=(r.stdout||'')+(r.stderr||'')+(r.error?.message||'');
+            stage.log=log.slice(-16000);
+            if(r.status!==0){stage.status='fail';return;}
+            if(file===vvpBin&&required&&!/^PASS\s+\S+/m.test(r.stdout)){
+              stage.status='fail';stage.log+='\nMissing testbench PASS marker';return;
+            }
           }
-          const out = execFileSync(verilatorBin, ['--lint-only', '-Wall', 'design.sv'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-          return send(200, { ok: true, tool: 'verilator', summary: out || 'Lint clean', log: out });
+          stage.status=id==='lint'&&/^%Warning/m.test(log)?'warnings':'pass';
+        }
+        try{
+          fs.writeFileSync(path.join(dir,'design.sv'),sv);
+          if(tb)fs.writeFileSync(path.join(dir,'bench.sv'),tb);
+          check('lint',verilatorBin,[[verilatorBin,['--lint-only','-Wall','-Wno-fatal','-Wno-DECLFILENAME','design.sv']]]);
+          check('simulation',simulation&&iverilogBin,[
+            [iverilogBin,['-g2012','-o','sim.vvp','design.sv','bench.sv']],[vvpBin,['sim.vvp']]
+          ],true);
+          return send(200,{ok:stages.simulation.status==='pass'&&stages.lint.status!=='fail',stages,
+            rtlSha256:sha(sv),benchSha256:tb?sha(tb):null,time:new Date().toISOString()});
         } finally {
           fs.rmSync(dir, { recursive: true, force: true });
         }
@@ -79,9 +98,12 @@ function createBridgeServer(opts = {}) {
           const f = path.join(dir, 'design.cir');
           fs.writeFileSync(f, deck, 'utf8');
           const log = execFileSync(ngspiceBin, ['-b', f], { cwd: dir, env: { ...process.env, ...(opts.env || {}) }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-          const wave = fs.existsSync(path.join(dir, 'ic-wave.txt')) ? fs.readFileSync(path.join(dir, 'ic-wave.txt'), 'utf8') : null;
+          const file = deck.match(/^wrdata (ic-(?:ac|wave|stb|step)\.txt) /m)?.[1] || 'ic-wave.txt';
+          const wave = fs.existsSync(path.join(dir,file)) ? fs.readFileSync(path.join(dir,file),'utf8') : null;
+          const version = execFileSync(ngspiceBin,['-v'],{encoding:'utf8'}).match(/ngspice-\S+/i)?.[0] || 'ngspice';
+          const sha256 = require('node:crypto').createHash('sha256').update(deck).digest('hex');
           const noise = fs.existsSync(path.join(dir, 'ic-noise.txt')) ? fs.readFileSync(path.join(dir, 'ic-noise.txt'), 'utf8') : null;
-          return send(200, { ok: true, wave, noise, log });
+          return send(200, { ok: true, file, version, sha256, wave, noise, log });
         } finally {
           fs.rmSync(dir, { recursive: true, force: true });
         }

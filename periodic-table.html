@@ -384,6 +384,40 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 #cpu-view .dg-match{color:var(--cyan);background:rgba(137,224,233,.11);font-weight:700}
 #cpu-view .ic-bar #dgLayer{width:auto}
 #dgNote{flex:1;min-width:138px;font-size:13px}
+#dgDock{margin:10px 0;background:var(--bg2);border:var(--edge);border-radius:10px;padding:9px;overflow-wrap:anywhere}
+#dgDock .ic-actions{display:flex;flex-wrap:wrap;gap:6px;margin:0;align-items:center}
+#dgDock :is(button,select,input){font-size:12px;width:auto;padding:5px 8px;min-width:0;max-width:100%}
+#dgDock button[aria-pressed=true],#dgDock .dg-focus [data-pick]{color:var(--cyan);border-color:var(--cyan)}
+#dgContent{border-top:var(--edge);margin-top:8px;padding-top:8px}
+#dgContent pre{max-height:220px;overflow:auto;white-space:pre-wrap}
+#dgDock details{padding:4px;margin:0;background:none;border:0}
+#dgDock summary{cursor:pointer;font-size:12px}
+#dgSplit{width:8px;cursor:col-resize;touch-action:none;border-radius:6px;margin:4px -7px;background:var(--border)}
+#dgSplit:hover{background:var(--cyan)}
+.dg-short #dgScroll{max-height:36vh}
+#cpu-view .dg-short aside{max-height:44vh}
+.dg-scope{display:flex;gap:12px;margin-top:9px}
+#dgSignalsList{width:184px;flex:none}
+#dgTree{overflow:auto;height:225px;margin-top:6px}
+#dgTree button{display:block;text-align:left;background:none;border:none}
+#dgDock :is(#dgFilter,#dgPan){width:100%;margin:0;accent-color:var(--cyan)}
+.dg-traces{flex:1;min-width:0}
+#dgTraceInfo{color:var(--cyan);margin-right:auto;max-width:100%}
+#dgGraph{height:205px;resize:vertical;min-height:100px;overflow:auto;position:relative;background:var(--bg)}
+#dgGraph table{border-collapse:separate;border-spacing:0;white-space:nowrap;width:100%;font:12px ui-monospace,monospace}
+#dgGraph :is(td,th){cursor:pointer;text-align:center;min-width:74px;height:29px;border-right:var(--edge);border-bottom:var(--edge)}
+#dgGraph th{position:sticky;left:0;background:var(--bg2);font-weight:500;z-index:1}
+#dgGraph thead th{top:0;left:auto;z-index:2}
+#dgGraph thead th:first-child{left:0;z-index:3}
+#dgGraph tbody th{text-align:left}
+#dgGraph th button{padding:4px;border:1px solid transparent;background:none;font:inherit}
+#dgGraph [data-pick]{max-width:162px;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
+#dgGraph svg{display:block;width:100%;height:26px;color:var(--cyan)}
+#dgGraph .dg-now,#dgGraph [data-i]:hover{background:color-mix(in srgb,var(--cyan) 18%,var(--bg));color:var(--cyan)}
+#dgGraph .dg-mark{box-shadow:inset 2px 0 var(--orange)}
+#dgGraph .dg-x{color:var(--orange)}
+@media(max-width:1000px){#dgSplit{display:none}#cpu-view .dg-layout .dg-info{flex-basis:auto!important}}
+@media(max-width:720px){.dg-scope{display:block}#dgSignalsList{width:100%;margin-bottom:8px}#dgTree{height:100px}#dgGraph [data-pick]{max-width:92px}}
 #dgScroll{overflow:auto;max-height:65vh;background:radial-gradient(var(--border) 1px,transparent 1px) 0 0/16px 16px}
 #dgBoard{display:block;touch-action:none;user-select:none;font-family:ui-monospace,monospace}
 #dgBoard g{cursor:pointer}
@@ -416,6 +450,36 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 :is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) button:hover:not(:disabled){border-color:var(--cyan)}
 .ic-layout{display:grid;grid-template-columns:minmax(315px,0.85fr) minmax(0,1.45fr);gap:12px}
 .ic-box{min-width:0}
+.ic-desk{container-type:inline-size;margin-bottom:14px;overflow-wrap:anywhere}
+.ic-desk summary{cursor:pointer;color:var(--muted);font-size:12px;margin:8px 0}
+.ic-desk-body{display:grid;grid-template-columns:88px minmax(0,1fr) 214px;gap:14px;align-items:start;margin:12px 0;border-block:var(--edge);padding:14px 0}
+.ic-tree{display:grid;gap:5px}
+.ic-tree button{display:flex;justify-content:space-between}
+.ic-desk [aria-pressed=true],.ic-desk .ic-hit{background:#137d832b;color:var(--cyan);border-color:var(--cyan)}
+.ic-diagram{min-width:0;overflow:auto}
+.ic-diagram svg{min-width:480px}
+.ic-diagram g[data-icdev]{cursor:pointer}
+.ic-diagram g:is(:hover,[aria-pressed=true],:focus-visible)>rect{stroke:#53e0cf;stroke-width:2;fill:#163343}
+#icInspector{font-size:13px;min-width:0}
+#icInspector dl,.ic-size{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}
+#icInspector dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+.ic-size input{width:100%;min-width:0;margin-top:4px}
+.ic-desk small,#icInspector dt{color:var(--muted)}
+#icOtaPlot{margin-top:12px}
+#icOtaPlot :is(td,th){white-space:nowrap}
+#icOtaPlot :is(td,th):first-child{position:sticky;left:0;background:var(--panel,#141c25)}
+.ic-diagram g[data-icdev]:focus{outline:none}
+#icDeskTools{align-items:end}
+#icInspector dd.ic-low{color:var(--orange)}
+@container (max-width:850px){
+.ic-desk-body{grid-template-columns:minmax(0,1fr) 195px}
+.ic-tree{grid-column:1/-1;display:flex;align-items:center;flex-wrap:wrap}
+.ic-tree h3{margin:0}.ic-tree small{display:none}}
+@container (max-width:655px){
+.ic-desk-body{grid-template-columns:minmax(0,1fr)}
+#icInspector dl{grid-template-columns:repeat(2,1fr 1fr);font-size:12px}
+.ic-diagram svg{min-width:415px}}
+@container (max-width:400px){#icInspector dl{grid-template-columns:1fr 1fr}}
 .ic-fields,.ic-range,:is(#icMetrics,#pbMetrics){display:grid;gap:12px;margin-top:14px;grid-template-columns:repeat(2,minmax(0,1fr))}
 .ic-range{grid-template-columns:1.6fr 1.5fr 1fr 1fr;gap:8px}
 #icCircuit svg{display:block;width:100%;max-height:154px;color:#a5bed7;font-size:12px;margin:6px auto;border-bottom:var(--edge);padding-bottom:6px}
@@ -10081,7 +10145,7 @@ function icEvaluateOta(s){
   const cParOut = o.parasitics ? (0.0015*(o.w1+o.w2) + (ek.cox*1e-3)*o.w2*o.l2*0.25) : 0; // pF estimated drain+wire
   const clEff = o.cl + cParOut;
   let av0, gbwMhz, fp1Khz, fp2Mhz, fzMhz, pmDeg, srVus, powerUw, routK;
-  if(o.topo === 'folded'){
+  if(o.topo === 'folded'||o.topo==='telescopic'){
     const lut2 = s.deviceModel==='lut' && typeof icLutDevice==='function' ? icLutDevice(s,'p',o.i2,o.w2,o.l2) : null;
     const roCasc = ro1 * (1 + gm1*ro1/2000) * 0.6;
     av0 = (gm1 * roCasc) / 1000;
@@ -10094,7 +10158,7 @@ function icEvaluateOta(s){
     fzMhz = Infinity;
     pmDeg = 90 - Math.atan(gbwMhz/fp2Mhz)*180/Math.PI;
     srVus = o.itail / clEff;
-    powerUw = p.vdd * (o.itail + 2*o.i2);
+    powerUw = p.vdd * (o.itail + (o.topo==='folded'?2*o.i2:0));
     routK = roCasc;
   }else{
     // Two-stage Miller OTA
@@ -10881,56 +10945,17 @@ const icSym = {
     icSym.txt(x,y+2.5,t,ok?'#bbf7d0':'#fecaca','middle',8)
 };
 
-function icSchemWrap(id, title, body, h=162){
+function icSchemWrap(id, title, body, h=162,w=460){
   return '<div style="margin-top:10px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">'+
     '<small class="u-mut">'+esc(title)+'</small>'+
     '<button type="button" data-icsvg-dl="'+id+'" style="padding:3px 8px;font-size:11px">Download SVG ↓</button></div>'+
-    '<svg id="'+id+'" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 '+h+'" role="img" aria-label="'+esc(title)+'" style="width:100%;max-height:'+(h+26)+'px;background:#0b1219;border:var(--edge);border-radius:8px">'+body+'</svg></div>';
+    '<svg id="'+id+'" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+w+' '+h+'" role="'+(body.includes('data-icdev')?'group':'img')+'" aria-label="'+esc(title)+'" style="width:100%;max-height:'+(h+26)+'px;background:#0b1219;border:var(--edge);border-radius:8px">'+body+'</svg></div>';
 }
 function icBindSvgDl(box){
   box.querySelectorAll('[data-icsvg-dl]').forEach(btn=>btn.onclick=()=>{
     const el = ui(btn.dataset.icsvgDl); if(!el) return;
     downloadText(btn.dataset.icsvgDl+'.svg', el.outerHTML, 'image/svg+xml');
   });
-}
-
-function icOtaSchematicSvg(o, ev){
-  const S = icSym;
-  const pmOk = ev.pmDeg >= o.targetPm;
-  if(o.topo==='folded'){
-    const b = S.vdd(110,16)+S.vdd(230,16)+S.vdd(330,16)+
-      S.pmos(100,44,false,'M3','Fold')+S.pmos(220,44,true,'M4','Fold')+
-      S.w(110,60,110,74)+S.w(210,60,210,74)+
-      S.nmos(100,90,false,'M1',o.w1+'/'+o.l1)+S.nmos(220,90,true,'M2',o.w1+'/'+o.l1)+
-      S.txt(68,93,'Vin+','#e2e8f0','end',8.5)+S.txt(252,93,'Vin−','#e2e8f0','start',8.5)+
-      S.w(110,106,110,116)+S.w(210,106,210,116)+S.w(110,116,210,116)+S.dot(160,116)+
-      S.isrc(160,134,o.itail+'µA')+S.w(160,116,160,124)+S.gnd(160,144)+
-      // Folded cascode output branch
-      S.pmos(320,44,false,'M5','Vb1')+S.nmos(320,104,false,'M6','Vb2')+
-      S.w(330,60,330,88)+S.dot(330,74)+S.w(330,74,394,74)+S.txt(412,77,'Vout','#4ade80','start',9)+
-      S.capV(384,104,'CL '+o.cl+'pF')+S.w(384,74,384,94)+S.gnd(384,114)+S.gnd(330,120)+
-      S.badge(396,24,'PM '+ev.pmDeg.toFixed(1)+'°',pmOk)+
-      S.badge(396,44,'Gain '+ev.gainDb.toFixed(0)+' dB',ev.gainDb>=55);
-    return icSchemWrap('icSvgOta','Folded-Cascode OTA Transistor Schematic (DC Operating Points)',b,164);
-  }
-  // Two-stage Miller OTA
-  const b = S.vdd(110,16)+S.vdd(210,16)+S.vdd(330,16)+
-    S.pmos(100,40,false,'M3','Load')+S.pmos(220,40,true,'M4','Load')+
-    S.w(86,40,234,40,'#f59e0b')+S.dot(110,56)+S.w(86,40,86,56,'#f59e0b')+S.w(86,56,110,56,'#f59e0b')+
-    S.w(110,56,110,74)+S.w(210,56,210,74)+S.dot(210,64)+
-    S.nmos(100,90,false,'M1',o.w1+'/'+o.l1)+S.nmos(220,90,true,'M2',o.w1+'/'+o.l1)+
-    S.txt(68,93,'Vin+','#e2e8f0','end',8.5)+S.txt(252,93,'Vin−','#e2e8f0','start',8.5)+
-    S.w(110,106,110,116)+S.w(210,106,210,116)+S.w(110,116,210,116)+S.dot(160,116)+
-    S.isrc(160,134,o.itail+'µA')+S.w(160,116,160,124)+S.gnd(160,144)+
-    // Stage 2 + Miller Rz/Cc
-    S.w(210,64,316,44)+S.pmos(320,44,false,'M6',o.w2+'/'+o.l2)+
-    S.w(330,60,330,106)+S.dot(330,84)+S.isrc(330,118,o.i2+'µA')+S.gnd(330,128)+
-    S.resH(262,84,'Rz '+o.rz+'k')+S.capH(300,84,'Cc '+o.cc+'p')+S.w(210,64,247,84,'#4ade80')+S.w(277,84,290,84,'#4ade80')+S.w(310,84,330,84,'#4ade80')+
-    S.w(330,84,398,84)+S.dot(382,84)+S.capV(382,112,'CL '+o.cl+'p')+S.w(382,84,382,102)+S.gnd(382,122)+
-    S.txt(412,87,'Vout','#4ade80','start',9)+
-    S.badge(400,24,'PM '+ev.pmDeg.toFixed(1)+'°',pmOk)+
-    S.badge(400,44,'GBW '+ev.gbwMhz.toFixed(1)+'M',ev.gbwMhz>=o.targetGbw);
-  return icSchemWrap('icSvgOta','Two-Stage Miller OTA Transistor Schematic (DC Operating Points)',b,164);
 }
 
 function icLdoSchematicSvg(l, ev){
@@ -11024,7 +11049,7 @@ function renderIcOta(box,s){
   box.innerHTML = '<div class="pb-split">'+
     '<section class="ic-box"><h3>OTA topology &amp; compensation</h3>'+
       '<div class="pb-presets"><label for="icOtaTopo">Topology<select id="icOtaTopo" aria-label="OTA topology">'+
-        icOption('miller','Two-Stage Miller OTA',o.topo)+icOption('folded','Folded-Cascode OTA',o.topo)+'</select></label>'+
+        icOption('miller','Two-Stage Miller OTA',o.topo)+icOption('folded','Folded-Cascode OTA',o.topo)+icOption('telescopic','Telescopic OTA',o.topo)+'</select></label>'+
         '<label style="display:inline-flex;align-items:center;gap:6px"><input id="icOtaPar" type="checkbox"'+(o.parasitics?' checked':'')+'>Include layout parasitics</label>'+
         '<button id="icOtaAuto">Estimate CC &amp; RZ</button></div>'+
       '<div class="ic-fields">'+
@@ -11041,7 +11066,7 @@ function renderIcOta(box,s){
       icTargetInputs(o)+
       '</div>'+
     '</section>'+
-    '<section class="ic-box"><h3>Small-signal, stability &amp; noise</h3>'+
+    '<section class="ic-box"><h3>Analytical estimates · small-signal, stability &amp; noise</h3>'+
       '<div class="pb-kpi-grid">'+
         '<div class="pb-kpi"><small>DC Open-Loop Gain</small><strong>'+icFmt(ev.gainDb)+' dB</strong></div>'+
         '<div class="pb-kpi"><small>Unity-Gain BW</small><strong>'+icFmt(ev.gbwMhz)+' MHz</strong></div>'+
@@ -11051,8 +11076,9 @@ function renderIcOta(box,s){
         '<div class="pb-kpi"><small>Quiescent Power</small><strong>'+icFmt(ev.powerUw)+' µW</strong></div>'+
         '<div class="pb-kpi"><small>3σ Input Offset</small><strong>'+icFmt(ev.sigVos3Mv)+' mV</strong></div>'+
         '<div class="pb-kpi"><small>Integrated Noise</small><strong>'+icFmt(ev.noiseUv)+' µVrms</strong></div>'+
-      '</div>'+bode+icOtaSchematicSvg(o,ev)+
+      '</div>'+
     '</section></div>';
+  icOtaDesk(box,s,bode);
   icOptimizer(box,s);
   ui('icOtaTopo').onchange=e=>{ s.ota.topo=e.target.value; icSaveStorage(); renderIcOta(box,s); };
   ui('icOtaPar').onchange=e=>{ s.ota.parasitics=e.target.checked; icSaveStorage(); renderIcOta(box,s); };
@@ -12113,7 +12139,7 @@ function renderIcSchematics(box,s){
 
   if(topo==='ota_miller' || topo==='ota_folded'){
     const isFold = topo==='ota_folded';
-    svgHtml = icOtaSchematicSvg({...o,topo:isFold?'folded':'miller'}, otaEv); srcTask='ota'; xschKey='ota';
+    svgHtml = icOtaSchematicSvg(sc,annot&&icDesignKey(sc)===icDesignKey(s)?icCurrentResults(s)?.op:null); srcTask='ota'; xschKey='ota';
     // Live TT / FF / SS corner comparison mini-plot
     const pvtPts = [['TT',1,0,1,27],['FF',1.18,-0.05,1.1,-40],['SS',0.82,0.06,0.9,125]].map(([nm,km,dv,vm,tm])=>{
       const c = JSON.parse(JSON.stringify(s)); c.values.kn*=km; c.values.kp*=km; c.values.vtn=Math.max(0.15,c.values.vtn+dv); c.values.vtp=Math.max(0.15,c.values.vtp+dv); c.values.vdd*=vm; c.values.temp=tm;
@@ -12137,19 +12163,9 @@ function renderIcSchematics(box,s){
       '<div class="pb-kpi"><small>DC Gain / GBW</small><strong>'+otaEv.gainDb.toFixed(1)+' dB · '+otaEv.gbwMhz.toFixed(1)+' MHz</strong></div>'+
       '<div class="pb-kpi"><small>Phase Margin</small><strong>'+otaEv.pmDeg.toFixed(1)+'°</strong></div>'+
       '<div class="pb-kpi"><small>Slew / Power</small><strong>'+otaEv.srVus.toFixed(1)+' V/µs · '+otaEv.powerUw.toFixed(0)+' µW</strong></div>';
-    devices = isFold ? [
-      ['M1, M2','NMOS Input Pair',o.w1+' µm / '+o.l1+' µm','Id = '+(o.itail/2).toFixed(1)+' µA'],
-      ['M3, M4','PMOS Folding Load','Vb1 biased','Folding node'],
-      ['M5, M6','Cascode Output','Vb1 / Vb2','DC Gain = '+otaEv.gainDb.toFixed(1)+' dB'],
-      ['CL','Load Cap',o.cl+' pF','PM = '+otaEv.pmDeg.toFixed(1)+'°']
-    ] : [
-      ['M1, M2','NMOS Diff Pair',o.w1+' µm / '+o.l1+' µm','Id = '+(o.itail/2).toFixed(1)+' µA each'],
-      ['M3, M4','PMOS Mirror Load',(o.w1*2).toFixed(1)+' µm / '+o.l1+' µm','Active load'],
-      ['M5','NMOS Tail Source','Itail = '+o.itail+' µA','Tail bias'],
-      ['M6','PMOS Stage-2 CS',o.w2+' µm / '+o.l2+' µm','I2 = '+o.i2+' µA'],
-      ['Rz, Cc','Miller Comp.',o.rz+' kΩ / '+o.cc+' pF','PM = '+otaEv.pmDeg.toFixed(1)+'°'],
-      ['CL','Load Cap',o.cl+' pF','GBW = '+otaEv.gbwMhz.toFixed(1)+' MHz']
-    ];
+    devices=icOtaDevices(sc).map(d=>[d.name,d.p?'PMOS':'NMOS',d.w+' µm / '+d.l+' µm','D '+d.d+' · G '+d.g+' · S '+d.src]);
+    devices.push(['Itail','Tail source',o.itail+' µA','ntail'],['CL','Load cap',o.cl+' pF','out']);
+    if(!isFold)devices.push(['I2','Output bias',o.i2+' µA','out'],['Rz, Cc','Compensation',o.rz+' kΩ / '+o.cc+' pF','d2 → out']);
   } else if(topo==='ldo' || topo==='bgr'){
     const isBgr = topo==='bgr';
     svgHtml = isBgr ? icBgrSchematicSvg(l, ldoEv) : icLdoSchematicSvg(l, ldoEv); srcTask='ldo'; xschKey=isBgr?'mirror':'mos';
@@ -12322,7 +12338,7 @@ function renderIcSchematics(box,s){
   const scExp = topo==='ota_folded' ? {...sc,ota:{...sc.ota,topo:'folded'}} : topo==='ota_miller' ? {...sc,ota:{...sc.ota,topo:'miller'}} : sc;
   ui('icSchXsch').onclick=()=>downloadText('ic-'+topo+'.sch', icXschemExport(scExp,xschKey), 'text/plain');
   ui('icSchCir').onclick=()=>downloadText('ic-'+topo+'.cir', icSpiceNetlist(scExp,xschKey), 'text/plain');
-  if(typeof icAttachSimOp==='function') icAttachSimOp(box,s);
+  if(topo.startsWith('ota_')&&icDesignKey(sc)===icDesignKey(s))icAttachSimOp(box,s);
   box.querySelectorAll('[data-icsch-g]').forEach(el=>el.onchange=()=>{
     const val = el.valueAsNumber; if(!Number.isFinite(val)||val<0||(!val && el.dataset.icschG==='ota' && el.dataset.icschK!=='rz')) return;
     s[el.dataset.icschG][el.dataset.icschK] = val; icSaveStorage(); renderIcSchematics(box,s);
@@ -12340,12 +12356,12 @@ function renderIcSpice(box,s){
       '<select id="icSpiceFmt" aria-label="IC export format" style="width:auto">'+
         icOption('cir','Level 1 / ngspice (.cir)',fmt)+icOption('pdk','Process testbench (.cir)',fmt)+icOption('pvt','Multi-corner PVT (.cir)',fmt)+icOption('stb','OTA closed-loop STB (.cir)',fmt)+icOption('step','OTA step settling (.cir)',fmt)+icOption('xschem','xschem Schematic (.sch)',fmt)+icOption('xschem_pdk','xschem PDK symbols (.sch)',fmt)+'</select>'+
       '<select id="icSpiceSel" aria-label="SPICE circuit template" style="width:auto">'+
-        icOption('ota',s.ota.topo==='folded'?'Folded-Cascode OTA':'Two-Stage Miller OTA',cur)+icOption('mirror','Current Mirror',cur)+
+        icOption('ota',s.ota.topo==='folded'?'Folded-Cascode OTA':s.ota.topo==='telescopic'?'Telescopic OTA':'Two-Stage Miller OTA',cur)+icOption('mirror','Current Mirror',cur)+
         icOption('pair','Differential Pair',cur)+icOption('mos','Single MOSFET',cur)+
         icOption('wire','RC Interconnect',cur)+'</select>'+
       '<button id="icSpiceCopy">Copy</button><button id="icSpiceDl">Download '+ext+' ↓</button><button id="icSignoffSh">Sign-off pack (.sh) ↓</button></div>'+
     '<textarea id="icSpiceOut" aria-label="Generated SPICE or xschem output" readonly rows="18" class="u-code">'+esc(net)+'</textarea>'+
-    '<p>Run <code>ngspice -b design.cir</code> in a working folder. It writes <code>ic-wave.txt</code> for Results. Set the local model path before running a PDK deck. Xschem uses standard four-terminal symbols and Level 1 models.</p></div>';
+    '<p>Run <code>ngspice -b design.cir</code> in a working folder. Open <code>ic-ac.txt</code>, <code>ic-stb.txt</code>, <code>ic-step.txt</code>, <code>ic-noise.txt</code> or <code>ic-wave.txt</code> in Results. Set the local model path before running a PDK deck. Xschem uses standard four-terminal symbols and Level 1 models.</p></div>';
   ui('icSpiceFmt').onchange=e=>{ box.dataset.fmt=e.target.value; renderIcSpice(box,s); };
   ui('icSpiceSel').onchange=e=>{ box.dataset.circuit=e.target.value; renderIcSpice(box,s); };
   ui('icSpiceCopy').onclick=()=>{ navigator.clipboard?.writeText(net); ui('icSpiceCopy').textContent='Copied'; setTimeout(()=>{ if(ui('icSpiceCopy')) ui('icSpiceCopy').textContent='Copy'; },1200); };

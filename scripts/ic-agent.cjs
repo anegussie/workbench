@@ -17,50 +17,77 @@ function findNgspice(explicit) {
   return null;
 }
 
-function findPdkRoot(explicit) {
-  const candidates = [
-    explicit,
-    process.env.PDK_ROOT,
-    path.join(os.homedir(), '.volare', 'volare', 'sky130', 'versions'),
-    path.join(os.homedir(), '.volare')
-  ].filter(Boolean);
-  for (const c of candidates) if (fs.existsSync(c)) return c;
-  return null;
+const { detectPdk, toBsim4Deck } = require('./pdk-smoke.cjs');
+const { createHash } = require('node:crypto');
+const digest = text => createHash('sha256').update(text).digest('hex');
+
+function findPdkRoot(explicit, node = 'sky130') {
+  const root = explicit || process.env.PDK_ROOT;
+  const kit = ['sky130','gf180'].includes(node) && detectPdk(node, root);
+  if (!kit && root) throw Error('No '+node+' model library under '+root);
+  return kit ? path.resolve(kit.root) : null;
 }
 
-function applyPdkToDeck(deck, node, pdkRoot) {
+function applyPdkToDeck(deck, node, pdkRoot, corner = 'TT') {
   if (!pdkRoot) return deck;
-  const skyLib = path.join(pdkRoot, 'sky130A', 'libs.tech', 'ngspice', 'sky130.lib.spice');
-  const gfLib = path.join(pdkRoot, 'gf180mcuD', 'libs.tech', 'ngspice', 'sm141064.ngspice');
-  if (node === 'sky130' && fs.existsSync(skyLib)) {
-    return deck
-      .replace(/^\.model nch.*\n\.model pch.*$/m, `.lib "${skyLib}" tt`)
-      .replace(/^(M\d+) (.+?) ([np])ch w=(\S+)u l=(\S+)u$/gm, (_, id, pins, t, w, l) =>
-        `X${id} ${pins} ${t === 'p' ? 'sky130_fd_pr__pfet_01v8' : 'sky130_fd_pr__nfet_01v8'} W=${w} L=${l}`);
-  }
-  if (node === 'gf180' && fs.existsSync(gfLib)) {
-    return deck
-      .replace(/^\.model nch.*\n\.model pch.*$/m, `.lib "${gfLib}" typical`)
-      .replace(/^(M\d+) (.+?) ([np])ch w=(\S+)u l=(\S+)u$/gm, (_, id, pins, t, w, l) =>
-        `X${id} ${pins} ${t === 'p' ? 'pfet_03v3' : 'nfet_03v3'} W=${w}u L=${l}u`);
-  }
-  return deck;
+  const lib = detectPdk(node, pdkRoot)?.lib;
+  if (!lib) throw Error('Missing '+node+' library for '+corner);
+  const result = toBsim4Deck(deck,node,lib,corner);
+  const section = result.match(/^\.lib ".+" (\S+)/m)?.[1];
+  if (!result.includes('.lib "' + lib + '" ') || /^\.model [np]ch\b|^M\d+\s/m.test(result) || !/^XM\d+\s/m.test(result))
+    throw Error('Incomplete PDK substitution for '+corner);
+  return result.replace(/^\* Level 1.*$/m,'* PDK '+node+' · '+section);
 }
 
 function runNgspiceDeck(ngspiceBin, dir, name, deck, extraEnv = {}) {
   const file = path.join(dir, name);
-  fs.writeFileSync(file, deck, 'utf8');
-  for (const out of ['ic-wave.txt', 'ic-noise.txt']) {
-    const p = path.join(dir, out);
-    if (fs.existsSync(p)) fs.unlinkSync(p);
-  }
   const env = { ...process.env, ...extraEnv };
-  const log = execFileSync(ngspiceBin, ['-b', file], { cwd: dir, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-  return {
-    log,
-    wave: fs.existsSync(path.join(dir, 'ic-wave.txt')) ? fs.readFileSync(path.join(dir, 'ic-wave.txt'), 'utf8') : null,
-    noise: fs.existsSync(path.join(dir, 'ic-noise.txt')) ? fs.readFileSync(path.join(dir, 'ic-noise.txt'), 'utf8') : null
+  const invoke = text => {
+    fs.writeFileSync(file, text, 'utf8');
+    return execFileSync(ngspiceBin, ['-b', file], {cwd:dir,env,encoding:'utf8',stdio:['ignore','pipe','pipe'],maxBuffer:16*1024*1024,timeout:60000});
   };
+  // Subcircuit instance names vary across libraries. Inspect the expanded
+  // topology before probing; ambiguous wrappers leave the check incomplete.
+  if (/^XM\d+\s/m.test(deck) && deck.includes('OP_BEGIN')) {
+    const listing = invoke(deck.replace(/\.control[\s\S]*?\.endc/,'.control\nlisting expand\nquit\n.endc'));
+    const paths = [...listing.matchAll(/^\s*\d+\s*:\s*(m\.(xm\d+)\.[\w.]+)\s/gmi)];
+    deck = deck.replace(/^print @(m\d+)\[id\].*$/gmi,(line,id)=>{
+      const hits = paths.filter(m=>m[2].toLowerCase()==='x'+id.toLowerCase());
+      return hits.length===1 ? line.replaceAll('@'+id,'@'+hits[0][1]) : '* Missing unique operating point for '+id;
+    });
+  }
+  const output = deck.match(/^wrdata (ic-(?:ac|wave|stb|step)\.txt) /m)?.[1];
+  const read = f => f && fs.existsSync(path.join(dir,f)) ? fs.readFileSync(path.join(dir,f),'utf8') : null;
+  for (const f of [output,'ic-noise.txt']) if (f) fs.rmSync(path.join(dir,f),{force:true});
+  const log = invoke(deck);
+  const lib = deck.match(/^\.lib "([^"]+)" (\S+)/mi);
+  return {log, wave:read(output), noise:read('ic-noise.txt'), provenance:{
+    deckSha256:digest(deck),model:lib?'PDK':'Level 1',section:lib?.[2]??null,
+    library:lib?.[1]??null,librarySha256:lib?digest(fs.readFileSync(lib[1])):null,
+    powerSource:'ngspice DC supply current'
+  }};
+}
+
+function measureOta(ctx, run, state) {
+  const stb=run.wave?ctx.icParseTrace(run.wave):null;
+  let devices=[];
+  try { devices=ctx.icParseOp(run.log); } catch { /* Missing probes cannot pass. */ }
+  const expected=[...ctx.icReferenceDeck(state,'ota').matchAll(/^(M\d+)\s/gm)].map(m=>m[1]);
+  const margins=expected.map(name=>{
+    const d=devices.find(row=>row.name===name);
+    return {name,mv:d && Number.isFinite(d.vds) && Number.isFinite(d.vdsat)?(Math.abs(d.vds)-Math.abs(d.vdsat))*1000:null};
+  });
+  const missingDevices=margins.filter(d=>d.mv==null).map(d=>d.name);
+  return {gainDb:stb?.rows[0][1]??null,gbwMhz:stb?.unity?stb.unity/1e6:null,pmDeg:stb?.pm??null,
+    powerUw:ctx.icMeasuredPower(run.log),minSatMv:missingDevices.length?null:Math.min(...margins.map(d=>d.mv)),
+    triodeDevices:margins.filter(d=>d.mv!=null&&d.mv<0).map(d=>d.name),missingDevices,devices,provenance:run.provenance};
+}
+
+function checkOta(sim, o) {
+  const checks=[['gainDb',o.targetGain],['gbwMhz',o.targetGbw],['pmDeg',o.targetPm],['powerUw',o.targetPower],['minSatMv',0]];
+  const missing=checks.filter(([k])=>!Number.isFinite(sim[k])).map(([k])=>k);
+  const failed=checks.filter(([k,v])=>Number.isFinite(sim[k])&&(k==='powerUw'?sim[k]>v:sim[k]<v)).map(([k])=>k);
+  return {pass:!missing.length&&!failed.length,missing,failed};
 }
 
 function closedLoopDesign(opts = {}) {
@@ -87,8 +114,8 @@ function closedLoopDesign(opts = {}) {
     };
   }
 
-  const maxIter = Math.max(1, Math.min(10, +(opts.maxIter || opts['max-iter'] || 5)));
-  const pdkRoot = findPdkRoot(opts.pdkRoot || opts['pdk-root']);
+  const maxIter = Math.max(1, Math.min(10, Math.floor(Number(opts.maxIter || opts['max-iter']) || 5)));
+  const pdkRoot = findPdkRoot(opts.pdkRoot || opts['pdk-root'], s.node);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ic-agent-'));
   const history = [];
   let converged = false;
@@ -98,23 +125,14 @@ function closedLoopDesign(opts = {}) {
       const an = ctx.icEvaluateOta(s);
       const stbRun = runNgspiceDeck(ngspiceBin, tmpDir, `iter${iter}_stb.cir`, applyPdkToDeck(ctx.icOtaStbDeck(s), s.node, pdkRoot), opts.env);
       const stepRun = runNgspiceDeck(ngspiceBin, tmpDir, `iter${iter}_step.cir`, applyPdkToDeck(ctx.icOtaStepDeck(s), s.node, pdkRoot), opts.env);
-      const stb = stbRun.wave ? ctx.icParseTrace(stbRun.wave) : null;
       const step = stepRun.wave ? ctx.icParseTrace(stepRun.wave) : null;
-      const sim = {
-        gainDb: stb?.rows?.[0]?.[1] ?? null,
-        gbwMhz: stb?.unity ? stb.unity / 1e6 : null,
-        pmDeg: stb?.pm ?? null,
-        powerUw: an.powerUw,
-        slewVus: step?.stepMetrics?.slewVus ?? null,
-        overshootPct: step?.stepMetrics?.overshootPct ?? null,
-        settleNs: step?.stepMetrics?.settleNs ?? null
-      };
-      const pass = sim.gainDb !== null && sim.gainDb >= s.ota.targetGain &&
-        sim.gbwMhz !== null && sim.gbwMhz >= s.ota.targetGbw &&
-        sim.pmDeg !== null && sim.pmDeg >= s.ota.targetPm &&
-        sim.powerUw <= s.ota.targetPower;
-      history.push({ iter, ota: { ...s.ota }, analytical: { gainDb: an.gainDb, gbwMhz: an.gbwMhz, pmDeg: an.pmDeg, powerUw: an.powerUw }, simulated: sim, pass });
+      const sim = {...measureOta(ctx,stbRun,s),stepProvenance:stepRun.provenance,
+        slewVus:step?.stepMetrics?.slewVus??null,overshootPct:step?.stepMetrics?.overshootPct??null,
+        settleNs:step?.stepMetrics?.settleNs??null};
+      const {pass,missing,failed} = checkOta(sim,s.ota);
+      history.push({ iter, ota: { ...s.ota }, analytical: { gainDb: an.gainDb, gbwMhz: an.gbwMhz, pmDeg: an.pmDeg, powerUw: an.powerUw }, simulated: sim, pass, missing, failed });
       if (pass) { converged = true; break; }
+      if (iter===maxIter || missing.length) break;
 
       // Closed-loop physical correction based on simulated ngspice discrepancy
       const o = s.ota;
@@ -130,7 +148,7 @@ function closedLoopDesign(opts = {}) {
       if (sim.gbwMhz !== null && sim.gbwMhz < o.targetGbw) {
         const ratio = Math.min(1.6, o.targetGbw / Math.max(1, sim.gbwMhz));
         o.w1 = +(o.w1 * ratio).toPrecision(4);
-        if (an.powerUw * 1.15 <= o.targetPower) o.itail = +(o.itail * Math.min(1.25, ratio)).toPrecision(4);
+        if (sim.powerUw * 1.15 <= o.targetPower) o.itail = +(o.itail * Math.min(1.25, ratio)).toPrecision(4);
       }
       if (sim.gainDb !== null && sim.gainDb < o.targetGain) {
         o.l1 = +(Math.min(2.0, o.l1 * 1.25)).toPrecision(3);
@@ -173,4 +191,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { closedLoopDesign, findPdkRoot, applyPdkToDeck };
+module.exports = { closedLoopDesign, findPdkRoot, applyPdkToDeck, runNgspiceDeck, measureOta, checkOta };

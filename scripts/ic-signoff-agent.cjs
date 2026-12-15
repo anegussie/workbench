@@ -10,47 +10,12 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { loadIcRuntime } = require('./ic-cli.cjs');
 const { optimizeContinuous } = require('./ic-opt.cjs');
-const { findPdkRoot, applyPdkToDeck } = require('./ic-agent.cjs');
+const { findPdkRoot, applyPdkToDeck, runNgspiceDeck, measureOta, checkOta } = require('./ic-agent.cjs');
 
 function findNgspice(explicit) {
   if (explicit && fs.existsSync(explicit)) return explicit;
   try { return execFileSync('which', ['ngspice'], { encoding: 'utf8' }).trim(); } catch {}
   return null;
-}
-
-function runCornerNgspice(ngspiceBin, dir, tag, ctx, cornerState, extraEnv = {}, pdkRoot = null) {
-  const stbDeck = applyPdkToDeck(ctx.icOtaStbDeck(cornerState), cornerState.node, pdkRoot);
-  const opDeck = applyPdkToDeck(ctx.icSpiceNetlist(cornerState, 'ota'), cornerState.node, pdkRoot);
-  const env = { ...process.env, ...extraEnv };
-
-  const run = (name, deck) => {
-    const f = path.join(dir, name);
-    fs.writeFileSync(f, deck, 'utf8');
-    const wf = path.join(dir, 'ic-wave.txt');
-    if (fs.existsSync(wf)) fs.unlinkSync(wf);
-    const log = execFileSync(ngspiceBin, ['-b', f], { cwd: dir, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-    return { log, wave: fs.existsSync(wf) ? fs.readFileSync(wf, 'utf8') : null };
-  };
-
-  const stbRes = run(`${tag}_stb.cir`, stbDeck);
-  const opRes = run(`${tag}_op.cir`, opDeck);
-  const stb = stbRes.wave ? ctx.icParseTrace(stbRes.wave) : null;
-  let op = [], minSatMv = null, triodeDevices = [];
-  try {
-    op = ctx.icParseOp(opRes.log);
-    const margins = op.filter(d => d.vds != null && d.vdsat != null).map(d => ({ name: d.name, satMv: (Math.abs(d.vds) - Math.abs(d.vdsat)) * 1e3 }));
-    if (margins.length) {
-      minSatMv = Math.min(...margins.map(m => m.satMv));
-      triodeDevices = margins.filter(m => m.satMv < 0).map(m => m.name);
-    }
-  } catch {}
-  return {
-    gainDb: stb?.rows?.[0]?.[1] ?? null,
-    gbwMhz: stb?.unity ? stb.unity / 1e6 : null,
-    pmDeg: stb?.pm ?? null,
-    minSatMv: minSatMv != null ? +minSatMv.toFixed(1) : null,
-    triodeDevices
-  };
 }
 
 function runPvtSignoffAgent(opts = {}) {
@@ -67,26 +32,24 @@ function runPvtSignoffAgent(opts = {}) {
     return { mode: 'analytical-only', ota: s.ota, margins: ctx.icMarginRows(s, rep) };
   }
 
+  const pdkRoot = findPdkRoot(opts.pdkRoot || opts['pdk-root'], s.node);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ic-signoff-'));
-  const pdkRoot = findPdkRoot(opts.pdkRoot || opts['pdk-root']);
-  const maxIter = Math.max(1, Math.min(5, +(opts.maxIter || 3)));
-  let finalCorners = [], allPass = false, iter = 0;
-
+  const maxIter = Math.max(1, Math.min(5, Math.floor(Number(opts.maxIter || opts['max-iter']) || 3)));
+  const corners = opts.sweep==='full' ? ctx.icCornerList(s) : ctx.icLegacyCorners(s);
+  const history=[];
+  let finalCorners, allPass=false;
   try {
-    const extremes = ctx.icLegacyCorners(s); // TT, FF, SS, FS, SF at extreme rails/temps
-    for (iter = 1; iter <= maxIter; iter++) {
-      finalCorners = extremes.map(cn => {
-        const cs = ctx.icApplyCorner(s, cn);
-        const sim = runCornerNgspice(ngspiceBin, tmpDir, `i${iter}_${cn.name}`, ctx, cs, opts.env, pdkRoot);
-        const powerUw = ctx.icEvaluateOta(cs).powerUw;
-        const pass = sim.gainDb != null && sim.gainDb >= s.ota.targetGain &&
-          sim.gbwMhz != null && sim.gbwMhz >= s.ota.targetGbw &&
-          sim.pmDeg != null && sim.pmDeg >= s.ota.targetPm &&
-          powerUw <= s.ota.targetPower;
-        return { corner: cn.name, vdd: +cn.vdd.toPrecision(4), temp: cn.temp, ...sim, powerUw: +powerUw.toFixed(1), pass };
+    for (let iter=1;iter<=maxIter;iter++) {
+      finalCorners=corners.map((cn,i)=>{
+        const cs=ctx.icApplyCorner(s,cn);
+        const deck=applyPdkToDeck(ctx.icOtaStbDeck(cs),s.node,pdkRoot,cn.name);
+        const run=runNgspiceDeck(ngspiceBin,tmpDir,'iteration-'+iter+'-'+i+'.cir',deck,opts.env);
+        const sim=measureOta(ctx,run,cs);
+        return {corner:cn.name,vdd:cs.values.vdd,temp:cs.values.temp,...sim,...checkOta(sim,s.ota)};
       });
-      allPass = finalCorners.every(c => c.pass);
-      if (allPass) break;
+      allPass=finalCorners.every(c=>c.pass);
+      history.push({iter,ota:{...s.ota},corners:finalCorners,allPass});
+      if(allPass||iter===maxIter||finalCorners.some(c=>c.missing.length))break;
       const worstPm = Math.min(...finalCorners.map(c => c.pmDeg ?? 0));
       const worstGbw = Math.min(...finalCorners.map(c => c.gbwMhz ?? 0));
       const worstGain = Math.min(...finalCorners.map(c => c.gainDb ?? 0));
@@ -101,7 +64,8 @@ function runPvtSignoffAgent(opts = {}) {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 
-  return { mode: 'ngspice-pvt-signoff', allPass, iterations: iter, ota: s.ota, corners: finalCorners };
+  return { mode: 'ngspice-pvt-signoff', allPass, iterations:history.length, ota:history.at(-1).ota, corners:finalCorners, history,
+    node:s.node, model:pdkRoot?'PDK':'Level 1', coverage:corners.length, simulator:ngspiceBin };
 }
 
 if (require.main === module) {

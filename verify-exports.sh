@@ -150,6 +150,7 @@ if command -v ngspice >/dev/null 2>&1; then
   ' "$OUT/circuit.log"
   for cir in "$OUT"/ic_ota_*.cir "$OUT"/ic_study_*_mos.cir "$OUT"/ana_*.cir; do
     base="$(basename "$cir")"
+    rm -f "$OUT/ic-stb.txt"
     (cd "$OUT" && ngspice -b "$base" >"$OUT/${base}.log" 2>&1)
     echo "  ok  ngspice -b $base"
     if [ "$base" = "ic_ota_stb.cir" ] || [ "$base" = "ic_ota_folded_stb.cir" ] || [ "$base" = "ic_ota_telescopic_stb.cir" ]; then
@@ -161,7 +162,7 @@ if command -v ngspice >/dev/null 2>&1; then
         const minG = process.argv[3].includes("folded") ? 30 : 45;
         if (!(g0 > minG && ugf > 10 && pm > 30)) throw new Error(process.argv[3] + " numeric fail: gain=" + g0 + " ugf=" + ugf + " pm=" + pm);
         console.log("  ok  " + process.argv[3] + " numeric: gain=" + g0.toFixed(1) + "dB ugf=" + ugf.toFixed(1) + "MHz pm=" + pm.toFixed(1) + "deg");
-      ' "$OUT/ic-wave.txt" "$ROOT" "$base"
+      ' "$OUT/ic-stb.txt" "$ROOT" "$base"
     fi
   done
 else

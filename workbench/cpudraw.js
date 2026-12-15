@@ -25,7 +25,7 @@ const CpuDraw=(()=>{
     return {type:n.t,width:n.w,a:pin('a','d'),b:pin('b'),c:pin('c'),d:pin('d'),sel:pin('sel','we','en'),value:pr?.v[n.id]||0,addr:pin('r1','addr')};
   }
   const supply=()=>cpuNodes[settings.node]?.vdd||1.8;
-  let lastHit,hover;
+  let lastHit,hover,panel='';
   const isGateTx=n=>n&&!D.child(d,n)&&!['Input','Output','Constant','Slice','Join','SignExt','Assert'].includes(n.t);
   const qa=(s,f)=>root.querySelectorAll(s).forEach(f);
   const bitBtns=(attr,w,val,act)=>Array.from({length:Math.min(w,32)},(_,j)=>{const bi=Math.min(w,32)-1-j,v=(val>>>bi)&1;return '<button '+attr+'="'+bi+'" aria-pressed="'+(bi===act)+'" class="dg-bit'+(bi===act?' dg-on':'')+'" title="B'+bi+' · '+v+' · '+(v?supply():0)+' V" aria-label="Bit '+bi+', '+v+'">'+v+'</button>';}).join('');
@@ -38,7 +38,7 @@ const CpuDraw=(()=>{
     if(radix==='bin') return '0b'+u.toString(2).padStart(Math.min(w,16),'0');
     return '0x'+cpuHex(u).slice(-Math.ceil(w/4));
   }
-  function clear(){live=null;run=null;memory={};cycle=0;pending=null;selWire=null;selSet.clear();history=[];sheetWaves=[];probe=null;message='';}
+  function clear(){live=null;run=null;memory={};cycle=0;pending=null;selWire=null;selSet.clear();history=[];sheetWaves=[];probe=null;peek=null;message='';}
   function remember(){undo.push(JSON.stringify({d,sheet,sel}));if(undo.length>40)undo.shift();redo=[];}
   function syncPpa(){
     try{
@@ -77,8 +77,8 @@ const CpuDraw=(()=>{
     if(keepCpu&&run)refreshBinding();
     draw();
   }
-  function instance(frame,pr){
-    const p=d.find(s=>s.id===frame.id).n.find(n=>n.id===frame.part);
+  function instance(frame,pr,part){
+    const p=part||d.find(s=>s.id===frame.id).n.find(n=>n.id===frame.part);
     if(frame.bit!=null){
       const [a,b,cin]=CmosTx.slice({type:p.t,a:pr.pin(p,'a'),b:pr.pin(p,'b')},frame.bit,'Add');
       return {a,b,cin};
@@ -88,18 +88,18 @@ const CpuDraw=(()=>{
   function drillInto(p,bit){
     const m=bit==null?D.child(d,p):d.find(q=>q.name==='FullAdder');
     if(!m||!probe)return say('Connect the parent sheet first.');
-    const frame={id:sheet,name:get().name,part:p.id,bit,live,mem:memory,cycle,history,sheetWaves,zoom};
+    const frame={id:sheet,name:get().name,part:p.id,bit,live,mem:memory,cycle,history,sheetWaves,zoom,peek};
     const pins=instance(frame,probe);
     navStack.push(frame);
     const saved=run;clear();run=saved;
-    live=pins;memory=frame.mem[p.id]||{};sheet=m.id;sel=0;zoom=1;
+    live=pins;memory=(frame.sheetWaves[frame.peek]?.state||frame.mem)[p.id]||{};sheet=m.id;sel=0;zoom=1;
     draw();
   }
   function popStack(idx){
     const st=navStack[idx];if(!st)return;
     navStack=navStack.slice(0,idx);
     const saved=run;clear();run=saved;
-    ({id:sheet,part:sel,live,mem:memory,cycle,history,sheetWaves,zoom}=st);
+    ({id:sheet,part:sel,live,mem:memory,cycle,history,sheetWaves,zoom,peek}=st);
     if(st.bit!=null)activeBit=st.bit;
     draw();
   }
@@ -127,10 +127,15 @@ const CpuDraw=(()=>{
       {alu_y:(w?.size?w.addr:w?.val)||0,mem_y:w?.f==='L'&&w.size?w.val:0,is_ld:+(w?.f==='L'&&!!w.size)},
       {val:w?.val||0,trap:+!!w?.trap}
     ];
+    if(run?.fullAlu){
+      const op=cpuAluCodes[x?.op]??15;
+      pins[11]={a:x?.a||0,b:[2,6,7].includes(op)?operand&31:operand||0,op};
+    }
     return {pins,srcA,srcB,operand,useImm,f,i,x,m,w};
   }
-  function binding(id,sh){
-    const sim=run?.sim,{pins,f,m,w}=signals(sim),input=pins[id],state={};
+  function binding(id,sh,sim=run?.sim){
+    const {pins,f,m,w}=signals(sim),input=pins[id],state={};
+    if(id===6&&run?.diff&&sim?.cycle===run.diff.cycle&&run.diff.deltas.some(x=>x.k==='EX.imm'))input.word=sim.active.EX.word;
     for(const p of sh.n){
       if(p.t==='RegFile')state[p.id]=sim?.regs||{};
       if(p.t==='ROM'&&id===3)state[p.id]={[input.pc_idx]:f?.word||0};
@@ -151,12 +156,13 @@ const CpuDraw=(()=>{
   function stageLabel(id){
     const {f,i,x,m,w,srcA,srcB,useImm,operand}=signals(run?.sim);
     const [stage,ins]=id>=15?['WB',w]:id===14?['MEM',m]:id>=8?['EX',x]:id>=4?['ID',i]:['IF',f];
+    if(id===6&&run?.diff&&run.sim.cycle===run.diff.cycle&&run.diff.deltas.some(x=>x.k==='EX.imm'))return 'EX · '+x.text;
     let label=stage+' · '+(ins?.text||'idle');
     if(x&&stage==='EX'){
       label+=' · A ← '+srcA+' · B ← '+(useImm?'imm':srcB);
       if(id===11){
         label+=' · A 0x'+cpuHex(x.a)+' · B 0x'+cpuHex(operand)+' · EX 0x'+cpuHex(x.size?x.addr:x.val);
-        if(!['ADD','ADDI','SUB'].includes(x.op))label+=' · AddSub preview';
+        if(!run?.fullAlu&&!['ADD','ADDI','SUB'].includes(x.op))label+=' · AddSub preview';
       }
       if(id===13&&x.f==='S')label+=' · store ← '+srcB;
       if(id===8&&x.f!=='B')label+=' · comparator idle';
@@ -164,7 +170,7 @@ const CpuDraw=(()=>{
     return label;
   }
   const openBound=(cid,sid)=>{navStack=[];gateCpuId=cid;go(sid,true);};
-  const openAlu=()=>openBound(11,1);
+  const openAlu=()=>openCpuGate(11);
   const openBranch=()=>{if(d.some(s=>s.id===4))openBound(8,4);};
   const openHazard=()=>{if(d.some(s=>s.id===5))openBound(7,5);};
   function config(){
@@ -253,9 +259,75 @@ const CpuDraw=(()=>{
     if(b==='stall') return !!s.stall;
     if(b==='branch') return !!s.active.EX?.taken;
     if(b==='trap') return !!s.active.EX?.trap;
+    if(!/^(?:0x)?[a-f0-9]+$/.test(b))return false;
     const pc=parseInt(b,16);
-    return Number.isFinite(pc)&&((s.active.EX?.pc>>>0)===(pc>>>0)||(s.pc>>>0)===(pc>>>0));
+    return Number.isFinite(pc)&&((s.active.EX&&s.active.EX.pc===(pc>>>0))||(s.pc>>>0)===(pc>>>0));
   }
+  // Compare the same edge, including side effects that never reach WB.
+  // Walk upstream only while instance IDs, types and pins still correspond.
+  // A changed connection or a forced sink can differ from its own driver.
+  function traceDifference(diff,s){
+    const first=diff.deltas[0],id=first.id;
+    if(![11,8,7,6].includes(id))return;
+    const sh=blockSheet(id),defs=D.initial();
+    let base=defs.find(q=>q.id===sh.id);
+    if(['FullAlu','ImmGen'].includes(sh.name)){
+      base=D.template(sh.name,sh.id);defs.push(base);
+    }
+    if(!base)return;
+    const {input}=binding(id,sh,s);
+    if(id===6)input.word=s.active.EX.word;
+    const old=D.compile(defs,base.id).evaluate(input),cur=D.compile(d,sh.id).evaluate(input);
+    let part=D.outputs(sh)[0];
+    const seen=new Set();
+    while(part&&!seen.has(part.id)){
+      seen.add(part.id);
+      const ref=base.n.find(q=>q.id===part.id&&q.t===part.t);
+      if(!ref)break;
+      const k=Object.keys(part.i).find(k=>Object.hasOwn(ref.i,k)&&cur.pin(part,k)!==old.pin(ref,k));
+      if(!k)break;
+      diff.pin={name:sh.name+'.'+part.name+'.'+k,wire:part.id+':'+k,
+        actual:cur.pin(part,k),expected:old.pin(ref,k),block:id};
+      if(part.i[k]!==ref.i[k]||part.f?.[k]!=null)break;
+      part=sh.n.find(q=>q.id===D.parseRef(part.i[k]).id);
+    }
+  }
+  function compare(s,g){
+    const deltas=[];
+    function check(k,a,b,id,stage='EX'){
+      if(a!==b)deltas.push({k,actual:a??null,expected:b??null,id,stage});
+    }
+    for(const [stage,id] of [['EX',11],['MEM',14],['WB',16],['ID',4],['IF',3]]){
+      const a=s.active[stage],b=g.active[stage];
+      for(const k of ['pc','word','rd','trap'])check(stage+'.'+k,a?.[k],b?.[k],id,stage);
+    }
+    const a=s.active.EX,b=g.active.EX;
+    if(a||b){
+      const fields={a:9,b:10,imm:6,val:11,taken:8};
+      if(a?.size||b?.size)fields.addr=13;
+      if(a?.taken||b?.taken)fields.target=1;
+      for(const [k,id] of Object.entries(fields))check('EX.'+k,a?.[k],b?.[k],id);
+    }
+    const bus=m=>{
+      const wr=m?.f==='S'&&!m.trap,off=m?.addr&3;
+      return [m?.size?m.addr:null,wr?((1<<m.size)-1)<<off:0,wr?(m.b<<off*8)>>>0:null,m?.val];
+    };
+    const x=bus(s.active.MEM),y=bus(g.active.MEM);
+    ['addr','strb','wdata','value'].forEach((k,i)=>check('MEM.'+k,x[i],y[i],14,'MEM'));
+    check('WB.data',s.commit?.val,g.commit?.val,15,'WB');
+    check('stall',s.stall,g.stall,7);
+    check('redirect',s.redirect,g.redirect,1);
+    check('next_pc',s.pc,g.pc,1);
+    check('bypass',JSON.stringify(s.bypass),JSON.stringify(g.bypass),9);
+    for(const k of ['trap','retired','done'])check(k,s[k],g[k],16,'WB');
+    for(let i=0;i<32;i++)if(s.regs[i]!==g.regs[i])check('x'+i,s.regs[i],g.regs[i],5,'WB');
+    for(let i=0;i<s.mem.length;i++)if(s.mem[i]!==g.mem[i])check('RAM['+i*4+']',s.mem[i],g.mem[i],14,'MEM');
+    if(!deltas.length)return;
+    const first=deltas[0],ins=s.active[first.stage]||g.active[first.stage];
+    return {cycle:s.cycle,pc:ins?.pc,instruction:ins?.text||'Bubble',deltas,
+      operands:[a?.a,a?.f==='R'||a?.f==='B'?a?.b:a?.imm]};
+  }
+  const pretty=v=>v==null?'—':typeof v==='number'?fmt(v):String(v);
   function advance(count,paint=true){
     try{
       const r=prepare();
@@ -264,10 +336,14 @@ const CpuDraw=(()=>{
         if(s.cycle<r.frames.at(-1).sim.cycle){restoreCycle(r,s.cycle+1);s=r.sim;}
         else{
           cpuStepSim(s);cpuStepSim(r.ref);
-          const a=s.active.EX,b=r.ref.active.EX;
-          if(a?.val!==b?.val) r.error='Mismatch at '+cpuHex(a.pc)+' · '+a.text+' produced '+fmt(a.val)+', expected '+fmt(b.val);
-          else if(a?.taken!==b?.taken) r.error='Branch Mismatch at '+cpuHex(a.pc)+' · '+a.text+' taken='+!!a.taken+', expected '+!!b.taken;
-          else if(s.stall!==r.ref.stall) r.error='Hazard Mismatch at cycle '+s.cycle+' · stall='+!!s.stall+', expected '+!!r.ref.stall;
+          const diff=compare(s,r.ref);
+          if(diff){
+            r.diff=diff;
+            try{traceDifference(diff,s);}catch{ /* A custom topology may lack a reference path. */ }
+            const x=diff.deltas[0];
+            r.error='Mismatch at C'+s.cycle+' · '+x.k+' '+pretty(x.actual)+', expected '+pretty(x.expected);
+            panel='diff';
+          }
           record(r);
         }
         if(count>1&&!r.error&&hitBreak(s)){stopped='Breakpoint hit ('+brk+') at cycle '+s.cycle;break;}
@@ -349,7 +425,7 @@ const CpuDraw=(()=>{
       text(12,23,b.name,c,14)+text(12,46,b.active?b.value||'—':'idle')+'<text x="146" y="57" text-anchor="end" font-size="9" fill="var(--muted)">'+(txCnt[b.id]||'')+' ↘</text></g>';}).join('');
     const cur=blocks.find(n=>n.id===sel);
     const info=cur?'<h4>'+cur.name+' ('+(txCnt[cur.id]||'')+')</h4><p>'+esc(cur.active?cur.info||cur.value:'Inactive this cycle')+'</p><div class="ic-actions">'+button('CpuGate','Gate View ↗')+button('CpuTx','Transistors ↗')+button('CpuStk','Stick ↗')+'</div>'+blockPreview(sel):'<h4>Inspect a block</h4><p>Click to inspect; double-click for Gate View.</p>';
-    const boundInfo=run?'<p><small>Active sheets · ALU '+run.alu.fo4+' FO4 / '+run.alu.ge+' GE'+(run.branch?' · Branch '+run.branch.fo4+' FO4':'')+(run.hazard?' · Hazard '+run.hazard.fo4+' FO4':'')+'</small></p>':'';
+    const boundInfo=run?'<p><small>Active sheets · ALU '+(run.fullAlu||run.alu).fo4+' FO4 / '+(run.fullAlu||run.alu).ge+' GE'+(run.branch?' · Branch '+run.branch.fo4+' FO4':'')+(run.hazard?' · Hazard '+run.hazard.fo4+' FO4':'')+'</small></p>':'';
     return {svg:stages+regs+lines+parts,width:1330,height:606,info:info+
       '<div class="ic-actions">'+button('Alu','ALU')+button('Br','Branch',!d.some(s=>s.id===4))+button('Hz','Hazard',!d.some(s=>s.id===5))+'</div>'+boundInfo+
       '<label>ISA<select id="dgISA">'+['RV32I','RV32IM'].map(v=>icOption(v,v,settings.isa)).join('')+'</select></label>'+
@@ -548,7 +624,7 @@ const CpuDraw=(()=>{
     downloadText((sheet?'sheet_'+sheet:'cpu_datapath')+'.svg',out,'image/svg+xml');
   }
   function blockSheet(id){
-    const sid={11:1,8:4,7:5}[id];
+    const sid={11:run?.fullAlu?.s.id||1,8:4,7:5}[id];
     if(sid)return d.find(s=>s.id===sid);
     if(id===6)return d.find(s=>s.name==='ImmGen')||D.template('ImmGen',Math.max(...d.map(q=>q.id))+1);
     const raw='1=NextPC|I,24,50,32,pc|C,24,180,32,four,,4|I,24,300,32,target|I,24,420,1,taken|Add,260,80,32,pc4,a:1;b:2|Mux,500,190,32,mux_pc,a:5;b:3;sel:4|O,740,198,32,next_pc,a:6#2=PCReg|I,24,60,32,next_pc|I,24,200,1,en|Register,280,100,32,pc_reg,d:1;en:2|O,540,108,32,pc,a:3#3=InstrROM|I,24,100,4,pc_idx|ROM,270,100,32,irom,addr:1|O,520,108,32,word,a:2#4=ControlPLA|I,24,80,32,word|Slice,230,80,32,op,a:1,0,7|C,230,210,7,op_br,,99|C,230,320,7,op_ld,,3|Equal,460,110,7,is_br,a:2;b:3|Equal,460,250,7,is_ld,a:2;b:4|Or,690,170,1,ctrl,a:5;b:6|O,910,178,1,br_ld,a:7#5=RegFileUnit|I,24,24,5,rs1|I,24,114,5,rs2|I,24,204,5,rd|I,24,294,32,wd|I,24,384,1,we|RegFile,270,130,32,rf,r1:1;r2:2;wd:3;d:4;we:5|O,540,120,32,a,a:6.a|O,540,220,32,b,a:6.b#9=FwdMuxA|I,24,40,32,reg_a|I,24,150,32,mem_v|I,24,260,32,wb_v|C,24,370,32,zero,,0|I,24,470,2,fwd|Mux4,290,170,32,mux_a,a:1;b:2;c:3;d:4;sel:5|O,540,178,32,op_a,a:6#10=FwdMuxB|I,24,40,32,reg_b|I,24,160,32,imm|I,24,290,1,use_imm|Mux,280,130,32,mux_b,a:1;b:2;sel:3|O,530,138,32,op_b,a:4#12=MulUnit|I,24,60,32,a|I,24,200,32,b|Mul,280,120,32,mul32,a:1;b:2|O,530,128,32,prod,a:3#13=LsuAddr|I,24,60,32,base|I,24,200,32,off|Add,280,120,32,ea,a:1;b:2|O,530,128,32,addr,a:3#14=DataRamUnit|I,24,40,4,addr|I,24,150,32,wdata|I,24,260,1,we|RAM,280,110,32,dmem,addr:1;d:2;we:3|O,530,118,32,rdata,a:4#15=WbMux|I,24,50,32,alu_y|I,24,170,32,mem_y|I,24,290,1,is_ld|Mux,280,130,32,wb_sel,a:1;b:2;sel:3|O,530,138,32,rd_val,a:4#16=RetireUnit|I,24,50,32,val|I,24,170,1,trap|Not,250,170,1,ok,a:2|Register,470,100,32,commit_r,d:1;en:3|O,720,108,32,retired,a:4';
@@ -825,11 +901,18 @@ const CpuDraw=(()=>{
     qa('[data-addpart]',b=>{b.onclick=()=>add(b.dataset.addpart);b.ondragstart=e=>e.dataTransfer.setData('text/plain',b.dataset.addpart);});
     if(!keyBound){
       keyBound=true;
+      window.addEventListener('resize',()=>centerWaves?.());
       document.addEventListener('keyup',e=>{if(e.key==='Alt')showPreview(false);});
       window.addEventListener('blur',()=>{hover=null;showPreview(false);});
       document.addEventListener('keydown',e=>{
         if(!ui('dgBoard')?.getClientRects().length||/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName))return;
         if(e.key==='Alt')showPreview(true);
+        if(e.key==='F10'||e.key==='F8'||e.key==='F9'){
+          e.preventDefault();
+          if(e.key==='F9')showPanel(panel?'':'waves');
+          else ui(e.key==='F8'?'dgRun':gateCpuId?'dgCpuStep':'dgStep')?.click();
+          return;
+        }
         if(e.key==='Escape'&&(pending||sel||selWire)){pending=null;sel=0;selWire=null;draw();}
         else if(sheet&&(e.key==='Delete'||e.key==='Backspace')&&(sel||selWire)){e.preventDefault();deleteSel();}
         else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();restore(e.shiftKey?redo:undo,e.shiftKey?undo:redo);}
@@ -842,33 +925,420 @@ const CpuDraw=(()=>{
     return Object.entries(D.library).map(([k,v])=>group(k,v.split(' ').map(t=>[t,t]))).join('')+
       group('Sheets',d.filter(s=>s.id!==sheet&&D.outputs(s).length>=1).map(s=>['@'+s.id,s.name]));
   }
-  function sheetWaveView(unit){
-    const sigs=unit.s.n.filter(n=>n.t!=='Constant').slice(0,16);
-    const cols=Math.max(1,sheetWaves.length),cw=48,rh=28,lw=110,w=lw+cols*cw+20,h=32+sigs.length*rh;
-    let body='<rect width="'+w+'" height="'+h+'" fill="var(--bg)"/>';
-    for(let c=0;c<cols;c++) body+=text(lw+c*cw+14,18,'C'+sheetWaves[c].cycle,'var(--muted)',11);
-    sigs.forEach((n,row)=>{
-      const y=30+row*rh,bw=D.ports(d,n).width;
-      body+=text(8,y+17,n.name.slice(0,13),'var(--text)',11);
-      if(bw===1){
-        let path='';
-        sheetWaves.forEach((r,c)=>{
-          const x=lw+c*cw,vy=r.v[n.id]?y+5:y+21;
-          path+=(c?'H'+x+'V'+vy:'M'+x+' '+vy)+'H'+(x+cw);
-        });
-        body+='<path d="'+path+'" stroke="'+cyan+'" stroke-width="1.8" fill="none"/>';
-      } else {
-        sheetWaves.forEach((r,c)=>{
-          const x=lw+c*cw;
-          body+='<rect x="'+(x+1)+'" y="'+(y+4)+'" width="'+(cw-2)+'" height="19" rx="3" fill="var(--bg2)" stroke="'+blue+'"/>'+
-            text(x+4,y+17,fmt(r.v[n.id],bw).slice(0,7),cyan,10);
-        });
-      }
+  const prefsKey='pt.digital.debug.1',reportKey='pt.digital.report.1';
+  let prefs={},busy=false,report,notice='',vcd;
+  try{prefs=JSON.parse(store().getItem(prefsKey))||{};}catch{}
+  try{report=JSON.parse(store().getItem(reportKey));}catch{}
+  function persist(){
+    try{store().setItem(prefsKey,JSON.stringify(prefs));}
+    catch{say('Cannot save workspace · export a copy');}
+  }
+  function design(){
+    return JSON.stringify({sheet,node:settings.node,meta:settings.meta,isa:settings.isa,stages:settings.stages,forwarding:settings.forwarding,
+      adder:settings.adder,shifter:settings.shifter,multiplier:settings.multiplier,mhz:settings.targetMhz,
+      program:sheet?undefined:cpuSource(settings),vectors:sheet?history:undefined,
+      design:d.map(s=>({...s,n:s.n.map(({x,y,...p})=>p)}))});
+  }
+  function saveCase(){
+    downloadText('debug.json',JSON.stringify({format:'cpu-debug-1',program:cpuSource(settings),mismatch:run?.diff,
+      settings,schematics:d}),'application/json');
+  }
+  function showPanel(name){
+    panel=name;
+    draw();
+    ui('dgDock')?.scrollIntoView({block:'nearest'});
+  }
+  function difference(){
+    const diff=run.diff;
+    return '<div class="ic-actions"><strong>First mismatch · C'+diff.cycle+' · '+esc(diff.pc==null?'':cpuHex(diff.pc))+' · '+esc(diff.instruction)+'</strong>'+
+      button('AtFail','Go to failure')+button('Before','Previous cycle')+button('Case','Save failing case')+'</div>'+
+      '<p>EX operands · '+diff.operands.map(pretty).join(' / ')+'</p>'+
+      (diff.pin?'<div class="ic-actions">'+button('TracePin','Trace input ↗')+'<strong>'+esc(diff.pin.name)+'</strong> · '+pretty(diff.pin.actual)+' expected '+pretty(diff.pin.expected)+'</div>':'')+
+      icTable(['Signal','Expected','Actual','Changed bits','Inspect'],diff.deltas.map(t=>{
+        const mask=typeof t.actual==='number'&&typeof t.expected==='number'?t.actual^t.expected:0;
+        const bits=Array.from({length:32},(_,i)=>i).filter(i=>mask>>>i&1);
+        return [t.k,pretty(t.expected),pretty(t.actual),bits.join(', ')||'—',blockSheet(t.id)?.name||'CPU'];
+      }));
+  }
+  function bindDiff(){
+    const diff=run.diff;
+    bind('Case',saveCase);
+    bind('TracePin',()=>{
+      moveCpu(diff.cycle);openCpuGate(diff.pin.block);
+      selWire=diff.pin.wire;draw();
+      root.querySelector('[data-wire="'+selWire+'"]')?.scrollIntoView({block:'nearest',inline:'nearest'});
     });
-    root.innerHTML='<div class="ic-actions"><button id="dgBack">Back to schematic</button>'+button('Vcd','Export VCD')+'</div>'+
-      '<div style="overflow:auto"><svg viewBox="0 0 '+w+' '+h+'" style="width:100%;min-width:'+w+'px">'+body+'</svg></div>';
-    bind('Back',draw);
-    bind('Vcd',()=>downloadText(unit.s.name+'.vcd',D.vcd(unit,sheetWaves),'text/plain'));
+    bind('AtFail',()=>{moveCpu(diff.cycle);draw();});
+    bind('Before',()=>{moveCpu(diff.cycle-1);draw();});
+    qa('#dgDock tbody tr',(tr,i)=>{
+      const cell=tr.lastElementChild,title=cell.textContent;
+      cell.innerHTML='<button>'+esc(title)+' ↗</button>';
+      cell.firstChild.onclick=()=>{
+        const x=diff.deltas[i],mask=x.actual^x.expected;
+        moveCpu(diff.cycle);
+        activeBit=mask?31-Math.clz32(mask&-mask):0;
+        openCpuGate(x.id);
+        const out=D.outputs(get())[0];
+        if(out?.i.a){selWire=out.id+':a';draw();}
+      };
+    });
+  }
+  function checks(){
+    const stale=report&&report.input!==design(),j=report?.data;
+    return '<div class="ic-actions"><strong>'+(busy?'Verifying…':stale?'Stale · design or test changed':j?'Last check · '+esc(j.time):'No RTL checks yet')+'</strong>'+
+      (j?button('Report','Save evidence'):'')+'</div><p role="status">'+esc(notice)+'</p>'+
+      (j?Object.entries(j.stages).map(([k,r])=>'<details><summary>'+esc(k+' · '+r.status.toUpperCase()+' · '+(r.version||r.tool))+
+        '</summary><pre>'+esc(r.log||'Tool or testbench unavailable')+'</pre></details>').join('')+
+        '<small>RTL SHA-256 · '+esc(j.rtlSha256)+'<br>Bench SHA-256 · '+esc(j.benchSha256)+'</small>':'')+
+      '<p>Formal proof is separate · use the CPU CLI with --formal.</p>';
+  }
+  async function verify(svCode,tbCode){
+    if(busy)return;
+    const input=design(),id=sheet;
+    busy=true;notice='';
+    try{
+      const sv=svCode(),tb=tbCode();
+      showPanel('checks');
+      const r=await fetch('http://127.0.0.1:8765/verify-sv',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sv,tb})});
+      const data=await r.json();
+      if(!r.ok||!data.stages)throw Error(data.error||'Update the local bridge');
+      report={input,data,sv,tb};
+      const saved=JSON.stringify(report);
+      try{
+        if(saved.length>550000){store().setItem(reportKey,'null');notice='Large report · session only';}
+        else store().setItem(reportKey,saved);
+      }catch{notice='Storage full · save evidence now';}
+    }catch(e){notice=e.message+' · Check node scripts/wb-bridge.cjs';}
+    finally{
+      busy=false;
+      if(ui('dgBoard')){
+        if(!notice&&input!==design())notice='Design changed during verification';
+        if(id===sheet)panel='checks';draw();
+      }
+    }
+  }
+  // Digital VCD uses sparse value changes. Preserve unknowns and the
+  // external timebase rather than assuming one tick per processor cycle.
+  function readVcd(src){
+    const stack=[],signals=[],byId=new Map(),times=[],tokens=src.match(/\S+/g)||[];
+    let scale='ticks',t=0,events=0;
+    for(let i=0;i<tokens.length;i++){
+      let word=tokens[i],value,id;
+      if(word[0]==='$'){
+        if(/^\$(dumpvars|dumpall|dumpon|dumpoff|end)$/.test(word))continue;
+        const end=tokens.indexOf('$end',i+1);
+        if(end<0)throw Error('Missing $end');
+        if(word==='$timescale')scale=tokens.slice(i+1,end).join('');
+        if(word==='$scope')stack.push(tokens[i+2]);
+        if(word==='$upscope')stack.pop();
+        if(word==='$var'){
+          const width=+tokens[i+2],symbol=tokens[i+3],name=tokens[i+4];
+          if(width>=1&&width<=4096&&Number.isInteger(width)&&!['real','realtime','string'].includes(tokens[i+1])){
+            if(signals.length>=5000)throw Error('VCD exceeds 5000 signals');
+            if(!byId.has(symbol))byId.set(symbol,[]);
+            signals.push({label:[...stack,name,...tokens.slice(i+5,end)].join('.'),width,changes:byId.get(symbol)});
+          }
+        }
+        i=end;continue;
+      }
+      if(word[0]==='#'){
+        const next=Number(word.slice(1));
+        if(!Number.isSafeInteger(next)||next<t)throw Error('Invalid VCD time');
+        t=next;
+      }else{
+        if(/^[bB]/.test(word)){value=word.slice(1);id=tokens[++i];}
+        else if(/^[rRsS]/.test(word)){i++;continue;}
+        else{value=word[0];id=word.slice(1);}
+        const list=byId.get(id);
+        if(!list)continue;
+        if(!/^[01xz]+$/i.test(value)||++events>500000)throw Error('Invalid VCD or more than 500k changes');
+        list.push([t,value.toLowerCase()]);
+      }
+      if(times.at(-1)!==t)times.push(t);
+    }
+    if(!events||!signals.length)throw Error('No digital VCD changes found');
+    for(const s of signals)s.read=time=>{
+      let lo=0,hi=s.changes.length;
+      while(lo<hi){const j=(lo+hi)>>1;if(s.changes[j][0]<=time)lo=j+1;else hi=j;}
+      const bits=s.changes[lo-1]?.[1]||'x';
+      return /[xz]/.test(bits)?bits.toUpperCase():s.width>32?BigInt('0b'+bits):parseInt(bits,2);
+    };
+    return {signals,times,scale,pos:0,list:signals.slice(0,8).map(s=>s.label)};
+  }
+  function waveValue(v,w,mode){
+    if(v==null)return '—';
+    if(typeof v==='string')return v;
+    const n=BigInt.asUintN(w,BigInt(v));
+    if(mode==='signed')return String(BigInt.asIntN(w,n));
+    if(mode==='dec')return String(n);
+    if(mode==='ascii'){
+      const bytes=n.toString(16).padStart(Math.ceil(w/8)*2,'0').match(/../g);
+      return bytes.map(b=>{const c=parseInt(b,16);return c>=32&&c<127?String.fromCharCode(c):'·';}).join('');
+    }
+    return mode==='bin'?n.toString(2).padStart(w,'0'):n.toString(16).toUpperCase().padStart(Math.ceil(w/4),'0');
+  }
+  const cpuMode=()=>!sheet||!!(gateCpuId&&run&&live);
+  let selected='',search='',marker=null,peek=null,vertical=0,centerWaves;
+  function catalog(cpu,list){
+    const rows=[],wanted=sheet?[...list,currentPath()]:list;
+    function add(label,width,read,jump){
+      rows.push({label,width,read,jump});
+    }
+    // Each path caches one evaluation per frame, shared by its probes.
+    function visit(sh,path,load,jump,parents=[]){
+      if(!sh||parents.includes(sh.id)||rows.length>=3000)return;
+      const cache=new WeakMap();
+      let compiled;
+      const evalAt=f=>{
+        if(!cache.has(f)){
+          const {input,state}=load(f);
+          compiled??=D.compile(d.includes(sh)?d:[...d,sh],sh.id);
+          cache.set(f,{pr:compiled.evaluate(input,state),state});
+        }
+        return cache.get(f);
+      };
+      for(const n of sh.n){
+        const label=path+'.'+n.name,{width,outs,pins}=D.ports(d,n);
+        function locate(pin){
+          jump();sel=n.id;selSet=new Set([sel]);selWire=pin?n.id+':'+pin:null;draw();
+          root.querySelector('g[data-id="'+n.id+'"]')?.scrollIntoView({block:'nearest',inline:'nearest'});
+        }
+        if(D.child(d,n)||n.t==='RegFile')for(const [k,w] of Object.entries(outs))add(label+'.'+k,w,f=>evalAt(f).pr.vo[n.id][k],()=>locate());
+        else add(label,width,f=>evalAt(f).pr.v[n.id],()=>locate());
+        for(const [k,w] of Object.entries(pins))add(label+':'+k,w,f=>evalAt(f).pr.pin(n,k),()=>locate(k));
+        // Retain probed bit slices when the user goes back up the hierarchy.
+        if(n.t==='Add'){
+          const fa=d.find(t=>t.name==='FullAdder');
+          const bits=new Set(wanted.filter(k=>k.startsWith(label+'[')).map(k=>parseInt(k.slice(label.length+1),10)));
+          for(const bit of bits)if(fa&&bit>=0&&bit<n.w){
+            visit(fa,label+'['+bit+']/FullAdder',f=>({
+              input:instance({id:sh.id,part:n.id,bit},evalAt(f).pr,n),state:{}
+            }),()=>{jump();drillInto(n,bit);},[...parents,sh.id]);
+          }
+        }
+        const child=D.child(d,n);
+        if(child)visit(child,label+'/'+child.name,f=>{
+          const {pr,state}=evalAt(f);
+          return {input:Object.fromEntries(Object.keys(n.i).map(k=>[k,pr.pin(n,k)])),state:state[n.id]||{}};
+        },()=>{jump();drillInto(n);},[...parents,sh.id]);
+      }
+    }
+    if(!cpu){
+      const parent=navStack[0],sh=parent?d.find(t=>t.id===parent.id):get();
+      visit(sh,sh.name,f=>f,()=>{if(navStack.length)popStack(0);});
+      return rows;
+    }
+    const arch=id=>()=>{go(0);select(id);};
+    Object.entries(cpuSignals).forEach(([name,w],j)=>add('CPU.'+name,w,f=>f.wave?.[j],[2,11,7,1,14,13,16,5,15,16].map(arch)[j]));
+    for(let j=0;j<32;j++)add('Registers.x'+j,32,f=>f.sim.regs[j],arch(5));
+    for(const [k,w,id,read] of [
+      ['a',32,9,s=>s.active?.EX?.a],['b',32,10,s=>signals(s).operand],['result',32,11,s=>s.active?.EX?.val],
+      ['expected',32,11,(_,g)=>g.active?.EX?.val],['taken',1,8,s=>+!!s.active?.EX?.taken],
+      ['store_data',32,14,s=>s.active?.MEM?.f==='S'?s.active.MEM.b:null],
+      ['fwdA',2,9,s=>signals(s).pins[9].fwd],['fwdB',2,10,s=>['RF','MEM','WB'].indexOf(signals(s).srcB)]
+    ])add('CPU.'+k,w,f=>read(f.sim,f.ref),arch(id));
+    for(let i=1;i<=16;i++){
+      const sh=blockSheet(i);
+      if(sh)visit(sh,sh.name,f=>binding(i,sh,f.sim),()=>openCpuGate(i));
+    }
+    return rows;
+  }
+  function currentPath(){
+    return navStack.map(a=>a.name+'.'+d.find(s=>s.id===a.id).n.find(n=>n.id===a.part).name+
+      (a.bit==null?'':'['+a.bit+']')+'/').join('')+get().name;
+  }
+  function wavePanel(box){
+    const ext=panel==='vcd'?vcd:null,cpu=cpuMode();
+    const series=ext?ext.times:cpu?run?.frames||[]:navStack[0]?.sheetWaves||sheetWaves;
+    const n=series.length;
+    const index=ext?ext.pos:cpu?n?run.sim.cycle-series[0].sim.cycle:0:navStack[0]?.peek??peek??Math.max(0,n-1);
+    const time=i=>ext?series[i]:cpu?series[i].sim.cycle:series[i].cycle;
+    const area=ext?'import':cpu?'cpu':'sheet'+(navStack[0]?.id||sheet);
+    const all=ext?ext.signals:catalog(cpu,prefs[area]?.list||[]);
+    const state=ext||(prefs[area]??={list:all.slice(0,10).map(s=>s.label)});
+    const list=state.list,rows=list.map(k=>all.find(s=>s.label===k)).filter(Boolean);
+    const active=rows.find(s=>s.label===selected)||rows[0];
+    const mode=prefs.mode||'hex',count=prefs.count||10,start=Math.max(0,Math.min(n-count,index-(count>>1)));
+    const cols=Array.from({length:Math.min(count,n)},(_,i)=>i+start);
+    const value=(s,i)=>{try{return s.read(series[i]);}catch{return null;}};
+    const refresh=()=>{persist();wavePanel(box);};
+    const jump=i=>{
+      if(i<0||i>=n)return;
+      if(ext)ext.pos=i;
+      else if(cpu)moveCpu(time(i));
+      else{if(navStack.length)popStack(0);peek=i;}
+      draw();
+    };
+    const opt=(v,t,a)=>icOption(v,t,a);
+    const group=state.groups||{};
+    const at=n?time(index):0,unit=ext?ext.scale:'cycles';
+    const readout=marker?.area===area?' · B '+marker.time+' · Δ '+Math.abs(at-marker.time)+' '+unit:'';
+    box.innerHTML='<div class="ic-actions">'+button('Signals',prefs.hide?'Show signals':'Signals')+
+      '<strong id="cpuAt">'+(ext?'Event '+at+' of ': 'Cycle '+at+' of ')+(n?time(n-1):0)+esc(ext?' × '+unit:'')+'</strong>'+
+      button('Prev','◀',index<=0)+button('Next','▶',index>=n-1)+button('Mark','Set B',!n)+'<small>'+esc(readout)+'</small>'+
+      '<select id="dgFormat" aria-label="Waveform radix">'+['hex','bin','dec','signed','ascii'].map(k=>opt(k,k.toUpperCase(),mode)).join('')+'</select>'+
+      button('In','Zoom +',count<=3)+button('Out','Zoom −',count>=64)+button('All','Fit')+
+      button('Rise','↑ Rise')+button('Fall','↓ Fall')+button('Change','Next change')+
+      (!cpu&&!ext?button('Live','Live',peek==null&&navStack[0]?.peek==null):'')+'</div>'+
+      '<div class="dg-scope"><div id="dgSignalsList" '+(prefs.hide?'hidden':'')+'><input type="search" placeholder="Filter signals" aria-label="Find signal" id="dgFilter">'+
+      '<div id="dgTree"></div></div><div class="dg-traces"><div class="ic-actions"><small id="dgTraceInfo"></small>'+
+      '<select id="dgGroups" aria-label="Signal group"><option value="">Groups</option>'+Object.keys(group).map(k=>opt(k,k,'')).join('')+'</select>'+
+      button('StoreGroup','Save group')+button('Empty','Clear')+'</div>'+
+      '<input aria-label="Pan waveform" id="dgPan" type="range" min="0" max="'+Math.max(0,n-1)+'" value="'+index+'">'+
+      '<div id="dgGraph"></div></div></div>';
+    const hint=t=>ui('dgTraceInfo').textContent=t;
+    hint(!n?'Step to capture values':active?active.label+' · '+waveValue(value(active,index),active.width,mode):'Choose signals to display');
+    function add(s){
+      if(!list.includes(s.label))list.push(s.label);
+      selected=s.label;refresh();
+    }
+    const tree=ui('dgTree'),filter=ui('dgFilter');
+    filter.value=search;
+    function fill(){
+      tree.innerHTML='';
+      const nodes=new Map();
+      for(const s of all){
+        if(!s.label.toLowerCase().includes(search.toLowerCase()))continue;
+        const j=s.label.lastIndexOf('.'),name=s.label.slice(0,j);
+        if(!nodes.has(name)){
+          const node=document.createElement('details');
+          node.innerHTML='<summary>'+esc(name||'Top')+'</summary>';
+          node.open=!!search||name===(state.folder||all[0]?.label.split('.')[0]);
+          node.querySelector('summary').onclick=()=>{state.folder=node.open?'':name;};
+          tree.append(node);nodes.set(name,node);
+        }
+        const el=document.createElement('button');
+        el.textContent=(list.includes(s.label)?'✓ ':'+ ')+s.label.slice(j+1)+' ['+s.width+']';
+        el.onclick=()=>add(s);nodes.get(name).append(el);
+      }
+    }
+    fill();filter.oninput=()=>{search=filter.value;fill();};
+    const graph=ui('dgGraph');
+    if(prefs.height)graph.style.height=prefs.height+'px';
+    const stamp=i=>'<th data-i="'+i+'" '+(i===index?'class="dg-now"':'')+'>'+time(i)+'</th>';
+    graph.innerHTML='<table><thead><tr><th>Signal · '+(ext?'event time':'cycle')+'</th>'+cols.map(stamp).join('')+'</tr></thead><tbody>'+
+      rows.map((s,r)=>{
+        let prev=start?value(s,start-1):null;
+        return '<tr data-r="'+r+'" class="'+(active===s?'dg-focus':'')+'"><th draggable="true"><button data-drop title="Remove">×</button><button data-pick title="Select signal">'+esc(s.label)+'</button>'+
+          (s.jump?'<button data-jump title="Locate in schematic">↗</button>':'')+'</th>'+
+          cols.map(i=>{
+            const v=value(s,i),str=waveValue(v,s.width,mode);
+            const cell=s.width===1&&v!=null&&typeof v!=='string'?'<svg viewBox="0 0 80 26" preserveAspectRatio="none"><path d="M0 '+(prev?4:22)+'V'+(v?4:22)+'H80" stroke="currentColor" stroke-width="2" fill="none"/></svg>':esc(str);
+            prev=v;
+            return '<td data-i="'+i+'" class="'+(i===index?'dg-now ':'')+(marker?.area===area&&time(i)===marker.time?'dg-mark ':'')+(typeof v==='string'?'dg-x':'')+
+              '" title="'+esc(str)+'">'+cell+'</td>';
+          }).join('')+'</tr>';
+      }).join('')+'</tbody></table>';
+    graph.onpointerup=()=>{prefs.height=graph.offsetHeight;persist();};
+    graph.onscroll=()=>{vertical=graph.scrollTop;};
+    const focused=graph.querySelector('.dg-focus');
+    graph.scrollTop=focused&&focused.offsetTop>=vertical+graph.clientHeight?focused.offsetTop-70:vertical;
+    const cell=graph.querySelector('.dg-now');
+    const center=()=>{if(cell)graph.scrollLeft=Math.max(0,cell.offsetLeft-(graph.clientWidth+cell.parentElement.firstChild.offsetWidth)/2);};
+    center();centerWaves=center;
+    graph.onclick=e=>{
+      const tr=e.target.closest('[data-r]'),s=tr&&rows[+tr.dataset.r],col=e.target.closest('[data-i]');
+      if(s)selected=s.label;
+      if(col)jump(+col.dataset.i);
+      else if(s){
+        if(e.target.hasAttribute('data-jump'))return s.jump();
+        if(e.target.hasAttribute('data-drop'))list.splice(list.indexOf(s.label),1);
+        refresh();
+      }
+    };
+    let drag;
+    qa('#dgGraph [data-r]',tr=>{
+      tr.ondragstart=()=>{drag=rows[+tr.dataset.r].label;};
+      tr.ondragover=e=>e.preventDefault();
+      tr.ondrop=e=>{
+        e.preventDefault();if(!drag)return;
+        const to=list.indexOf(rows[+tr.dataset.r].label);
+        list.splice(list.indexOf(drag),1);list.splice(to,0,drag);drag=null;refresh();
+      };
+    });
+    bind('Pan',e=>jump(+e.target.value),'onchange');
+    bind('Prev',()=>jump(index-1));bind('Next',()=>jump(index+1));
+    bind('Live',()=>{if(navStack.length)popStack(0);peek=null;draw();});
+    bind('Mark',()=>{marker=marker?.time===at&&marker.area===area?null:{time:at,area};refresh();});
+    bind('Signals',()=>{prefs.hide=!prefs.hide;refresh();});
+    bind('Format',e=>{prefs.mode=e.target.value;refresh();},'onchange');
+    for(const [k,c] of [['In',count>>1],['Out',count*2],['All',Math.floor((graph.clientWidth-190)/75)]])
+      bind(k,()=>{prefs.count=Math.max(3,Math.min(64,c));refresh();});
+    for(const k of ['Rise','Fall','Change'])bind(k,()=>{
+      if(!active||!n)return;
+      let a=value(active,index);
+      for(let i=index+1;i<n;i++){
+        const b=value(active,i);
+        if(k==='Change'?a!==b:k==='Rise'?a===0&&b===1:a===1&&b===0)return jump(i);
+        a=b;
+      }
+      hint('No later transition · '+active.label);
+    });
+    bind('Empty',()=>{state.list=[];refresh();});
+    bind('StoreGroup',()=>{
+      const name=prompt('Signal group name')?.trim();
+      if(!name||name==='__proto__')return;
+      group[name]=list.slice();state.groups=group;refresh();
+    });
+    bind('Groups',e=>{if(e.target.value)state.list=group[e.target.value].slice();refresh();},'onchange');
+  }
+  function dock(){
+    const cpu=cpuMode(),diff=cpu&&run?.diff;
+    if(panel==='diff'&&!diff)panel='';
+    const layout=root.querySelector('.dg-layout'),info=layout.querySelector('.dg-info');
+    if(prefs.width)info.style.flexBasis=prefs.width+'px';
+    if(prefs.closed)info.hidden=true;
+    layout.classList.toggle('dg-short',!!panel);
+    const bar=(id,name)=>'<button id="dg'+id+'" aria-pressed="'+(panel===id)+'">'+name+'</button>';
+    layout.insertAdjacentHTML('afterend','<section id="dgDock"><div class="ic-actions">'+bar('waves','Waveforms')+
+      (diff?bar('diff','Mismatch · C'+diff.cycle):'')+bar('checks','Verification')+
+      (vcd?bar('vcd','VCD · '+esc(vcd.name)):'')+button('LoadVcd','Open VCD')+'<input hidden type="file" id="dgVcdFile" accept=".vcd">'+
+      button('Info',info.hidden?'Show inspector':'Hide inspector')+
+      (panel?'<button id="'+(cpu?'cpuBack':'dgBack')+'">Close panel</button>':'')+
+      '</div><div id="dgContent" '+(panel?'':'hidden')+'></div></section>');
+    const box=ui('dgContent');
+    for(const tab of ['waves','checks','diff','vcd'])bind(tab,()=>showPanel(panel===tab?'':tab));
+    bind('Info',()=>{prefs.closed=!info.hidden;persist();draw();});
+    bind('LoadVcd',()=>ui('dgVcdFile').click());
+    bind('VcdFile',async e=>{
+      const file=e.target.files[0];if(!file)return;
+      try{
+        if(file.size>8000000)throw Error('Choose a VCD under 8 MB');
+        const src=await file.text();
+        if(!e.target.isConnected)return;
+        vcd={...readVcd(src),name:file.name};marker=null;search='';showPanel('vcd');
+      }catch(err){say(err.message);e.target.value='';}
+    },'onchange');
+    if(panel){
+      ui(cpu?'cpuBack':'dgBack').onclick=()=>{panel='';peek=null;draw();};
+      if(panel==='diff'){box.innerHTML=difference();bindDiff();}
+      else if(panel==='checks'){
+        box.innerHTML=checks();
+        bind('Report',()=>downloadText('verification.json',JSON.stringify(report,null,2),'application/json'));
+      }else wavePanel(box);
+    }
+    if(sheet&&probe&&(selWire||find(sel))){
+      info.insertAdjacentHTML('afterbegin',button('Watch','＋ Add to waves'));
+      bind('Watch',()=>{
+        const [id,pin]=selWire?selWire.split(':'):[sel],n=find(+id);
+        const port=D.ports(d,n);
+        const suffix=pin?':'+pin:D.child(d,n)||n.t==='RegFile'?'.'+Object.keys(port.outs)[0]:'';
+        selected=currentPath()+'.'+n.name+suffix;
+        const area=cpu?'cpu':'sheet'+(navStack[0]?.id||sheet);
+        const state=prefs[area]??={list:[]};
+        if(!state.list.includes(selected))state.list.push(selected);
+        prefs.hide=false;search='';persist();showPanel('waves');
+      });
+    }
+    info.insertAdjacentHTML('beforebegin','<div id="dgSplit" role="separator" aria-label="Resize inspector" aria-orientation="vertical"></div>');
+    const split=ui('dgSplit');split.hidden=info.hidden;
+    split.onpointerdown=e=>{split.setPointerCapture(e.pointerId);};
+    split.onpointermove=e=>{
+      if(!split.hasPointerCapture(e.pointerId))return;
+      prefs.width=Math.max(174,Math.min(420,layout.getBoundingClientRect().right-e.clientX));
+      info.style.flexBasis=prefs.width+'px';
+    };
+    split.onlostpointercapture=persist;
   }
   function controls(unit){
     const s=get();
@@ -940,46 +1410,48 @@ const CpuDraw=(()=>{
         const f=e.target.files[0];
         if(!f)return;
         if(f.size>1048576)throw Error('File exceeds 1 MiB');
-        const loaded=D.validate(JSON.parse(await f.text()));
-        change(()=>{d=loaded;sheet=1;sel=0;navStack=[];gateCpuId=0;});
+        const data=JSON.parse(await f.text()),saved=data?.format==='cpu-debug-1';
+        const loaded=D.validate(saved?data.schematics:data);
+        if(saved){
+          const {isa,stages,forwarding}=data.settings;
+          cpuCreateSim(data.program,forwarding,stages,isa);
+          Object.assign(settings,{asm:data.program,isa,stages,forwarding:!!forwarding});
+          cpuSimObj=null;brk='';
+        }
+        change(()=>{d=loaded;sheet=saved?0:1;sel=0;navStack=[];gateCpuId=0;});
+        if(saved)advance(4096);
       }catch(err){say(err.message);}
     },'onchange');
     for(const [k,z] of [['Fit',0],['Plus',.25],['Minus',-.25]]) bind(k,()=>{zoom=z?Math.max(.5,Math.min(4,zoom+z)):1;draw();});
     for(const [k,v] of [['Crit',()=>showCrit=!showCrit],['Reset',clear],['UseInputs',()=>live=null],['XrayBtn',()=>xray=!xray]]) bind(k,()=>{v();draw();});
     for(const [k,f] of [['Top',()=>go(0)],['Alu',openAlu],['Br',openBranch],['Hz',openHazard],['CpuGate',()=>openCpuGate(sel)],['CpuTx',()=>openCpuTx(sel)],['CpuStk',()=>openCpuTx(sel,true)]]) bind(k,f);
-    const openCpuW=()=>{cpuWaveView(root,{...run.sim,waves:run.waves});ui('cpuBack').textContent='Back to schematic';ui('cpuBack').onclick=draw;};
-    bind('Wave',()=>sheet?sheetWaveView(unit):openCpuW());
+    bind('Wave',()=>showPanel('waves'));
     bind('Radix',e=>{radix=e.target.value;draw();},'onchange');
     bind('Svg',exportSvg);
     bind('Locate',()=>{sheet=fault.sheet;sel=fault.part;clear();draw();});
     bind('Step',()=>{
       if(!sheet)return advance(1);
-      sheetWaves.push({cycle,v:{...probe.v}});
+      const input=Object.fromEntries(D.inputs(s).map(n=>[n.name,n.v]));
+      sheetWaves.push({cycle,v:{...probe.v},input,state:memory});
       if(sheetWaves.length>256) sheetWaves.shift();
-      history.push(Object.fromEntries(D.inputs(s).map(n=>[n.name,n.v])));
+      history.push(input);
       memory=probe.next;cycle++;message='';draw();
     });
     bind('Run',()=>advance(4096));
     bind('Program',()=>cpuGo('sim'));
     bind('Layer',e=>{layer=e.target.value;draw();},'onchange');
-    const svCode=()=>sheet?unit.rtl():cpuRtl(settings,{alu:run.alu,branch:run.branch,hazard:run.hazard});
+    const svCode=()=>sheet?unit.rtl():cpuRtl(settings,run);
     const tbCode=()=>sheet?D.bench(unit,history):cpuBench(settings,cpuSource(settings));
     bind('Rtl',()=>downloadText((sheet?'sheet_'+sheet:'rv32i_core')+'.sv',svCode(),'text/plain'));
     bind('Tb',()=>{try{downloadText(sheet?'tb_sheet.sv':'tb_rv32i.sv',tbCode(),'text/plain');}catch(e){say(e.message);}});
     bind('Vcd',()=>downloadText(sheet?s.name+'.vcd':'schematic.vcd',sheet?D.vcd(unit,sheetWaves):cpuVcd(run.waves,run.sim.cycle-run.waves.length+1),'text/plain'));
-    bind('Bridge',async()=>{
-      try{
-        const r=await fetch('http://127.0.0.1:8765/verify-sv',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sv:svCode(),tb:tbCode(),name:sheet?'sheet_'+sheet:'rv32i_core'})});
-        const j=await r.json();
-        say((j.ok?'RTL PASS':'RTL FAIL')+' ('+(j.tool||'bridge')+') · '+(j.summary||j.error||''));
-      }catch{say('Local bridge offline · start with: node scripts/wb-bridge.cjs --port 8765');}
-    });
-    bind('JumpErr',()=>{if(run?.waves?.length)openCpuW();});
+    bind('Bridge',()=>verify(svCode,tbCode));
+    bind('JumpErr',()=>showPanel('diff'));
     if(sheet)inspector();
     board();
   }
   function draw(){
-    hover=null;
+    hover=null;centerWaves=null;
     const word=root.querySelector('.dg-word'),wx=word?.scrollLeft||0;
     const old=ui('dgScroll'),sx=old?.scrollLeft||0,sy=old?.scrollTop||0;
     const top=!sheet,s=get();
@@ -987,7 +1459,7 @@ const CpuDraw=(()=>{
     let unit;
     try{
       if(top)prepare();
-      else{unit=D.compile(d,sheet);probe=unit.evaluate(live||{},memory);}
+      else{unit=D.compile(d,sheet);const snap=sheetWaves[peek];probe=unit.evaluate(snap?.input||live||{},snap?.state||memory);}
     }catch(e){fault=e;if(top)run=null;}
     const map=top?cpuMap():sheetMap(unit);
     const sim=top?run?.sim:null,assertErr=!top&&probe?.failed?.length?'Assert failed: '+probe.failed.join(', '):'',err=fault?.message||(top&&run?.error)||assertErr;
@@ -1001,18 +1473,18 @@ const CpuDraw=(()=>{
       '<button id="dgXrayBtn" '+onCls(xray)+'>X-Ray</button>'+
       (!top&&gateCpuId?'<button id="dgCpuStep">Step CPU ⏭</button><small class="u-mut">C'+(run?.sim?.cycle||0)+' · '+esc(stageLabel(gateCpuId))+'</small>':'')+'</div>';
     const pills='<div class="ic-actions"><small>Sheets:</small>'+[[0,'CPU'],...d.map(x=>[x.id,x.name])].map(([id,nm])=>'<button data-go="'+id+'" '+onCls(id===sheet)+'>'+esc(nm)+'</button>').join('')+'</div>';
-    const stimBar=!top&&!live?D.inputs(s).slice(0,6).map(n=>n.w===1?'<button data-stim="'+n.id+'">'+esc(n.name)+'='+n.v+'</button>':'<label>'+esc(n.name)+'<input data-stim="'+n.id+'" style="width:68px" value="'+n.v+'"></label>').join(''):'';
+    const stimBar=!top&&!live&&peek==null?D.inputs(s).slice(0,6).map(n=>n.w===1?'<button data-stim="'+n.id+'">'+esc(n.name)+'='+n.v+'</button>':'<label>'+esc(n.name)+'<input data-stim="'+n.id+'" style="width:68px" value="'+n.v+'"></label>').join(''):'';
     const tpls=[['','+ Template…'],['Ripple4','4-bit Ripple Adder'],['Bht2','2-bit Branch Predictor'],['RegBench','32x32 RegFile ALU'],['ImmGen','RV32I ImmGen'],['FullAlu','Full RV32I ALU']].map(([v,l])=>'<option value="'+v+'">'+l+'</option>').join('');
     root.innerHTML=lvlBar+pills+'<div class="ic-actions dg-tools"><select aria-label="Schematic sheet" id="dgSelect">'+sheets+'</select>'+(top?'':button('Top','CPU'))+button('New','New sheet')+
       '<select aria-label="Starter template" id="dgTpl">'+tpls+'</select>'+
       button('Undo','Undo',!undo.length)+button('Redo','Redo',!redo.length)+button('Save','Save sheets')+button('Json','JSON')+button('Import','Import')+'<input hidden type="file" id="dgFile" accept=".json">'+
-      button('Svg','SVG')+button('Rtl','SystemVerilog',!!fault)+button('Tb',top?'Golden TB':'Testbench',!!fault||!!live)+button('Bridge','Verify SV',!!fault)+'</div>'+
-      '<div class="ic-bar">'+(live?button('UseInputs','Test inputs'):'')+button('Reset','Reset')+button('Step',top?'Step':'Clock ↑',!!err||sim?.done||!!live||cycle>=4096)+
+      button('Svg','SVG')+button('Rtl','SystemVerilog',!!fault)+button('Tb',top?'Golden TB':'Testbench',!!fault||!!live)+button('Bridge',busy?'Checking…':'Verify SV',!!fault||busy||!!live)+'</div>'+
+      '<div class="ic-bar">'+(live?button('UseInputs','Test inputs'):'')+button('Reset','Reset')+button('Step',top?'Step':'Clock ↑',!!err||sim?.done||!!live||peek!=null||cycle>=4096)+
       (top?button('Run','Run & compare',!!err||sim?.done)+'<input id="dgBrk" aria-label="Breakpoint" placeholder="Break: 0xPC|stall|branch" style="width:140px" value="'+esc(brk)+'">'+
         button('Program','Program')+button('Wave','Waves',!sim?.cycle)+button('Vcd','VCD',!sim?.cycle)+'<select aria-label="Wire layer" id="dgLayer">'+['all','data','control','bypass'].map(v=>icOption(v,v+' wires',layer)).join('')+'</select>'
-        :button('Wave','Waves',!sheetWaves.length)+button('Vcd','VCD',!sheetWaves.length))+
+        :button('Wave','Waves',!sheetWaves.length&&!gateCpuId)+button('Vcd','VCD',!sheetWaves.length))+
       '<select aria-label="Number radix" id="dgRadix">'+[['hex','Hex'],['dec','Dec'],['signed','Signed'],['bin','Bin']].map(([v,l])=>icOption(v,l,radix)).join('')+'</select>'+
-      '<strong>'+(top?'Cycle '+(sim?.cycle||0):'Clock '+cycle)+'</strong><output id="dgNote" '+(err?'role="alert"':'aria-live="polite"')+'>'+esc(message||status)+'</output>'+
+      '<strong>'+(top?'Cycle '+(sim?.cycle||0):peek!=null?'History C'+sheetWaves[peek].cycle:'Clock '+cycle)+'</strong><output id="dgNote" '+(err?'role="alert"':'aria-live="polite"')+'>'+esc(message||status)+'</output>'+
       (top&&run?.error&&run?.waves?.length?button('JumpErr','Inspect mismatch'):'')+(fault?.part?button('Locate','Locate'):'')+'</div>'+
       (stimBar?'<div class="ic-actions" style="margin:0 0 8px"><small>Inputs:</small>'+stimBar+'</div>':'')+
       '<div class="dg-layout">'+(top?'':'<aside class="dg-parts">'+palette()+'</aside>')+
@@ -1021,9 +1493,10 @@ const CpuDraw=(()=>{
       '<div id="dgScroll"><svg id="dgBoard" aria-label="Digital schematic" style="width:'+zoom*100+'%;min-width:'+Math.round((top?915:640)*zoom)+'px" viewBox="0 0 '+map.width+' '+map.height+'">'+
       '<defs><marker id="dgArrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="4" markerHeight="4" orient="auto"><path d="M0 0L10 5L0 10Z" fill="context-stroke"/></marker></defs>'+
       map.svg+'</svg></div><div id="dgXray" class="dg-xray" hidden></div></section><aside class="dg-info">'+map.info+'</aside></div>'+
-      '<p>'+(top?'Editable AddSub (1), BranchCmp (4), HazardUnit (5). Run compares EX, branch and stall against the golden core.':
+      '<p>'+(top?'F8 Run · F9 Waves · F10 Step · Compares pipeline, control, registers and memory each cycle.':
       'Registers, counters and RAM share the rising edge; ROM is combinational. Critical path FO4/GE updates live.')+'</p>';
     controls(unit);
+    dock();
     if(top||gateCpuId)timeline(at=>{moveCpu(at);draw();});
     const bar=root.querySelector('.dg-word');
     if(bar){

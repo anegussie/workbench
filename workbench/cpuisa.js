@@ -162,6 +162,7 @@ function cpuMemory(sim,e) {
   return e;
 }
 
+const cpuAluCodes={ADD:0,ADDI:0,SUB:1,SLL:2,SLLI:2,SLT:3,SLTI:3,SLTU:4,SLTIU:4,XOR:5,XORI:5,SRL:6,SRLI:6,SRA:7,SRAI:7,OR:8,ORI:8,AND:9,ANDI:9};
 // Each displayed row describes the work performed during one clock cycle.
 function cpuStepSim(s) {
   if (s.done) return s;
@@ -183,7 +184,7 @@ function cpuStepSim(s) {
   s.regA=xi?s.regs[xi.rs1]||0:0; // EX register port before forwarding and WB
   const ex=xi?cpuExecute(xi,read(xi.rs1,'A'),read(xi.rs2,'B')):null;
   if (s.fullAlu && ex) {
-    const code={ADD:0,ADDI:0,SUB:1,SLL:2,SLLI:2,SLT:3,SLTI:3,SLTU:4,SLTIU:4,XOR:5,XORI:5,SRL:6,SRLI:6,SRA:7,SRAI:7,OR:8,ORI:8,AND:9,ANDI:9}[ex.op];
+    const code=cpuAluCodes[ex.op];
     if (code!=null) {
       const rhs=ex.f==='R'?ex.b:ex.imm;
       ex.val=s.fullAlu(ex.a,(code===2||code===6||code===7)?rhs&31:rhs,code);

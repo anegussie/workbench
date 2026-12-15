@@ -308,7 +308,14 @@ const Digital=(()=>{
         }
         for(const n of s.n){
           const {t,id,i,w}=n,y='n'+id;
-          const pin=k=>{const r=parseRef(i[k]),a=s.n.find(x=>x.id===r.id),ok=a?Object.keys(ports(d,a).outs):[];
+          const forced={};
+          for(const [k,bits] of Object.entries(ports(d,n).pins)){
+            if(n.f&&Object.hasOwn(n.f,k)){
+              forced[k]='stuck_'+id+'_'+k;
+              lines.push('wire ['+(bits-1)+':0] '+forced[k]+'='+bits+"'d"+(n.f[k]?mask(bits):0)+';');
+            }
+          }
+          const pin=k=>{if(forced[k])return forced[k];const r=parseRef(i[k]),a=s.n.find(x=>x.id===r.id),ok=a?Object.keys(ports(d,a).outs):[];
             return ok.length>1?'n'+r.id+'_'+(r.out||ok[0]):'n'+r.id;};
           const a=i.a!=null?pin('a'):'',b=i.b!=null?pin('b'):'';
           let expr=expressions[t]?.replaceAll('A',a).replaceAll('B',b);

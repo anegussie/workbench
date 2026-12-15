@@ -98,6 +98,26 @@ function check(name, cond, detail = '') {
       body: JSON.stringify({ spec: '12-bit 48 kS/s sensor node, 6 kHz AAF, 50 ohm FR-4, 2.45 GHz patch' })
     })).json();
     check('wb-bridge serves loopback /health and /codesign', h.ok === true && cs.allChecksPass === true);
+    const verify=async tb=>{
+      const res=await fetch('http://127.0.0.1:'+port+'/verify-sv',{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sv:'module demo; endmodule\n',tb})});
+      return res.json();
+    };
+    const lint=await verify();
+    check('lint alone cannot report RTL simulation success',
+      !lint.ok&&lint.stages.simulation.status==='skipped'&&lint.benchSha256===null&&
+      (h.verilator?['pass','warnings'].includes(lint.stages.lint.status):lint.stages.lint.status==='skipped'));
+    if(h.iverilog){
+      const bench=body=>'module tb; initial begin '+body+' $finish; end endmodule';
+      const pass=await verify(bench('$display("PASS sheet");'));
+      const fail=await verify(bench('$fatal(1,"Mismatch cycle 2");'));
+      const incomplete=await verify(bench('$display("NO PASS HERE");'));
+      check('Icarus reports explicit checks, failures and incomplete benches separately',
+        pass.stages.simulation.status==='pass'&&pass.stages.simulation.version&&
+        !fail.ok&&fail.stages.simulation.status==='fail'&&fail.stages.simulation.log.includes('Mismatch cycle 2')&&
+        !incomplete.ok&&incomplete.stages.simulation.status==='fail'&&
+        pass.rtlSha256===fail.rtlSha256&&pass.benchSha256!==fail.benchSha256);
+    }
   } finally {
     srv.close();
   }
@@ -114,6 +134,47 @@ function check(name, cond, detail = '') {
   const bsim = toBsim4Deck('.model nch nmos\n.model pch pmos\nM1 d g s 0 nch w=10u l=0.5u\n', 'sky130', '/pdk/sky130.lib.spice', 'tt');
   check('pdk-smoke evaluates telescopic OTA and rewrites BSIM4 subckt calls',
     pdkRes.ok === true && pdkRes.analytical.gainDb > 60 && bsim.includes('XM1 d g s 0 sky130_fd_pr__nfet_01v8 W=10 L=0.5'));
+
+  // Exercise the library boundary with synthetic wrappers, independent of
+  // the user's foundry installation. These fixtures only test connectivity.
+  const fs=require('node:fs'),os=require('node:os');
+  const {loadIcRuntime}=require('./ic-cli.cjs');
+  const {applyPdkToDeck,checkOta}=require('./ic-agent.cjs');
+  const {runPvtSignoffAgent}=require('./ic-signoff-agent.cjs');
+  const runtime=loadIcRuntime(),raw=runtime.icOtaStbDeck(runtime.icSkyOtaPreset());
+  const good={gainDb:80,gbwMhz:100,pmDeg:75,powerUw:200,minSatMv:10};
+  const limits={targetGain:60,targetGbw:50,targetPm:60,targetPower:210};
+  check('saturation, missing probes and measured power gate a pass',checkOta(good,limits).pass&&
+    [{minSatMv:-1},{minSatMv:null},{powerUw:null},{powerUw:211},{pmDeg:null}].every(diff=>!checkOta({...good,...diff},limits).pass));
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'wb-models-'));
+  let bin;
+  try{bin=execFileSync('which',['ngspice'],{encoding:'utf8'}).trim();}catch{}
+  try{
+    for(const node of ['sky130','gf180']){
+      const gf=node==='gf180', scale=gf?'':'*1u';
+      const file=path.join(root,gf?'gf180mcuD/libs.tech/ngspice/sm141064.ngspice':'sky130A/libs.tech/ngspice/sky130.lib.spice');
+      fs.mkdirSync(path.dirname(file),{recursive:true});
+      const sections=[gf?'typical':'tt','ff','ss','fs','sf'];
+      const text=sections.map((section,i)=>[
+        '.lib '+section,'.model testn nmos (level=1 vto=0.45 kp='+(200+10*i)+'u lambda=0.05)',
+        '.model testp pmos (level=1 vto=-0.45 kp=90u lambda=0.05)',
+        ...['n','p'].flatMap(type=>[
+          '.subckt '+(gf?type+'fet_03v3':'sky130_fd_pr__'+type+'fet_01v8')+' d g s b W=1 L=1',
+          'mcore d g s b test'+type+' w={W'+scale+'} l={L'+scale+'}', '.ends']),
+        '.endl '+section,''].join('\n')).join('');
+      fs.writeFileSync(file,text);
+      check(node+' selects the actual model section for each process corner',
+        ['TT','FF','SS','FS','SF'].every((c,i)=>applyPdkToDeck(raw,node,root,c).includes('.lib "' +file+'" '+sections[i]+'\n')));
+      assert.throws(()=>applyPdkToDeck(raw,node,root,'unknown'),/No verified/);
+      if(bin){
+        const r=runPvtSignoffAgent({node,ngspice:bin,pdkRoot:root,maxIter:1,spec:'Miller OTA 110 dB 400 MHz 80 deg 2 pF 400 uW'});
+        check(node+' failed final iteration preserves simulated geometry and nested MOS probes',
+          !r.allPass&&r.iterations===1&&r.history.length===1&&r.ota.w1===r.history[0].ota.w1&&
+          r.corners.length===5&&r.corners.every((c,i)=>c.devices.length===5&&c.missingDevices.length===0&&c.powerUw>0&&
+            c.provenance.section===sections[i]&&c.provenance.deckSha256.length===64&&c.provenance.librarySha256.length===64));
+      }
+    }
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
 
   console.log('------------------------------------------------------------');
   console.log(`${passed} passed, ${failed} failed`);

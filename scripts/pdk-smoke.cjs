@@ -7,8 +7,7 @@ const { spawnSync } = require('child_process');
 const { loadIcRuntime } = require('./ic-cli.cjs');
 
 function detectPdk(node, explicitRoot) {
-  const roots = [
-    explicitRoot,
+  const roots = explicitRoot ? [explicitRoot] : [
     process.env.PDK_ROOT,
     path.join(os.homedir(), '.volare', 'volare', node === 'gf180' ? 'gf180mcu' : 'sky130', 'versions'),
     path.join(os.homedir(), '.volare'),
@@ -30,9 +29,18 @@ function detectPdk(node, explicitRoot) {
   return null;
 }
 
+function pdkSection(lib,node,corner){
+  const sections = [...fs.readFileSync(lib,'utf8').matchAll(/^\s*\.lib[ \t]+([\w.-]+)[ \t]*(?:[$*;].*)?$/gmi)].map(m=>m[1]);
+  const key = corner.toLowerCase();
+  const aliases = {tt:['typical','tt'],ff:['ff','fast'],ss:['ss','slow'],fs:['fs','fast_slow'],sf:['sf','slow_fast']};
+  const section = (node==='gf180'?aliases[key]||[key]:[key]).map(k=>sections.find(x=>x.toLowerCase()===k)).find(Boolean);
+  if (!section) throw Error('No verified '+corner+' section in '+lib);
+  return section;
+}
+
 function toBsim4Deck(deck, node, libPath, corner = 'tt') {
   const isGf = node === 'gf180';
-  const section = isGf ? (corner === 'tt' ? 'typical' : corner) : corner;
+  const section = fs.existsSync(libPath) ? pdkSection(libPath,node,corner) : isGf && corner==='tt' ? 'typical' : corner;
   const nMod = isGf ? 'nfet_03v3' : 'sky130_fd_pr__nfet_01v8';
   const pMod = isGf ? 'pfet_03v3' : 'sky130_fd_pr__pfet_01v8';
   const suffix = isGf ? 'u' : '';
@@ -45,19 +53,17 @@ function toBsim4Deck(deck, node, libPath, corner = 'tt') {
 function runPdkSmoke(opts = {}) {
   const node = (opts.node || 'sky130').toLowerCase();
   const topo = (opts.topo || 'miller').toLowerCase();
-  const corner = opts.corner || 'tt';
+  const corner = opts.corner || (node==='gf180'?'typical':'tt');
   const ngspice = opts.ngspice || 'ngspice';
   const ctx = loadIcRuntime();
   const s = ctx.icSkyOtaPreset();
-  if (node === 'gf180' && ctx.icNodePresets?.gf180) {
-    s.node = 'gf180';
-    Object.assign(s.values, ctx.icNodePresets.gf180.values || {});
-  }
+  if (node === 'gf180') ctx.icApplyNode(s,node);
   s.ota.topo = topo;
   const analytical = ctx.icEvaluateOta(s);
   const pdk = detectPdk(node, opts.pdkRoot);
   const rawDeck = ctx.icOtaStbDeck(s);
-  const deck = pdk ? toBsim4Deck(rawDeck, node, pdk.lib, corner) : rawDeck;
+  if (opts.pdkRoot && !pdk) throw Error('Missing '+node+' library under '+opts.pdkRoot);
+  const deck = pdk ? toBsim4Deck(rawDeck, node, pdk.lib, corner).replace(/^print @m\d+.*$/gmi,'') : rawDeck;
 
   const probe = spawnSync(ngspice, ['-v'], { encoding: 'utf8' });
   if (probe.error || probe.status !== 0) {
@@ -83,7 +89,7 @@ function runPdkSmoke(opts = {}) {
     const cir = path.join(tmp, 'ota_stb.cir');
     fs.writeFileSync(cir, deck, 'utf8');
     const sim = spawnSync(ngspice, ['-b', 'ota_stb.cir'], { cwd: tmp, encoding: 'utf8', timeout: 60000 });
-    const wavePath = path.join(tmp, 'ic-wave.txt');
+    const wavePath = path.join(tmp, 'ic-stb.txt');
     if (sim.status !== 0 || !fs.existsSync(wavePath)) {
       return {
         ok: false,

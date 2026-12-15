@@ -1476,6 +1476,71 @@ suite('IC analog circuits and comparison', async () => {
   }finally{await browser.close();}
 });
 
+suite('IC design OTA measurement workflow',async()=>{
+  const {browser,page,errs}=await launch(TARGET);
+  try{
+    const open=async()=>{await visitTab(page,'ic');await page.evaluate(()=>icGoto('ota'));};
+    await open();
+    check('overlays interpolate the requested signal and omit extrapolation',await page.evaluate(()=>{
+      const a=icParseTrace('frequency gain_db\n1 0\n10 0\n100 0\n1000 0');
+      const b=icParseTrace('frequency ph gain_db\n1 44 30\n100 45 10');
+      const c=icParseTrace('time x\n0 0\n1 1\n4 2'),d=icParseTrace('time x\n0 2\n4 6');
+      const r=icAlignTrace(a,b,1);
+      return r[1][1]===20&&r[3][1]===null&&icAlignTrace(c,d,1)[1][1]===3&&
+        icAlignTrace(c,b,1)===null&&icAlignTrace(a,{...b,head:['frequency','foo','bar']},1)===null;
+    }));
+    for(const [topo,n] of [['folded',8],['telescopic',8],['miller',5]]){
+      await page.selectOption('#icOtaTopo',topo);
+      check(topo+' renders the complete netlist',await page.locator('#icSvgOta [data-icdev]').count()===n);
+    }
+    let fail=false;
+    await page.route('http://127.0.0.1:8765/run-ngspice',route=>{
+      const {deck}=route.request().postDataJSON(),file=deck.match(/^wrdata (\S+)/m)[1];
+      if(fail&&file==='ic-step.txt')return route.fulfill({json:{ok:false,error:'failed step'}});
+      const log=Array.from({length:5},(_,i)=>['id','gm','gds','vdsat','vds'].map((k,j)=>
+        '@m'+(i+1)+'['+k+'] = '+[.0001,.001,.00001,.18,i===4?.1:.4][j]).join('\n')).join('\n');
+      return route.fulfill({json:{ok:true,file,version:'fixture',
+        sha256:require('node:crypto').createHash('sha256').update(deck).digest('hex'),
+        wave:file==='ic-step.txt'?'time v_in v_out\n0 0 0\n1 1 .9\n2 1 1':'frequency gain_db phase_deg\n10 60 -80\n1e8 -10 -120',
+        noise:'frequency inoise_spectrum onoise_spectrum\n10 1e-8 1e-7\n1e5 1e-9 1e-8',
+        log:'power_uw = 350\n'+log}});
+    });
+    await page.click('#icSimOta');
+    await page.waitForSelector('#icRunInfo');
+    await page.locator('g[data-icdev="M5"]').press('Enter');
+    check('keyboard probe links the right measured device and table row',await page.evaluate(()=>
+      ui('icInspector').textContent.includes('Triode')&&ui('icInspector').textContent.includes('100 µA')&&
+      document.querySelector('.ic-hit button').textContent==='M5'&&icCurrentResults(icState).power===350));
+    await page.click('#icOtaPlot [data-icdev="M2"]');
+    check('operating point table cross-probes the diagram',await page.locator('g[data-icdev="M2"]').getAttribute('aria-pressed')==='true');
+    for(const k of ['trace','step','noise','stb']){
+      await page.click('[data-icplot="'+k+'"]');
+      await page.waitForSelector('#icScope svg');
+    }
+    fail=true;
+    const stamp=await page.evaluate(()=>icEvidence(icState).saved);
+    await page.click('#icSimOta');
+    await page.waitForFunction(()=>ui('icDeskStatus').textContent.includes('failed step'));
+    check('a partial run preserves previous complete evidence',await page.evaluate(()=>icEvidence(icState).saved)===stamp);
+    await reloadWorkbench(page);await open();
+    check('project retains simulator sources, decks and DC probes',await page.evaluate(()=>{
+      const run=icCurrentResults(icState);
+      return run?.sources.stb.sha256.length===64&&run.sources.stb.deck.includes('OP_BEGIN')&&run.op.length===5&&run.step.rows.length===3;
+    }));
+    await page.fill('[data-linked="w1"]','31');
+    await page.press('[data-linked="w1"]','Enter');
+    await page.locator('[data-linked="w1"]').blur();
+    check('sizing invalidates old measurements throughout the project',await page.evaluate(()=>
+      icState.ota.w1===31&&!icCurrentResults(icState)&&ui('icRunInfo').textContent.includes('Stale')&&ui('icInspector').textContent.includes('Unmeasured')));
+    await page.evaluate(()=>icGoto('results'));
+    check('Results hides traces from the previous design',!await page.locator('#icGraph svg').count());
+    await page.setViewportSize({width:390,height:850});
+    await page.evaluate(()=>icGoto('ota'));
+    check('phone layout keeps controls on screen',await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&ui('icInspector').getBoundingClientRect().right<=innerWidth));
+    check('OTA measurement workflow ran without exceptions',!errs.length,errs.join('\n'));
+  }finally{await browser.close();}
+});
+
 suite('IC design models and workspace', async () => {
   const {browser,page,errs} = await launch(TARGET);
   try{
@@ -1835,6 +1900,98 @@ suite('CPU & Digital Processor workspace', async () => {
     }));
     check('CPU workspace ran without exceptions', !errs.length, errs.join('; '));
   } finally { await browser.close(); }
+});
+
+suite('CPU schematic digital debugger',async()=>{
+  const {browser,page,errs}=await launch(TARGET);
+  page.setDefaultTimeout(4200);
+  const click=id=>page.click('#dg'+id);
+  const row=name=>page.locator('#dgGraph tbody tr').filter({hasText:name}).first();
+  const open=async()=>{await visitTab(page,'cpu');await page.evaluate(()=>cpuGo('schematic'));};
+  const upload=(key,name,buffer)=>page.setInputFiles('#dg'+key,{name,mimeType:'text/plain',buffer});
+  try{
+    await open();
+    await click('Run');await click('Wave');
+    await click('Mark');await click('Prev');
+    check('measurement cursors share the architecture timeline',/Δ 1 cycles/.test(await page.innerText('#dgContent'))&&await page.inputValue('#dgCycle')==='51');
+    await click('Alu');
+    await page.locator('#dgBoard [data-wire="6:a"]').dispatchEvent('pointerdown');
+    await click('Watch');
+    check('wire probe appears in the dock',await row('AddSub.select:a').count()===1);
+    await page.locator('#dgPan').evaluate(el=>{el.value=3;el.dispatchEvent(new Event('change'));});
+    check('gate probes reevaluate at the selected CPU frame',await page.inputValue('#dgCycle')==='3'&&
+      await row('AddSub.select:a').locator('.dg-now').innerText()==='0000000A');
+    await page.selectOption('#dgFormat','dec');
+    check('waveform radix is independent of the canvas',await row('AddSub.select:a').locator('.dg-now').innerText()==='10');
+    await click('Top');
+    await row('AddSub.select:a').locator('[data-jump]').click();
+    check('waveform cross-probe restores gate and sink pin',await page.inputValue('#dgSelect')==='1'&&await page.isVisible('#dgGoDrv'));
+    const part=id=>page.locator('#dgBoard g[data-id="'+id+'"]');
+    await part(4).click();await page.click('[data-gbit="0"]');await click('Full');
+    await part(4).click();await click('Watch');await click('Lvl0');
+    const nested=row('AddSub.plus[0]/FullAdder.axb');
+    check('nested bit probe stays attached in architecture',await nested.locator('.dg-now').getAttribute('title')==='0');
+    await nested.locator('[data-jump]').click();
+    check('nested trace locates the same instance',await page.inputValue('#dgSelect')==='6'&&await page.isVisible('#dgCpuStep'));
+    await click('Lvl0');await click('Alu');
+    await click('Empty');
+    await page.fill('#dgFilter','CPU.flush');
+    await page.locator('#dgTree button').first().click();
+    await click('Rise');
+    check('rising edge search seeks an actual transition',+await page.inputValue('#dgCycle')>3&&await row('CPU.flush').locator('.dg-now').getAttribute('title')==='1');
+    page.once('dialog',dialog=>dialog.accept('Control'));
+    await click('StoreGroup');
+    await click('Top');
+    await reloadWorkbench(page);await open();await click('Run');await click('Wave');
+    await click('Empty');await page.selectOption('#dgGroups','Control');
+    check('saved signal groups survive reload',await row('CPU.flush').count()===1&&await page.inputValue('#dgFormat')==='dec');
+    const vcd='$timescale 10 ps $end\n$scope module top $end\n$var wire 1 ! clk $end\n$var wire 4 @ bus $end\n$upscope $end\n$enddefinitions $end\n#0\n0!\nbxxxx @\n#2\n1!\nb1001 @\n#7\n0!\nbzzzz @\n';
+    await upload('VcdFile','external.vcd',Buffer.from(vcd));
+    await page.waitForSelector('#dgvcd');
+    check('VCD preserves scope, time scale and unknowns',/10ps/.test(await page.innerText('#cpuAt'))&&await row('top.bus').locator('.dg-now').innerText()==='XXXX');
+    await click('Next');
+    await page.selectOption('#dgFormat','signed');
+    check('external trace uses its own timestamps and signed bus width',/Event 2/.test(await page.innerText('#cpuAt'))&&
+      await row('top.bus').locator('.dg-now').innerText()==='-7'&&await page.inputValue('#dgCycle')==='52');
+    await click('Next');
+    check('high impedance is distinct from logic zero',await row('top.bus').locator('.dg-now').innerText()==='ZZZZ');
+    await page.click('#cpuBack');
+    await page.route('http://127.0.0.1:8765/verify-sv',route=>route.fulfill({json:{
+      ok:false,time:'fixture',rtlSha256:'abc',benchSha256:'def',
+      stages:{lint:{tool:'Verilator',status:'pass'},simulation:{tool:'Icarus',status:'skipped'}}
+    }}));
+    await click('Bridge');await page.waitForSelector('#dgReport');
+    const result=await page.innerText('#dgContent');
+    check('lint and simulation results are distinct',/lint · PASS/.test(result)&&/simulation · SKIPPED/.test(result)&&!result.includes('RTL PASS'));
+    await click('Alu');
+    await page.locator('#dgBoard [data-wire="6:sel"]').dispatchEvent('pointerdown');
+    await click('Sa1');await click('Top');
+    check('design changes mark verification evidence stale',/Stale/.test(await page.innerText('#dgContent')));
+    await click('Run');
+    const failure=await page.innerText('#dgContent');
+    check('first divergence identifies instruction and changed bits',failure.includes('First mismatch')&&failure.includes('EX.val')&&/changed bits/i.test(failure)&&failure.includes('ADDI x1'));
+    const pending=page.waitForEvent('download');await click('Case');
+    const saved=fs.readFileSync(await (await pending).path()),test=JSON.parse(saved);
+    await click('TracePin');
+    check('backtrace identifies the forced sink',/select\.sel/.test(await page.innerText('#dgContent'))&&/SA1/.test(await page.innerText('.dg-info')));
+    await click('Before');
+    check('mismatch survives reverse navigation',+await page.inputValue('#dgCycle')===test.mismatch.cycle-1);
+    await page.locator('#dgContent tbody button').first().click();
+    check('mismatch cross-probes failure cycle and output driver',+await page.inputValue('#dgCycle')===test.mismatch.cycle&&await page.isVisible('#dgGoDrv'));
+    await click('Top');await click('Undo');await click('Top');await click('Run');
+    check('undo clears the fault',/reference matched/.test(await page.innerText('#dgNote')));
+    await upload('File','debug.json',saved);
+    await page.waitForSelector('#dgCase');
+    check('imported failing case reproduces cycle',+await page.inputValue('#dgCycle')===test.mismatch.cycle);
+    await page.selectOption('#dgSelect','2');await click('Step');await click('Step');await click('Wave');
+    await click('Prev');
+    check('sheet history is read-only and restores recorded clock',await page.isDisabled('#dgStep')&&/History C0/.test(await page.innerText('#cpu-view')));
+    await click('Live');
+    check('returning live preserves sheet clock',!await page.isDisabled('#dgStep')&&/Clock 2/.test(await page.innerText('#cpu-view')));
+    await page.setViewportSize({width:390,height:844});
+    check('debug panel contains horizontal overflow',await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    check('debugger ran without exceptions',!errs.length,errs.join('\n'));
+  }finally{await browser.close();}
 });
 
 suite('CPU schematic cross-level cycle replay',async()=>{

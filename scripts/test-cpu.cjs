@@ -302,6 +302,12 @@ assert.throws(()=>simulate({...settings,asm:cpu.cpuSimPrograms.sum10.asm,unit:fU
 td.push(dig.template('ImmGen',24),dig.template('FullAlu',25));
 const igUnit=dig.immgen(td), faUnit=dig.fullAlu(td);
 assert.equal(simulate({...settings,asm,stages:5,forwarding:true,unit,branch:brUnit,hazard:hzUnit,immgen:igUnit,fullAlu:faUnit}).trap,null);
+const withSheets={...settings,asm,stages:5,forwarding:true};
+const modules={alu:unit,immgen:igUnit,fullAlu:faUnit,branch:brUnit,hazard:hzUnit};
+const custom=cpu.cpuRtl(withSheets,modules);
+assert.match(custom,/sheet_24 imm_sheet/);
+assert.match(custom,/sheet_25 full_alu/);
+assert.match(fUnit.rtl(),/stuck_6_sel/);
 if(rtlDir){
   function verify(code,expected,negative=false){
     const cwd=path.resolve(rtlDir);
@@ -319,6 +325,8 @@ if(rtlDir){
     const cfg={...settings,isa:'RV32IM',stages,forwarding,asm:mProgram};
     verify(cpu.cpuRtl(cfg,unit)+cpu.cpuExportCode(cfg,'sv_tb'),/PASS RV32IM/);
   }
+  verify(custom+cpu.cpuExportCode(withSheets,'sv_tb'),/PASS RV32I/);
+  verify(cpu.cpuRtl(settings,fUnit)+cpu.cpuExportCode(settings,'sv_tb'),/Mismatch cycle/,true);
   verify(cpu.cpuRtl(settings,wrongUnit)+cpu.cpuExportCode(settings,'sv_tb'),/Mismatch cycle/,true);
 }
 console.log('Digital schematics · gate and bus logic, nested accumulator, RAM, diagnostics and incorrect ALU detection',rtlDir?'with RTL':'');

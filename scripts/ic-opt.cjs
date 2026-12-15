@@ -4,7 +4,7 @@
 'use strict';
 
 function optimizeContinuous(ctx, s) {
-  const o = s.ota, fold = o.topo === 'folded';
+  const o = s.ota, fold = o.topo === 'folded' || o.topo === 'telescopic';
   const specs = ctx.icSpecs(s);
   const cases = ctx.icCornerList(s).map(c => ctx.icApplyCorner(s, c));
   const minL = Math.max(0.06, Math.min(0.5, s.values.l || 0.18));
