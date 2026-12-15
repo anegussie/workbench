@@ -522,5 +522,28 @@ function runFormal(req, env) {
   } finally { fs.rmSync(dir, {recursive: true, force: true}); }
 }
 
-module.exports = {runFlow, runFormal, formalProperties, parseFormalLog, maskAssertions, parseFsm, discoverLibraries, demoLiberty, libertyInfo, parseStat, inferred, parseDepth, crossReference,
+// Design-space sweep: run several configurations through runFlow and keep
+// only comparable summaries (full reports stay with single-run /synth).
+function runDse(req, env) {
+  const runs = Array.isArray(req.runs) ? req.runs.slice(0, 12) : [];
+  if (!runs.length) throw Error('Missing sweep runs');
+  const results = runs.map(run => {
+    const name = String(run.name || 'run');
+    try {
+      const r = runFlow(run, env);
+      if (!r.ok) return {name, ok: false, error: r.error || 'Synthesis failed', rtlSha256: r.rtlSha256 || null};
+      return {name, ok: true, top: r.top, mapping: r.mapping, library: r.library?.name || null, demo: !!r.library?.demo,
+        rtlSha256: r.rtlSha256, cells: r.generic?.cells ?? null, flops: r.generic?.flops ?? null, muxes: r.generic?.muxes ?? null,
+        depth: r.generic?.logicDepth ?? null, areaUm2: r.mapped?.areaUm2 ?? null,
+        wns: r.timing?.wns ?? null, whs: r.timing?.whs ?? null, fmaxMhz: r.timing?.fmaxMhz ?? null,
+        violating: r.timing?.violating ?? null, diagnostics: (r.diagnostics || []).length,
+        inferred: r.inferred || null};
+    } catch (e) {
+      return {name, ok: false, error: e.message};
+    }
+  });
+  return {ok: results.some(r => r.ok), results, time: new Date().toISOString()};
+}
+
+module.exports = {runFlow, runDse, runFormal, formalProperties, parseFormalLog, maskAssertions, parseFsm, discoverLibraries, demoLiberty, libertyInfo, parseStat, inferred, parseDepth, crossReference,
   nameIndex, parsePaths, parseEndpoints, parseTiming, diagnostics, srcLines, yosysScript, staScript, topOf};

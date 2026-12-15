@@ -11,7 +11,7 @@ const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
 const { runPvtSignoffAgent } = require('./ic-signoff-agent.cjs');
 const { codesignSystem } = require('./sys-agent.cjs');
-const { runFlow, runFormal, parseFsm, discoverLibraries } = require('./eda-flow.cjs');
+const { runFlow, runDse, runFormal, parseFsm, discoverLibraries } = require('./eda-flow.cjs');
 // Full simulation traces and VCD captures are kept server-side, paged by the
 // browser, and persisted on disk so a bridge restart does not lose them.
 // Diagnostic logs stay capped and never carry WBTRACE frames.
@@ -124,6 +124,10 @@ function createBridgeServer(opts = {}) {
         const body = await readJson(req);
         if (typeof body.sv !== 'string' || !body.sv.trim()) return send(400, { error: 'Missing SystemVerilog source' });
         return send(200, {ok: true, machines: parseFsm(body.sv), time: new Date().toISOString()});
+      }
+      if (req.method === 'POST' && req.url === '/dse') {
+        const body = await readJson(req);
+        return send(200, runDse(body, { yosys: yosysBin, sta: staBin, libraries, timeout: opts.timeout }));
       }
       if (req.method === 'POST' && req.url === '/formal') {
         const body = await readJson(req);

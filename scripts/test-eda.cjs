@@ -281,6 +281,18 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(log)},'utf8'));`);
       st2.getTrace(tid2)?.[0].cycle === 1 && st2.getVcd(vid2) === vcdSample && st2.counts().traces >= 1);
     check('store rejects unknown ids without path traversal', st2.getTrace('../etc/passwd') === null && st2.getVcd('..%2f') === null);
 
+    console.log('\ndesign-space sweep');
+    const sweep = eda.runDse({runs: [
+      {name: 'generic', sv},
+      {name: 'demo timing', sv, library: 'demo', timing: true, periodNs: 10, sdc: 'create_clock -period 10 [get_ports clk]\n'},
+      {name: 'broken', sv: 'module syntax_error\n'}
+    ]}, env);
+    check('runDse summarizes ok runs and isolates failures',
+      sweep.ok && sweep.results.length === 3 && sweep.results[0].ok && sweep.results[0].cells === 1500 &&
+      sweep.results[1].ok && sweep.results[1].fmaxMhz > 0 && sweep.results[1].areaUm2 === 4321.5 &&
+      !sweep.results[2].ok && /syntax error/.test(sweep.results[2].error));
+    check('runDse rejects empty sweeps', (() => { try { eda.runDse({runs: []}, env); return false; } catch { return true; } })());
+
     const srv = createBridgeServer({yosys: bins.yosys, sta: bins.sta, liberty: gz});
     await new Promise(r => srv.listen(0, '127.0.0.1', r));
     try {

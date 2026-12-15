@@ -5,7 +5,7 @@ const RtlStudio=(()=>{
   const casesKey=key+'.programs';
   let cases=[],mode='reference',draft,history=[],runs=[],busy=false,redraw,chosen=0,view='tests';
   const synthKey=key+'.synth';
-  let synth=null,synthBusy=false,libs=null,libErr='',synthSdc='',synthPath=0,synthLib='',synthTiming=true,synthHistory=[],synthRev=-1;
+  let synth=null,synthBusy=false,libs=null,libErr='',synthSdc='',synthPath=0,synthLib='',synthTiming=true,synthHistory=[],synthRev=-1,sweepBusy=false,sweepDim='adder';
   const formalKey=key+'.formal';
   let formal=null,formalBusy=false,formalDepth=6,formalHistory=[],formalPerProp=false;
   let fsm=null,fsmBusy=false;
@@ -398,7 +398,10 @@ const RtlStudio=(()=>{
         (()=>{const a=[...runs].reverse().find(r=>r.activityId);return '<label style="display:inline-flex;gap:6px"><input id="rtActivity" type="checkbox"'+(a?' checked':'')+(a?'':' disabled')+'> Use VCD activity from last simulation</label>'+(a?'<small>VCD · '+esc(a.activity?.transitions??'—')+' transitions · '+esc(a.activity?.signals??'—')+' signals</small>':'<small>No VCD captured yet - run Verify (activity is captured automatically)</small>');})()+
 
         '<details'+(synthTiming?' open':'')+'><summary>SDC constraints</summary><textarea id="rtSdc" rows="7" spellcheck="false" aria-label="SDC constraints" style="width:100%">'+esc(synthSdc)+'</textarea></details>'+
-        '<div class="ic-actions">'+btn('RunSynth',synthBusy?'Synthesizing…':'Synthesize active RTL')+'</div>';
+        '<div class="ic-actions">'+btn('RunSynth',synthBusy?'Synthesizing…':'Synthesize active RTL')+
+        '<label>Sweep<select id="rtSweepDim"><option value="adder"'+(sweepDim==='adder'?' selected':'')+'>Adder architecture</option><option value="library"'+(sweepDim==='library'?' selected':'')+'>Library</option><option value="both"'+(sweepDim==='both'?' selected':'')+'>Adder × library</option></select></label>'+
+        btn('RunDse',sweepBusy?'Sweeping…':'Run DSE sweep')+'</div>'+
+        '<p><small>Sweep results land as named revisions below and on the Pareto chart. Activity/VCD is not applied to sweep runs.</small></p>';
       if(synthBusy)out+='<p>Running Yosys'+(synthTiming&&synthLib?' and OpenSTA':'')+' on the local bridge…</p>';
       if(synth&&!synth.ok)out+='<p class="rt-fail">'+esc(synth.error||'Synthesis failed')+'</p>';
       if(synth?.ok){
@@ -491,11 +494,48 @@ const RtlStudio=(()=>{
         synthBusy=false;synthPath=0;
         if(synth.ok){
           synthHistory.unshift({time:new Date().toISOString(),rtl:synth.rtlSha256,top:synth.top,cells:synth.generic?.cells,depth:synth.generic?.logicDepth,area:synth.mapped?.areaUm2,wns:synth.timing?.wns,fmax:synth.timing?.fmaxMhz});
-          synthHistory.length=Math.min(synthHistory.length,10);
+          synthHistory.length=Math.min(synthHistory.length,30);
           try{projectFiles.setItem(synthKey,JSON.stringify(synthHistory));}catch{}
         }
         render();
       };
+      const sdim=el('SweepDim');if(sdim)sdim.onchange=()=>{sweepDim=sdim.value;};
+      on('RunDse',async()=>{
+        if(sweepBusy)return;
+        const periodNs=1000/Math.max(1,s.targetMhz);
+        const adders=sweepDim==='library'?[s.adder||'native']:['native','ripple','prefix'];
+        const libIds=sweepDim==='adder'?[synthLib||null]:(libs?.libraries||[]).map(l=>l.id);
+        const runs=[];
+        for(const adder of adders){
+          let svv=sv;
+          if(sweepDim!=='library'&&adder!==(s.adder||'native')){
+            try{svv=cpuExportCode({...s,adder},'sv_core');}catch{continue;}
+          }
+          for(const lib of libIds){
+            const libName=lib?(libs.libraries.find(l=>l.id===lib)?.name||lib):'generic';
+            runs.push({name:'adder:'+adder+' · '+libName,sv:svv,library:lib||undefined,
+              timing:synthTiming&&!!lib,periodNs,sdc:synthSdc,paths:synthPathCount});
+            if(runs.length>=12)break;
+          }
+          if(runs.length>=12)break;
+        }
+        if(!runs.length||!libs?.yosys){render();return;}
+        sweepBusy=true;render();
+        try{
+          const r=await fetch('http://127.0.0.1:8765/dse',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({runs})});
+          const data=await r.json();
+          if(!r.ok)throw Error(data.error||'Bridge error');
+          for(const res of data.results||[]){
+            if(!res.ok)continue;
+            synthHistory.unshift({name:res.name,time:new Date().toISOString(),rtl:res.rtlSha256,top:res.top,
+              cells:res.cells,depth:res.depth,area:res.areaUm2,wns:res.wns,fmax:res.fmaxMhz});
+          }
+          synthHistory.length=Math.min(synthHistory.length,30);
+          try{projectFiles.setItem(synthKey,JSON.stringify(synthHistory));}catch{}
+          synthRev=0;
+        }catch(e){libErr=e.message+' · Start node scripts/wb-bridge.cjs';}
+        sweepBusy=false;render();
+      });
       on('SynthEvidence',()=>downloadText('synthesis.json',JSON.stringify(synth),'application/json'));
       on('NameRev',()=>{
         const entry=synthHistory.find(h2=>h2.rtl===synth.rtlSha256);

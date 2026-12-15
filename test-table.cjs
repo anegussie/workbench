@@ -2055,6 +2055,12 @@ suite('CPU RTL editor and regression workbench',async()=>{
         timing:{periodNs:20,wns:-0.21,whs:2.06,tns:-0.27,violating:2,holdViolating:0,endpoints:3,unconstrained:2,limitViolations:1,fmaxMhz:97.9,power:{total:0.0016,basis:route.request().postDataJSON().activityId?'VCD toggle activity from Icarus simulation':'OpenSTA default activity'},issues:[],setup:[{start:'_812_',end:'_901_',arrival:9.9,required:9.69,slack:-0.21,setup:-0.11,uncertainty:-0.2,points:[{pin:'_410_/Y',cell:'XOR2_X1',incr:6.81,time:8.37,slew:0.3,line:120}]}],hold:[]},
         reports:{'generic.v':'module rv32i_core; endmodule','mapped.v':'module rv32i_core; endmodule','synthesis.log':'synth log'}}});
     });
+    const dseCalls=[];
+    await page.route('http://127.0.0.1:8765/dse',route=>{
+      const body=route.request().postDataJSON();dseCalls.push(body);
+      return route.fulfill({json:{ok:true,time:'fixture',results:body.runs.map((r,i)=>({name:r.name,ok:true,top:'rv32i_core',mapping:r.library?'technology':'generic',
+        rtlSha256:'sweep-'+i,cells:1500-i*200,flops:200,depth:28-i*4,areaUm2:r.library?4321.5-i*500:null,wns:-0.21+i*0.4,fmaxMhz:97+i*8,diagnostics:0}))}});
+    });
     await click('synth');
     await page.waitForSelector('option[value="demo"]',{state:'attached'});
     await page.selectOption('#rtLib','demo');
@@ -2067,10 +2073,13 @@ suite('CPU RTL editor and regression workbench',async()=>{
     await page.locator('[data-synthline="120"]').first().click();
     check('timing cross-probe navigates to the originating RTL line',await ed.evaluate(e=>e.value.slice(0,e.selectionStart).split('\n').length===120));
     check('synthesis history persists for revision comparison',await page.evaluate(()=>JSON.parse(projectFiles.getItem('pt.cpu.rtl.1.synth')).length===1));
+    await click('RunDse');
+    await page.waitForFunction(()=>JSON.parse(projectFiles.getItem('pt.cpu.rtl.1.synth')).some(h=>h.name==='adder:ripple · Illustrative demo library (synthetic delays)'));
+    check('DSE sweep posts adder variants × library and lands named revisions',dseCalls.length===1&&dseCalls[0].runs.length===3&&dseCalls[0].runs.map(r=>r.name).join('|').includes('adder:prefix'));
     await click('synth');
     page.once('dialog',d=>d.accept('prefix adder v1'));
     await click('NameRev');
-    check('synthesis run can be named as a revision',await page.evaluate(()=>JSON.parse(projectFiles.getItem('pt.cpu.rtl.1.synth'))[0].name==='prefix adder v1'));
+    check('synthesis run can be named as a revision',await page.evaluate(()=>JSON.parse(projectFiles.getItem('pt.cpu.rtl.1.synth')).some(h=>h.rtl==='synth-rtl-1'&&h.name==='prefix adder v1')));
     const traceCalls=[];
     await page.route('http://127.0.0.1:8765/trace**',route=>{
       const u=new URL(route.request().url()),from=+u.searchParams.get('from'),to=+u.searchParams.get('to');
