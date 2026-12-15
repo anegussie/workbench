@@ -26,7 +26,8 @@ function createStore(dir) {
     for (const { f } of files.reverse()) map.set(f.slice(kind.length + 1, -ext.length), path.join(dir, f));
   };
   try { seed(traces, 'trace', '.json'); seed(vcds, 'vcd', '.vcd'); seed(snaps, 'snap', '.json'); seed(sources, 'src', '.sv'); seed(icSnaps, 'ic', '.json'); } catch {}
-  const prune = (map, cap = 8) => { cap = keep || cap;
+  const capFor = d => keep || d;
+  const prune = (map, cap = 8) => {
     while (map.size > cap) {
       const [id, file] = map.entries().next().value;
       map.delete(id);
@@ -37,7 +38,7 @@ function createStore(dir) {
     const id = prefix + (++seq) + '-' + Date.now().toString(36);
     const file = path.join(dir, kind + '-' + id + ext);
     fs.writeFileSync(file, content);
-    map.set(id, file); prune(map);
+    map.set(id, file); prune(map, capFor(8));
     return id;
   };
   return {
@@ -50,7 +51,7 @@ function createStore(dir) {
       const id = 's' + (++seq) + '-' + Date.now().toString(36);
       const file = path.join(dir, 'snap-' + id + '.json');
       fs.writeFileSync(file, JSON.stringify(snap));
-      snaps.set(id, file); prune(snaps, 20);
+      snaps.set(id, file); prune(snaps, capFor(20));
       return id;
     },
     getSnapshot: id => { const f = snaps.get(id); if (!f) return null; try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } },
@@ -62,14 +63,14 @@ function createStore(dir) {
       if (!/^[0-9a-f]{64}$/.test(sha || '')) return;
       if (sources.has(sha)) return;
       const file = path.join(dir, 'src-' + sha + '.sv');
-      try { fs.writeFileSync(file, text); sources.set(sha, file); prune(sources, 50); } catch {}
+      try { fs.writeFileSync(file, text); sources.set(sha, file); prune(sources, capFor(50)); } catch {}
     },
     getSource: sha => { const f = sources.get(sha); if (!f) return null; try { return fs.readFileSync(f, 'utf8'); } catch { return null; } },
     putIcSnapshot: snap => {
       const id = 'ic' + (++seq) + '-' + Date.now().toString(36);
       const file = path.join(dir, 'ic-' + id + '.json');
       fs.writeFileSync(file, JSON.stringify(snap));
-      icSnaps.set(id, file); prune(icSnaps, 20);
+      icSnaps.set(id, file); prune(icSnaps, capFor(20));
       return id;
     },
     getIcSnapshot: id => { const f = icSnaps.get(id); if (!f) return null; try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } },
@@ -77,6 +78,13 @@ function createStore(dir) {
       try { const s = JSON.parse(fs.readFileSync(f, 'utf8')); return {id, time: s.time || null, mode: s.mode || null, ok: !!s.ok, worstGainDb: s.worstGainDb ?? null, worstGbwMhz: s.worstGbwMhz ?? null, worstPmDeg: s.worstPmDeg ?? null, cornersPass: s.cornersPass ?? null, cornersTotal: s.cornersTotal ?? null}; }
       catch { return {id, time: null, ok: false}; }
     }),
+pruneAll: keepOverride => {
+      const k = keepOverride > 0 ? keepOverride : 0;
+      prune(traces, k || capFor(8)); prune(vcds, k || capFor(8));
+      prune(snaps, k || capFor(20)); prune(icSnaps, k || capFor(20));
+      prune(sources, k ? k * 6 : capFor(50));
+      return {traces: traces.size, vcds: vcds.size, snapshots: snaps.size, sources: sources.size, icSnapshots: icSnaps.size};
+    },
     counts: () => ({ traces: traces.size, vcds: vcds.size, snapshots: snaps.size, sources: sources.size, icSnapshots: icSnaps.size })
   };
 }
@@ -243,6 +251,7 @@ function createBridgeServer(opts = {}) {
     }
   }
   const jobs = new Map(); let jobSeq = 0;
+  let lastPowerBasis = null;
   const server = http.createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
@@ -257,7 +266,7 @@ function createBridgeServer(opts = {}) {
     try {
       if (req.method === 'GET' && req.url === '/health') {
         return send(200, { ok: true, service: 'wb-bridge', ngspice: !!ngspiceBin, iverilog: !!(iverilogBin && vvpBin), verilator: !!verilatorBin,
-          yosys: !!yosysBin, sta: !!staBin, formal: !!yosysBin, store: store.counts(), storeDir: store.dir,
+          yosys: !!yosysBin, sta: !!staBin, formal: !!yosysBin, jobs: jobs.size, lastPowerBasis, store: store.counts(), storeDir: store.dir,
           libraries: libraries.map(({ id, name, demo }) => ({ id, name, demo: !!demo })) });
       }
       if (req.method === 'GET' && req.url.startsWith('/trace')) {
@@ -276,6 +285,10 @@ function createBridgeServer(opts = {}) {
         const body = await readJson(req);
         if (Array.isArray(body.runs)) for (const r of body.runs) if (r && typeof r.sv === 'string') store.putSource(shaOf(r.sv), r.sv);
         return send(200, runDse(body, { yosys: yosysBin, sta: staBin, libraries, timeout: opts.timeout }));
+      }
+      if (req.method === 'GET' && req.url === '/jobs') {
+        return send(200, {jobs: [...jobs.values()].reverse().map(j => ({id: j.id, kind: j.kind, status: j.status, started: j.started, finished: j.finished || null,
+          success: j.result?.success ?? null, error: j.error}))});
       }
       if (req.method === 'POST' && req.url === '/formal-job') {
         const body = await readJson(req);
@@ -315,7 +328,9 @@ function createBridgeServer(opts = {}) {
           const vcd = store.getVcd(body.activityId);
           if (vcd) { body.activityVcd = vcd; body.activityBasis = 'VCD toggle activity from Icarus simulation'; }
         }
-        return send(200, runFlow(body, { yosys: yosysBin, sta: staBin, libraries, timeout: opts.timeout }));
+        const flowResult = runFlow(body, { yosys: yosysBin, sta: staBin, libraries, timeout: opts.timeout });
+        if (flowResult.timing?.power?.basis) lastPowerBasis = {basis: flowResult.timing.power.basis, time: new Date().toISOString()};
+        return send(200, flowResult);
       }
       if (req.method === 'GET' && req.url === '/snapshots') {
         return send(200, {snapshots: store.listSnapshots()});
@@ -381,9 +396,10 @@ function createBridgeServer(opts = {}) {
             const r = runFlow(synthReq, {yosys: yosysBin, sta: staBin, libraries, timeout: opts.timeout});
             if (!r.ok && /Yosys not found/.test(r.error || '')) push('synth', 'Synthesize + timing', 'skipped', {error: r.error});
             else if (!r.ok) push('synth', 'Synthesize + timing', 'fail', {error: r.error});
-            else push('synth', 'Synthesize + timing', r.timingError ? 'fail' : 'pass',
+            else { if (r.timing?.power?.basis) lastPowerBasis = {basis: r.timing.power.basis, time: new Date().toISOString()};
+              push('synth', 'Synthesize + timing', r.timingError ? 'fail' : 'pass',
               {cells: r.generic?.cells, areaUm2: r.mapped?.areaUm2 ?? null, wns: r.timing?.wns ?? null, fmaxMhz: r.timing?.fmaxMhz ?? null,
-               powerBasis: r.timing?.power?.basis || null, error: r.timingError || null});
+               powerBasis: r.timing?.power?.basis || null, error: r.timingError || null}); }
           } catch (e) { push('synth', 'Synthesize + timing', 'fail', {error: e.message}); }
         }
         if (body.formal) {
@@ -462,6 +478,11 @@ function createBridgeServer(opts = {}) {
       if (req.method === 'POST' && req.url === '/pdn-proposal') {
         const body = await readJson(req);
         return send(200, pdnProposal(body));
+      }
+      if (req.method === 'POST' && req.url === '/store-prune') {
+        const body = await readJson(req);
+        const keepN = Math.max(0, Math.floor(Number(body.keep) || 0));
+        return send(200, {ok: true, counts: store.pruneAll(keepN)});
       }
       if (req.method === 'POST' && req.url === '/run-ngspice') {
         const { deck } = await readJson(req);

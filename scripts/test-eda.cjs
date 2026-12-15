@@ -308,6 +308,8 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(log)},'utf8'));`);
       }
       check('formal job cancel terminates a running proof quickly',
         slowJob.status === 'done' && slowJob.result.success === false);
+      const jobList = await (await fetch(cbase + '/jobs')).json();
+      check('jobs list endpoint reports recent formal jobs', Array.isArray(jobList.jobs) && jobList.jobs.length >= 1 && jobList.jobs[0].kind === 'formal');
       check('async formal job completes and stays pollable while other endpoints respond',
         jobStart.status === 'running' && job.status === 'done' && job.result.ok && job.result.perProperty &&
         job.result.properties.map(x => x.status).join() === 'fail,pass,pass');
@@ -338,6 +340,10 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(log)},'utf8'));`);
         Math.abs(pdn.avgMa - 50) < 0.01 && pdn.targetImpedanceMohm > 0 && pdn.regulator.type === 'buck' && pdn.bulkCapacitanceUf > 0);
       const pdnHttp = await post('/pdn-proposal', {totalMw: 1800, vdd: 0.9});
       check('PDN proposal endpoint answers over HTTP', pdnHttp.ok && pdnHttp.avgMa === 2000 && pdnHttp.regulator.type === 'buck');
+      const health2 = await (await fetch(cbase + '/health')).json();
+      check('health reports last STA power basis', !!health2.lastPowerBasis && /activity/.test(health2.lastPowerBasis.basis));
+      const pruned = await post('/store-prune', {keep: 1});
+      check('store-prune bounds retention on demand', pruned.ok && pruned.counts.vcds <= 1 && pruned.counts.snapshots >= 1);
       csrv._store.putSource(shaCur, uniq + sv);
       const review = await post('/review', {revision: {name: 'prefix adder', rtlSha256: shaFsv, cells: 900, area: 1200, depth: 20, wns: 0.5, fmax: 120},
         currentRtlSha256: shaCur,
