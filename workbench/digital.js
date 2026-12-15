@@ -260,7 +260,7 @@ const Digital=(()=>{
             case 'Counter': x=state[id]??cut(n.v,w); break;
             case 'Register': x=state[id]??cut(n.v,w); break;
             case 'RAM': x=state[id]?.[rd(n,'addr')]||0; break;
-            case 'ROM': {const idx=rd(n,'addr')&15;x=n.m?n.m[idx]||0:n.v;break;}
+            case 'ROM': {const idx=rd(n,'addr')&15;x=state[id]?.[idx]??(n.m?n.m[idx]||0:n.v);break;}
             case 'RegFile': {
               const r1=rd(n,'r1')&31,r2=rd(n,'r2')&31,st=state[id]||{};
               const va=r1?cut(st[r1]||0,w):0,vb=r2?cut(st[r2]||0,w):0;
@@ -285,7 +285,7 @@ const Digital=(()=>{
             if (rd(n,'we')&&wd) next[id][wd]=rd(n,'d');
           } else next[id]=!rd(n,'en')?v[id]:t==='Counter'?cut(v[id]+1,w):rd(n,'d');
         }
-        return {out,v,vo,next,failed};
+        return {out,v,vo,next,failed,pin:rd};
       }
       const unit={s,evaluate,weight,fo4:Math.round(maxFo4*10)/10,ge:Math.round(ge),depth,critical,
         sequential:!!stateful.length||[...mods.values()].some(u=>u.sequential)};

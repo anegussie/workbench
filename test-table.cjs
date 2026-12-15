@@ -1837,6 +1837,79 @@ suite('CPU & Digital Processor workspace', async () => {
   } finally { await browser.close(); }
 });
 
+suite('CPU schematic hierarchy and live probes',async()=>{
+  const {browser,page,errs}=await launch(TARGET);
+  page.setDefaultTimeout(4000);
+  const part=id=>page.locator('#dgBoard g[data-id="'+id+'"]');
+  const note=()=>page.innerText('#dgNote');
+  try{
+    await visitTab(page,'cpu');
+    await page.click('[data-cputask="schematic"]');
+    await part(11).hover();
+    await page.keyboard.down('Alt');
+    check('Arch Alt shows the gate network',await page.isVisible('#dgXray .dg-topology'));
+    await page.keyboard.up('Alt');
+    check('Alt release dismisses preview',!await page.isVisible('#dgXray'));
+    const failures=[];
+    for(let i=1;i<=16;i++){
+      await part(i).click();
+      if(!await page.isVisible('#dgCpuGate')||!await page.isVisible('#dgCpuTx')||!await page.isVisible('.dg-info .dg-topology'))failures.push(i);
+      await page.keyboard.press('Enter');
+      if(!await page.isVisible('#dgCpuStep')||await page.isVisible('#dgNote[role=alert]'))failures.push([i,await note()]);
+      await page.click('#dgLvl0');
+    }
+    check('all 16 blocks select and Enter opens a CPU-bound sheet',!failures.length,JSON.stringify(failures));
+    await part(3).dblclick();
+    await page.click('#dgCpuStep');
+    const first=await note();
+    await page.click('#dgCpuStep');
+    check('instruction ROM changes with the fetch stage',first!==await note());
+    await page.click('#dgTop');
+    await page.click('#dgReset');
+    await part(4).click();
+    await page.click('#dgCpuTx');
+    check('PLA exposes opcode AND and branch NOR',await page.isVisible('[data-cell="And"]')&&await page.isVisible('[data-cell="Nor"]'));
+    await page.selectOption('#txGate','7');
+    check('gate selector opens the actual PLA output OR',await page.locator('#txSvg [data-mos]').count()===6&&/ctrl/.test(await page.innerText('#txSch')));
+    await page.selectOption('#txGate','0');
+    check('gate selector returns to the composite cells',await page.isVisible('[data-cell="Nor"]'));
+    await page.click('#txCpu');
+    for(let i=0;i<3;i++)await page.click('#dgStep');
+    await part(11).dblclick();
+    await part(4).hover();
+    await page.keyboard.down('Alt');
+    check('gate hover previews the live transistor network',await page.isVisible('#dgXray svg')&&/28T/.test(await page.innerText('#dgXray')));
+    await page.keyboard.up('Alt');
+    await part(4).click();
+    check('word strip is one horizontal row above the schematic',await page.locator('.dg-grid [data-gbit]').evaluateAll(bs=>bs.length===32&&new Set(bs.map(b=>b.offsetTop)).size===1));
+    await page.setViewportSize({width:390,height:844});
+    check('narrow screens scroll the word locally and show the full inspector',await page.evaluate(()=>{
+      const bar=document.querySelector('.dg-word'),info=document.querySelector('.dg-info');
+      return document.body.scrollWidth<=innerWidth&&bar.scrollWidth>bar.clientWidth&&info.scrollHeight<=info.clientHeight+1;
+    }));
+    await page.setViewportSize({width:1440,height:1000});
+    await page.click('[data-gbit="0"]');
+    await page.click('#dgFull');
+    check('bit zero of 0 + 10 opens FullAdder under AddSub',await page.isVisible('[data-stack="0"]')&&/sum = 0/.test(await note()));
+    await page.click('#dgCpuStep');
+    check('step rebinds the selected bit of 0 + 1',/sum = 1/.test(await note()),await note());
+    await part(4).dblclick();
+    check('nested CMOS retains its parent, sheet and CPU clock',/AddSub/.test(await page.innerText('[data-path="0"]'))&&/FullAdder/.test(await page.innerText('#txBack'))&&await page.innerText('#txB')==='B=1');
+    await page.click('#txStep');
+    check('CMOS step tracks bit zero of 0 + 0',await page.innerText('#txB')==='B=0');
+    await page.click('[data-path="0"]');
+    check('ancestor returns with refreshed operands and no stale crumbs',/sum = 0/.test(await note())&&await page.locator('[data-stack]').count()===0);
+    await page.selectOption('#dgTpl','Ripple4');
+    await part(13).dblclick();
+    check('real nested instance reads carry from the preceding named output',/sum = 0.*cout = 1/.test(await note()),await note());
+    await page.click('[data-stack="0"]');
+    await part(15).click();
+    await page.click('#dgInside');
+    check('inspector and double-click both bind the selected instance',/sum = 1.*cout = 0/.test(await note()),await note());
+    check('no exceptions during drill-down',!errs.length,errs.join(' · '));
+  }finally{await browser.close();}
+});
+
 suite('CPU schematic digital design',async()=>{
   const {browser,page,errs}=await launch(TARGET);
   page.setDefaultTimeout(4000);
@@ -1880,10 +1953,25 @@ suite('CPU schematic digital design',async()=>{
     await page.click('#dgDelete');
     check('removal restores a valid digital sheet',(await note()).includes('sum = 17'));
     await page.locator('#dgBoard [data-wire="6:sel"]').dispatchEvent('pointerdown');
+    check('selecting a wire shows live bus probe and driver/sink jump buttons',await page.isVisible('#dgGoDrv')&&await page.isVisible('[data-wbit="0"]'));
     await page.click('#dgSa1');
     check('SA1 fault injection alters AddSub output',(await note()).includes('sum = 7'),await note());
     await page.click('#dgSaClr');
     check('clearing SA1 fault restores AddSub output',(await note()).includes('sum = 17'),await note());
+    await page.click('#dgGoDrv');
+    check('driver jump selects the sub input',await page.inputValue('#dgName')==='sub');
+    await page.locator('#dgBoard [data-wire="6:a"]').dispatchEvent('pointerdown');
+    check('bus probe reports hex, binary and bit voltage above the canvas',await page.locator('.dg-grid [data-wbit]').count()===32&&
+      /0x00000011/.test(await page.innerText('.dg-probe'))&&/0b0{27}10001/.test(await page.innerText('.dg-probe'))&&/HIGH.* V/.test(await page.innerText('#cpu-view .dg-info')));
+    await page.click('[data-wbit="31"]');
+    check('wire bit opens the driving adder slice',await page.inputValue('#txBit')==='31'&&await page.locator('#txSvg [data-mos]').count()===28);
+    await page.click('#txBack');
+    await page.click('#dgGoSnk');
+    check('sink jump selects the mux',await page.inputValue('#dgName')==='select');
+    await page.locator('#dgBoard [data-wire="4:a"]').dispatchEvent('pointerdown');
+    await page.click('[data-wbit="2"]');
+    check('input bus opens a labeled CMOS probe buffer at the requested bit',await page.inputValue('#txBit')==='2'&&/probe buffer/.test(await page.innerText('#txSch')));
+    await page.click('#txBack');
     await page.selectOption('#dgSelect','4');
     check('BranchCmp sheet compiles and evaluates',(await note()).includes('taken = 1'),await note());
     await page.selectOption('#dgSelect','3');
@@ -1897,16 +1985,27 @@ suite('CPU schematic digital design',async()=>{
     await page.locator('#txSvg [data-mos="Mp1"]').click();
     check('clicking MOSFET displays V_GS and R_on inspector',(await page.locator('#cpu-view').innerText()).includes('MOSFET Mp1'));
     await page.click('#txCpu');
+    await page.locator('#dgBoard g[data-id="11"]').click();
+    check('single-clicking ALU in Arch selects it uniformly with Gate View & CMOS buttons',await page.isVisible('#dgCpuGate')&&await page.isVisible('#dgCpuStk'));
+    await page.click('#dgCpuTx');
+    check('ALU drills into 28T Mirror Full-Adder with sub-cell switcher',await page.isVisible('[data-cell="Xor"]')&&(await page.locator('#cpu-view').innerText()).includes('28T Mirror FA'));
+    await page.click('[data-cell="Xor"]');
+    check('XOR uses two inverters and two complete transmission gates',await page.locator('#txSvg [data-mos]').count()===8);
+    check('switching sub-cell renders 8T TG-XOR topology',(await page.locator('#cpu-view').innerText()).includes('8T TG-XOR'));
+    await page.click('#txCpu');
     await page.locator('#dgBoard g[data-id="5"]').click();
     await page.click('#dgLvl2');
     check('CPU Registers drills down via 4-level bar to 8T 2R1W RF bitcell with clickable 32-bit strip',await page.isVisible('#txBit')&&await page.isVisible('[data-bit="3"]')&&(await page.locator('#cpu-view').innerText()).includes('8T 2R1W'));
+    await page.click('[data-cell="Sense"]');
+    check('register file includes sense amplifier and wordline decoder',await page.locator('#txSvg [data-mos]').count()===5&&await page.isVisible('[data-cell="And"]'));
+    await page.click('[data-cell="RegFile"]');
     await page.click('[data-bit="3"]');
     check('clicking bit strip switches active CMOS bit slice',await page.locator('#txBit').inputValue()==='3');
     await page.click('#txStep');
     await page.click('#txLayout');
     check('Step CPU and Stick Layout with silicon metrics render inside CMOS view',/N-Well \(PMOS\)/.test(await page.locator('#cpu-view').innerText())&&/µm²/.test(await page.locator('#cpu-view').innerText()));
     await page.click('#txBack');
-    check('2. Gates breadcrumb opens Gate View with Step CPU',await page.isVisible('#dgCpuStep')&&await page.isVisible('#dgLvl3'));
+    check('2. Gates breadcrumb opens Gate View with Step CPU and X-Ray toggle',await page.isVisible('#dgCpuStep')&&await page.isVisible('#dgLvl3')&&await page.isVisible('#dgXrayBtn'));
     await page.click('#dgCpuStep');
     await page.selectOption('#dgSelect','2');
     await page.click('#dgStep');
@@ -3626,7 +3725,7 @@ suite('bundle guard', async () => {
   const packed = fs.readFileSync(file, 'utf8');
   const pool = packed.match(/unpack\("([^"]+)"\)\.json\(\)\]\);ELEMENTS\.push/);
   const fragments = JSON.parse(require('node:zlib').gunzipSync(Buffer.from(pool[1],'base64')));
-  const html = packed.replace(/uiMarkup\[(\d+)\]/g,(_,i)=>"'"+fragments[i]+"'").replace(/<style data-gzip="([^"]+)">body\{visibility:hidden\}<\/style>/,
+  const html = packed.replace(/\$m\[(\d+)\]/g,(_,i)=>"'"+fragments[i]+"'").replace(/<style data-gzip="([^"]+)">body\{visibility:hidden\}<\/style>/,
     (_,b64)=>'<style>'+require('node:zlib').gunzipSync(Buffer.from(b64,'base64')).toString('utf8')+'</style>');
   const pack=body=>body.split('\n').map(line=>{
     line=line.replace(/[ \t]+\/\*(?:(?!\*\/).)*\*\/[ \t]*$/,'');

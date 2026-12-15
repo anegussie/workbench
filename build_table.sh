@@ -158,7 +158,7 @@ for k, i in fragments.items():
 order = sorted(range(len(rev)), key=lambda i: (-counts[i], i))
 remap = {old: new for new, old in enumerate(order)}
 ordered = [rev[i] for i in order]
-html = re.sub(r'uiMarkup\[(\d+)\]', lambda m: 'uiMarkup[%d]' % remap[int(m[1])], html)
+html = re.sub(r'uiMarkup\[(\d+)\]', lambda m: '$m[%d]' % remap[int(m[1])], html)
 markup = base64.b64encode(gzip.compress(json.dumps(ordered, ensure_ascii=False, separators=(',', ':')).encode(), compresslevel=9, mtime=0)).decode()
 
 # Only data and styles are compressed. All executable code stays in plain script tags.
@@ -171,14 +171,14 @@ for row in rows.splitlines():
     values.append(json.loads(quoted))
 raw = json.dumps(values, ensure_ascii=False, separators=(',', ':')).encode()
 encoded = base64.b64encode(gzip.compress(raw, compresslevel=9, mtime=0)).decode()
-data = (prefix + 'const ELEMENTS = [], uiMarkup = [];\n'
+data = (prefix + 'const ELEMENTS = [], $m = [];\n'
         'const elementReady = (async()=>{'
         'const unpack=s=>new Response(new Blob([Uint8Array.from(atob(s),c=>c.charCodeAt(0))])'
         '.stream().pipeThrough(new DecompressionStream("gzip")));'
         'const css=typeof document!=="undefined"&&document.querySelector("style[data-gzip]");'
         'try{const [styles,rows,markup]=await Promise.all([css?unpack(css.dataset.gzip).text():null,'
         'unpack("' + encoded + '").json(),unpack("' + markup + '").json()]);'
-        'ELEMENTS.push(...rows);uiMarkup.push(...markup);'
+        'ELEMENTS.push(...rows);$m.push(...markup);'
         'if(css){css.textContent=styles;delete css.dataset.gzip}}'
         'catch(e){if(css)css.remove();throw e}})();' + suffix)
 if '</script' in data.lower():

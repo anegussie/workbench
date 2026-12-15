@@ -18,9 +18,26 @@ if (!pw) throw new Error("Playwright not found");
   const page = await browser.newPage();
   await page.goto("file://" + path.join(root, "periodic-table.html"), { waitUntil: "load" });
   const files = await page.evaluate(() => {
+    const cells = {}, root = document.createElement("div"), save = downloadText;
+    try {
+      for (const [type,count,vectors] of [["Xor",8,4],["Xnor",10,4],["Add",28,8]]) {
+        for (let i=0;i<vectors;i++) {
+          CmosTx.open(root,{type,partName:type,sheetName:"Test",width:1,node:"sky130",a:i&1,b:i>>1&1},()=>{});
+          if (i&4) root.querySelector("#txS").click();
+          const name = "cpu_"+type+"_"+i+".cir";
+          downloadText = (_,body)=>{cells[name]=body;};
+          root.querySelector("#txSpice").click();
+          const ids = [...root.querySelectorAll("[data-mos]")].map(e=>e.dataset.mos);
+          const transistors = (cells[name].match(/^M\w+/gm)||[]).sort();
+          if (new Set(ids).size!==count || ids.sort().join()!==transistors.join())
+            throw Error(name+": device list differs from schematic");
+        }
+      }
+    } finally { downloadText = save; }
     const aaf = StudioExport.buildFromDspAaf({ fs: 48000, fir: { fp: 6000 } });
     const conn = StudioParts.connect(aaf);
     return {
+      ...cells,
       "circuit.cir": StudioExport.spice(aaf, conn),
       "circuit.asc": StudioExport.ltspiceAsc(aaf, conn),
       "circuit.kicad_sch": StudioExport.kicadSch(aaf, conn),
@@ -87,6 +104,22 @@ if command -v python3 >/dev/null 2>&1; then
 fi
 
 if command -v ngspice >/dev/null 2>&1; then
+  node -e '
+    const {execFileSync}=require("child_process");
+    for (const type of ["Xor","Xnor","Add"]) {
+      for(let i=0;i<(type==="Add"?8:4);i++){
+        const name="cpu_"+type+"_"+i+".cir",a=i&1,b=i>>1&1,cin=i>>2;
+        const log=execFileSync("ngspice",["-b",name],{cwd:process.argv[1],encoding:"utf8"});
+        const expect=(node,bit)=>{
+          const voltage=Number(log.match(new RegExp("^v\\("+node+"\\)\\s*=\\s*(\\S+)","mi"))?.[1]);
+          if(!(Math.abs(voltage-1.8*bit)<0.1))throw Error(name+": "+node+" expected "+bit+", got "+voltage+" V");
+        };
+        expect("y",a^b^cin^Number(type==="Xnor"));
+        if(type==="Add")expect("cout",Number(a+b+cin>=2));
+      }
+      console.log("  ok  ngspice CMOS truth table:",type);
+    }
+  ' "$OUT"
   ngspice -b "$OUT/circuit.cir" >"$OUT/circuit.log" 2>&1
   echo "  ok  ngspice -b circuit.cir"
   node -e '
