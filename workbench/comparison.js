@@ -89,7 +89,7 @@ function renderCompare(){
   const rows=numeric+info.map(([label,read])=>'<tr><td>'+label+'</td>'+els.map(e=>'<td>'+esc(read(e)||'-')+'</td>').join('')+'</tr>').join('');
   cc.insertAdjacentHTML('beforeend','<div class="scroll-x"><table class="ct"><thead>'+head+'</thead><tbody>'+rows+'</tbody></table></div>'+
     (rows?'':'<p>No matching properties. Adjust the filters.</p>')+
-    '<div class="wb-row"><button id="cmpExport">Export comparison CSV</button>'+projectPicker()+'<button id="cmpSave">Save to design sheet</button></div>');
+    '<div class="wb-row"><button id="cmpExport">Export comparison CSV</button><button id="cmpMd">Export Markdown</button>'+projectPicker()+'<button id="cmpSave">Save to design sheet</button></div>');
   cc.querySelector('.study-project').onchange=e=>materialStudy.project=e.target.value;
   ui('cmpSave').onclick=()=>{
     materialStudy.project=cc.querySelector('.study-project').value;
@@ -116,4 +116,11 @@ function renderCompare(){
     downloadText('compare-'+els.map(e => e.s).join('-')+'.csv',
       rows.map(row => row.map(csvField).join(',')).join('\n'));
   });
+  ui('cmpMd').onclick = () => {
+    const hdr = '| Property | ' + els.map(e => e.s).join(' | ') + ' |';
+    const sep = '|---|' + els.map(() => '---').join('|') + '|';
+    const body = available.filter(k => els.some(e => isNum(e[k]))).map(k =>
+      '| ' + propLabel(k) + ' | ' + els.map(e => fmtVal(k, e[k])).join(' | ') + ' |');
+    downloadText('compare-'+els.map(e => e.s).join('-')+'.md', [hdr, sep, ...body].join('\n') + '\n', 'text/markdown');
+  };
 }

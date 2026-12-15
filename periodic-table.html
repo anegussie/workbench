@@ -1432,7 +1432,7 @@ body[data-theme=light] .flag{color:var(--text)}
 </section>
 <div class="table-layout">
 <div class="table-area">
-<div id="table-view" class="table-wrap"><div id="pt"></div></div>
+<div id="table-view" class="table-wrap"><div class="wb-row" style="margin:0 0 6px;align-items:center"><label style="display:flex;align-items:center;gap:6px;font-size:12px">Phase @ <strong id="ptTempVal">298 K</strong><input id="ptTemp" type="range" min="0" max="6000" step="10" value="298" aria-label="Phase temperature in Kelvin" style="width:160px"></label><button id="ptTempRst" type="button" style="font-size:11px;padding:2px 7px">298 K</button><small id="ptPhaseHint" style="color:var(--muted)"></small></div><div id="pt"></div></div>
 <div class="legend" id="legend"></div>
 </div>
 <aside id="inspector" aria-label="Element properties" hidden>
@@ -22031,10 +22031,14 @@ function openCommandPalette(initial){
     ['Workspace','Engineering Academy',learnLessons.length+' interactive lessons · '+courseTracks.slice(1).join(', '),()=>switchTab('learn')],
     ['Workspace','Schematic Studio','Universal circuit editor & simulator',()=>switchTab('studio')],
     ['Workspace','IC Design Workbench','Transistor gm/ID, PVT, SRAM, PDK SPICE',()=>switchTab('ic')],
+    ['Workspace','CPU Design Workbench','RV32I/IM pipeline, cache, digital schematics & RTL',()=>switchTab('cpu')],
     ['Workspace','Analog Design Workbench','Filters, TIA, In-Amp, SMPS, E96 divider',()=>switchTab('ana')],
     ['Workspace','DSP Design Workbench','FIR/IIR/CIC, RTL, Sandbox, FFT',()=>switchTab('dsp')],
     ['Workspace','PCB Design Workbench','Stackup, traces, PDN, KiCad .kicad_dru',()=>switchTab('pcb')],
     ['Workspace','Antenna & RF Workbench','Smith chart, VNA, Friis, RF filters',()=>switchTab('ant')],
+    ['Action','CPU → Buck/LDO Power Stage','Handoff CPU Vdd & mW to Analog SMPS',()=>typeof WorkbenchHub!=='undefined'&&WorkbenchHub.cpuToPower()],
+    ['Action','CPU → PCB PDN Handoff','Handoff CPU clock & current to PCB Design',()=>typeof WorkbenchHub!=='undefined'&&WorkbenchHub.cpuToPcb()],
+    ['Export','Design Review Report (.html)','Printable multi-domain HTML report with SVGs',()=>typeof projectFiles!=='undefined'&&downloadText('design-review.html',projectFiles.report(),'text/html')],
     ['Action','Sync Anti-Aliasing Filter from DSP','Build Butterworth AAF in Studio from DSP fs/fp',()=>SchematicStudio.openProject(StudioExport.buildFromDspAaf(dspState))],
     ['Export','Archive All Workbenches (WORKBENCH-1 .json)','Export all 6 engineering workbenches together',()=>downloadText('engineering-workbench-archive.json',exportWorkbenchArchive(),'application/json')],
     ['Export','IC Open-Source PDK SPICE (.cir)','Export SKY130 / GF180MCU ngspice testbench',()=>downloadText('ic-pdk.cir',icPdkSpiceTb(icState),'text/plain')],
@@ -22047,6 +22051,10 @@ function openCommandPalette(initial){
   for(const [k,v] of Object.entries(dspTasks)) cmds.push(['DSP Design',v.label,'DSP tab',()=>dspGo(k)]);
   for(const [k,v] of Object.entries(antTasks)) cmds.push(['Antenna & RF',v.label,'RF tab',()=>antGo(k)]);
   for(const [k,v] of Object.entries(anaTasks)) cmds.push(['Analog Design',v.label,'Analog tab',()=>anaGoto(k)]);
+  if(typeof cpuTasks!=='undefined') for(const [k,v] of Object.entries(cpuTasks)) cmds.push(['CPU Design',v.label,'CPU tab',()=>{switchTab('cpu');if(typeof cpuGo==='function')cpuGo(k);}]);
+  for(const [tpl,lbl] of [['Ripple4','4-bit Ripple Adder'],['Bht2','2-bit Branch Predictor'],['RegBench','32x32 RegFile ALU'],['ImmGen','RV32I ImmGen'],['FullAlu','Full RV32I ALU']]){
+    cmds.push(['CPU Template',lbl,'Spawn schematic sheet',()=>{switchTab('cpu');if(typeof cpuGo==='function')cpuGo('schematic');const sel=ui('dgTpl');if(sel){sel.value=tpl;sel.dispatchEvent(new Event('change'));}}]);
+  }
   if(typeof StudioExport!=='undefined'&&StudioExport.blocks){
     for(const [id,b] of Object.entries(StudioExport.blocks)) cmds.push(['Studio Block · '+b.cat,b.name,b.desc,()=>{switchTab('studio');}]);
   }
@@ -22073,6 +22081,22 @@ function initCommandPalette(){
   });
   if(ui('cmdJumpBtn'))ui('cmdJumpBtn').onclick=()=>openCommandPalette('');
   if(ui('keysBtn'))ui('keysBtn').onclick=()=>ui('keysDlg')?.showModal();
+  const ptT=ui('ptTemp'),ptV=ui('ptTempVal'),ptH=ui('ptPhaseHint'),ptR=ui('ptTempRst');
+  function applyPhaseT(t){
+    if(ptV) ptV.textContent=t+' K';
+    let s=0,l=0,g=0;
+    document.querySelectorAll('#pt .el[data-z]').forEach(c=>{
+      const e=BY_Z.get(+c.dataset.z);
+      if(!e)return;
+      if(t===298){c.style.boxShadow='';return;}
+      const ph=e.sub&&t>=e.sub?'gas':e.bp&&t>=e.bp?'gas':e.mp&&t>=e.mp?'liquid':(e.mp||e.sub)?'solid':null;
+      if(ph==='solid')s++;else if(ph==='liquid')l++;else if(ph==='gas')g++;
+      c.style.boxShadow=ph?'inset 0 0 0 2px '+PHASE_COLORS[ph]:'';
+    });
+    if(ptH) ptH.textContent=t===298?'':'Solid '+s+' · Liquid '+l+' · Gas '+g;
+  }
+  if(ptT) ptT.oninput=e=>applyPhaseT(+e.target.value);
+  if(ptR) ptR.onclick=()=>{if(ptT)ptT.value='298';applyPhaseT(298);};
   const dlg=ui('cmdPal'), kd=ui('keysDlg');
   if(dlg)dlg.onclick=e=>{if(e.target===dlg)dlg.close();};
   if(kd)kd.onclick=e=>{if(e.target===kd)kd.close();};

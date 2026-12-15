@@ -322,7 +322,7 @@ function renderCpu() {
           ['Total Power', `${ev.totalMw.toFixed(2)} mW`, `Dyn ${ev.dynLogicMw.toFixed(2)} + Clk ${ev.clkMw.toFixed(2)} + SRAM ${ev.sramDynMw.toFixed(2)} + Leak ${ev.leakMw.toFixed(3)} mW`],
           ['Energy Efficiency', `${ev.mipsPerMw.toFixed(1)} MIPS/mW`, `${ev.pjPerInstr.toFixed(1)} pJ / instruction`]
         ]) +
-        '<div class="ic-actions" style="margin-top:8px"><button id="cpuToPwr">Design Buck/LDO →</button><button id="cpuToPcb">Design PCB PDN →</button></div>' +
+        '<div class="ic-actions" style="margin-top:8px"><button id="cpuToPwr">Design Buck/LDO →</button><button id="cpuToPcb">Design PCB PDN →</button><button id="cpuLogSheet">Log to Design Sheet</button></div>' +
       '</section></div>';
     if (available) {
       const units=[['adder','ADD / SUB',['native','ripple','prefix']],['shifter','Shifter',['native','staged']]];
@@ -341,6 +341,14 @@ function renderCpu() {
     ui('cpuDkb').onchange = e => { if (e.target.value && e.target.checkValidity()) { s.dcacheKb = e.target.valueAsNumber; renderCpu(); } };
     if (ui('cpuToPwr')) ui('cpuToPwr').onclick = () => typeof WorkbenchHub !== 'undefined' && WorkbenchHub.cpuToPower();
     if (ui('cpuToPcb')) ui('cpuToPcb').onclick = () => typeof WorkbenchHub !== 'undefined' && WorkbenchHub.cpuToPcb();
+    if (ui('cpuLogSheet')) ui('cpuLogSheet').onclick = () => {
+      if (typeof logDesign === 'function') {
+        logDesign({ title: 'CPU · ' + s.isa + ' (' + s.stages + '-stage)', verdict: ev.timingPass ? 'PASS' : 'FAIL', cls: ev.timingPass ? 'ok' : 'bad',
+          inputs: `${ev.nd.name} · ${s.targetMhz} MHz · L1 ${s.icacheKb}/${s.dcacheKb} KB`,
+          notes: `fmax ${ev.fmaxMhz.toFixed(0)} MHz · ${ev.totalMw.toFixed(2)} mW · ${ev.totalAreaMm2.toFixed(3)} mm² · ${ev.coremark.toFixed(0)} CM` });
+        ui('cpuLogSheet').textContent = 'Logged ✓';
+      }
+    };
   } else if (cpuTask === 'cache') {
     body.innerHTML = '<div class="pb-split">' +
       '<section class="ic-box"><h3>L1 Cache &amp; SRAM Geometry</h3><div class="ic-grid">' +

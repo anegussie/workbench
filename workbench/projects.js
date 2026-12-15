@@ -257,5 +257,5 @@ const projectFiles=(()=>{
     const cmpSel=q('[data-cmp]');
     if(cmpSel) cmpSel.onchange=e=>{q('[data-cmpout]').innerHTML=compareRows(e.target.value);};
   }
-  return {getItem,setItem,display,meta,parse,capture,active:()=>!!key};
+  return {getItem,setItem,display,meta,parse,capture,report:buildReport,active:()=>!!key};
 })();
