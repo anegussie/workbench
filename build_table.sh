@@ -21,7 +21,7 @@ OUT="${1:-$DIR/dist/periodic-table-standalone.html}"
 mkdir -p "$(dirname "$OUT")"
 
 SRC="$SRC" DATA="$DATA" OUT="$OUT" python3 - <<'PY'
-import base64, gzip, json, os, re, sys
+import base64, gzip, json, os, re, subprocess, sys
 
 src_path = os.environ['SRC']
 data_path = os.environ['DATA']
@@ -236,7 +236,11 @@ data = (prefix + 'const ELEMENTS = [], $m = Object.create(null);\n'
 if '</script' in data.lower():
     sys.exit('Cannot inline packed element data')
 
-# A replacement callable, so backslashes in the data are never treated as escapes.
+# Minify executable scripts before inserting the packed data. Keep global names
+# for inline handlers, shared scripts and the browser tools API.
+minifier = os.path.join(os.path.dirname(src_path), 'scripts', 'minify-bundle.cjs')
+html = subprocess.run(['node', minifier], input=html, encoding='utf-8',
+                      stdout=subprocess.PIPE, check=True).stdout
 bundle = tag.sub(lambda _m: '<script>\n%s\n%s\n</script>' % (note, data.strip('\n')), html, count=1)
 
 open(out_path, 'w', encoding='utf-8').write(bundle)

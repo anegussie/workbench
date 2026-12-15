@@ -2,6 +2,11 @@
 // its legacy keys. Each tab chooses a project independently.
 const projectFiles=(()=>{
   const prefix='pt.project.v2.', pointer='pt.active.v2';
+  const rtlKey='pt.cpu.rtl.1';
+  const synthKey=rtlKey+'.synth', formalKey=rtlKey+'.formal';
+  const scopeLabels={ic:'Analog IC',cpu:'Digital IC / CPU',pcb:'PCB',ana:'Power electronics',dsp:'DSP',ant:'RF'};
+  const allDomains=Object.keys(scopeLabels);
+  const modelVersion='Workbench review 1';
   let key='', file=null;
   try{
     const id=sessionStorage.getItem(pointer);
@@ -27,12 +32,28 @@ const projectFiles=(()=>{
     if(!file) return localStorage.getItem(k);
     return Object.hasOwn(file.data,k)?JSON.stringify(file.data[k]):null;
   }
-  function setItem(k,v){
+  function setItems(entries){
     try{
-      if(file) put({...file,data:{...file.data,[k]:JSON.parse(v)}});
-      else localStorage.setItem(k,v);
+      if(file) put({...file,data:{...file.data,...entries}});
+      else{
+        const previous=Object.fromEntries(Object.keys(entries).map(k=>[k,localStorage.getItem(k)]));
+        const written=[];
+        try{
+          for(const [k,v] of Object.entries(entries)){
+            localStorage.setItem(k,JSON.stringify(v));
+            written.push(k);
+          }
+        }catch(error){
+          for(const k of written.reverse()){
+            if(previous[k]==null) localStorage.removeItem(k);
+            else localStorage.setItem(k,previous[k]);
+          }
+          throw error;
+        }
+      }
     }catch(e){warn();throw e}
   }
+  function setItem(k,v){setItems({[k]:JSON.parse(v)});}
   function list(){
     const found=[];
     try{
@@ -48,9 +69,15 @@ const projectFiles=(()=>{
   function meta(){
     return file || {name:'Local workspace',rev:'A',requirements:'',shared:{}};
   }
+  function cpuEstimate(data){
+    const s=data[cpuStateKey];
+    if(!s) return data['pt.cpu.estimate'];
+    const {fmaxMhz,totalMw,totalAreaMm2}=cpuEvaluate(s);
+    return {isa:s.isa,targetMhz:s.targetMhz,fmaxMhz,totalMw,totalAreaMm2};
+  }
   function capture(){
-    const data={};
-    for(const k of [icStorage,icProjKey,boardKey,boardProjKey,dspKey,dspProjKey,antKey,antProjKey,'pt.ana.v1','ptStudio1','pt.cpu.sheets.1','pt.cpu.rtl.1','pt.cpu.rtl.1.programs','pt.cpu.rtl.1.runs',SHEET_KEY,TOOLS_KEY,'pt.library.v1']){
+    const data={...file?.data};
+    for(const k of [rtlKey,rtlKey+'.programs',rtlKey+'.runs',synthKey,formalKey,TOOLS_KEY,'pt.library.v1','pt.handoffs.v1']){
       const raw=getItem(k);
       if(raw!==null) data[k]=JSON.parse(raw);
     }
@@ -64,10 +91,14 @@ const projectFiles=(()=>{
       data[bank]={activeId,projects:projects.map(p=>p.id===activeId?{...p,[prop]:current}:p)};
     }
     data['pt.ana.v1']=anaState;
+    data[cpuStateKey]=cpuValidateState(cpuState);
+    data['pt.cpu.estimate']=cpuEstimate(data);
+    const sheets=getItem('pt.cpu.sheets.1');
+    if(sheets!==null) data['pt.cpu.sheets.1']=JSON.parse(sheets);
     data.ptStudio1=SchematicStudio.snapshot();
     data[SHEET_KEY]=designSheet;
     if(document.querySelector('#tools-view .calc-grid')) data[TOOLS_KEY]=toolsSnapshot();
-    return {...meta(),format:'WORKBENCH-2',edit:0,data};
+    return structuredClone({...meta(),format:'WORKBENCH-2',edit:0,data});
   }
   function activate(id){
     if(id && (!id.startsWith(prefix)||!localStorage.getItem(id))) throw Error('Project unavailable');
@@ -106,9 +137,22 @@ const projectFiles=(()=>{
     ]){
       const b=d[bank];
       if(!Array.isArray(b?.projects)||!b.projects.some(p=>p.id===b.activeId)) invalid();
-      check(b);
-      for(const p of b.projects){
+      const {projects,...metadata}=b;
+      check(metadata);
+      for(const p of projects){
         if(typeof p.id!=='string')invalid();
+        const {evidence,...configuration}=p;
+        check(configuration);
+        if(evidence!=null){
+          if(bank!==icProjKey||typeof evidence!=='object'||Array.isArray(evidence))invalid();
+          const {design,pvtDesign,pvt,...results}=evidence;
+          // These two strings hold serialized design identities, including JSON quotes.
+          if(![design,pvtDesign].every(value=>value==null||
+            (typeof value==='string'&&value.length<=1000000))) invalid();
+          if(pvt!=null&&(!Array.isArray(pvt)||!pvt.every(row=>row&&typeof row.corner==='string'&&
+            isNum(row.vdd)&&isNum(row.temp)&&[row.gain,row.ugf].every(value=>value==null||isNum(value))))) invalid();
+          check(results);
+        }
         p[prop]=validate(p[prop]);
       }
       data[bank]=b;
@@ -129,7 +173,7 @@ const projectFiles=(()=>{
       if(typeof Digital!=='undefined') data['pt.cpu.sheets.1']=Digital.validate(d['pt.cpu.sheets.1']);
     }
     // RTL is plain editor text. Imported copies are never selected or run on load.
-    const rtl='pt.cpu.rtl.1',copy=d[rtl],programs=d[rtl+'.programs'],runs=d[rtl+'.runs'];
+    const rtl=rtlKey,copy=d[rtl],programs=d[rtl+'.programs'],runs=d[rtl+'.runs'];
     if(copy!=null){
       if(!['reference','schematic'].includes(copy.origin)||typeof copy.base!=='string'||typeof copy.text!=='string')invalid();
       data[rtl]=copy;
@@ -146,6 +190,18 @@ const projectFiles=(()=>{
           [h.rtl,h.bench].every(v=>v==null||typeof v==='string')))invalid();
       data[rtl+'.runs']=runs;
     }
+    for(const [historyKey,limit,valid] of [
+      [synthKey,30,row=>['name','top','library','librarySha256','constraints','yosys','sta'].every(k=>row[k]==null||typeof row[k]==='string')&&
+        ['cells','depth','area','wns','fmax','periodNs'].every(k=>row[k]==null||isNum(row[k]))&&
+        (row.demo==null||typeof row.demo==='boolean')],
+      [formalKey,10,row=>Number.isInteger(row.depth)&&row.depth>0&&typeof row.success==='boolean']
+    ]){
+      const history=d[historyKey];
+      if(history==null) continue;
+      if(!Array.isArray(history)||history.length>limit||!history.every(row=>row&&typeof row.time==='string'&&
+        (row.rtl==null||typeof row.rtl==='string')&&valid(row))) invalid();
+      data[historyKey]=history;
+    }
     const sheet=d[SHEET_KEY];
     if(!Array.isArray(sheet)||sheet.length>200)invalid();
     for(const e of sheet){
@@ -159,54 +215,432 @@ const projectFiles=(()=>{
     const tools=d[TOOLS_KEY]||{};
     if(typeof tools!=='object'||Array.isArray(tools)||!Object.values(tools).every(v=>typeof v==='string'||isNum(v)))invalid();
     data[TOOLS_KEY]=tools;
+    if(d[cpuStateKey]!=null) data[cpuStateKey]=cpuValidateState(d[cpuStateKey]);
+    if(d['pt.cpu.estimate']){
+      const {isa,targetMhz,fmaxMhz,totalMw,totalAreaMm2}=d['pt.cpu.estimate'];
+      if(typeof isa!=='string'||!/^RV[0-9A-Z]{3,20}$/.test(isa)||
+        ![targetMhz,fmaxMhz,totalMw,totalAreaMm2].every(v=>isNum(v)&&v>=0)) invalid();
+      data['pt.cpu.estimate']={isa,targetMhz,fmaxMhz,totalMw,totalAreaMm2};
+    }
+    const handoffs=d['pt.handoffs.v1'];
+    if(handoffs && typeof handoffs==='object' && !Array.isArray(handoffs)){
+      data['pt.handoffs.v1']={};
+      for(const k of ['rail','smps','trace']){
+        const row=handoffs[k];
+        if(!row) continue;
+        const {source,input,description,destination,revision,received,location,railId}=row;
+        if(![source,description,destination,revision].every(v=>typeof v==='string'&&v.length<=250)||
+          !Array.isArray(input)||input.length!==(k==='trace'?5:4)||!input.every(isNum)) invalid();
+        if(received!=null&&(!Array.isArray(received)||received.length!==({rail:2,smps:4,trace:5}[k])||
+          !received.every(v=>isNum(v)||['buck','boost'].includes(v)))) invalid();
+        if(location!=null&&!(typeof location==='string'||Number.isInteger(location))) invalid();
+        if(railId!=null&&typeof railId!=='string') invalid();
+        data['pt.handoffs.v1'][k]={source,input,description,destination,revision,received,location,railId};
+      }
+    }
     const shared=source.shared||{};
     for(const k of ['length','area'])if(shared[k]!=null&&!(isNum(shared[k])&&shared[k]>0))invalid();
     if(new Set(grades.map(g=>g[0].toLowerCase())).size!==grades.length)invalid();
     return {format:source.format,name:source.name.slice(0,71)+' (import)',rev:source.rev.slice(0,24),
-      requirements:source.requirements.slice(0,4000),shared:{length:shared.length,area:shared.area},data};
+      requirements:source.requirements.slice(0,4000),scope:validateScope(source.scope,invalid),
+      specs:validateSpecs(source.specs,invalid),
+      specSequence:Number.isInteger(source.specSequence)&&source.specSequence>=0&&source.specSequence<99999999?source.specSequence:0,shared:{length:shared.length,area:shared.area},data};
   }
-  function buildReport(snap){
-    const m=snap||capture(),rows=[];
-    if(typeof cpuEvaluate==='function'&&typeof cpuState!=='undefined'){
-      const e=cpuEvaluate(cpuState);
-      rows.push(['CPU Core',cpuState.isa+' · '+cpuState.stages+'-stage @ '+cpuState.targetMhz+' MHz ('+e.nd.name+')',
-        'fmax '+e.fmaxMhz.toFixed(0)+' MHz · '+e.totalMw.toFixed(2)+' mW · '+e.totalAreaMm2.toFixed(3)+' mm²',e.timingPass?'PASS':'FAIL']);
-    }
-    if(typeof icEvaluate==='function'&&typeof icState!=='undefined'){
-      const e=icEvaluate(icState);
-      rows.push(['IC Analog OTA',icState.node+' · '+(icState.topology||'miller'),
-        'Gain '+(e.dcGainDb||0).toFixed(1)+' dB · UGF '+(e.ugfMhz||0).toFixed(1)+' MHz · PM '+(e.pmDeg||0).toFixed(1)+'°',e.pass?'PASS':'CHECK']);
-    }
-    if(typeof board!=='undefined') rows.push(['PCB Stackup',(board.layers||4)+'-layer · '+((board.er||4.2))+' εr','Z0 target '+(board.z0Target||50)+' Ω','INFO']);
-    if(typeof anaState!=='undefined') rows.push(['Analog Chain','SMPS '+(anaState.smps?.vout||3.3)+' V / '+(anaState.smps?.ioutA||1)+' A','Filter fc '+(anaState.filter?.fcHz||1000)+' Hz','INFO']);
-    const tr=rows.map(r=>'<tr>'+r.map(c=>'<td>'+esc(String(c))+'</td>').join('')+'</tr>').join('');
-    const ds=(m.data[SHEET_KEY]||[]).map(e=>'<tr><td>'+esc(e.title)+'</td><td>'+esc(e.inputs)+'</td><td>'+esc(e.verdict)+'</td></tr>').join('');
-    const svgs=[['CPU Datapath','#cpu-view svg'],['Analog Plot','#ana-view svg'],['RF Plot','#ant-view svg'],['Schematic Studio','#studio-view svg']]
-      .map(([lbl,sel])=>{const el=document.querySelector(sel);return el?'<h3>'+lbl+'</h3><div style="background:#101622;padding:8px;border-radius:8px;overflow:auto">'+el.outerHTML+'</div>':'';}).join('');
-    return '<!doctype html><html><head><meta charset="utf-8"><title>Design Review · '+esc(m.name)+'</title>'+
-      '<style>body{font-family:system-ui,sans-serif;max-width:920px;margin:24px auto;padding:0 16px;color:#111}table{width:100%;border-collapse:collapse;margin:12px 0}th,td{border:1px solid #ccc;padding:7px 9px;text-align:left;font-size:13px}th{background:#f4f4f6}svg{max-width:100%;height:auto}@media print{body{margin:0}}</style></head><body>'+
-      '<h1>Engineering Design Review — '+esc(m.name)+' ('+esc(m.rev)+')</h1>'+
-      (m.requirements?'<p><strong>Requirements:</strong> '+esc(m.requirements)+'</p>':'')+
-      '<h2>Multi-Domain Summary</h2><table><thead><tr><th>Domain</th><th>Configuration</th><th>Key Metrics</th><th>Status</th></tr></thead><tbody>'+tr+'</tbody></table>'+
-      (ds?'<h2>Design Sheet Log</h2><table><thead><tr><th>Item</th><th>Inputs</th><th>Verdict</th></tr></thead><tbody>'+ds+'</tbody></table>':'')+
-      (svgs?'<h2>Embedded Visuals</h2>'+svgs:'')+
-      '</body></html>';
+  const metrics={
+    otaGain:['ic','ota','OTA worst-case gain','dB','gainDb','gain'],
+    otaUgf:['ic','ota','OTA worst-case UGF','MHz','gbwMhz','ugf'],
+    otaPm:['ic','ota','OTA worst-case phase margin','°','pmDeg'],
+    otaPower:['ic','ota','OTA worst-case power','µW','powerUw'],
+    cpuClock:['cpu','dashboard','CPU clock limit','MHz',m=>m.cpu?.fmaxMhz],
+    cpuPower:['cpu','dashboard','CPU power','mW',m=>m.cpu?.totalMw],
+    cpuArea:['cpu','dashboard','CPU area','mm²',m=>m.cpu?.totalAreaMm2],
+    pcbZ0:['pcb','impedance','PCB single-ended impedance','Ω',m=>m.pcb&&boardEvaluate('impedance',m.pcb).results[0].value],
+    pcbDrop:['pcb','trace','PCB trace voltage drop','mV',m=>m.pcb&&boardEvaluate('trace',m.pcb).results[0].value],
+    smpsEff:['ana','smps','SMPS efficiency','%',m=>m.smps?.effPct],
+    smpsPm:['ana','smps','SMPS phase margin','°',m=>m.smps?.pmDeg],
+    smpsRipple:['ana','smps','SMPS output ripple','mV',m=>m.smps?.vRipTotMv],
+    firStop:['dsp','fir','Quantized FIR stopband attenuation','dB',m=>m.dsp?.fir.minStopQDb],
+    firDelay:['dsp','fir','FIR group delay','ms',m=>m.dsp?.fir.groupDelayMs],
+    rfGain:['ant','patch','Patch realized gain','dBi',m=>m.rf?.pat.gainDbi],
+    rfLink:['ant','link','RF link margin','dB',m=>m.rf?.lnk.marginDb]
+  };
+  const operators={min:'≥',max:'≤',near:'±'};
+  const methods={estimate:'Estimate',pvt:'Imported PVT'};
+  const verdicts={invalid:'Invalid',unverified:'Unverified',fail:'Fail',warn:'Marginal',pass:'Pass',excluded:'Out of scope'};
+  function validateScope(scope,invalid){
+    if(scope===undefined) return [...allDomains];
+    if(!Array.isArray(scope)||new Set(scope).size!==scope.length||
+      !scope.every(domain=>allDomains.includes(domain))) invalid();
+    return allDomains.filter(domain=>scope.includes(domain));
   }
-  function compareRows(otherId){
+  function validateSpecs(specs,invalid){
+    if(specs===undefined) return [];
+    if(!Array.isArray(specs)||specs.length>100) invalid();
+    const ids=new Set();
+    return specs.map(row=>{
+      if(!row) invalid();
+      const {id,label,metric,op,target,tolerance,method}=row;
+      if(typeof id!=='string'||!/^REQ-[1-9][0-9]{0,7}$/.test(id)||ids.has(id)||
+        typeof label!=='string'||label.length>120||!Object.hasOwn(metrics,metric)||
+        !Object.hasOwn(operators,op)||!isNum(target)||
+        (op==='near'&&(!isNum(tolerance)||tolerance<0))||
+        !Object.hasOwn(methods,method)||(method==='pvt'&&!metrics[metric][4])) invalid();
+      ids.add(id);
+      return {id,label,metric,op,target,tolerance:op==='near'?tolerance:0,method};
+    });
+  }
+  function pvtEvidence(data){
+    const s=data[icStorage], bank=data[icProjKey];
+    const run=bank?.projects.find(project=>project.id===bank.activeId)?.evidence;
+    const unknown={status:'Unverified',detail:'No PVT log recorded',runs:[]};
+    if(!s||!run) return unknown;
+    const designMatches=run.design===icDesignKey(s);
+    const provenance=status=>Object.entries(run.sources||{}).map(([kind,source])=>[
+      kind==='Pvt'?'PVT sweep':kind,kind==='Pvt'?status:designMatches?source.stage||'Imported':'Stale',
+      [source.name,source.version,source.time,source.sha256].filter(Boolean).join(' · ')
+    ]);
+    if(!Array.isArray(run.pvt)) return {...unknown,runs:provenance('Unverified')};
+    if(!designMatches||run.pvtDesign!==icPvtDesignKey(s))
+      return {status:'Stale',detail:'Design or sweep settings changed',runs:provenance('Stale')};
+    const {completed,expected,unexpected,duplicates}=icPvtCoverage(s,run.pvt);
+    const detail=completed+'/'+expected+' cases'+(unexpected?' · '+unexpected+' unexpected':'')+
+      (duplicates?' · '+duplicates+' duplicate '+(duplicates===1?'record':'records'):'');
+    if(completed!==expected||unexpected||duplicates) return {status:'Incomplete',detail,runs:provenance('Incomplete')};
+    const worst=key=>run.pvt.reduce((a,b)=>b[key]<a[key]?b:a);
+    return {status:'Simulated',detail,runs:provenance('Simulated'),cases:run.pvt,gain:worst('gain'),ugf:worst('ugf')};
+  }
+  function verify(snap){
+    const {data}=snap, scope=snap.scope??allDomains;
+    const checks=[], model={};
+    const addChecks=(tab,result)=>checks.push(...result.checks.map(row=>({
+      ...row,tab,calc:row.calc??row.calcText,target:row.target??row.targetText,basis:'Estimated'
+    })));
+    const ic=data[icStorage], pcb=data[boardKey], dsp=data[dspKey], ant=data[antKey];
+    const analog=data['pt.ana.v1'];
+    const pvt=scope.includes('ic')?pvtEvidence(data):null;
+    if(scope.includes('ic')&&ic){
+      const result=icCheckAll(ic);
+      addChecks('ic',result);
+      model.margins=icOtaMargins(ic,result.otaCorners);
+      model.corners=result.otaCorners;
+    }
+    if(scope.includes('pcb')&&pcb){
+      addChecks('pcb',boardCheckAll(pcb));
+      model.pcb=pcb;
+    }
+    if(scope.includes('dsp')&&dsp){
+      model.dsp=dspCheckAll(dsp);
+      addChecks('dsp',model.dsp);
+    }
+    if(scope.includes('ant')&&ant){
+      model.rf=antCheckAll(ant);
+      addChecks('ant',model.rf);
+    }
+    if(scope.includes('cpu')){
+      const cpu=model.cpu=cpuEstimate(data);
+      if(cpu) checks.push({tab:'cpu',task:'dashboard',name:'CPU clock',calc:icFmt(cpu.fmaxMhz)+' MHz',
+        target:'≥ '+cpu.targetMhz+' MHz',status:cpu.fmaxMhz>=cpu.targetMhz?'pass':'fail',
+        basis:data[cpuStateKey]?'Estimated':'Archived estimate'});
+    }
+    if(scope.includes('ana')&&analog){
+      const ev=model.smps=anaEvaluateSmps(analog);
+      checks.push({tab:'ana',task:'smps',name:'SMPS efficiency and phase margin',
+        calc:ev.message||icFmt(ev.effPct)+'% / '+icFmt(ev.pmDeg)+'°',target:'≥ 82% / ≥ 45°',
+        status:ev.status,basis:'Estimated CCM'});
+    }
+    const specs=(snap.specs||[]).map(spec=>{
+      const [tab,task,metric,unit,estimate,pvtKey]=metrics[spec.metric];
+      const {id,label,op,target,tolerance,method}=spec;
+      const fmt=value=>icFmt(value)+' '+unit;
+      const row={id,tab,task,name:id+' · '+(label||metric),spec,
+        target:op==='near'?fmt(target)+' ± '+fmt(tolerance):operators[op]+' '+fmt(target)};
+      if(!scope.includes(tab)) return {...row,calc:'—',basis:'Out of scope',status:'excluded'};
+      const simulated=method==='pvt';
+      const basis=simulated?pvt.status:'Estimated';
+      const margin=value=>op==='near'?tolerance-Math.abs(value-target):op==='min'?value-target:target-value;
+      let value, condition;
+      if(typeof estimate==='function') value=estimate(model);
+      else{
+        const cases=simulated?pvt.cases?.map(c=>({value:c[pvtKey],condition:{...c,name:c.corner}})):
+          model.corners?.map(({c,r})=>({value:r[estimate],condition:c}));
+        const worst=cases?.reduce((a,b)=>margin(b.value)<margin(a.value)?b:a);
+        value=worst?.value;
+        condition=worst?.condition;
+      }
+      if(tab==='ana'&&['invalid','unverified'].includes(model.smps?.status))
+        return {...row,calc:model.smps.message,basis,status:model.smps.status};
+      if(!isNum(value)||(tab==='cpu'&&!data[cpuStateKey]))
+        return {...row,calc:simulated?pvt.detail:'—',basis,status:'unverified'};
+      return {...row,calc:fmt(value)+(condition?' · '+icCondition(condition):''),
+        basis,status:margin(value)>=0?'pass':'fail'};
+    });
+    return {checks,specs,pvt,model};
+  }
+  function evidenceTable(pvt){
+    if(!pvt) return '';
+    const rows=[['OTA PVT coverage',pvt.status,pvt.detail]];
+    for(const key of ['gain','ugf']){
+      const min=pvt[key];
+      if(min) rows.push([key==='gain'?'PVT minimum gain':'PVT minimum UGF',pvt.status,
+        icFmt(min[key])+(key==='gain'?' dB':' MHz')+' · '+icCondition({...min,name:min.corner})]);
+    }
+    return icTable(['Simulation evidence','Status','Coverage, result or provenance'],rows.concat(pvt.runs))+
+      '<p>Imported PVT logs are associated with the configuration at import. Supported PVT measurements are DC gain and unity-gain frequency.</p>';
+  }
+  function verificationTable(checks,links=false,offset=0){
+    const rows=checks.map(({tab,task,name,calc,target,status,basis},i)=>{
+      const label=esc(tabName(tab)+' · '+name);
+      const heading=links?'<button data-check="'+(i+offset)+'">'+label+'</button>':label;
+      return '<tr><th scope="row">'+heading+'</th><td>'+esc(target)+'</td><td>'+esc(calc)+
+        '</td><td class="pb-status '+status+'">'+verdicts[status]+'</td><td>'+esc(basis)+'</td></tr>';
+    });
+    return '<div class="scroll-x"><table class="pb-table verify-table"><thead><tr>'+
+      ['Check','Requirement','Result','Status','Basis'].map(label=>'<th scope="col">'+label+'</th>').join('')+
+      '</tr></thead><tbody>'+rows.join('')+'</tbody></table></div>';
+  }
+  function verificationSummary(rows){
+    const counts={invalid:0,fail:0,unverified:0,warn:0,pass:0};
+    for(const {status} of rows) if(Object.hasOwn(counts,status)) counts[status]++;
+    const overall=['invalid','fail','unverified','warn','pass'].find(status=>counts[status]);
+    if(!overall) return 'No in-scope checks';
+    return [verdicts[overall],counts.fail+' failed',counts.warn+' marginal',counts.invalid+' invalid',
+      counts.unverified+' unverified',counts.pass+' passed'].join(' · ');
+  }
+  function displayVerification(view,snapshot=capture()){
+    const old=view.querySelector('.project-verify');
+    const {checks,specs,pvt}=verify(snapshot);
+    const rank={invalid:0,fail:1,unverified:2,warn:3,pass:4};
+    checks.sort((a,b)=>rank[a.status]-rank[b.status]);
+    const panel=document.createElement('details');
+    panel.className='project-verify';
+    panel.open=old?.open??false;
+    panel.innerHTML='<summary>Project verification · '+verificationSummary([...specs,...checks])+'</summary>'+
+      WorkbenchHub.handoffNotes(snapshot.data['pt.handoffs.v1']||{},snapshot.data)+
+      (specs.length?'<h3>Project requirements</h3>'+verificationTable(specs,true):'')+
+      (checks.length?'<h3>Built-in checks</h3>'+verificationTable(checks,true,specs.length):'')+evidenceTable(pvt);
+    const all=[...specs,...checks];
+    panel.onclick=e=>{
+      const row=all[e.target.dataset.check];
+      if(!row) return;
+      const {tab,task}=row;
+      if(tab==='cpu') cpuGo(task);
+      else if(benches[tab]&&Object.hasOwn(benches[tab].tasks,task)) benches[tab].go(task);
+      else switchTab(tab);
+    };
+    if(old) old.replaceWith(panel);
+    else view.append(panel);
+  }
+  function reportVisuals(data,model){
+    const figure=(name,svg)=>svg?'<figure class="visual"><figcaption>'+esc(name)+'</figcaption>'+svg+'</figure>':'';
+    // Extract the SVG from the shared schematic generator's controls using a detached template.
+    const svgOnly=markup=>{
+      const template=document.createElement('template');
+      template.innerHTML=markup;
+      return template.content.querySelector('svg')?.outerHTML||'';
+    };
+    const ic=data[icStorage], power=data['pt.ana.v1'], dsp=data[dspKey];
+    const studio=data.ptStudio1, circuit=studio?.projects[studio.active];
+    let schematic='';
+    if(circuit){
+      const points=[...circuit.parts,...(circuit.notes||[])];
+      const xs=points.map(p=>p.x),ys=points.map(p=>p.y);
+      const x=Math.min(0,...xs)-100,y=Math.min(0,...ys)-90;
+      const bounds=[x,y,Math.max(480,...xs)+190-x,Math.max(260,...ys)+125-y];
+      const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+      svg.setAttribute('role','img');
+      svg.setAttribute('aria-label','Schematic Studio circuit');
+      StudioDrawing.draw(svg,circuit,StudioParts.connect(circuit),null,null,null,null,bounds);
+      svg.querySelectorAll('[tabindex]').forEach(node=>{
+        node.removeAttribute('tabindex');
+        node.removeAttribute('role');
+      });
+      schematic=figure('Schematic Studio · '+circuit.name,svg.outerHTML);
+    }
+    return [
+      model.margins&&figure('OTA schematic',svgOnly(icOtaSchematicSvg(ic))),
+      data[cpuStateKey]&&model.cpu&&figure('CPU pipeline timing',cpuStageSvg(cpuEvaluate(data[cpuStateKey]))),
+      model.pcb&&figure('PCB power tree',boardPowerTreeSvg(model.pcb,true)),
+      model.dsp&&figure('DSP FIR magnitude response',dspMagSvg(model.dsp.fir.resp,model.dsp.fir.respQ,dsp.fs,dsp.fir.attenDb)),
+      model.rf&&figure('RF patch geometry',antPatchSvg(model.rf.pat)),
+      model.smps?.fcKhz&&figure('SMPS power stage',svgOnly(anaSmpsSchematicSvg(power.smps,model.smps))),
+      model.smps?.fcKhz&&figure('SMPS estimated loop response',anaLoopBodeSvg(anaSmpsLoopPoints(power.smps,model.smps),'SMPS estimated loop response')),
+      schematic
+    ].filter(Boolean).join('');
+  }
+  function configurationGroups(data){
+    const ic=data[icStorage], cpu=data[cpuStateKey], pcb=data[boardKey], analog=data['pt.ana.v1'], dsp=data[dspKey], rf=data[antKey];
+    return {
+      ic:ic&&{process:ic.kit?.name||ic.node,ota:ic.ota,processInputs:ic.values,corners:ic.corners,interconnect:ic.em},
+      cpu:cpu&&Object.fromEntries(Object.entries(cpu).filter(([key])=>!['meta','exportFmt'].includes(key))),
+      pcb:pcb&&{unit:pcb.unit,layer:pcb.layer,stack:pcb.stack,rails:pcb.rails.map(({transferId,...rail})=>rail),values:pcb.values,
+        fabrication:pcb.fabRules},
+      ana:analog&&{smps:analog.smps},
+      dsp:dsp&&{sampleRateHz:dsp.fs,bitsIn:dsp.bitsIn,bitsCoef:dsp.bitsCoef,bitsAcc:dsp.bitsAcc,fir:dsp.fir,iir:dsp.iir,
+        fixed:dsp.fixed,multirate:dsp.multi,fft:dsp.fft},
+      ant:rf&&{frequencyMHz:rf.fMhz,z0:rf.z0,patch:rf.patch,smith:rf.smith,link:rf.link,array:rf.array}
+    };
+  }
+  function parameters(value,path='',flat={}){
+    if(value&&typeof value==='object'){
+      for(const [key,child] of Object.entries(value)) parameters(child,path?path+'.'+key:key,flat);
+    } else if(value!==undefined) flat[path]=value===null?'—':String(value);
+    return flat;
+  }
+  function rtlEvidence(data){
+    const synth=data[synthKey]?.[0], formal=data[formalKey]?.[0];
+    const rows=[];
+    if(synth) rows.push(['Synthesis',synth.name||synth.top||'Recorded run',synth.time,synth.rtl||'—',
+      [synth.library||'Library unspecified',synth.demo?'Illustrative library':'',synth.yosys,synth.sta,synth.area!=null?synth.area+' µm²':'',
+        synth.wns!=null?synth.wns+' ns WNS':'',synth.fmax!=null?synth.fmax+' MHz':''].filter(Boolean).join(' · ')]);
+    if(formal) rows.push(['Formal','Bounded check',formal.time,formal.rtl||'—',
+      'Depth '+formal.depth+' · '+(formal.success?'Success':'Failure')]);
+    return rows.length?'<h3>Recorded RTL runs</h3>'+icTable(['Analysis','Run','Time','RTL hash','Recorded result'],rows):'';
+  }
+  function buildReport(snap=capture()){
+    const scope=snap.scope??allDomains, {data}=snap;
+    const {checks,specs,pvt,model}=verify(snap);
+    const cpu=model.cpu, pcb=model.pcb, smps=model.smps, analog=data['pt.ana.v1'];
+    const summary=[
+      model.margins?['Analog IC',data[icStorage].ota.topo,data[icStorage].kit?.name||data[icStorage].node]:null,
+      cpu?['CPU core',cpu.isa+' · '+cpu.targetMhz+' MHz',icFmt(cpu.totalMw)+' mW · '+icFmt(cpu.totalAreaMm2)+' mm²']:null,
+      pcb?['PCB',pcb.stack.length+' layers',pcb.meta.name]:null,
+      smps?['Analog SMPS',analog.smps.voutV+' V · '+analog.smps.ioutA+' A',smps.message||icFmt(smps.effPct)+'% estimated efficiency']:null,
+      model.dsp?['DSP','Quantized FIR',icFmt(model.dsp.fir.minStopQDb)+' dB stopband']:null,
+      model.rf?['RF patch',data[antKey].fMhz+' MHz',icFmt(model.rf.pat.gainDbi)+' dBi estimated realized gain']:null
+    ].filter(Boolean);
+    const visuals=reportVisuals(data,model);
+    const inputs=configurationGroups(data);
+    const settings=scope.filter(tab=>inputs[tab]).map(tab=>'<details><summary>'+esc(scopeLabels[tab])+
+      '</summary>'+icTable(['Parameter','Value'],Object.entries(parameters(inputs[tab])))+'</details>').join('');
+    const margins=model.margins?'<h3>Estimated limiting OTA corners</h3>'+
+      icTable(['Metric','Result','Limit','Corner'],model.margins.map(({label,worst,key,unit,target})=>
+        [label,icFmt(worst.r[key])+' '+unit,icFmt(target)+' '+unit,icCondition(worst.c)])):'';
+    const records=(data[SHEET_KEY]||[]).map(e=>[e.title,e.inputs,e.verdict,e.notes]);
+    return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
+      '<title>Design Review · '+esc(snap.name)+'</title>'+
+      '<style>body{font:15px system-ui,sans-serif;max-width:1000px;margin:24px auto;padding:0 16px;color:#111}'+
+      'table{width:100%;border-collapse:collapse;margin:12px 0}th,td{border:1px solid #ccc;padding:7px;text-align:left;overflow-wrap:anywhere}'+
+      'th{background:#f4f4f6}.scroll-x,.visual{overflow:auto}p{white-space:pre-wrap}'+
+      '.visual{margin:12px 0;background:#101622;padding:12px;color:#e2e8f0;--text:#e2e8f0;--muted:#b8c8d8;--cyan:#67e8f9;--orange:#ffc481;--border:#485e70}'+
+      '.visual svg{display:block;width:100%;max-width:100%;height:auto}figcaption{margin-bottom:8px}details{margin:10px 0}'+
+      '.pb-status.pass{color:#166534}.pb-status.fail,.pb-status.invalid{color:#991b1b}.pb-status.warn{color:#854d0e}'+
+      '@media print{figure,tr{break-inside:avoid}figure{print-color-adjust:exact}}</style></head><body>'+
+      '<h1>Engineering Design Review · '+esc(snap.name)+' ('+esc(snap.rev)+')</h1>'+
+      '<p>'+modelVersion+' · '+esc(scope.map(tab=>scopeLabels[tab]).join(' · ')||'No domains in scope')+'</p>'+
+      (snap.requirements?'<h2>Requirements notes</h2><p>'+esc(snap.requirements)+'</p>':'')+
+      '<h2>Design summary</h2>'+icTable(['Workspace','Configuration','Result'],summary)+
+      '<p>Analytical checks use the saved workbench inputs and model approximations.'+
+        (model.smps?' The SMPS loop assumes averaged continuous conduction (CCM).':'')+
+        (model.margins?' OTA built-in checks use the analytical corner model. The generated SPICE testbench uses Level 1 device models.':'')+
+        (model.cpu?' CPU timing, power and area use a technology profile estimate.':'')+'</p>'+
+      (settings?'<h2>Configuration</h2>'+settings:'')+
+      '<h2>Verification</h2><p>'+verificationSummary([...specs,...checks])+'</p>'+
+      WorkbenchHub.handoffNotes(data['pt.handoffs.v1']||{},data)+
+      (specs.length?'<h3>Project requirements</h3>'+verificationTable(specs):'')+
+      (checks.length?'<h3>Built-in checks</h3>'+verificationTable(checks):'')+margins+evidenceTable(pvt)+
+      (scope.includes('cpu')?rtlEvidence(data):'')+
+      (records.length?'<h2>Design Sheet Log</h2>'+icTable(['Item','Inputs','Verdict','Notes'],records):'')+
+      (visuals?'<h2>Workspace visuals</h2>'+visuals:'')+'</body></html>';
+  }
+  function compareRows(otherId,cur){
     if(!otherId)return '';
     let o;try{o=JSON.parse(localStorage.getItem(otherId));}catch{return '';}
     if(!o?.data)return '';
-    const cur=capture(),a=cur.data,b=o.data;
+    const a=cur.data,b=o.data;
+    const icProcess=s=>s?.kit?.name||icNodePresets[s?.node]?.name||(s&&icProfile(s)?.name)||'—';
+    const layers=s=>s?.stack?.length??'—';
+    const smps=s=>s?.smps?icFmt(s.smps.voutV)+' V · '+icFmt(s.smps.ioutA)+' A':'—';
     const rows=[
-      ['IC Node',a[icStorage]?.node||'—',b[icStorage]?.node||'—'],
-      ['PCB Layers',(a[boardKey]?.layers||'—')+'L',(b[boardKey]?.layers||'—')+'L'],
-      ['Analog SMPS',(a['pt.ana.v1']?.smps?.vout||'—')+' V',(b['pt.ana.v1']?.smps?.vout||'—')+' V'],
+      ['IC process',icProcess(a[icStorage]),icProcess(b[icStorage])],
+      ['PCB layers',layers(a[boardKey]),layers(b[boardKey])],
+      ['Analog SMPS',smps(a['pt.ana.v1']),smps(b['pt.ana.v1'])],
       ['CPU Sheets',String((a['pt.cpu.sheets.1']||[]).length),String((b['pt.cpu.sheets.1']||[]).length)],
       ['Studio Projects',String((a.ptStudio1?.projects||[]).length),String((b.ptStudio1?.projects||[]).length)],
       ['Design Sheet',String((a[SHEET_KEY]||[]).length),String((b[SHEET_KEY]||[]).length)]
     ];
-    return '<table><thead><tr><th>Metric</th><th>'+esc(cur.name)+'</th><th>'+esc(o.name)+'</th></tr></thead><tbody>'+
-      rows.map(r=>'<tr>'+r.map(c=>'<td>'+esc(c)+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+    const cpuNow=cpuEstimate(a), cpuThen=cpuEstimate(b);
+    if(cpuNow&&cpuThen){
+      const basis=data=>data[cpuStateKey]?'':' (archived estimate)';
+      rows.push(['CPU ISA',cpuNow.isa+basis(a),cpuThen.isa+basis(b)]);
+      for(const [name,key,unit] of [['Target clock','targetMhz','MHz'],['Clock limit','fmaxMhz','MHz'],
+        ['Power','totalMw','mW'],['Area','totalAreaMm2','mm²']]){
+        const fmt=n=>icFmt(n)+' '+unit;
+        rows.push(['CPU '+name+' · estimated',fmt(cpuNow[key])+basis(a),fmt(cpuThen[key])+basis(b),fmt(cpuNow[key]-cpuThen[key])]);
+      }
+    }
+    if(a[icStorage]&&b[icStorage]){
+      const margins=s=>icOtaMargins(s,icCheckAll(s).otaCorners);
+      const baseline=margins(b[icStorage]);
+      for(const [i,current] of margins(a[icStorage]).entries()){
+        const previous=baseline[i], value=current.worst.r[current.key], before=previous.worst.r[previous.key];
+        const fmt=n=>icFmt(n)+' '+current.unit;
+        rows.push(['OTA '+current.label+' · estimated worst',
+          fmt(value)+' (target '+fmt(current.target)+') · '+icCondition(current.worst.c),
+          fmt(before)+' (target '+fmt(previous.target)+') · '+icCondition(previous.worst.c),fmt(value-before)]);
+      }
+    }
+    const after=verify(cur), before=verify(o);
+    if(after.pvt||before.pvt){
+      const coverage=pvt=>pvt?pvt.status+' · '+pvt.detail:'Out of scope';
+      rows.push(['OTA PVT coverage',coverage(after.pvt),coverage(before.pvt)]);
+    }
+    const currentSynth=a[synthKey]?.[0], previousSynth=b[synthKey]?.[0];
+    if(currentSynth||previousSynth){
+      const run=row=>row?[row.name,row.top,row.library,row.rtl].filter(Boolean).join(' · '):'—';
+      rows.push(['Latest recorded synthesis',run(currentSynth),run(previousSynth)]);
+      const matches=keys=>keys.every(key=>currentSynth?.[key]!=null&&currentSynth[key]===previousSynth?.[key]);
+      const comparableArea=matches(['top','librarySha256','yosys','periodNs']);
+      const comparableTiming=comparableArea&&matches(['constraints','sta']);
+      for(const [label,key,unit] of [['Cell area','area','µm²'],['Setup WNS','wns','ns'],['Fmax','fmax','MHz']]){
+        const x=currentSynth?.[key], y=previousSynth?.[key];
+        const fmt=value=>isNum(value)?icFmt(value)+' '+unit:'—';
+        rows.push(['Recorded synthesis '+label,fmt(x),fmt(y),isNum(x)&&isNum(y)?
+          (key==='area'?comparableArea:comparableTiming)?fmt(x-y):'Different or unknown run settings':'—']);
+      }
+    }
+    const history=data=>[data[rtlKey+'.runs']?.length||0,data[synthKey]?.length||0,data[formalKey]?.length||0].join(' / ');
+    rows.push(['Saved simulation / synthesis / formal runs',history(a),history(b)]);
+    const columns=[cur.name+' · '+cur.rev,o.name+' · '+o.rev];
+    const keys=report=>Object.fromEntries([...report.checks,...report.specs].map(row=>[row.id||row.tab+' / '+row.name,row]));
+    const latest=keys(after), original=keys(before);
+    const describe=row=>row?[verdicts[row.status],row.calc,row.target,row.basis].join(' · '):'—';
+    const changedChecks=[...new Set([...Object.keys(latest),...Object.keys(original)])].flatMap(id=>{
+      const current=latest[id], previous=original[id];
+      if(describe(current)===describe(previous)&&current?.name===previous?.name) return [];
+      const failure=['fail','invalid'].includes(current?.status)&&!['fail','invalid'].includes(previous?.status);
+      return [[current?.name||previous?.name,describe(current),describe(previous),failure?'New failure':'']];
+    });
+    const left=configurationGroups(a), right=configurationGroups(b);
+    const changes=allDomains.flatMap(tab=>{
+      const current=parameters(left[tab]), previous=parameters(right[tab]);
+      return [...new Set([...Object.keys(current),...Object.keys(previous)])].sort().flatMap(key=>
+        current[key]===previous[key]?[]:[[scopeLabels[tab]+' · '+key,current[key]??'—',previous[key]??'—']]);
+    });
+    return icTable(['Metric',...columns,'Change'],rows.map(row=>row.length===3?[...row,'—']:row))+
+      '<details'+(changedChecks.some(row=>row[3])?' open':'')+'><summary>Verification changes · '+changedChecks.length+'</summary>'+
+      (changedChecks.length?icTable(['Check',...columns,'Change'],changedChecks):'<p>No verification differences.</p>')+'</details>'+
+      '<details><summary>Parameter changes · '+changes.length+'</summary>'+
+      (changes.length?icTable(['Parameter',...columns],changes):'<p>No configuration differences.</p>')+'</details>';
+  }
+  function scopeEditor(scope){
+    return '<fieldset class="project-scope"><legend>Verification scope</legend>'+
+      '<label><input type="checkbox" data-all-scope>Complete system</label>'+
+      allDomains.map(tab=>'<label><input type="checkbox" data-scope="'+tab+'"'+
+        (scope.includes(tab)?' checked':'')+'>'+scopeLabels[tab]+'</label>').join('')+'</fieldset>';
+  }
+  function specEditor(spec){
+    const {id,label,metric,op,target,tolerance,method}=spec;
+    const [, , ,unit,,pvt]=metrics[metric];
+    const select=(field,options,value)=>'<select data-spec-field="'+field+'">'+options.map(([key,text,disabled])=>
+      '<option value="'+key+'"'+(key===value?' selected':'')+(disabled?' disabled':'')+'>'+esc(text)+'</option>').join('')+'</select>';
+    return '<fieldset class="project-spec" data-spec-row="'+id+'"><legend>'+id+'</legend>'+
+      '<label>Metric '+select('metric',Object.entries(metrics).map(([key,info])=>[key,info[2]]),metric)+'</label>'+
+      '<label>Label <input data-spec-field="label" maxlength="120" value="'+esc(label)+'"></label>'+
+      '<label>Limit '+select('op',[['min','At least (≥)'],['max','At most (≤)'],['near','Within (±)']],op)+'</label>'+
+      '<label>Target <input data-spec-field="target" type="number" step="any" value="'+(target??'')+'"> <small data-spec-unit>'+unit+'</small></label>'+
+      '<label data-tolerance'+(op==='near'?'':' hidden')+'>Tolerance <input data-spec-field="tolerance" type="number" min="0" step="any" value="'+tolerance+'"></label>'+
+      '<label>Verification method '+select('method',[['estimate',methods.estimate],['pvt',methods.pvt,!pvt]],method)+'</label>'+
+      '<button type="button" data-act="remove-spec" aria-label="Remove '+id+'">Remove</button></fieldset>';
   }
   function display(host){
     const m=meta();
@@ -218,6 +652,10 @@ const projectFiles=(()=>{
       '</select></label><button data-act="open">Open</button></div>'+
       '<div class="pj-line"><label>Project name <input aria-label="Project name" maxlength="80" data-name value="'+esc(file?m.name:'')+'" placeholder="New project"></label>'+
       '<label>Revision <input aria-label="Revision" maxlength="24" data-rev value="'+esc(m.rev)+'"></label></div>'+
+      scopeEditor(m.scope??allDomains)+
+      '<details><summary>Project requirements</summary>'+
+      '<div data-specs>'+((m.specs||[]).map(specEditor).join(''))+'</div>'+
+      '<button type="button" data-act="add-spec">Add requirement</button></details>'+
       '<label>Requirements<textarea aria-label="Requirements" maxlength="4000" data-notes rows="2">'+esc(m.requirements)+'</textarea></label>'+
       '<details><summary>Shared geometry · optional</summary><p>Apply length and area to material studies, wire length and heat loss. Saved results stay unchanged.</p>'+
       '<div class="pj-line">'+['length','area'].map(k=>'<label>'+(k==='length'?'Length (mm)':'Area (mm²)')+' <input data-param="'+k+'" aria-label="Shared '+k+'" inputmode="decimal" value="'+(m.shared[k]??'')+'"></label>').join('')+'</div></details>'+
@@ -229,14 +667,57 @@ const projectFiles=(()=>{
     const q=selector=>host.querySelector(selector);
     const status=msg=>q('[role=status]').textContent=msg;
     let dirty=false;
+    let specSequence=Math.max(m.specSequence||0,0,...(m.specs||[]).map(spec=>Number(spec.id.slice(4))));
+    const readScope=()=>allDomains.filter(domain=>q('[data-scope="'+domain+'"]').checked);
+    const readSpecs=()=>validateSpecs([...host.querySelectorAll('[data-spec-row]')].map(row=>{
+      const field=key=>row.querySelector('[data-spec-field="'+key+'"]');
+      return {id:row.dataset.specRow,label:field('label').value.trim(),metric:field('metric').value,
+        op:field('op').value,target:field('target').valueAsNumber,tolerance:field('tolerance').valueAsNumber,
+        method:field('method').value};
+    }),()=>{throw Error('Enter a finite target and a nonnegative tolerance for each requirement.');});
+    function redrawVerification(){
+      const snapshot={...capture(),scope:readScope()};
+      try{
+        snapshot.specs=readSpecs();
+        status('Unapplied changes');
+      }catch(error){
+        snapshot.specs=[];
+        status(error.message);
+      }
+      displayVerification(host.parentElement,snapshot);
+    }
+    const syncAll=()=>{q('[data-all-scope]').checked=readScope().length===allDomains.length;};
+    syncAll();
     host.oninput=e=>{
-      if(e.target.matches('[data-open],[data-archive]'))return;
-      dirty=true;status('Unapplied changes');
+      if(e.target.matches('[data-open],[data-archive],[data-cmp]'))return;
+      dirty=true;
+      status('Unapplied changes');
     };
-    const read=()=>{
+    host.onchange=e=>{
+      if(e.target.matches('[data-all-scope]')){
+        host.querySelectorAll('[data-scope]').forEach(input=>{input.checked=e.target.checked;});
+      }
+      if(e.target.matches('[data-scope],[data-all-scope]')){
+        dirty=true;
+        syncAll();
+        redrawVerification();
+      }
+      const row=e.target.closest('[data-spec-row]');
+      if(row){
+        const field=key=>row.querySelector('[data-spec-field="'+key+'"]');
+        const [, , ,unit,,pvt]=metrics[field('metric').value];
+        field('method').options[1].disabled=!pvt;
+        if(!pvt) field('method').value='estimate';
+        row.querySelector('[data-tolerance]').hidden=field('op').value!=='near';
+        row.querySelector('[data-spec-unit]').textContent=unit;
+        redrawVerification();
+      }
+    };
+    const read=(requireName=true)=>{
       const name=q('[data-name]').value.trim(),rev=q('[data-rev]').value.trim();
-      if(!name || !rev) throw Error('Enter a name and revision.');
-      const next={...capture(),name,rev,requirements:q('textarea').value,shared:{}};
+      if((requireName&&!name)||!rev) throw Error('Enter a name and revision.');
+      const next={...capture(),name:name||m.name,rev,requirements:q('[data-notes]').value,shared:{},
+        scope:readScope(),specs:readSpecs(),specSequence};
       for(const el of host.querySelectorAll('[data-param]')){
         if(!el.value.trim())continue;
         const n=Number(el.value);
@@ -252,6 +733,25 @@ const projectFiles=(()=>{
     host.onclick=e=>{
       const act=e.target.dataset.act;
       try{
+        if(act==='add-spec'){
+          if(host.querySelectorAll('[data-spec-row]').length>=100) throw Error('A project supports up to 100 requirements.');
+          const active=readScope();
+          const metric=Object.keys(metrics).find(key=>active.includes(metrics[key][0]))||'otaGain';
+          q('[data-specs]').insertAdjacentHTML('beforeend',specEditor({
+            id:'REQ-'+(++specSequence),label:'',metric,op:'min',target:null,tolerance:0,method:'estimate'
+          }));
+          dirty=true;
+          redrawVerification();
+          q('[data-specs] [data-spec-row]:last-child [data-spec-field="metric"]').focus();
+          return;
+        }
+        if(act==='remove-spec'){
+          e.target.closest('[data-spec-row]').remove();
+          dirty=true;
+          q('[data-act="add-spec"]').focus();
+          redrawVerification();
+          return;
+        }
         if(act==='open')activate(q('[data-open]').value);
         if(act==='copy')create(read());
         if(act==='save'){
@@ -261,8 +761,8 @@ const projectFiles=(()=>{
           window.removeEventListener('pagehide',saveToolsState);
           activate(key);
         }
-        if(act==='export') downloadText('workbench-project.json',JSON.stringify(dirty?read():capture(),null,2),'application/json');
-        if(act==='report') downloadText('design-review.html',buildReport(dirty?read():capture()),'text/html');
+        if(act==='export') downloadText('workbench-project.json',JSON.stringify(dirty?read(false):capture(),null,2),'application/json');
+        if(act==='report') downloadText('design-review.html',buildReport(dirty?read(false):capture()),'text/html');
         if(act==='import') q('[data-archive]').click();
       }catch(err){status(err.message)}
     };
@@ -273,7 +773,10 @@ const projectFiles=(()=>{
       input.value='';
     };
     const cmpSel=q('[data-cmp]');
-    if(cmpSel) cmpSel.onchange=e=>{q('[data-cmpout]').innerHTML=compareRows(e.target.value);};
+    if(cmpSel) cmpSel.onchange=e=>{
+      try{q('[data-cmpout]').innerHTML=compareRows(e.target.value,dirty?read(false):capture());}
+      catch(error){status(error.message);q('[data-cmpout]').replaceChildren();}
+    };
   }
-  return {getItem,setItem,display,meta,parse,capture,report:buildReport,active:()=>!!key};
+  return {getItem,setItem,setItems,display,displayVerification,meta,parse,capture,report:buildReport,active:()=>!!key};
 })();

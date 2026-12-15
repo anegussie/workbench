@@ -333,19 +333,20 @@ function runFlow(req, env) {
   const opts = {cwd: dir, encoding: 'utf8', timeout: env.timeout || 300000, maxBuffer: 64 * 1024 * 1024};
   try {
     fs.writeFileSync(path.join(dir, 'design.sv'), sv);
-    let liberty = null;
+    let liberty = null, libertySha256;
     if (lib) {
       const raw = lib.demo ? Buffer.from(demoLiberty()) : fs.readFileSync(lib.path);
       const text = (lib.path || '').endsWith('.gz') ? zlib.gunzipSync(raw).toString() : raw.toString();
       fs.writeFileSync(path.join(dir, 'cells.lib'), text);
       liberty = libertyInfo(text);
+      libertySha256 = sha256(text);
     }
     const script = yosysScript(top, lib, {periodNs});
     fs.writeFileSync(path.join(dir, 'synth.ys'), script);
     const y = spawnSync(env.yosys, ['-s', 'synth.ys'], opts);
     const log = (y.stdout || '') + (y.stderr || '') + (y.error ? '\n' + y.error.message : '');
     const out = {ok: y.status === 0, top, mapping: lib ? 'technology' : 'generic', rtlSha256: sha256(sv),
-      library: lib ? {id: lib.id, name: liberty.name, file: lib.name, demo: !!lib.demo, cells: liberty.cells} : null,
+      library: lib ? {id: lib.id, name: liberty.name, file: lib.name, demo: !!lib.demo, cells: liberty.cells, sha256: libertySha256} : null,
       tools: {yosys: version(env.yosys, ['-V']), sta: null}, time: new Date().toISOString(), periodNs,
       diagnostics: diagnostics(log), reports: {'synthesis.log': log.slice(-REPORT_LIMIT), 'synth.ys': script}};
     if (y.status !== 0) { out.error = (log.match(/ERROR:.*$/m) || ['Yosys failed'])[0]; return out; }
@@ -533,6 +534,7 @@ function runDse(req, env) {
       const r = runFlow(run, env);
       if (!r.ok) return {name, ok: false, error: r.error || 'Synthesis failed', rtlSha256: r.rtlSha256 || null};
       return {name, ok: true, top: r.top, mapping: r.mapping, library: r.library?.name || null, demo: !!r.library?.demo,
+        librarySha256: r.library?.sha256, sdcSha256: r.sdcSha256, periodNs: r.periodNs, tools: r.tools,
         rtlSha256: r.rtlSha256, cells: r.generic?.cells ?? null, flops: r.generic?.flops ?? null, muxes: r.generic?.muxes ?? null,
         depth: r.generic?.logicDepth ?? null, areaUm2: r.mapped?.areaUm2 ?? null,
         wns: r.timing?.wns ?? null, whs: r.timing?.whs ?? null, fmaxMhz: r.timing?.fmaxMhz ?? null,

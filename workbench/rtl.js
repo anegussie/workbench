@@ -547,7 +547,11 @@ const RtlStudio=(()=>{
         }catch(e){synth={ok:false,error:e.message+' · Start node scripts/wb-bridge.cjs'};}
         synthBusy=false;synthPath=0;
         if(synth.ok){
-          synthHistory.unshift({time:new Date().toISOString(),rtl:synth.rtlSha256,top:synth.top,cells:synth.generic?.cells,depth:synth.generic?.logicDepth,area:synth.mapped?.areaUm2,wns:synth.timing?.wns,fmax:synth.timing?.fmaxMhz});
+          synthHistory.unshift({time:new Date().toISOString(),rtl:synth.rtlSha256,top:synth.top,
+            cells:synth.generic?.cells,depth:synth.generic?.logicDepth,area:synth.mapped?.areaUm2,
+            wns:synth.timing?.wns,fmax:synth.timing?.fmaxMhz,library:synth.library?.file||synth.library?.name,
+            librarySha256:synth.library?.sha256,yosys:synth.tools?.yosys,sta:synth.tools?.sta,
+            demo:synth.library?.demo,constraints:synth.sdcSha256,periodNs:synth.periodNs??body.periodNs});
           synthHistory.length=Math.min(synthHistory.length,30);
           try{projectFiles.setItem(synthKey,JSON.stringify(synthHistory));}catch{}
         }
@@ -582,7 +586,9 @@ const RtlStudio=(()=>{
           for(const res of data.results||[]){
             if(!res.ok)continue;
             synthHistory.unshift({name:res.name,time:new Date().toISOString(),rtl:res.rtlSha256,top:res.top,
-              cells:res.cells,depth:res.depth,area:res.areaUm2,wns:res.wns,fmax:res.fmaxMhz});
+              cells:res.cells,depth:res.depth,area:res.areaUm2,wns:res.wns,fmax:res.fmaxMhz,
+              library:res.library,librarySha256:res.librarySha256,yosys:res.tools?.yosys,sta:res.tools?.sta,
+              demo:res.demo,constraints:res.sdcSha256,periodNs:res.periodNs});
           }
           synthHistory.length=Math.min(synthHistory.length,30);
           try{projectFiles.setItem(synthKey,JSON.stringify(synthHistory));}catch{}

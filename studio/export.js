@@ -366,6 +366,7 @@ const StudioExport=(()=>{
     }
     if(topo==='smps'){
       const q = s.smps, r = anaEvaluateSmps(s);
+      if(!r.lUh||q.topo==='boost') return null;
       const fsw = q.fswKhz*1000;
       const {p,add,wire,gnd,port} = mkProj('Analog '+q.topo.toUpperCase()+' Stage', 'time', {
         duration:12/fsw, probes:['v:J1.a','i:L1','','']

@@ -77,6 +77,25 @@ main{min-width:0;padding:20px clamp(12px,1.6vw,32px) 32px}
 .cg{white-space:nowrap}
 .controls{flex-wrap:wrap;margin-bottom:14px}
 #colorBy{max-width:190px}
+#legend.property-scale{margin:4px 0 10px}
+.ic-margin-cards{display:none}
+@media(max-width:680px){
+  .ic-margin-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:6px}
+  .ic-margin-cards>div{border:1px solid var(--border);padding:7px;border-radius:5px}
+  .ic-margin-cards div>span:not(.pb-status){display:block;font-size:12px}
+}
+.pb-status.fail{color:var(--red)}
+.pb-status.warn{color:var(--yellow)}
+.pb-status.pass{color:var(--green)}
+.verify-table th button{white-space:normal;text-align:left}
+.project-verify{margin-block:12px}
+.project-scope,.project-spec{min-width:0;display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;
+  border:1px solid var(--border);border-radius:8px;margin-block:10px;padding:10px}
+.project-scope label{display:inline-flex;align-items:center;gap:5px}
+.project-panel .project-scope input{margin:0}
+.project-spec label{display:grid;gap:3px}
+.project-spec [hidden]{display:none}
+.project-spec input[type=number]{width:9ch}
 #cellValue{max-width:168px}
 .table-layout{display:flex;align-items:flex-start;gap:14px}
 .table-area{min-width:0;flex:1;container-type:inline-size}
@@ -1666,8 +1685,11 @@ body[data-theme=light] .flag{color:var(--text)}
     <input type="text" id="saveName" aria-label="Name for this saved filter" placeholder="filter name">
     <button id="saveFilter">Save</button>
   </div>
+      <label><input type="checkbox" id="independentCellValue" aria-label="Keep cell value independent"> Keep cell value independent</label>
       <h4>Colour and label by property</h4>
       <div class="chips" id="propertyPresets"></div>
+      <h4>Engineering presets</h4>
+      <div class="chips" id="engineeringPresets"></div>
       <h4>Element filters</h4>
   <div class="chips" id="savedChips"></div>
   <div class="chips" id="presets"></div>
@@ -3094,6 +3116,10 @@ function buildSelects(){
 function renderLegend(){
   const lg = document.getElementById('legend');
   state.colorBy = safeColorBy(state.colorBy);
+  const numeric = Object.hasOwn(PROPS,state.colorBy);
+  lg.classList.toggle('property-scale',numeric);
+  if(numeric) ui('table-view').before(lg);
+  else ui('table-view').after(lg);
   lg.innerHTML = '';
   const add = html => { const d=document.createElement('div'); d.className='legend-item'; d.innerHTML=html; lg.appendChild(d); };
   if(state.colorBy === 'category'){
@@ -3228,7 +3254,20 @@ function gridNumber(k,v){
   if(Math.abs(n)<0.001) return n.toExponential(1);
   return String(+n.toPrecision(4));
 }
+function setTableColour(key){
+  state.colorBy=ui('colorBy').value=key;
+  if(!ui('independentCellValue').checked){
+    if(Object.hasOwn(PROPS,key) && !Array.from(ui('cellValue').options).some(option=>option.value===key)){
+      ui('cellValue').add(new Option(propLabel(key),key));
+    }
+    if(key==='category'||Object.hasOwn(PROPS,key)) state.cellValue=ui('cellValue').value=key==='category'?'en':key;
+  }
+}
 function labelCellValues(){
+  if(state.cellValue && !Array.from(ui('cellValue').options).some(option=>option.value===state.cellValue)){
+    ui('cellValue').add(new Option(propLabel(state.cellValue),state.cellValue));
+    ui('cellValue').value=state.cellValue;
+  }
   const small = window.matchMedia('(max-width:680px)').matches;
   const unit = state.cellValue && measurement(state.cellValue,1).unit;
   ui('cellValue').labels[0].textContent = small && unit ? 'Value · '+unit : 'Cell value';
@@ -3255,8 +3294,7 @@ function renderTable(){
   ui('mapPanel').onclick = e=>{
     const key = e.target.dataset.map;
     if(!key) return;
-    state.colorBy = ui('colorBy').value = key;
-    state.cellValue = ui('cellValue').value = key==='category' ? 'en' : key;
+    setTableColour(key);
     rememberTable();
     renderTable();
     ui('mapPanel').querySelector('[aria-pressed=true]').focus({preventScroll:true});
@@ -3406,6 +3444,26 @@ const PRESETS = [
   ['cheap and stiff','cost<3, young>60'], ['strong metals','tensile>300']
 ];
 function buildPresets(){
+  const engineering=[
+    ['Conductors','cond','cond>10'],['Semiconductors','bandgap','bandgap>0.2, bandgap<3'],
+    ['Wide band gap','bandgap','bandgap>=3'],['Thermal management','tc','tc>50'],
+    ['Light structures','rho','rho<3, young>40, mp>800'],
+    ['Magnetic materials','curie','curie>293']
+  ];
+  for(const [label,property,filter] of engineering){
+    const button=document.createElement('button');
+    button.className='chip';
+    button.textContent=label;
+    button.onclick=()=>{
+      ui('filterMenu').open=false;
+      state.search=ui('elementFilter').value=filter;
+      state.filter=ui('filter').value='';
+      setTableColour(property);
+      rememberTable();
+      renderTable();
+    };
+    ui('engineeringPresets').append(button);
+  }
   for(const key of ['cond','tc','rho','mp','young','bandgap','risk']){
     const button = document.createElement('button');
     button.textContent = propLabel(key);
@@ -3547,7 +3605,7 @@ function applyState(){
 }
 
 function rememberTable(){
-  const prefs={mode:ui('tableMode').value,color:state.colorBy,value:state.cellValue,width:ui('inspector').dataset.width};
+  const prefs={mode:ui('tableMode').value,color:state.colorBy,value:state.cellValue,width:ui('inspector').dataset.width,independent:ui('independentCellValue').checked};
   try{localStorage.setItem('pt.table.layout',JSON.stringify(prefs))}catch{}
 }
 function restoreTablePrefs(){
@@ -3556,6 +3614,7 @@ function restoreTablePrefs(){
   if(!p || typeof p!=='object') p={};
   const mode=['grid','large','compact','list'].includes(p.mode)?p.mode:innerWidth<=540?'list':'grid';
   ui('tableMode').value=ui('table-view').dataset.mode=mode;
+  ui('independentCellValue').checked=p.independent===true;
   if(typeof p.color==='string') state.colorBy=safeColorBy(p.color);
   if(typeof p.value==='string') state.cellValue=safeCellValue(p.value);
   if(Number.isFinite(+p.width)) ui('inspector').dataset.width=+p.width;
@@ -4005,7 +4064,8 @@ function showDetail(el){
       ionSection(el)+
       redoxSection(el)+
       section('Notes', '<p style="font-size:10px;line-height:1.45">'+esc(el.summary||'')+'</p>'+
-        (isNum(el.cond)&&el.cond>0?'<div class="ic-actions" style="margin:6px 0"><button type="button" data-elgo="pcb">Use in PCB →</button><button type="button" data-elgo="ant">Use in RF →</button></div>':'')+
+        (el.s==='Cu'?'<button type="button" data-elgo="pcb">PCB trace sizing →</button>':'')+
+        (CONDUCTORS.includes(el)?'<button type="button" data-elgo="ant">Skin depth calculator →</button>':'')+
         '<div class="u-m9t">data source: <a href="'+el.src+'" target="_blank" rel="noopener" style="color:var(--cyan)">'+el.n+' on Wikipedia</a></div>')+
     '</div>';
 
@@ -11229,6 +11289,7 @@ function renderIcOta(box,s){
     '</section></div>';
   icOtaDesk(box,s,bode);
   icOptimizer(box,s);
+  icOtaSweepPanel(box,s);
   ui('icOtaTopo').onchange=e=>{ s.ota.topo=e.target.value; icSaveStorage(); renderIcOta(box,s); };
   ui('icOtaPar').onchange=e=>{ s.ota.parasitics=e.target.checked; icSaveStorage(); renderIcOta(box,s); };
   ui('icOtaAuto').onclick=()=>{
@@ -13096,6 +13157,7 @@ function boardDefaultFlex(){
 function boardHydrateRail(r){
   return {
     name:r.name, volts:r.volts, amps:r.amps, eff:r.eff,
+    ...(typeof r.transferId==='string'?{transferId:r.transferId}:{}),
     bank:r.bank?Object.fromEntries(boardTasks.pdn.fields.map(k=>{
       if(!boardValid(boardFields[k],r.bank[k])) throw Error('Check the rail decoupling values.');
       return [k,r.bank[k]];
@@ -13699,16 +13761,13 @@ function boardSelectSupply(s,i){
   }
   boardValidate(s);boardSaveStorage();
 }
-function boardSaveStorage(){
+function boardSaveStorage(extra={}){
   boardSaveBank(board);
   try{
-    projectFiles.setItem(boardKey,JSON.stringify(board));
-    const idx = boardProjects.findIndex(p=>p.id===boardActiveProjId);
-    if(idx>=0){
-      boardProjects[idx].board = JSON.parse(JSON.stringify(board));
-      boardProjects[idx].baseline = boardBase ? JSON.parse(JSON.stringify(boardBase)) : null;
-    }
-    projectFiles.setItem(boardProjKey,JSON.stringify({activeId:boardActiveProjId,projects:boardProjects}));
+    const projects=boardProjects.map(p=>p.id===boardActiveProjId?
+      {...p,board:structuredClone(board),baseline:boardBase&&structuredClone(boardBase)}:p);
+    projectFiles.setItems({...extra,[boardKey]:board,[boardProjKey]:{activeId:boardActiveProjId,projects}});
+    boardProjects=projects;
     return true;
   }catch{ return false; }
 }
@@ -13773,9 +13832,17 @@ function boardFromTrace(){
   s.stack[layer].cu=tools.pcbOz*35;
   p.width=tools.pcbW*0.0254/boardFactor(s); p.parallel=1; p.rise=tools.pcbDT;
   s.rails[s.rail].amps=tools.pcbI;
+  s.rails[s.rail].transferId ||= crypto.randomUUID();
+  const original=board;
   try{board=boardValidate(s);}
   catch{ pcbReport(); ui('pcbOut').insertAdjacentHTML('beforeend','<p>Check width, load and rise. PCB Design accepts 2–100 °C rise.</p>'); return; }
-  boardViews.delete('trace'); boardSaveStorage(); boardGo('trace');
+  if(!boardSaveStorage(WorkbenchHub.traceHandoff())){
+    board=original;
+    pcbReport();
+    ui('pcbOut').insertAdjacentHTML('beforeend','<p>Could not save transferred trace inputs.</p>');
+    return;
+  }
+  boardViews.delete('trace'); boardGo('trace');
 }
 function boardSetup(){
   return {format:'PCB-1',task:boardTask,board,baseline:boardBase,view:boardViews.get(boardTask)};
@@ -13805,8 +13872,8 @@ function boardSelect(id,title,options){
   return '<label for="'+id+'">'+title+'<select id="'+id+'">'+options+'</select></label>';
 }
 function boardBadge(status,text){
-  const map={pass:'Pass',warn:'Marginal',fail:'Fail',info:'Info'};
-  const dot={pass:'●',warn:'▲',fail:'■',info:'ℹ'};
+  const map={pass:'Pass',warn:'Marginal',fail:'Fail',info:'Info',invalid:'Invalid',unverified:'Unverified'};
+  const dot={pass:'●',warn:'▲',fail:'■',info:'ℹ',invalid:'■',unverified:'○'};
   return '<span class="pb-badge '+status+'">'+dot[status]+' '+(text||map[status])+'</span>';
 }
 function boardStackEditor(){
@@ -19727,6 +19794,7 @@ function anaGenerateKicadSch(s, mode){
     parts.push(['RG','Device:R',r.rgSnapOhm.toFixed(1)+'R',90,70],['R1','Device:R',s.inamp.r1Kohm+'k',110,55],['R2','Device:R',s.inamp.r1Kohm+'k',110,85],['U1','Amplifier_Instrumentation:INA','INAMP',130,70]);
   } else if(mode==='smps'){
     const r = anaEvaluateSmps(s);
+    if(!r.lUh) return '';
     parts.push(['L1','Device:L',r.lUh.toFixed(1)+'uH',100,60],['C1','Device:C',s.smps.coutUf+'uF',125,75],['R1','Device:R',r.rcKohm.toFixed(1)+'k',150,60],['C2','Device:C',r.ccNf.toFixed(2)+'nF',165,60]);
   } else {
     const f = anaEvaluateFilter(s), st = f.stages[0];
@@ -19786,36 +19854,63 @@ function anaEvaluateInamp(s){
   return { rgOhm, rgSnapOhm, vA1, vA2, vOut, vMin, vMax, a1Ok, a2Ok, outOk, pass: a1Ok && a2Ok && outOk, cmrrDb, bridgeOutMv, bridgePmw };
 }
 
+function anaSmpsLoopPoint(r,fKhz){
+  const normalized=fKhz/r.fLcKhz;
+  const esr=fKhz/r.fEsrKhz, zero=fKhz/r.compZero, pole=fKhz/r.compPole;
+  const rhp=r.rhpKhz?fKhz/r.rhpKhz:0;
+  return {
+    gain:Math.hypot(1,esr)*Math.hypot(1,zero)*Math.hypot(1,rhp)/
+      (fKhz*Math.hypot(1-normalized**2,normalized/r.Q)*Math.hypot(1,pole)),
+    phase:(-Math.atan2(normalized/r.Q,1-normalized**2)+Math.atan(esr)+Math.atan(zero)-
+      Math.atan(pole)-Math.atan(rhp))*180/Math.PI-90
+  };
+}
 function anaEvaluateSmps(s){
-  const p = s.smps;
-  const boost = p.topo === 'boost';
-  const vin = Math.max(0.5, p.vinV), vout = Math.max(0.3, p.voutV), iout = Math.max(0.05, p.ioutA);
-  const fsw = Math.max(10e3, p.fswKhz * 1e3);
-  const D = boost ? Math.min(0.92, Math.max(0.05, 1 - vin / Math.max(vin + 0.1, vout))) : Math.min(0.95, Math.max(0.05, vout / Math.max(vout + 0.1, vin)));
-  const ilAvg = boost ? iout / (1 - D) : iout;
-  const dIl = Math.max(0.02, p.rippleRatio * ilAvg);
-  const lH = boost ? (vin * D) / (fsw * dIl) : ((vin - vout) * D) / (fsw * dIl);
-  const iPk = ilAvg + dIl / 2;
-  const iCrit = dIl / 2;
-  const ccm = ilAvg >= iCrit;
-  const coutF = Math.max(1e-6, p.coutUf * 1e-6);
-  const esrOhm = Math.max(0.001, p.esrMohm / 1000);
-  const vRipEsrMv = (boost ? iPk : dIl) * esrOhm * 1000;
-  const vRipCapMv = boost ? ((iout * D) / (fsw * coutF)) * 1000 : (dIl / (8 * fsw * coutF)) * 1000;
-  const vRipTotMv = vRipEsrMv + vRipCapMv;
-  const rds = p.rdsOnMohm / 1000;
-  const pCond = ilAvg * ilAvg * rds;
-  const pSw = 0.5 * Math.max(vin, vout) * ilAvg * (p.tswNs * 1e-9) * fsw;
-  const pOut = vout * iout;
-  const effPct = (pOut / (pOut + pCond + pSw + 0.05)) * 100;
-  const fLcKhz = (1 / (2 * Math.PI * Math.sqrt(lH * coutF))) / 1000;
-  const fEsrKhz = (1 / (2 * Math.PI * esrOhm * coutF)) / 1000;
-  const fcKhz = Math.min(p.fswKhz / 5, Math.max(fLcKhz * 2, p.fcKhz));
-  const rcKohm = anaSnap((2 * Math.PI * fcKhz * 1e3 * coutF * vout / Math.max(0.5, vin)) * 10, ANA_E96);
-  const ccNf = (1 / (2 * Math.PI * (fLcKhz * 0.7 * 1e3) * (rcKohm * 1e3))) * 1e9;
-  const ccpPf = (1 / (2 * Math.PI * (Math.min(fEsrKhz, p.fswKhz/2) * 1e3) * (rcKohm * 1e3))) * 1e12;
-  const pmDeg = fEsrKhz < fcKhz * 2 ? 62 : 54;
-  return { D, ilAvg, dIl, lUh:lH*1e6, iPk, iCrit, ccm, vRipEsrMv, vRipCapMv, vRipTotMv, pLossW:pCond+pSw, effPct, fLcKhz, fEsrKhz, fcKhz, rcKohm, ccNf, ccpPf, pmDeg, pass: effPct>=82 && pmDeg>=45 };
+  const {topo,vinV:vin,voutV:vout,ioutA:iout,fswKhz,rippleRatio,coutUf,esrMohm,rdsOnMohm,tswNs,fcKhz:targetFc}=s.smps;
+  const invalid=message=>({status:'invalid',message,pass:false});
+  if(!['buck','boost'].includes(topo)||
+    ![vin,vout,iout,fswKhz,rippleRatio,coutUf,esrMohm,rdsOnMohm,tswNs,targetFc].every(x=>Number.isFinite(x)&&x>0))
+    return invalid('Enter finite, positive SMPS parameters.');
+  const boost=topo==='boost';
+  if(boost?vout<=vin:vout>=vin) return invalid(boost?'Boost output must exceed input voltage.':'Buck output must be below input voltage.');
+  const D=boost?1-vin/vout:vout/vin;
+  if(!(D>0&&D<1)) return invalid('Duty cycle is outside the model range.');
+  const fsw=fswKhz*1000, ilAvg=boost?iout/(1-D):iout;
+  const dIl=rippleRatio*ilAvg, iCrit=dIl/2, ccm=ilAvg>iCrit;
+  if(!ccm) return {status:'unverified',pass:false,message:'The chosen ripple reaches zero inductor current. The CCM loop model cannot evaluate this operating point.'};
+  const iPk=ilAvg+iCrit, lH=(boost?vin:vin-vout)*D/(fsw*dIl);
+  const coutF=coutUf*1e-6, esrOhm=esrMohm/1000, load=vout/iout;
+  const vRipEsrMv=(boost?iPk:dIl)*esrOhm*1000;
+  const vRipCapMv=(boost?iout*D/(fsw*coutF):dIl/(8*fsw*coutF))*1000;
+  const pCond=(ilAvg**2+dIl**2/12)*rdsOnMohm/1000;
+  const pSw=0.5*(boost?vout:vin)*ilAvg*tswNs*1e-9*fsw;
+  const pOut=vout*iout, pLossW=pCond+pSw+0.05, effPct=100*pOut/(pOut+pLossW);
+  const boostRatio=boost?1-D:1;
+  const fLcKhz=boostRatio/(2*Math.PI*Math.sqrt(lH*coutF)*1000);
+  const fEsrKhz=1/(2*Math.PI*esrOhm*coutF*1000);
+  const rhpKhz=boost?load*boostRatio**2/(2*Math.PI*lH*1000):0;
+  const Q=boostRatio*load*Math.sqrt(coutF/lH);
+  const fcKhz=Math.min(targetFc,fswKhz/5,rhpKhz?rhpKhz/5:fswKhz/5);
+  const compZero=fLcKhz*0.7, compPole=Math.min(fEsrKhz,fswKhz/2);
+  const rcKohm=anaSnap((2*Math.PI*fcKhz*1e3*coutF*vout/vin)*10,ANA_E96);
+  const ccNf=1/(2*Math.PI*compZero*1e3*rcKohm*1e3)*1e9;
+  const ccpPf=1/(2*Math.PI*compPole*1e3*rcKohm*1e3)*1e12;
+  const r={D,ilAvg,dIl,iPk,iCrit,ccm,lUh:lH*1e6,vRipEsrMv,vRipCapMv,vRipTotMv:vRipEsrMv+vRipCapMv,
+    pLossW,effPct,fLcKhz,fEsrKhz,rhpKhz,Q,fcKhz,compZero,compPole,rcKohm,ccNf,ccpPf};
+  const cross=anaSmpsLoopPoint(r,fcKhz), pmDeg=180+cross.phase;
+  if(!Number.isFinite(pmDeg)||!Number.isFinite(cross.gain)||cross.gain<=0||
+    Object.values(r).some(x=>typeof x==='number'&&!Number.isFinite(x))) return invalid('The result falls outside the numeric range.');
+  const ambiguous=Array.from({length:80},(_,i)=>{
+    const factor=Math.pow(10,(i%40+1)/16);
+    const above=i>=40, f=above?fcKhz*factor:fcKhz/factor;
+    if(f>=fswKhz/2) return false;
+    const relative=anaSmpsLoopPoint(r,f).gain/cross.gain;
+    return above?relative>1:relative<1;
+  }).some(Boolean);
+  const message=iout<0.05?'Light load below 50 mA. Results use the entered current. Controller operating mode remains unverified.':
+    ambiguous?'The modeled loop may have multiple unity-gain crossings. Check the full loop response.':'';
+  const status=message?'unverified':effPct>=82&&pmDeg>=45?'pass':'fail';
+  return {...r,pmDeg,status,pass:status==='pass',message};
 }
 
 function anaEvaluateAdc(s){
@@ -19867,10 +19962,15 @@ function anaGenerateSpice(s, mode){
   }
   if(mode==='smps'){
     const r = anaEvaluateSmps(s), tStop = (50000/s.smps.fswKhz).toFixed(0), tStep = Math.max(0.05, 50/s.smps.fswKhz).toFixed(2);
-    return '* SMPS '+s.smps.topo.toUpperCase()+' Power Stage — '+s.meta.name+'\n'+
-      'Vin in 0 DC '+s.smps.vinV+'\n'+
-      'Vsw sw 0 PULSE(0 '+s.smps.vinV+' 0 10n 10n '+(r.D/s.smps.fswKhz*1000).toFixed(2)+'u '+(1000/s.smps.fswKhz).toFixed(2)+'u)\n'+
-      'L1 sw out '+r.lUh.toFixed(2)+'u\n'+
+    if(!r.lUh) return '';
+    const pulse=' 0 10n 10n '+(r.D/s.smps.fswKhz*1000).toPrecision(6)+'u '+(1000/s.smps.fswKhz).toPrecision(6)+'u)\n';
+    const stage=s.smps.topo==='boost'?
+      'Vgate gate 0 PULSE(0 5'+pulse+'L1 in sw '+r.lUh.toPrecision(6)+'u\n'+
+      'S1 sw 0 gate 0 smps_switch\nD1 sw out smps_diode\n'+
+      '.model smps_switch SW(Ron=0.01 Roff=1e9 Vt=2.5 Vh=0.1)\n.model smps_diode D(Is=1e-9 Rs=0.01)\n':
+      'Vsw sw 0 PULSE(0 '+s.smps.vinV+pulse+'L1 sw out '+r.lUh.toPrecision(6)+'u\n';
+    return '* SMPS '+s.smps.topo.toUpperCase()+' open-loop power stage — '+s.meta.name+'\n'+
+      'Vin in 0 DC '+s.smps.vinV+'\n'+stage+
       'Resr out cesr '+s.smps.esrMohm+'m\n'+
       'Cout cesr 0 '+s.smps.coutUf+'u\n'+
       'Rload out 0 '+(s.smps.voutV/s.smps.ioutA).toFixed(2)+'\n'+
@@ -19899,7 +19999,7 @@ function renderAnaDashboard(box,s){
     {t:'filter',name:'Active Filter GBW Margin',val:fl.gbwMargin.toFixed(1)+'×',tgt:'≥ 1.0× (100·Q·f0)',st:fl.pass?'pass':'fail'},
     {t:'tia',name:'TIA Closed-Loop BW / PM',val:icFmt(ti.bwKhz)+' kHz · '+ti.pmEstDeg.toFixed(0)+'°',tgt:'PM ≥ 45°',st:ti.pass?'pass':'fail'},
     {t:'inamp',name:'In-Amp Diamond Headroom',val:'A1 '+ia.vA1.toFixed(2)+'V / A2 '+ia.vA2.toFixed(2)+'V',tgt:ia.vMin.toFixed(1)+'–'+ia.vMax.toFixed(1)+' V',st:ia.pass?'pass':'fail'},
-    {t:'smps',name:'SMPS Efficiency / Loop PM',val:sm.effPct.toFixed(1)+'% · '+sm.pmDeg+'°',tgt:'≥ 82% · ≥ 45°',st:sm.pass?'pass':'fail'},
+    {t:'smps',name:'SMPS Efficiency / Loop PM',val:sm.message||sm.effPct.toFixed(1)+'% · '+sm.pmDeg.toFixed(1)+'°',tgt:'≥ 82% · ≥ 45°',st:sm.status},
     {t:'adc',name:'SAR ADC kT/C vs 1 LSB',val:ad.ktcUv.toFixed(1)+' µVrms',tgt:'< '+ad.lsbUv.toFixed(1)+' µV',st:ad.pass?'pass':'warn'}
   ];
   const passN = rows.filter(r=>r.st==='pass').length;
@@ -19907,7 +20007,7 @@ function renderAnaDashboard(box,s){
     '<div class="pb-kpi"><small>Checks Passing</small><strong>'+passN+' / '+rows.length+'</strong></div>'+
     '<div class="pb-kpi"><small>Signal-Chain ENOB</small><strong>'+bg.enob.toFixed(2)+' bits</strong></div>'+
     '<div class="pb-kpi"><small>Filter Cutoff</small><strong>'+icFmt(s.filter.f0Hz)+' Hz</strong></div>'+
-    '<div class="pb-kpi"><small>SMPS Efficiency</small><strong>'+sm.effPct.toFixed(1)+'%</strong></div>'+
+    '<div class="pb-kpi"><small>SMPS Efficiency</small><strong>'+(sm.effPct==null?'—':sm.effPct.toFixed(1)+'%')+'</strong></div>'+
   '</div><section class="ic-box" style="margin-top:12px"><h3>Analog Verification Dashboard</h3>'+
     '<table class="pb-table"><thead><tr><th>Verification Check</th><th class="num">Calculated</th><th class="num">Target</th><th class="num">Status</th></tr></thead><tbody>'+
       rows.map(r=>'<tr data-agoto="'+r.t+'" style="cursor:pointer"><td><b>'+r.name+'</b></td><td class="num">'+r.val+'</td><td class="num">'+r.tgt+'</td><td class="num"><span class="pb-badge '+r.st+'">'+r.st.toUpperCase()+'</span></td></tr>').join('')+
@@ -19951,7 +20051,8 @@ function anaSignoffReportMd(s){
     `- **Riso (opt):** ${t.risoOptOhm.toFixed(1)} Ω · **Output Noise:** ${t.rmsOutUv.toFixed(1)} µVrms\n\n`+
     `## 4. 3-Op-Amp In-Amp & SMPS / SAR ADC Driver\n`+
     `- **In-Amp:** Rg = ${icFmt(ia.rgSnapOhm)} Ω · CMRR = ${ia.cmrrDb.toFixed(1)} dB · Diamond = **${ia.pass?'PASS':'CLIP'}**\n`+
-    `- **SMPS:** Duty ${(sm.D*100).toFixed(1)}% · Eff ${sm.effPct.toFixed(1)}% · Ripple ${sm.vRipTotMv.toFixed(1)} mVpp · PM ${sm.pmDeg.toFixed(1)}° (**${sm.pass?'PASS':'REVIEW'}**)\n`+
+    (sm.message?`- **SMPS:** ${sm.message}\n`:
+      `- **SMPS:** Duty ${(sm.D*100).toFixed(1)}% · Eff ${sm.effPct.toFixed(1)}% · Ripple ${sm.vRipTotMv.toFixed(1)} mVpp · PM ${sm.pmDeg.toFixed(1)}° (**${sm.pass?'PASS':'REVIEW'}**)\n`)+
     `- **SAR ADC Driver:** Rflt = ${icFmt(ad.rfltSnap)} Ω · Cflt = ${ad.cfltPf.toFixed(0)} pF · kT/C = ${ad.ktcUv.toFixed(1)} µV vs 1 LSB = ${ad.lsbUv.toFixed(1)} µV (**${ad.pass?'PASS':'REVIEW'}**)\n`;
 }
 function renderAnaBudget(box,s){
@@ -20135,24 +20236,22 @@ function renderAnaInamp(box,s){
   anaBindSvgDl(box);
 }
 
+function anaSmpsLoopPoints(p,r){
+  const smpsPts=[];
+  if(r.fcKhz){
+    const start=r.fcKhz/50, end=Math.max(r.fcKhz*4,p.fswKhz/2);
+    const reference=anaSmpsLoopPoint(r,r.fcKhz).gain;
+    for(let i=0;i<=80;i++){
+      const f=start*Math.pow(end/start,i/80), point=anaSmpsLoopPoint(r,f);
+      smpsPts.push({f,db:20*Math.log10(point.gain/reference),ph:point.phase});
+    }
+  }
+  return smpsPts;
+}
+
 function renderAnaSmps(box,s){
   const p = s.smps, r = anaEvaluateSmps(s);
-  const fStart = Math.max(0.2, r.fLcKhz*0.15), fEnd = Math.max(r.fcKhz*4, p.fswKhz*0.5);
-  const smpsPts = [];
-  for(let i=0;i<=40;i++){
-    const fk = fStart * Math.pow(fEnd/fStart, i/40);
-    const u = fk / r.fLcKhz;
-    const lcMag = 1 / Math.hypot(1 - u*u, u / 2.2);
-    const lcPh = -Math.atan2(u / 2.2, 1 - u*u) * 180 / Math.PI;
-    const esrMag = Math.hypot(1, fk / r.fEsrKhz), esrPh = Math.atan(fk / r.fEsrKhz) * 180 / Math.PI;
-    const fzComp = r.fLcKhz * 0.7, fpComp = Math.min(r.fEsrKhz, p.fswKhz/2);
-    const compMag = (r.fcKhz / fk) * Math.hypot(1, fk / fzComp) / Math.hypot(1, fk / fpComp);
-    const compPh = -90 + (Math.atan(fk / fzComp) - Math.atan(fk / fpComp)) * 180 / Math.PI;
-    // Normalize gain so 0 dB lands near fcKhz
-    const uC = r.fcKhz / r.fLcKhz;
-    const norm = Math.hypot(1 - uC*uC, uC / 2.2) / Math.hypot(1, r.fcKhz / r.fEsrKhz) * Math.hypot(1, r.fcKhz / fpComp) / Math.hypot(1, r.fcKhz / fzComp);
-    smpsPts.push({f:fk, db:20*Math.log10(Math.max(1e-4, lcMag*esrMag*compMag*norm)), ph:lcPh+esrPh+compPh});
-  }
+  const smpsPts=anaSmpsLoopPoints(p,r);
   box.innerHTML = '<div class="pb-split">'+
     '<section class="ic-box"><h3>SMPS Buck / Boost power stage</h3><div class="ic-fields">'+
       '<label>Topology<select aria-label="SMPS topology" data-as-str="topo">'+icOption('buck','Synchronous Buck',p.topo)+icOption('boost','Synchronous Boost',p.topo)+'</select></label>'+
@@ -20166,7 +20265,7 @@ function renderAnaSmps(box,s){
       '<label>FET Rds(on)<span class="ic-input"><input type="number" step="5" aria-label="MOSFET Rds on mOhm" data-as="rdsOnMohm" value="'+p.rdsOnMohm+'"><small>mΩ</small></span></label>'+
       '<label>Target fc<span class="ic-input"><input type="number" step="5" aria-label="Target loop crossover kHz" data-as="fcKhz" value="'+p.fcKhz+'"><small>kHz</small></span></label>'+
     '</div></section>'+
-    '<section class="ic-box"><h3>Magnetics, efficiency &amp; Type-II/III loop Bode</h3>'+
+    (smpsPts.length?'<section class="ic-box"><h3>Magnetics, efficiency &amp; estimated CCM loop</h3>'+
       '<div class="pb-kpi-grid">'+
         '<div class="pb-kpi"><small>Inductance L</small><strong>'+r.lUh.toFixed(1)+' µH</strong></div>'+
         '<div class="pb-kpi"><small>Peak Ipk / Mode</small><strong>'+r.iPk.toFixed(2)+' A ('+(r.ccm?'CCM':'DCM')+')</strong></div>'+
@@ -20178,8 +20277,9 @@ function renderAnaSmps(box,s){
         '<tr><td><b>Duty Cycle D</b></td><td class="num">'+(r.D*100).toFixed(1)+'%</td><td class="num">ΔIL = '+r.dIl.toFixed(2)+' A</td></tr>'+
         '<tr><td><b>LC Double Pole fLC</b></td><td class="num">'+r.fLcKhz.toFixed(2)+' kHz</td><td class="num">ESR zero '+r.fEsrKhz.toFixed(1)+' kHz</td></tr>'+
         '<tr><td><b>Comp. Rc / Cc / Ccp</b></td><td class="num">'+r.rcKohm.toFixed(1)+' kΩ / '+r.ccNf.toFixed(2)+' nF / '+r.ccpPf.toFixed(0)+' pF</td><td class="num">Loss = '+r.pLossW.toFixed(2)+' W</td></tr>'+
-      '</tbody></table>'+anaSmpsSchematicSvg(p,r)+
-    '</section></div>';
+      '</tbody></table><p>Average CCM model with Type-II compensation. Loop gain is normalized at the estimated crossover.</p>'+anaSmpsSchematicSvg(p,r)+
+      '</section>':'')+'</div>';
+  if(r.message) box.insertAdjacentHTML('afterbegin','<p role="status" class="wb-note">'+esc(r.message)+'</p>');
   box.querySelectorAll('[data-as]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>0){ p[el.dataset.as]=x; anaSaveStorage(); renderAnaSmps(box,s); } });
   box.querySelectorAll('[data-as-str]').forEach(el=>el.onchange=()=>{ p[el.dataset.asStr]=el.value; anaSaveStorage(); renderAnaSmps(box,s); });
   anaBindSvgDl(box);
@@ -20349,7 +20449,7 @@ function renderAnaSpice(box,s){
   const fmt = box.dataset.fmt || 'cir';
   const withMc = box.dataset.mc === '1';
   const deck = fmt==='kicad' ? anaGenerateKicadSch(s, mode)
-    : anaGenerateSpice(s, mode) + (withMc ? '* LTspice Monte Carlo tolerance sweep\n.param tol='+(s.mc.rTolPct/100).toFixed(4)+'\n.step param run 1 100 1\n' : '');
+    : anaGenerateSpice(s, mode) + (withMc && (mode!=='smps'||anaEvaluateSmps(s).lUh) ? '* LTspice Monte Carlo tolerance sweep\n.param tol='+(s.mc.rTolPct/100).toFixed(4)+'\n.step param run 1 100 1\n' : '');
   const ext = fmt==='kicad' ? '.kicad_sch' : '.cir';
   box.innerHTML = '<section class="ic-box"><div class="ic-title"><h3>SPICE (.cir) &amp; KiCad (.kicad_sch) Exporter</h3>'+
     '<select id="anaSpFmt" aria-label="Export format" style="width:auto">'+
@@ -20362,6 +20462,10 @@ function renderAnaSpice(box,s){
     (fmt==='cir'?'<button id="anaSpMc" aria-pressed="'+withMc+'">'+(withMc?'✓ MC .step':'+ MC .step')+'</button><button id="anaSpRun">Run local ngspice</button>':'')+
     '<button id="anaSpCopy">Copy</button><button id="anaSpDl">Download '+ext+' ↓</button><small id="anaSpMsg" class="u-mut"></small></div>'+
     '<textarea id="anaSpOut" aria-label="Generated SPICE or KiCad schematic output" readonly rows="15" class="u-code">'+esc(deck)+'</textarea></section>';
+  if(!deck){
+    ui('anaSpMsg').textContent=anaEvaluateSmps(s).message;
+    for(const id of ['anaSpRun','anaSpCopy','anaSpDl']) if(ui(id)) ui(id).disabled=true;
+  }
   ui('anaSpFmt').onchange=e=>{ box.dataset.fmt=e.target.value; renderAnaSpice(box,s); };
   ui('anaSpMode').onchange=e=>{ box.dataset.mode=e.target.value; renderAnaSpice(box,s); };
   if(ui('anaSpMc')) ui('anaSpMc').onclick=()=>{ box.dataset.mc=withMc?'0':'1'; renderAnaSpice(box,s); };
@@ -20406,14 +20510,17 @@ function renderAnaSchematics(box,s){
       ['A1, A2, Out','Diamond Headroom','A1='+r.vA1.toFixed(2)+'V · A2='+r.vA2.toFixed(2)+'V','Vout = '+r.vOut.toFixed(3)+' V']];
   } else if(topo==='smps'){
     const r = anaEvaluateSmps(s);
-    raw = anaSmpsSchematicSvg(s.smps, r); srcTask = 'smps'; kicadKey = 'smps';
+    raw = r.lUh?anaSmpsSchematicSvg(s.smps, r):''; srcTask = 'smps'; kicadKey = 'smps';
     tuneHtml = atin('Vin (V)','smps','vinV',s.smps.vinV,0.5)+atin('Vout (V)','smps','voutV',s.smps.voutV,0.1)+atin('Iout (A)','smps','ioutA',s.smps.ioutA,0.2)+atin('fsw (kHz)','smps','fswKhz',s.smps.fswKhz,50);
+    if(!r.lUh) probeHtml='<p role="status">'+esc(r.message)+'</p>';
+    else{
     probeHtml = '<div class="pb-kpi"><small>Inductance L</small><strong>'+r.lUh.toFixed(1)+' µH</strong></div>'+
       '<div class="pb-kpi"><small>Peak Ipk</small><strong>'+r.iPk.toFixed(2)+' A ('+(r.ccm?'CCM':'DCM')+')</strong></div>'+
       '<div class="pb-kpi"><small>Output Ripple</small><strong>'+r.vRipTotMv.toFixed(1)+' mVpp</strong></div>'+
       '<div class="pb-kpi"><small>Efficiency / PM</small><strong>'+r.effPct.toFixed(1)+'% · '+r.pmDeg+'°</strong></div>';
     rows = [['L1','Power Inductor',r.lUh.toFixed(1)+' µH','Ipk = '+r.iPk.toFixed(2)+' A ('+(r.ccm?'CCM':'DCM')+')'],
       ['Cout, ESR','Output Filter',s.smps.coutUf+' µF / '+s.smps.esrMohm+' mΩ','Ripple = '+r.vRipTotMv.toFixed(1)+' mVpp · Eff '+r.effPct.toFixed(1)+'%']];
+    }
   } else if(topo==='adc'){
     const r = anaEvaluateAdc(s);
     raw = anaAdcSchematicSvg(s.adc, r); srcTask = 'adc'; kicadKey = 'filter';
@@ -20462,6 +20569,13 @@ function renderAnaSchematics(box,s){
     cols:['Component','Function','Synthesized Value','Operating Point / Margin'], rows
   });
   ui('anaSchTopo').onchange=e=>{ box.dataset.topo=e.target.value; renderAnaSchematics(box,s); };
+  if(topo==='smps'&&s.smps.topo==='boost'){
+    ui('anaSchSim').disabled=true;
+    ui('anaSchSim').title='Use the boost SPICE export to simulate this topology.';
+  }
+  if(topo==='smps'&&!anaEvaluateSmps(s).lUh){
+    for(const id of ['anaSchSim','anaSchBom','anaSchKicad','anaSchCir']) ui(id).disabled=true;
+  }
   ui('anaSchSim').onclick=()=>SchematicStudio.openProject(StudioExport.buildFromAnalog(s,topo));
   ui('anaSchEdit').onclick=()=>anaGoto(srcTask);
   ui('anaSchBom').onclick=()=>{
@@ -20854,6 +20968,7 @@ function renderLanding(tab){
     panel.className='project-panel';
     view.append(panel);
     projectFiles.display(panel);
+    projectFiles.displayVerification(view);
     const refs=designSheet.filter(e=>e.project);
     if(refs.length){
       const section=document.createElement('details');
@@ -20874,9 +20989,21 @@ function renderLanding(tab){
     }));
     row('Pinned pages and favorites',[...[...pins].map(page),...[...favorites].map(calc)]);
     row('Recent calculators',recentTools.map(calc));
-    row('Design workbenches',['studio','ana','ic','pcb','dsp','ant'].map(page));
+    row('Electronics',['studio','ana','ic','cpu','pcb'].map(page));
+    row('Signals and RF',['dsp','ant'].map(page));
+    row('Verification',[{...page('projects'),label:'Project verification',action:()=>{
+      switchTab('projects');
+      const panel=ui('projects-view').querySelector('.project-verify');
+      panel.open=true;
+      panel.scrollIntoView({block:'start'});
+      panel.querySelector('summary').focus({preventScroll:true});
+    }}]);
     row('Reference and materials',['table','trends','chem','phys','data','mats','eng','shop'].map(page));
-    view.insertAdjacentHTML('beforeend','<p class="landing-note">Use ☆ to pin a page or calculator here. Choose your startup page in the ••• menu.</p>');
+    const launch=ui('startup').parentElement.cloneNode(true);
+    const select=launch.querySelector('select');
+    select.id='homeStartup'; select.value=preferences.startup||'table';
+    select.onchange=()=>{ui('startup').value=select.value;ui('startup').onchange({target:select});};
+    view.querySelector('.landing-head').append(launch);
   } else {
     const list = row('Local designs',projects.map(p=>({label:p.name,note:tabName(p.tab)+(p.active?' · Current':''),
       icon:p.tab,action:p.open,current:p.active})));
@@ -21082,6 +21209,12 @@ function bindWorkspace(){
 
 }
 function init(){
+  cpuLoadState();
+  const cpuView=ui('cpu-view');
+  cpuView.addEventListener('change',cpuSaveState);
+  cpuView.addEventListener('input',event=>{
+    if(event.target.id==='cpuAsm') cpuSaveState();
+  });
   initIsotopes();
   initGoals();
   initBoardHs();
@@ -21164,9 +21297,10 @@ function init(){
   bindWorkspace();
   workLayout.bind();
   ui('tableTools').addEventListener('change',e=>{
-    if(['tableMode','colorBy','cellValue'].includes(e.target.id)) rememberTable();
+    if(['tableMode','colorBy','cellValue','independentCellValue'].includes(e.target.id)) rememberTable();
   });
-  document.getElementById('colorBy').addEventListener('change', e => { state.colorBy = e.target.value; renderTable(); });
+  ui('colorBy').addEventListener('change', e => { setTableColour(e.target.value); renderTable(); });
+  ui('independentCellValue').onchange=()=>{setTableColour(state.colorBy);renderTable();};
   document.getElementById('cellValue').addEventListener('change', e => { state.cellValue = e.target.value; renderTable(); });
   document.getElementById('filter').addEventListener('change', e => { state.filter = e.target.value; renderTable(); });
   document.getElementById('tempUnit').addEventListener('change', e => {

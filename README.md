@@ -2,8 +2,9 @@
 
 Open `periodic-table.html` with `elements.js`, `studio/` and `workbench/`
 beside it. The app works offline. For a portable copy, run
-`bash build_table.sh` and take `dist/periodic-table-standalone.html`.
-The portable file uses the browser's gzip `DecompressionStream` support
+`npm ci && bash build_table.sh` and take `dist/periodic-table-standalone.html`.
+The build uses Terser to minify plain scripts. The portable file runs offline
+and uses the browser's gzip `DecompressionStream` support
 to unpack the element data and stylesheet locally.
 
 The periodic table opens by default. Use the **•••** menu to start on Home
@@ -24,7 +25,7 @@ select a second one alongside it. **Show all** opens every calculator.
 ## Named projects
 
 Open **Projects**, enter a name and revision, and choose **Create from
-current**. This takes a copy of the current PCB, IC, analog, DSP, RF and
+current**. This copies the current PCB, IC, analog, DSP, RF, CPU and
 schematic workspaces, calculator inputs, design sheet and custom grades.
 The original **Local workspace** remains available from the project picker.
 Each browser tab remembers its active project for that session.
@@ -32,6 +33,13 @@ Each browser tab remembers its active project for that session.
 - Use **Apply changes** to update a named project's requirements, revision
   or geometry. To keep an earlier revision as a separate working copy,
   change the revision and choose **Create from current**.
+- Use **Verification scope** to choose which domains contribute checks.
+  Add **Project requirements** with a metric, limit, and verification
+  method. OTA gain and unity-gain frequency can use imported PVT results
+  when the log covers the saved sweep with one complete record per corner.
+- **Review HTML** exports the design configuration, checks, evidence and
+  diagrams as a self-contained report. **Compare with** shows parameter,
+  performance, verification and recorded RTL synthesis changes.
 - Shared geometry is optional. Length in millimetres feeds the wire
   calculator in metres and heat loss in millimetres. Cross section in
   square millimetres feeds heat loss in square metres. Both become the
@@ -39,6 +47,7 @@ Each browser tab remembers its active project for that session.
   dimensions carry a **Review geometry** label.
 - **Export JSON** downloads a WORKBENCH-2 project. **Import copy** validates
   that format and creates a new project. Use the Projects page for transfers.
+  The archive includes saved CPU synthesis and formal verification history.
   The older command palette WORKBENCH-1 archive contains only design data.
   Browser storage has a quota. Keep a JSON backup before clearing it.
 - Use the workspace tabs above the page to switch views. Closing a tab

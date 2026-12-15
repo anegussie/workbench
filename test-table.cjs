@@ -1772,7 +1772,7 @@ suite('IC design models and workspace', async () => {
       icLoadCurves(sLut,'type,l,vds,vsb,temp,gmid,idw,gmgds,ft\nn,0.18,0.9,0,25,10,30,30,30\nn,0.18,0.9,0,25,16,5,55,10\nn,0.5,0.9,0,25,10,12,70,12\nn,0.5,0.9,0,25,16,2,110,4\n','multi.csv');
       const surMid=icLutDevice(sLut,'n',50,10,0.34), surLo=icLutDevice(sLut,'n',50,10,0.18), surHi=icLutDevice(sLut,'n',50,10,0.5);
       return parsed.state.node==='sky130' && parsed.state.ota.targetGain===65 && parsed.state.ota.cl===3 &&
-        fixes.length>=1 && fixes.some(f=>f.spec==='PM'&&f.gain>0) &&
+        fixes.length>=1 && fixes.every(f=>f.gain>0 && f.margins.length===5) &&
         brief.includes('IC Engineering Design Brief') && brief.includes('45-Corner PVT Margins') &&
         pareto.front.length>=2 && surMid.ro>surLo.ro && surMid.ro<surHi.ro;
     }));
@@ -3007,6 +3007,281 @@ suite('engineering workspace', async () => {
   } finally { await browser.close(); }
 });
 
+suite('engineering review and transfers',async()=>{
+  const {browser,page,errs}=await launch(TARGET);
+  try{
+    await page.selectOption('#colorBy','tc');
+    check('property map displays its values and puts the scale before the grid',await page.evaluate(()=>
+      state.cellValue==='tc' && ui('legend').nextElementSibling===ui('table-view')));
+    await page.locator('#filterMenu summary').click();
+    await page.locator('#independentCellValue').check();
+    await page.selectOption('#cellValue','rho');
+    await page.selectOption('#colorBy','mp');
+    check('independent cell values survive a new colour property',await page.evaluate(()=>state.cellValue==='rho'));
+    await visitTab(page,'home');
+    check('CPU Design is available from Home',await page.getByRole('button',{name:'CPU Design',exact:true}).last().isVisible());
+    await page.locator('#home-view').getByRole('button',{name:'CPU Design',exact:true}).click();
+    await page.click('#cpuToPwr');
+    check('CPU handoff updates the SMPS fields used by its model',await page.evaluate(()=>{
+      const ev=cpuEvaluate(cpuState);
+      return state.tab==='ana'&&anaTask==='smps'&&anaState.smps.voutV===ev.nd.vdd&&
+        anaState.smps.ioutA===ev.totalMw/(ev.nd.vdd*1000);
+    }));
+    await visitTab(page,'cpu');
+    await page.click('#cpuToPcb');
+    check('CPU handoff creates and selects a PCB load rail',await page.evaluate(()=>{
+      const r=board.rails[board.rail], ev=cpuEvaluate(cpuState);
+      return state.tab==='pcb'&&boardTask==='power'&&r.name==='CPU estimate'&&r.volts===ev.nd.vdd&&
+        r.amps===ev.totalMw/(ev.nd.vdd*1000);
+    }));
+    await page.evaluate(()=>{cpuState.targetMhz*=1.5;});
+    await visitTab(page,'projects');
+    await page.locator('.project-verify summary').click();
+    check('project verification shows stale handoffs and exports model evidence',await page.evaluate(()=>
+      ui('projects-view').querySelector('.project-verify').textContent.includes('Source changed')&&
+      projectFiles.report().includes('SMPS efficiency and phase margin')));
+    await page.evaluate(()=>{
+      const archive=projectFiles.capture();
+      archive.name='Verification baseline';
+      localStorage.setItem('pt.project.v2.qa',JSON.stringify(archive));
+      renderLanding('projects');
+    });
+    await page.locator('[data-cmp]').selectOption('pt.project.v2.qa');
+    check('revision comparison uses real PCB, IC, and CPU data',await page.evaluate(()=>{
+      const text=ui('projects-view').querySelector('[data-cmpout]').textContent;
+      return text.includes('PCB layers44')&&text.includes('OTA PM · estimated worst')&&
+        text.includes('CPU Clock limit · estimated')&&text.includes('Verification baseline · A');
+    }));
+    await visitTab(page,'ic');
+    await page.evaluate(()=>{icState.ota.targetGain=70; icGoto('dashboard');});
+    const old=await page.evaluate(()=>JSON.stringify(icState.ota));
+    await page.locator('#ic-view details').filter({has:page.locator('button[data-fix="0"]')}).last().locator('summary').click();
+    await page.click('[data-fix="0"]');
+    check('top OTA change meets 70 dB and 60 degrees without a new failure',await page.evaluate(()=>
+      icOtaMargins(icState,icCheckAll(icState).otaCorners).every(m=>m.margin>=0)));
+    await page.click('#icUndoCandidate');
+    check('undo restores OTA inputs',await page.evaluate(()=>JSON.stringify(icState.ota))===old);
+    await page.evaluate(()=>icGoto('ota'));
+    await page.getByText('Worst-case parameter sweep',{exact:true}).click();
+    await page.locator('[data-sweep-run]').click();
+    check('OTA sweep produces an interactive plot and export',await page.locator('[data-sweep-plot] svg').count()===1&&
+      await page.locator('[data-sweep-csv]').isEnabled());
+    check('review flows have no browser errors',errs.length===0,errs.join('; '));
+  }finally{await browser.close();}
+});
+
+suite('engineering correctness and project round trip',async()=>{
+  const {browser,page,errs}=await launch(TARGET);
+  try{
+    await visitTab(page,'cpu');
+    await page.click('#cpuToPwr');
+    check('SMPS uses the transferred load and labels light-load operation unverified',await page.evaluate(()=>{
+      const result=anaEvaluateSmps(anaState);
+      return result.status==='unverified' && result.ilAvg===anaState.smps.ioutA &&
+        result.ilAvg<0.05 && !result.pass;
+    }));
+    await page.fill('[data-as="voutV"]','18');
+    await page.locator('[data-as="voutV"]').press('Tab');
+    await visitTab(page,'projects');
+    await page.click('.project-verify summary');
+    check('impossible converter is Invalid and destination changes reach the report',await page.evaluate(()=>{
+      const text=ui('projects-view').innerText, report=projectFiles.report();
+      return text.includes('Destination changed')&&text.includes('Invalid')&&
+        report.includes('Destination changed')&&report.includes('Buck output must be below input voltage.');
+    }));
+    await visitTab(page,'cpu');
+    await page.click('#cpuPre28');
+    await page.evaluate(()=>{ cpuState.asm='addi x1, x0, 7'; });
+    await visitTab(page,'projects');
+    await page.fill('[data-name]','Round trip CPU');
+    await page.click('[data-act="copy"]');
+    await page.waitForSelector('.project-verify',{state:'attached'});
+    check('project creation and archive round trip restore the full CPU configuration',await page.evaluate(()=>{
+      const restored=projectFiles.parse(JSON.stringify(projectFiles.capture())).data[cpuStateKey];
+      return projectFiles.active()&&cpuState.targetMhz===900&&cpuState.isa==='RV64GC'&&
+        restored.node==='n28'&&restored.stages===7&&restored.icacheKb===32&&restored.asm==='addi x1, x0, 7';
+    }));
+    await visitTab(page,'ic');
+    await page.evaluate(()=>icGoto('results'));
+    await page.locator('#icPvtFile').setInputFiles({name:'partial-pvt.log',mimeType:'text/plain',
+      buffer:Buffer.from('ngspice-47\ndc_gain = 71\nugf = 54000000\nPVT SS VDD=1.62 TEMP=125\n')});
+    await page.locator('#icPvtBox h4').waitFor();
+    check('PVT import reports incomplete corner coverage',await page.locator('#icPvtBox h4').innerText().then(t=>t.includes('1/45')));
+    check('project archive preserves imported PVT evidence and its fingerprint',await page.evaluate(()=>{
+      const archive=projectFiles.parse(JSON.stringify(projectFiles.capture())).data[icProjKey];
+      const evidence=archive.projects.find(project=>project.id===archive.activeId).evidence;
+      return evidence?.pvt?.length===1&&evidence.pvtDesign===icPvtDesignKey(icState);
+    }));
+    await page.evaluate(()=>icGoto('corners'));
+    await page.fill('[data-cn="tMax"]','150');
+    await page.locator('[data-cn="tMax"]').press('Tab');
+    await page.evaluate(()=>icGoto('results'));
+    check('PVT schedule changes make the evidence stale',await page.evaluate(()=>
+      icState.corners.tMax===150&&!!icEvidence(icState)?.pvt&&!icCurrentResults(icState)?.pvt&&
+      ui('icResultInfo').innerText.includes('PVT stale')));
+    check('correctness workflows have no browser errors',!errs.length,errs.join('; '));
+  }finally{await browser.close();}
+});
+
+suite('scoped requirements, review reports and revision history',async()=>{
+  const {browser,page,errs}=await launch(TARGET);
+  const use=tab=>page.evaluate(key=>switchTab(key),tab);
+  const act=action=>page.locator('[data-act="'+action+'"]');
+  const field=(id,key)=>page.locator('[data-spec-row="REQ-'+id+'"] [data-spec-field="'+key+'"]');
+  const save=async action=>{
+    await Promise.all([page.waitForEvent('load'),act(action).click()]);
+    await page.waitForSelector('.project-verify',{state:'attached'});
+  };
+  const download=async action=>{
+    const [file]=await Promise.all([page.waitForEvent('download'),act(action).click()]);
+    return fs.readFileSync(await file.path(),'utf8');
+  };
+  const importLog=async lines=>{
+    await use('ic');
+    await page.evaluate(()=>icGoto('results'));
+    await page.locator('#icPvtFile').setInputFiles({name:'review-pvt.log',mimeType:'text/plain',
+      buffer:Buffer.from(['ngspice-47',...lines].join('\n'))});
+    await page.locator('#icResultInfo').getByText('Run details').waitFor();
+    await page.waitForFunction(count=>icEvidence(icState)?.pvt?.length===count,lines.length);
+    await use('projects');
+  };
+  try{
+    await use('projects');
+    await page.fill('[data-name]','Verification study');
+    await page.uncheck('[data-all-scope]');
+    await page.check('[data-scope="cpu"]');
+    await page.check('[data-scope="ic"]');
+    await page.getByText('Project requirements',{exact:true}).click();
+    await act('add-spec').click();
+    await field(1,'metric').selectOption('cpuPower');
+    await field(1,'op').selectOption('max');
+    await field(1,'target').fill('5');
+    await field(1,'label').fill('CPU power ceiling');
+    await act('add-spec').click();
+    await field(2,'metric').selectOption('otaGain');
+    await field(2,'method').selectOption('pvt');
+    await field(2,'target').fill('60');
+    await save('copy');
+    await page.locator('.project-verify summary').click();
+    const verification=page.locator('.project-verify');
+    const requirement=name=>verification.locator('tr').filter({hasText:name});
+    check('scope selects CPU and IC checks with estimate and PVT requirements',
+      (await requirement('CPU power ceiling').innerText()).includes('Pass')&&
+      (await requirement('REQ-2').innerText()).includes('Unverified')&&
+      !(await verification.innerText()).includes('SMPS efficiency'));
+
+    const pvt=await page.evaluate(()=>icCornerList(icState).map((c,i)=>
+      'dc_gain = '+(i===2?59:71)+'\nugf = 54000000\nPVT '+c.name+' VDD='+c.vdd+' TEMP='+c.temp));
+    await importLog(pvt.slice(0,1));
+    await verification.locator('summary').click();
+    check('incomplete PVT cannot pass a requirement',/1\/45.*Unverified.*Incomplete/.test(
+      (await requirement('REQ-2').innerText()).replace(/\s+/g,' ')));
+    await importLog(pvt);
+    await verification.locator('summary').click();
+    check('complete matching PVT uses the worst measured corner for compliance',
+      (await requirement('REQ-2').innerText()).includes('59 dB')&&
+      (await requirement('REQ-2').innerText()).includes('Fail')&&
+      (await verification.innerText()).includes('45/45 cases'));
+    await page.locator('.project-panel details:has([data-specs]) > summary').click();
+    await field(2,'op').selectOption('near');
+    await field(2,'target').fill('62');
+    await field(2,'tolerance').fill('5');
+    await field(2,'tolerance').press('Tab');
+    check('PVT tolerance checks the corner farthest from the target',
+      (await requirement('REQ-2').innerText()).includes('71 dB')&&
+      (await requirement('REQ-2').innerText()).includes('Fail'));
+    await importLog([...pvt,pvt[0]]);
+    await verification.locator('summary').click();
+    check('duplicate PVT records block simulated compliance',
+      /Unverified.*Incomplete/s.test(await requirement('REQ-2').innerText())&&
+      (await verification.innerText()).includes('1 duplicate record'));
+    await importLog(pvt);
+
+    await page.evaluate(()=>{
+      const history={
+        'pt.cpu.rtl.1.synth':[{name:'Baseline synth',time:'2026-12-15',rtl:'a'.repeat(64),top:'rv32i_core',area:120,wns:0.4,
+          fmax:225,library:'test-lib',librarySha256:'b'.repeat(64),yosys:'Yosys fixture',sta:'OpenSTA fixture',periodNs:5,constraints:'fixture'}],
+        'pt.cpu.rtl.1.formal':[{time:'2026-12-15',rtl:'a'.repeat(64),depth:6,success:true}]
+      };
+      projectFiles.setItems(history);
+    });
+    const json=await download('export');
+    const report=await download('report');
+    await use('cpu');
+    await page.click('#cpuPre28');
+    await use('studio');
+    await use('ana');
+    await use('projects');
+    const baseline=await page.evaluate(()=>{
+      const snapshot=projectFiles.capture();
+      snapshot.name='Revision baseline';
+      snapshot.data['pt.cpu.estimate']={isa:'RV32I',targetMhz:100,fmaxMhz:100,totalMw:1,totalAreaMm2:1};
+      localStorage.setItem('pt.project.v2.phase2',JSON.stringify(snapshot));
+      renderLanding('projects');
+      return projectFiles.report(snapshot);
+    });
+    const unchangedReport=await page.evaluate(()=>{
+      const snapshot=JSON.parse(localStorage.getItem('pt.project.v2.phase2'));
+      switchTab('cpu');
+      cpuGo('rtl');
+      switchTab('projects');
+      return projectFiles.report(snapshot);
+    });
+    check('same report snapshot produces identical HTML across tab changes',
+      baseline===unchangedReport&&report.includes('review-pvt.log')&&report.includes('<svg')&&
+      report.includes('Pipeline stage timing')&&report.includes('45/45 cases')&&!report.includes('<script'));
+    await page.selectOption('[data-cmp]','pt.project.v2.phase2');
+    const comparison=page.locator('[data-cmpout]');
+    check('CPU revision comparison recalculates estimates from each saved configuration',
+      (await comparison.locator('tr').filter({hasText:'CPU Target clock'}).innerText()).includes('900 MHz\t900 MHz\t0 MHz')&&
+      (await comparison.innerText()).includes('Parameter changes · 0'));
+    await page.evaluate(()=>{
+      const key='pt.cpu.rtl.1.synth', baseline=JSON.parse(projectFiles.getItem(key))[0];
+      projectFiles.setItem(key,JSON.stringify([{...baseline,rtl:'c'.repeat(64),area:100,wns:0.7},baseline]));
+    });
+    await page.selectOption('[data-cmp]','');
+    await page.selectOption('[data-cmp]','pt.project.v2.phase2');
+    check('revision comparison computes deltas for matched synthesis settings',
+      (await comparison.locator('tr').filter({hasText:'Recorded synthesis Cell area'}).innerText()).includes('-20 µm²')&&
+      (await comparison.locator('tr').filter({hasText:'Recorded synthesis Setup WNS'}).innerText()).includes('0.3 ns'));
+    await page.evaluate(archive=>{
+      const previous=JSON.parse(archive);
+      previous.name='Original design';
+      localStorage.setItem('pt.project.v2.original',JSON.stringify(previous));
+      renderLanding('projects');
+    },json);
+    await page.selectOption('[data-cmp]','pt.project.v2.original');
+    check('revision comparison flags new failures and CPU parameter changes',
+      (await comparison.locator('tr').filter({hasText:'CPU power ceiling'}).innerText()).includes('New failure')&&
+      (await comparison.textContent()).includes('Digital IC / CPU · isaRV64GCRV32I'));
+    await page.fill('[data-rev]','B');
+    await save('save');
+    check('apply changes keeps native synthesis and formal records',await page.evaluate(()=>
+      projectFiles.meta().rev==='B'&&['synth','formal'].every(kind=>!!projectFiles.getItem('pt.cpu.rtl.1.'+kind))));
+    await Promise.all([page.waitForEvent('load'),page.locator('[data-archive]').setInputFiles({
+      name:'verification-study.json',mimeType:'application/json',buffer:Buffer.from(json)
+    })]);
+    await page.waitForSelector('.project-verify',{state:'attached'});
+    check('export and import restore scope, requirements and verification history',await page.evaluate(()=>
+      projectFiles.meta().name==='Verification study (import)'&&projectFiles.meta().scope.join()=== 'ic,cpu'&&
+      projectFiles.meta().specs.length===2&&['synth','formal'].every(kind=>!!projectFiles.getItem('pt.cpu.rtl.1.'+kind))));
+    await use('ic');
+    await page.evaluate(()=>icGoto('corners'));
+    await page.fill('[data-cn="tMax"]','150');
+    await page.locator('[data-cn="tMax"]').press('Tab');
+    await use('projects');
+    await verification.locator('summary').click();
+    check('changed sweep makes imported evidence stale in Projects and reports',
+      /Unverified.*Stale/s.test(await requirement('REQ-2').innerText())&&
+      (await download('report')).includes('Design or sweep settings changed'));
+    await page.selectOption('[data-cmp]','pt.project.v2.phase2');
+    check('revision comparison shows coverage and parameter changes',
+      (await comparison.innerText()).includes('Stale · Design or sweep settings changed')&&
+      (await comparison.innerText()).includes('Parameter changes ·'));
+    check('project workflows have no browser errors',!errs.length,errs.join('; '));
+  }finally{await browser.close();}
+});
+
 suite('project files and reproducible views',async()=>{
   const {browser,page:p,errs}=await launch(TARGET);
   p.setDefaultTimeout(6000);
@@ -3063,7 +3338,7 @@ suite('project files and reproducible views',async()=>{
     const legacy=await p.evaluate(()=>localStorage.getItem(SHEET_KEY));
     await p.fill('[data-name]','Project 7');
     await p.fill('[data-notes]','Measure voltage drop');
-    await p.click('.project-panel summary');
+    await p.getByText('Shared geometry · optional',{exact:true}).click();
     await p.fill('[data-param=length]','777');
     await p.click('[data-act=copy]');
     await p.waitForFunction(()=>document.querySelector('#projectHome')?.textContent==='Project 7 · A');
@@ -3272,7 +3547,7 @@ suite('unit conversion', async () => {
     const lit = await page.evaluate(() => {
       const src = [...document.querySelectorAll('script:not([src])')]
         .map(s => s.textContent).find(t => /const UNIT_FACTORS\s*=/.test(t));
-      const m = src.match(/const UNIT_FACTORS\s*=\s*\{([\s\S]*?)\n\};/);
+      const m = src?.match(/const UNIT_FACTORS\s*=\s*\{([\s\S]*?)\}\s*;/);
       return m ? m[1] : null;
     });
     check('located the UNIT_FACTORS literal', lit !== null);
@@ -4388,50 +4663,26 @@ suite('bundle guard', async () => {
     }
     return require('node:zlib').gunzipSync(out.subarray(0,Math.floor(src.length*4/5))).toString();
   }
-  const fragments = JSON.parse(inflate(pool[1]));
-  const letters='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
-  // Base85 payloads can contain "$m.X" by chance, so expand fragment references outside the data block only.
   const dataBlock = packed.match(/<script>\n<!-- elements\.js inlined[\s\S]*?\n<\/script>/)[0];
-  const expand = text=>text.replace(/\$m\.([a-zA-Z]+)/g,(_,id)=>{
-    const index=[...id].reduce((n,c)=>n*52+letters.indexOf(c)+1,0)-1;
-    return "'"+fragments[index]+"'";
-  });
-  const html = packed.split(dataBlock).map(expand).join(dataBlock).replace(/<style data-gzip="([^"]+)">body\{visibility:hidden\}<\/style>/,
-    (_,bytes)=>'<style>'+inflate(bytes)+'</style>');
-  const pack=body=>{
-    let safe=true;
-    return body.split('\n').map(line=>{
-    line=line.replace(/[ \t]+\/\*(?:(?!\*\/).)*\*\/[ \t]*$/,'');
-    line=line.replace(/^[ \t]+/,'');
-    if(line.startsWith('//'))return '';
-    if(line.includes(String.fromCharCode(96))||line.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g,'').split('/').length>2)return line;
-    return line.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[ \t]*([,;:{}()=?&|*<>!%])[ \t]*/g,(m,p)=>p||m);
-  }).filter(Boolean).map(line=>{
-    if(line.split(String.fromCharCode(96)).length%2===0)safe=false;
-    const plain=line.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g,'');
-    return safe&&/[;,{]$/.test(line)&&!plain.includes('//')?line:line+'\n';
-  }).join('').replace(/\n+$/,'');
-  };
-  const rawSrc = fs.readFileSync(SOURCE,'utf8')
-    .replace(/<style>([\s\S]*?)<\/style>/,(_,css)=>
-      '<style>'+css.replace(/\/\*[\s\S]*?\*\//g,'').split('\n').map(l=>l.trim()).filter(Boolean).join('').replace(/[ \t]*([{};,])[ \t]*/g,'$1')+'</style>');
-  const sIdx = rawSrc.indexOf('<script>');
-  const head = rawSrc.slice(0,sIdx).replace(/<!--[\s\S]*?-->/g,'').split('\n').map(l=>l.trim()).filter(Boolean).join('\n')+'\n';
-  const compact = (head + rawSrc.slice(sIdx))
-    .replace(/<script>([\s\S]*?)<\/script>/,
-    (_,body)=>'<script>\n'+pack(body.replace(/^[ \t]*\/\*(?:(?!\*\/)[\s\S])*\*\/[ \t]*$/gm,''))+'\n</script>')
-    .replace(/<script src="((?:studio|workbench)\/[a-z]+\.js)"><\/script>/g,(_,file)=>
-      '<script>\n'+pack(fs.readFileSync(path.join(ROOT,file),'utf8').trimEnd())+'\n</script>');
-  const [before,after] = compact.split('<script src="elements.js"></script>');
-  const data = fs.readFileSync(path.join(ROOT,'elements.js'),'utf8').trim();
-  check('bundle matches the current reference',html.startsWith(before) && html.endsWith(after));
+  const sourceCss = fs.readFileSync(SOURCE,'utf8').match(/<style>([\s\S]*?)<\/style>/)[1];
+  const expectedCss = sourceCss.replace(/\/\*[\s\S]*?\*\//g,'').split('\n').map(l=>l.trim())
+    .filter(Boolean).join('').replace(/[ \t]*([{};,])[ \t]*/g,'$1');
+  check('bundle preserves the stylesheet and markup data',
+    inflate(packed.match(/<style data-gzip="([^"]+)"/)[1])===expectedCss &&
+    JSON.parse(inflate(pool[1])).length>0);
+  const temp = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'pt-bundle-'));
+  try{
+    const fresh = path.join(temp,'bundle.html');
+    require('node:child_process').execFileSync('bash',[path.join(ROOT,'build_table.sh'),fresh]);
+    check('bundle matches a fresh build of the current reference',fs.readFileSync(fresh,'utf8')===packed);
+  }finally{fs.rmSync(temp,{recursive:true,force:true});}
   const readData=src=>require('node:vm').runInNewContext(src+
     '\n(async()=>{if(typeof elementReady!=="undefined")await elementReady;return JSON.stringify({ELEMENTS,PROPS,POS})})()',
     {atob,Blob,DecompressionStream,Response});
-  const inlined=html.slice(before.length,-after.length).match(/^<script>([\s\S]+)<\/script>$/);
-  check('inlined data preserves every element, property and position',inlined && await readData(inlined[1])===await readData(data));
-  check('no external script reference left', !/<script src=/.test(html));
-  check('inlining note present', html.includes('inlined by build_table.sh'));
+  const data = fs.readFileSync(path.join(ROOT,'elements.js'),'utf8').trim();
+  check('inlined data preserves every element, property and position',await readData(dataBlock.slice(8,-9))===await readData(data));
+  check('no external script reference left', !/<script src=/.test(packed));
+  check('inlining note present', packed.includes('inlined by build_table.sh'));
 });
 
 /* Firefox is the secondary engine. Unit formatting (toLocaleString) and CSS grid

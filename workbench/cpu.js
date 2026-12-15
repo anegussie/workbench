@@ -43,6 +43,35 @@ const cpuPresets = {
   n28:  () => ({ ...cpuDefaults(), meta: { name: '28 nm App Core', rev: 'Rev A' }, node: 'n28', isa: 'RV64GC', stages: 7, forwarding: true, bpred: 'bht2', targetMhz: 900, icacheKb: 32, dcacheKb: 32, ways: 4, lineBytes: 64 })
 };
 
+const cpuStateKey = 'pt.cpu.state.v1';
+function cpuValidateState(raw){
+  const fallback=cpuDefaults();
+  if(!raw||typeof raw!=='object'||Array.isArray(raw)) throw Error('Invalid CPU configuration.');
+  const s={...fallback,...raw};
+  if(!Object.hasOwn(cpuNodes,s.node)||!Object.hasOwn(cpuIsas,s.isa)||
+    ![1,3,5,7].includes(s.stages)||!['none','static','bht2'].includes(s.bpred)||
+    typeof s.forwarding!=='boolean'||!Object.hasOwn(cpuSimPrograms,s.simProg)||
+    (s.asm!=null&&typeof s.asm!=='string')) throw Error('Invalid CPU architecture or program.');
+  for(const field of ['targetMhz','alpha','icacheKb','dcacheKb','ways','lineBytes','missPenalty','busBytes']){
+    if(!Number.isFinite(s[field])||s[field]<0||(['targetMhz','ways','lineBytes','busBytes'].includes(field)&&s[field]<1))
+      throw Error('Invalid CPU parameter '+field+'.');
+  }
+  const fields=[...Object.keys(fallback),'asm','exportFmt'];
+  return Object.fromEntries(fields.filter(field=>s[field]!==undefined).map(field=>[field,s[field]]));
+}
+function cpuLoadState(){
+  try{
+    const saved=projectFiles.getItem(cpuStateKey);
+    if(saved) cpuState=cpuValidateState(JSON.parse(saved));
+  }catch{}
+}
+function cpuSaveState(){
+  try{
+    const settings=JSON.stringify(cpuValidateState(cpuState));
+    if(projectFiles.getItem(cpuStateKey)!==settings) projectFiles.setItem(cpuStateKey,settings);
+  }catch{}
+}
+
 let cpuState = cpuDefaults();
 let cpuTask = 'dashboard';
 const cpuTasks = {
@@ -247,6 +276,7 @@ let cpuSimObj = null;
 function cpuPreset(key) {
   cpuState={...cpuPresets[key](),asm:cpuState.asm,simProg:cpuState.simProg};
   cpuSimObj=null;
+  cpuSaveState();
   renderCpu();
 }
 
@@ -322,7 +352,8 @@ function renderCpu() {
           ['Total Power', ev.totalMw.toFixed(2)+' mW', 'Dyn '+ev.dynLogicMw.toFixed(2)+' + Clk '+ev.clkMw.toFixed(2)+' + SRAM '+ev.sramDynMw.toFixed(2)+' + Leak '+ev.leakMw.toFixed(3)+' mW'],
           ['Energy Efficiency', ev.mipsPerMw.toFixed(1)+' MIPS/mW', ev.pjPerInstr.toFixed(1)+' pJ / instruction']
         ]) +
-        '<div class="ic-actions" style="margin-top:8px"><button id="cpuToPwr">Design Buck/LDO →</button><button id="cpuToPcb">Design PCB PDN →</button><button id="cpuLogSheet">Log to Design Sheet</button></div>' +
+        '<p class="wb-note">Transfer estimate · '+icFmt(ev.nd.vdd)+' V · '+icFmt(ev.totalMw/ev.nd.vdd)+' mA. The buck action updates the Analog SMPS configuration.</p>'+
+        '<div class="ic-actions" style="margin-top:8px"><button id="cpuToPwr">Size buck converter →</button><button id="cpuToPcb">Create PCB load rail →</button><button id="cpuLogSheet">Log to Design Sheet</button><span id="cpuTransferStatus" role="status"></span></div>' +
       '</section></div>';
     if (available) {
       const units=[['adder','ADD / SUB',['native','ripple','prefix']],['shifter','Shifter',['native','staged']]];

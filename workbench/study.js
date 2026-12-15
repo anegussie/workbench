@@ -16,8 +16,9 @@ function projectPicker(){
   return '<label>Project <select aria-label="Project" class="study-project">'+projects.map(p=>
     '<option value="'+esc(p.key)+'"'+(p.key===materialStudy.project?' selected':'')+'>'+esc(p.name)+'</option>').join('')+'</select></label>';
 }
-function openMaterialStudy(el){
+function openMaterialStudy(el,axis){
   materialStudy.requested='e'+el.z;
+  if(axis) materialStudy.requestedAxis=axis;
   materialStudy.open=true;
   switchTab('mats');
   ui('studyPick').focus();
@@ -49,6 +50,7 @@ function inspectorActions(el){
   if(CONDUCTORS.includes(el)) link('Skin depth',()=>applyCalculator('Skin depth and AC wire resistance',{skinM:el.s}));
   if(el.s==='Cu') link('PCB trace sizing',()=>boardGo('trace'));
   if(el.tc>0 || el.res>0) link('Resistance & sweeps',()=>openMaterialStudy(el));
+  if(el.res>0) link('Resistivity vs. temperature',()=>openMaterialStudy(el,'temperature'));
   if(el.s==='Cu' || el.s==='Al') link('Compare Cu / Al',()=>{
     state.compare=[29,13];
     comparisonPrefs.mode='Electrical';
@@ -126,7 +128,8 @@ function mountStudy(){
     const saved={...readStudyInputs(),...projectFiles.meta().shared}, record=studyDrafts.get(st.project)||lastStudy();
     pick.value=st.requested || choices.find(m=>m.name===record?.name)?.id || 'e29';
     delete st.requested;
-    axis.value=['length','wire','temperature'].includes(record?.axis)?record.axis:'length';
+    axis.value=st.requestedAxis||(['length','wire','temperature'].includes(record?.axis)?record.axis:'length');
+    delete st.requestedAxis;
     inputs.forEach((input,i)=>input.value=isNum(saved[input.dataset.study])?saved[input.dataset.study]:studyFields[i][2]);
     setCoefficient();
     draw();
