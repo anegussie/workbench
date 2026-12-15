@@ -2,11 +2,11 @@
 // the same rising edge, after combinational logic settles. Widths are 1..32.
 const Digital=(()=>{
   const library={
-    Ports:'Input Output Constant',
+    Ports:'Input Output Constant Assert',
     Logic:'Not And Or Xor Nand Nor Xnor',
     Routing:'Mux Mux4 Slice Join SignExt',
     Arithmetic:'Add Sub Mul Equal Less SLess Shl Shr Sra',
-    Sequential:'Register Counter RAM ROM'
+    Sequential:'Register Counter RAM ROM RegFile'
   };
   const types=Object.values(library).join(' ').split(' ');
   const mask=w=>0xffffffff>>>(32-w);
@@ -83,7 +83,7 @@ const Digital=(()=>{
       width=os[0]?.w||1;
     } else switch(n.t){
       case 'Input': case 'Constant': pins={}; break;
-      case 'Not': case 'Output': pins={a:w}; break;
+      case 'Not': case 'Output': case 'Assert': pins={a:w}; break;
       case 'Equal': case 'Less': case 'SLess': width=1; break;
       case 'Mux': pins.sel=1; break;
       case 'Mux4': pins={a:w,b:w,c:w,d:w,sel:2}; break;
@@ -94,13 +94,14 @@ const Digital=(()=>{
       case 'Counter': pins={en:1}; break;
       case 'RAM': pins={addr:n.q||4,d:w,we:1}; break;
       case 'ROM': pins={addr:4}; break;
+      case 'RegFile': pins={r1:5,r2:5,wd:5,d:w,we:1}; outs={a:w,b:w}; break;
     }
-    if(!outs) outs=n.t==='Output'?{}:{out:width};
+    if(!outs) outs=(n.t==='Output'||n.t==='Assert')?{}:{out:width};
     return {pins,width,outs};
   }
   function driverWidth(d,a,out){
     const p=ports(d,a);
-    return out&&child(d,a)?p.outs[out]:p.width;
+    return out?p.outs[out]:p.width;
   }
   const validName=x=>typeof x==='string'&&/^[A-Za-z][A-Za-z0-9_]{0,23}$/.test(x);
   const validRef=v=>Number.isSafeInteger(v)||(typeof v==='string'&&/^\d+\.[A-Za-z][A-Za-z0-9_]{0,23}$/.test(v));
@@ -127,7 +128,7 @@ const Digital=(()=>{
     if(modUnit) return {fo4:modUnit.fo4,ge:modUnit.ge};
     const w=n.w,lg=Math.ceil(Math.log2(Math.max(2,w)));
     switch(n.t){
-      case 'Input': case 'Output': case 'Constant': case 'Slice': case 'Join': case 'SignExt': return {fo4:0,ge:0};
+      case 'Input': case 'Output': case 'Constant': case 'Assert': case 'Slice': case 'Join': case 'SignExt': return {fo4:0,ge:0};
       case 'Not': return {fo4:1,ge:Math.ceil(.5*w)};
       case 'And': case 'Or': case 'Nand': case 'Nor': return {fo4:1.5,ge:Math.ceil(1.5*w)};
       case 'Xor': case 'Xnor': return {fo4:2,ge:Math.ceil(2.5*w)};
@@ -141,6 +142,7 @@ const Digital=(()=>{
       case 'Register': case 'Counter': return {fo4:0,ge:6*w};
       case 'RAM': return {fo4:6,ge:4*w*(1<<(n.q||4))};
       case 'ROM': return {fo4:4,ge:4*w};
+      case 'RegFile': return {fo4:5,ge:180*w};
       default: return {fo4:1,ge:w};
     }
   }
@@ -173,7 +175,7 @@ const Digital=(()=>{
         for(const k of Object.keys(n.i)) if(!Object.hasOwn(pins,k)) fail(n,'Obsolete pin '+k+' · clear inputs');
         for(const [k,bits] of Object.entries(pins)){
           const {a,out}=find(n,k);
-          if(!a||a.t==='Output') fail(n,'Floating input '+k);
+          if(!a||a.t==='Output'||a.t==='Assert') fail(n,'Floating input '+k);
           const actual=driverWidth(d,a,out);
           if(!actual) fail(n,'Unknown output '+out);
           if(actual!==bits) fail(n,k+' needs '+bits+' bits, got '+actual);
@@ -184,14 +186,14 @@ const Digital=(()=>{
         if(visiting.has(n)) fail(n,'Combinational loop');
         visiting.add(n);
         for(const k of Object.keys(n.i)){
-          if(['Register','Counter'].includes(n.t)||n.t==='RAM'&&k!=='addr') continue;
+          if(['Register','Counter'].includes(n.t)||n.t==='RAM'&&k!=='addr'||n.t==='RegFile'&&k!=='r1'&&k!=='r2') continue;
           visit(find(n,k).a);
         }
         visiting.delete(n);seen.add(n);order.push(n);
       }
       s.n.forEach(visit);
       if(!outputs(s).length) throw Error(s.name+' needs an output');
-      const stateful=order.filter(n=>['Register','Counter','RAM'].includes(n.t));
+      const stateful=order.filter(n=>['Register','Counter','RAM','RegFile'].includes(n.t));
       const depth={},prevCrit={};
       let ge=0,maxFo4=0,maxNode=null;
       for(const n of order){
@@ -200,7 +202,7 @@ const Digital=(()=>{
         let best=0,bestId=0;
         if(!['Register','Counter'].includes(n.t)){
           for(const k of Object.keys(n.i)){
-            if(n.t==='RAM'&&k!=='addr') continue;
+            if(n.t==='RAM'&&k!=='addr'||n.t==='RegFile'&&k!=='r1'&&k!=='r2') continue;
             const a=find(n,k).a;
             if((depth[a.id]||0)>=best){best=depth[a.id]||0;bestId=a.id;}
           }
@@ -211,7 +213,7 @@ const Digital=(()=>{
       }
       for(const n of stateful){
         for(const k of Object.keys(n.i)){
-          if(n.t==='RAM'&&k==='addr') continue;
+          if(n.t==='RAM'&&k==='addr'||n.t==='RegFile'&&(k==='r1'||k==='r2')) continue;
           const a=find(n,k).a;
           if((depth[a.id]||0)>maxFo4){maxFo4=depth[a.id]||0;maxNode=a.id;}
         }
@@ -219,7 +221,7 @@ const Digital=(()=>{
       const critical=new Set();
       for(let cur=maxNode;cur&&!critical.has(cur);cur=prevCrit[cur]) critical.add(cur);
       function evaluate(input={},state={}){
-        const v={},vo={},out={},next={};
+        const v={},vo={},out={},next={},failed=[];
         const rd=(n,k)=>{const r=parseRef(n.i[k]);return r.out&&vo[r.id]?vo[r.id][r.out]:v[r.id];};
         for(const n of order){
           const {id,t,w}=n, a=rd(n,'a'),b=rd(n,'b');
@@ -228,6 +230,7 @@ const Digital=(()=>{
             case 'Input': x=Object.hasOwn(input,n.name)?input[n.name]:n.v; break;
             case 'Constant': x=n.v; break;
             case 'Output': x=out[n.name]=a; break;
+            case 'Assert': x=a; if(!a) failed.push(n.name); break;
             case 'Not': x=~a; break;
             case 'And': x=a&b; break;
             case 'Or': x=a|b; break;
@@ -253,9 +256,15 @@ const Digital=(()=>{
             case 'Register': x=state[id]??cut(n.v,w); break;
             case 'RAM': x=state[id]?.[rd(n,'addr')]||0; break;
             case 'ROM': {const idx=rd(n,'addr')&15;x=n.m?n.m[idx]||0:n.v;break;}
+            case 'RegFile': {
+              const r1=rd(n,'r1')&31,r2=rd(n,'r2')&31,st=state[id]||{};
+              const va=r1?cut(st[r1]||0,w):0,vb=r2?cut(st[r2]||0,w):0;
+              vo[id]={a:va,b:vb};x=va;break;
+            }
             default:{
               const r=mods.get(n).evaluate(Object.fromEntries(Object.keys(n.i).map(k=>[k,rd(n,k)])),state[id]);
               vo[id]=r.out;x=Object.values(r.out)[0];next[id]=r.next;
+              if(r.failed?.length) failed.push(...r.failed.map(f=>n.name+'.'+f));
             }
           }
           v[id]=cut(x,ports(d,n).width);
@@ -265,9 +274,13 @@ const Digital=(()=>{
           if (t==='RAM'){
             next[id]={...state[id]};
             if (rd(n,'we')) next[id][rd(n,'addr')]=rd(n,'d');
+          } else if (t==='RegFile'){
+            next[id]={...state[id]};
+            const wd=rd(n,'wd')&31;
+            if (rd(n,'we')&&wd) next[id][wd]=rd(n,'d');
           } else next[id]=!rd(n,'en')?v[id]:t==='Counter'?cut(v[id]+1,w):rd(n,'d');
         }
-        return {out,v,vo,next};
+        return {out,v,vo,next,failed};
       }
       const unit={s,evaluate,weight,fo4:Math.round(maxFo4*10)/10,ge:Math.round(ge),depth,critical,
         sequential:!!stateful.length||[...mods.values()].some(u=>u.sequential)};
@@ -281,21 +294,25 @@ const Digital=(()=>{
         const header=io.map(n=>(n.t==='Input'?'input':'output')+' wire ['+(n.w-1)+':0] p_'+n.name);
         if(sequential) header.unshift('input wire clk, rst_n');
         const lines=['module sheet_'+s.id+'('+header.join(', ')+');'];
-        if(s.n.some(n=>n.t==='RAM')) lines.push('integer j;');
+        if(s.n.some(n=>n.t==='RAM'||n.t==='RegFile')) lines.push('integer j;');
         for(const n of s.n){
-          const m=child(d,n);
-          if(m&&outputs(m).length>1){
-            for(const o of outputs(m)) lines.push('wire ['+(o.w-1)+':0] n'+n.id+'_'+o.name+'; // '+n.name+'.'+o.name);
+          const oMap=ports(d,n).outs,oKeys=Object.keys(oMap);
+          if(oKeys.length>1){
+            for(const ok of oKeys) lines.push('wire ['+(oMap[ok]-1)+':0] n'+n.id+'_'+ok+'; // '+n.name+'.'+ok);
           } else lines.push((['Counter','Register'].includes(n.t)?'reg':'wire')+' ['+(ports(d,n).width-1)+':0] n'+n.id+'; // '+n.name);
         }
         for(const n of s.n){
           const {t,id,i,w}=n,y='n'+id;
-          const pin=k=>{const r=parseRef(i[k]),a=s.n.find(x=>x.id===r.id),cm=a&&child(d,a);
-            return cm&&outputs(cm).length>1?'n'+r.id+'_'+(r.out||outputs(cm)[0].name):'n'+r.id;};
+          const pin=k=>{const r=parseRef(i[k]),a=s.n.find(x=>x.id===r.id),ok=a?Object.keys(ports(d,a).outs):[];
+            return ok.length>1?'n'+r.id+'_'+(r.out||ok[0]):'n'+r.id;};
           const a=i.a!=null?pin('a'):'',b=i.b!=null?pin('b'):'';
           let expr=expressions[t]?.replaceAll('A',a).replaceAll('B',b);
           if(t==='Input') expr='p_'+n.name;
           if(t==='Output') lines.push('assign p_'+n.name+'='+y+';');
+          if(t==='Assert'){
+            lines.push('assign '+y+'='+a+';','`ifdef FORMAL','always @* '+(sequential?'if(rst_n) ':'')+'assert('+y+');','`endif');
+            continue;
+          }
           if(t==='Constant') expr=w+"'d"+cut(n.v,w);
           if(t==='Mux') expr=pin('sel')+' ? '+b+' : '+a;
           if(t==='Mux4') expr=pin('sel')+"==2'd3 ? "+pin('d')+' : '+pin('sel')+"==2'd2 ? "+pin('c')+' : '+pin('sel')+"==2'd1 ? "+b+' : '+a;
@@ -313,6 +330,11 @@ const Digital=(()=>{
           } else if(t==='ROM'){
             const rows=Array.from({length:16},(_,k)=>"4'd"+k+': rom'+id+'='+w+"'d"+cut(n.m?n.m[k]||0:n.v,w)+';').join(' ');
             lines.push('reg ['+(w-1)+':0] rom'+id+';','always @* case('+pin('addr')+') '+rows+' endcase','assign '+y+'=rom'+id+';');
+          } else if(t==='RegFile'){
+            const r='rf'+id;
+            lines.push('reg ['+(w-1)+':0] '+r+' [0:31];',
+              'assign '+y+'_a='+pin('r1')+'?'+r+'['+pin('r1')+']:0;','assign '+y+'_b='+pin('r2')+'?'+r+'['+pin('r2')+']:0;',
+              'always @(posedge clk) if(!rst_n) begin for(j=0;j<32;j=j+1) '+r+'[j]<=0; end else if('+pin('we')+' && '+pin('wd')+'!=0) '+r+'['+pin('wd')+']<='+pin('d')+';');
           } else {
             const m=child(d,n),os=outputs(m),args=inputs(m).map(p=>'.p_'+p.name+'('+pin(p.name)+')');
             if(built.get(m).sequential) args.push('.clk(clk)','.rst_n(rst_n)');
@@ -324,7 +346,7 @@ const Digital=(()=>{
         return lines.concat('endmodule','').join('\n');
       }).join('\n');
     }
-    return {...root,rtl};
+    return {...root,d,rtl};
   }
   function bindSheet(d,id,spec,label){
     if(!d.some(s=>s.id===id)) return null;
@@ -380,5 +402,50 @@ const Digital=(()=>{
     lines.push('$display("PASS sheet"); $finish;','end','endmodule');
     return lines.join('\n')+'\n';
   }
-  return {bench,initial,library,item,ports,driverWidth,parseRef,child,inputs,outputs,compile,arithmetic,branch,hazard,truthTable,validate,validName,cut,sext};
+  function template(kind,id){
+    if(kind==='Ripple4') return {id,name:'Ripple4',n:[
+      item(1,'Input',24,40,4,'a',{},5),item(2,'Input',24,220,4,'b',{},3),item(3,'Constant',24,380,1,'c0',{},0),
+      item(4,'Slice',220,24,4,'a0',{a:1},0,1),item(5,'Slice',220,114,4,'b0',{a:2},0,1),
+      item(6,'Slice',220,204,4,'a1',{a:1},1,1),item(7,'Slice',220,294,4,'b1',{a:2},1,1),
+      item(8,'Slice',220,384,4,'a2',{a:1},2,1),item(9,'Slice',220,474,4,'b2',{a:2},2,1),
+      item(10,'Slice',220,564,4,'a3',{a:1},3,1),item(11,'Slice',220,654,4,'b3',{a:2},3,1),
+      item(12,'@6',450,40,1,'fa0',{a:4,b:5,cin:3}),item(13,'@6',450,210,1,'fa1',{a:6,b:7,cin:'12.cout'}),
+      item(14,'@6',450,380,1,'fa2',{a:8,b:9,cin:'13.cout'}),item(15,'@6',450,550,1,'fa3',{a:10,b:11,cin:'14.cout'}),
+      item(16,'Join',700,120,2,'lo2',{hi:'13.sum',lo:'12.sum'},1),item(17,'Join',700,420,2,'hi2',{hi:'15.sum',lo:'14.sum'},1),
+      item(18,'Join',920,260,4,'sum4',{hi:17,lo:16},2),
+      item(19,'Output',1140,268,4,'sum',{a:18}),item(20,'Output',1140,560,1,'cout',{a:'15.cout'})]};
+    if(kind==='Bht2') return {id,name:'Bht2',n:[
+      item(1,'Input',24,60,1,'taken',{},1),item(2,'Input',24,200,1,'en',{},1),
+      item(3,'Constant',24,330,2,'c0',{},0),item(4,'Constant',24,440,2,'c1',{},1),item(5,'Constant',24,550,2,'c3',{},3),
+      item(6,'Register',260,180,2,'state',{d:12,en:2},1),
+      item(7,'Add',490,40,2,'inc',{a:6,b:4}),item(8,'Sub',490,170,2,'dec',{a:6,b:4}),
+      item(9,'Equal',490,310,2,'is_max',{a:6,b:5}),item(10,'Equal',490,430,2,'is_min',{a:6,b:3}),
+      item(11,'Mux',730,60,2,'sat_up',{a:7,b:5,sel:9}),item(12,'Mux',960,140,2,'next_st',{a:13,b:11,sel:1}),
+      item(13,'Mux',730,230,2,'sat_dn',{a:8,b:3,sel:10}),
+      item(14,'Slice',730,410,2,'msb',{a:6},1,1),item(15,'Output',960,418,1,'pred',{a:14})]};
+    return {id,name:'RegBench',n:[
+      item(1,'Input',24,32,5,'rs1',{},1),item(2,'Input',24,132,5,'rs2',{},2),
+      item(3,'Input',24,232,5,'rd',{},1),item(4,'Input',24,332,32,'imm',{},7),
+      item(5,'Input',24,432,1,'we',{},1),item(6,'Constant',24,532,1,'sub',{},0),
+      item(7,'RegFile',270,120,32,'rf',{r1:1,r2:2,wd:3,d:8,we:5}),
+      item(8,'@1',540,150,32,'alu',{a:'7.a',b:4,sub:6}),
+      item(9,'Output',790,120,32,'res',{a:8}),item(10,'Output',790,260,32,'rb',{a:'7.b'})]};
+  }
+  function vcd(unit,trace){
+    const sigs=unit.s.n.filter(n=>n.t!=='Constant');
+    const hdr=['$timescale 1ns $end','$scope module '+unit.s.name+' $end','$var wire 1 ! clk $end'];
+    const ids=sigs.map((n,i)=>{const sym=String.fromCharCode(34+i%90)+(i>=90?Math.floor(i/90):'');
+      hdr.push('$var wire '+ports(unit.d||[unit.s],n).width+' '+sym+' '+n.name+' $end');return {n,sym,w:ports(unit.d||[unit.s],n).width};});
+    hdr.push('$upscope $end','$enddefinitions $end');
+    for(const row of trace){
+      hdr.push('#'+(row.cycle*10),'1!');
+      for(const {n,sym,w} of ids){
+        const val=cut(row.v[n.id]||0,w);
+        hdr.push(w===1?(val+'')+sym:'b'+val.toString(2).padStart(w,'0')+' '+sym);
+      }
+      hdr.push('#'+(row.cycle*10+5),'0!');
+    }
+    return hdr.join('\n')+'\n';
+  }
+  return {bench,initial,template,vcd,library,item,ports,driverWidth,parseRef,child,inputs,outputs,compile,arithmetic,branch,hazard,truthTable,validate,validName,cut,sext};
 })();

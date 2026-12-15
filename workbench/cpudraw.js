@@ -3,8 +3,8 @@
 const CpuDraw=(()=>{
   const D=Digital, key='pt.cpu.sheets.1', cyan='var(--cyan)', gold='#eeb351', red='#f27b78', blue='#77adfc';
   const baseUnit=D.arithmetic(D.initial());
-  let d=D.initial(),sheet=0,sel=0,selWire=null,pending=null,undo=[],redo=[],memory={},cycle=0,run,settings,root;
-  let layer='all',zoom=1,radix='hex',showCrit=true,message='',fault,probe,history=[],live,keyBound=false;
+  let d=D.initial(),sheet=0,sel=0,selSet=new Set(),selWire=null,pending=null,undo=[],redo=[],memory={},cycle=0,run,settings,root;
+  let layer='all',zoom=1,radix='hex',showCrit=true,brk='',message='',fault,probe,history=[],sheetWaves=[],live,keyBound=false;
   try {
     const saved=localStorage.getItem(key);
     if(saved){
@@ -26,7 +26,7 @@ const CpuDraw=(()=>{
     if(radix==='bin') return '0b'+u.toString(2).padStart(Math.min(w,16),'0');
     return '0x'+cpuHex(u).slice(-Math.ceil(w/4));
   }
-  function clear(){live=null;run=null;memory={};cycle=0;pending=null;selWire=null;history=[];probe=null;message='';}
+  function clear(){live=null;run=null;memory={};cycle=0;pending=null;selWire=null;selSet.clear();history=[];sheetWaves=[];probe=null;message='';}
   function remember(){undo.push(JSON.stringify({d,sheet,sel}));if(undo.length>40)undo.shift();redo=[];}
   function syncPpa(){
     try{
@@ -48,7 +48,11 @@ const CpuDraw=(()=>{
     ({d,sheet,sel}=JSON.parse(src.pop()));syncPpa();clear();zoom=1;draw();
   }
   function say(t){message=t;const el=ui('dgNote');if(el)el.textContent=t;}
-  function select(id){sel=id;selWire=null;pending=null;draw();}
+  function select(id,multi=false){
+    if(multi&&id){if(selSet.has(id))selSet.delete(id);else selSet.add(id);sel=id;}
+    else{sel=id;selSet=id?new Set([id]):new Set();}
+    selWire=null;pending=null;draw();
+  }
   function go(id){
     const saved=run;
     sheet=id;sel=0;selWire=null;zoom=1;clear();run=saved;
@@ -88,9 +92,19 @@ const CpuDraw=(()=>{
     if(hazard) sim.hazard=hazard.exec;
     return run={signature:config(),unit:alu,alu,branch,hazard,sim,ref,waves:[],error:''};
   }
+  function hitBreak(s){
+    const b=brk.trim().toLowerCase();
+    if(!b) return false;
+    if(b==='stall') return !!s.stall;
+    if(b==='branch') return !!s.active.EX?.taken;
+    if(b==='trap') return !!s.active.EX?.trap;
+    const pc=parseInt(b,16);
+    return Number.isFinite(pc)&&((s.active.EX?.pc>>>0)===(pc>>>0)||(s.pc>>>0)===(pc>>>0));
+  }
   function advance(count){
     try{
       const r=prepare(),s=r.sim;
+      let stopped='';
       for(let i=0;i<count&&!s.done&&!r.error;i++){
         cpuStepSim(s);cpuStepSim(r.ref);
         r.waves.push(cpuSnapshot(s));
@@ -98,9 +112,10 @@ const CpuDraw=(()=>{
         if(a?.val!==b?.val) r.error='Mismatch at '+cpuHex(a.pc)+' · '+a.text+' produced '+fmt(a.val)+', expected '+fmt(b.val);
         else if(a?.taken!==b?.taken) r.error='Branch Mismatch at '+cpuHex(a.pc)+' · '+a.text+' taken='+!!a.taken+', expected '+!!b.taken;
         else if(s.stall!==r.ref.stall) r.error='Hazard Mismatch at cycle '+s.cycle+' · stall='+!!s.stall+', expected '+!!r.ref.stall;
+        if(count>1&&!r.error&&hitBreak(s)){stopped='Breakpoint hit ('+brk+') at cycle '+s.cycle;break;}
       }
       r.waves=r.waves.slice(-4096);
-      message=count>1&&!s.done&&!r.error?'Paused after 4096 cycles. Run to continue.':'';
+      message=stopped||(count>1&&!s.done&&!r.error?'Paused after 4096 cycles. Run to continue.':'');
     }catch(e){message=e.message;}
     draw();
   }
@@ -193,7 +208,9 @@ const CpuDraw=(()=>{
       Register:`<path d="M140 10h14v14h-14zM140 19l5 3-5 3" ${s}/>`,
       Counter:`<path d="M140 10h14v14h-14zM140 19l5 3-5 3" ${s}/>`,
       RAM:`<path d="M139 9h16v14h-16zM139 14h16M139 19h16" ${s}/>`,
-      ROM:`<path d="M139 9h16v14h-16zM147 9v14M139 16h16" ${s}/>`
+      ROM:`<path d="M139 9h16v14h-16zM147 9v14M139 16h16" ${s}/>`,
+      RegFile:`<path d="M139 8h16v16h-16zM139 13h16M139 18h16M145 8v16" ${s}/>`,
+      Assert:`<path d="M147 9v7M147 19v2" ${s}/>`
     }[t];
     return g||'';
   }
@@ -204,11 +221,11 @@ const CpuDraw=(()=>{
     for(const p of nodes){
       const {list,pins,width:w,outs,outList,h,mid}=geometry(p),{x,y,id}=p;
       width=Math.max(width,x+215);height=Math.max(height,y+h+50);
-      const isCrit=crit?.has(id);
-      const color=pending?.id===id?gold:id===sel?cyan:isCrit?red:'var(--muted)';
+      const isCrit=crit?.has(id),isSel=sel===id||selSet.has(id);
+      const color=pending?.id===id?gold:isSel?cyan:isCrit?red:'var(--muted)';
       const name=D.child(d,p)?.name||p.t;
       const pin=(k,X,Y,lit,title)=>`<circle data-pin="${k}" cx="${X}" cy="${Y}" r="7" fill="${lit?cyan:'var(--bg)'}" stroke="${lit?cyan:gold}" stroke-width="2"><title>${esc(title)}</title></circle>`;
-      parts+=`<g data-id="${id}" transform="translate(${x} ${y})"><rect width="166" height="${h}" fill="var(--bg)" rx="8" stroke="${color}" stroke-width="${sel===id?3:isCrit?2.2:1.4}"/>`+
+      parts+=`<g data-id="${id}" transform="translate(${x} ${y})"><rect width="166" height="${h}" fill="var(--bg)" rx="8" stroke="${color}" stroke-width="${isSel?3:isCrit?2.2:1.4}"/>`+
         glyph(p.t,color)+text(10,18,p.name.slice(0,17),color,13)+text(10,35,name.slice(0,14)+' · '+w+'b','var(--muted)',11)+
         text(58,h-10,fmt(probe?.v[id],w),cyan,12);
       if(outList.length===1){
@@ -292,7 +309,7 @@ const CpuDraw=(()=>{
     const s=get(),id=Math.max(0,...s.n.map(p=>p.id))+1;
     let x=point?.x??(copy?copy.x+32:30+s.n.length%4*236);
     let y=point?.y??(copy?copy.y+42:32+Math.floor(s.n.length/4)*146);
-    const w=t==='Join'?2:t==='SignExt'?12:1;
+    const w=t==='Join'?2:t==='SignExt'?12:t==='RegFile'?32:1;
     const q=t==='SignExt'?32:t==='RAM'?4:null;
     const part=D.item(id,t,Math.max(12,Math.round(x)),Math.max(12,Math.round(y)),w,'net'+id,{},t==='Join'?1:0,q);
     if(copy) Object.assign(part,{w:copy.w,v:copy.v,q:copy.q,m:copy.m?[...copy.m]:undefined,i:{...copy.i}});
@@ -362,7 +379,15 @@ const CpuDraw=(()=>{
       const vals=e.target.value.split(',').map(x=>x.trim()).filter(Boolean).map(x=>D.cut(Number(x)||0,n.w)).slice(0,16);
       change(()=>{n.m=vals;});
     },'onchange');
-    bind('Inside',()=>go(D.child(d,n).id));
+    bind('Inside',()=>{
+      const m=D.child(d,n),instLive={},instMem=memory[n.id]?{...memory[n.id]}:{};
+      if(probe) for(const k of Object.keys(n.i)){
+        const r=D.parseRef(n.i[k]);
+        instLive[k]=r.out&&probe.vo?.[r.id]?probe.vo[r.id][r.out]:probe.v[r.id];
+      }
+      go(m.id);
+      if(Object.keys(instLive).length){live=instLive;memory=instMem;draw();}
+    });
     bind('Unwire',()=>change(()=>n.i={}));
     bind('Copy',()=>add(n.t,null,n));
     bind('Delete',deleteSel);
@@ -385,7 +410,8 @@ const CpuDraw=(()=>{
       }
       if(e.target.dataset.pin){connect(id,e.target.dataset.pin);return;}
       const p=find(id);
-      moving={g,p,start:local(e),x:p.x,y:p.y};
+      const grp=selSet.has(id)?[...selSet].map(find).filter(Boolean):[p];
+      moving={grp,els:grp.map(o=>svg.querySelector('g[data-id="'+o.id+'"]')),p,start:local(e),dx:0,dy:0,shift:e.shiftKey};
       svg.setPointerCapture(e.pointerId);
     };
     svg.onpointermove=e=>{
@@ -397,9 +423,9 @@ const CpuDraw=(()=>{
       }
       if(moving){
         const v=local(e),m=moving;
-        m.x=Math.max(12,Math.round((m.p.x+v.x-m.start.x)/8)*8);
-        m.y=Math.max(12,Math.round((m.p.y+v.y-m.start.y)/8)*8);
-        m.g.setAttribute('transform','translate('+m.x+' '+m.y+')');
+        m.dx=Math.round((v.x-m.start.x)/8)*8;
+        m.dy=Math.round((v.y-m.start.y)/8)*8;
+        m.grp.forEach((o,j)=>m.els[j]?.setAttribute('transform','translate('+Math.max(12,o.x+m.dx)+' '+Math.max(12,o.y+m.dy)+')'));
         return;
       }
       if(sheet&&pending){
@@ -415,9 +441,9 @@ const CpuDraw=(()=>{
     svg.onpointerup=()=>{
       if(panning){const moved=panning.moved;panning=null;if(!moved)select(0);return;}
       if(!moving)return;
-      const {p,x,y}=moving;moving=null;
-      if(p.x!==x||p.y!==y)change(()=>{p.x=x;p.y=y;sel=p.id;},true);
-      else select(p.id);
+      const {grp,p,dx,dy,shift}=moving;moving=null;
+      if(dx||dy)change(()=>{grp.forEach(o=>{o.x=Math.max(12,o.x+dx);o.y=Math.max(12,o.y+dy);});sel=p.id;},true);
+      else select(p.id,shift);
     };
     svg.onwheel=e=>{
       if(!e.ctrlKey&&!e.metaKey)return;
@@ -457,10 +483,50 @@ const CpuDraw=(()=>{
     return Object.entries(D.library).map(([k,v])=>group(k,v.split(' ').map(t=>[t,t]))).join('')+
       group('Sheets',d.filter(s=>s.id!==sheet&&D.outputs(s).length>=1).map(s=>['@'+s.id,s.name]));
   }
+  function sheetWaveView(unit){
+    const sigs=unit.s.n.filter(n=>n.t!=='Constant').slice(0,16);
+    const cols=Math.max(1,sheetWaves.length),cw=48,rh=28,lw=110,w=lw+cols*cw+20,h=32+sigs.length*rh;
+    let body='<rect width="'+w+'" height="'+h+'" fill="var(--bg)"/>';
+    for(let c=0;c<cols;c++) body+=text(lw+c*cw+14,18,'C'+sheetWaves[c].cycle,'var(--muted)',11);
+    sigs.forEach((n,row)=>{
+      const y=30+row*rh,bw=D.ports(d,n).width;
+      body+=text(8,y+17,n.name.slice(0,13),'var(--text)',11);
+      if(bw===1){
+        let path='';
+        sheetWaves.forEach((r,c)=>{
+          const x=lw+c*cw,vy=r.v[n.id]?y+5:y+21;
+          path+=(c?'H'+x+'V'+vy:'M'+x+' '+vy)+'H'+(x+cw);
+        });
+        body+=`<path d="${path}" stroke="${cyan}" stroke-width="1.8" fill="none"/>`;
+      } else {
+        sheetWaves.forEach((r,c)=>{
+          const x=lw+c*cw;
+          body+=`<rect x="${x+1}" y="${y+4}" width="${cw-2}" height="19" rx="3" fill="var(--bg2)" stroke="${blue}"/>`+
+            text(x+4,y+17,fmt(r.v[n.id],bw).slice(0,7),cyan,10);
+        });
+      }
+    });
+    root.innerHTML='<div class="ic-actions"><button id="dgBack">Back to schematic</button>'+button('Vcd','Export VCD')+'</div>'+
+      '<div style="overflow:auto"><svg viewBox="0 0 '+w+' '+h+'" style="width:100%;min-width:'+w+'px">'+body+'</svg></div>';
+    bind('Back',draw);
+    bind('Vcd',()=>downloadText(unit.s.name+'.vcd',D.vcd(unit,sheetWaves),'text/plain'));
+  }
   function controls(unit){
     const s=get();
     bind('Select',e=>go(+e.target.value),'onchange');
     bind('New',newSheet);
+    bind('Tpl',e=>{
+      const k=e.target.value;if(!k)return;
+      const id=Math.max(...d.map(x=>x.id))+1;
+      change(()=>{d.push(D.template(k,id));sheet=id;sel=0;});
+    },'onchange');
+    bind('Brk',e=>{brk=e.target.value;},'oninput');
+    root.querySelectorAll('[data-stim]').forEach(el=>{
+      const n=find(+el.dataset.stim);
+      if(!n)return;
+      if(el.tagName==='BUTTON') el.onclick=()=>{live=null;change(()=>{n.v=n.v?0:1;},true);};
+      else el.onchange=e=>{const v=Number(e.target.value);if(Number.isInteger(v)){live=null;change(()=>{n.v=D.cut(v,n.w);},true);}};
+    });
     function reconfigure(){
       settings.isa=ui('dgISA').value;
       const mode=+ui('dgCore').value;
@@ -513,6 +579,8 @@ const CpuDraw=(()=>{
     bind('Reset',()=>{clear();draw();});
     bind('Step',()=>{
       if(!sheet)return advance(1);
+      sheetWaves.push({cycle,v:{...probe.v}});
+      if(sheetWaves.length>256) sheetWaves.shift();
       history.push(Object.fromEntries(D.inputs(s).map(n=>[n.name,n.v])));
       memory=probe.next;cycle++;message='';draw();
     });
@@ -523,6 +591,7 @@ const CpuDraw=(()=>{
     bind('Hz',openHazard);
     bind('UseInputs',()=>{live=null;draw();});
     bind('Wave',()=>{
+      if(sheet) return sheetWaveView(unit);
       const sim={...run.sim,waves:run.waves};
       cpuWaveView(root,sim);
       ui('cpuBack').textContent='Back to schematic';
@@ -541,7 +610,14 @@ const CpuDraw=(()=>{
         downloadText(sheet?'tb_sheet.sv':'tb_rv32i.sv',code,'text/plain');
       }catch(e){say(e.message);}
     });
-    bind('Vcd',()=>downloadText('schematic.vcd',cpuVcd(run.waves,run.sim.cycle-run.waves.length+1),'text/plain'));
+    bind('Vcd',()=>downloadText(sheet?s.name+'.vcd':'schematic.vcd',sheet?D.vcd(unit,sheetWaves):cpuVcd(run.waves,run.sim.cycle-run.waves.length+1),'text/plain'));
+    bind('Bridge',async()=>{
+      try{
+        const r=await fetch('http://127.0.0.1:8765/health');
+        const j=await r.json();
+        say('Local bridge online · '+(j.status||'OK')+' · use scripts/cpu-cli.cjs --schematic --verify for Icarus/Verilator');
+      }catch{say('Local bridge offline · start with: node scripts/wb-bridge.cjs --port 8765');}
+    });
     if(sheet)inspector();
     board();
   }
@@ -555,20 +631,28 @@ const CpuDraw=(()=>{
       else{unit=D.compile(d,sheet);probe=unit.evaluate(live||{},memory);}
     }catch(e){fault=e;if(top)run=null;}
     const map=top?cpuMap():sheetMap(unit);
-    const sim=top?run?.sim:null,err=fault?.message||(top&&run?.error);
+    const sim=top?run?.sim:null,assertErr=!top&&probe?.failed?.length?'Assert failed: '+probe.failed.join(', '):'',err=fault?.message||(top&&run?.error)||assertErr;
     const status=err||(live?'Live EX inputs · ':'')+(top?(sim.done?(sim.trap?'Trap · '+sim.trap:'Program complete · reference matched'):sim.event||'Reference check active'):
       pending?'Wiring '+find(pending.id).name+(pending.out?'.'+pending.out:'')+' · select an input':'Connected · '+Object.entries(probe.out).map(([k,v])=>k+' = '+v).join(' · '));
     const sheets=[icOption(0,'CPU · '+settings.isa,sheet),...d.map(s=>icOption(s.id,s.name,sheet))].join('');
+    const stimBar=!top&&!live?D.inputs(s).slice(0,6).map(n=>n.w===1
+      ?'<button data-stim="'+n.id+'">'+esc(n.name)+'='+n.v+'</button>'
+      :'<label>'+esc(n.name)+'<input data-stim="'+n.id+'" style="width:68px" value="'+n.v+'"></label>').join(''):'';
     root.innerHTML='<div class="ic-actions dg-tools"><select aria-label="Schematic sheet" id="dgSelect">'+sheets+'</select>'+
-      (top?'':button('Top','CPU'))+button('New','New sheet')+button('Undo','Undo',!undo.length)+button('Redo','Redo',!redo.length)+
+      (top?'':button('Top','CPU'))+button('New','New sheet')+
+      '<select aria-label="Starter template" id="dgTpl"><option value="">+ Template…</option><option value="Ripple4">4-bit Ripple Adder</option><option value="Bht2">2-bit Branch Predictor</option><option value="RegBench">32x32 RegFile ALU</option></select>'+
+      button('Undo','Undo',!undo.length)+button('Redo','Redo',!redo.length)+
       button('Save','Save sheets')+button('Json','JSON')+button('Import','Import')+'<input hidden type="file" id="dgFile" accept=".json">'+
-      button('Svg','SVG')+button('Rtl','SystemVerilog',!!fault)+button('Tb',top?'Golden TB':'Testbench',!!fault||!!live)+'</div>'+
+      button('Svg','SVG')+button('Rtl','SystemVerilog',!!fault)+button('Tb',top?'Golden TB':'Testbench',!!fault||!!live)+button('Bridge','Bridge')+'</div>'+
       '<div class="ic-bar">'+(live?button('UseInputs','Test inputs'):'')+button('Reset','Reset')+button('Step',top?'Step':'Clock ↑',!!err||sim?.done||!!live||cycle>=4096)+
-      (top?button('Run','Run & compare',!!err||sim?.done)+button('Program','Program')+button('Wave','Waves',!sim?.cycle)+button('Vcd','VCD',!sim?.cycle)+
-        '<select aria-label="Wire layer" id="dgLayer">'+['all','data','control','bypass'].map(v=>icOption(v,v+' wires',layer)).join('')+'</select>':'')+
+      (top?button('Run','Run & compare',!!err||sim?.done)+'<input id="dgBrk" aria-label="Breakpoint" placeholder="Break: 0xPC|stall|branch" style="width:140px" value="'+esc(brk)+'">'+
+        button('Program','Program')+button('Wave','Waves',!sim?.cycle)+button('Vcd','VCD',!sim?.cycle)+
+        '<select aria-label="Wire layer" id="dgLayer">'+['all','data','control','bypass'].map(v=>icOption(v,v+' wires',layer)).join('')+'</select>'
+        :button('Wave','Waves',!sheetWaves.length)+button('Vcd','VCD',!sheetWaves.length))+
       '<select aria-label="Number radix" id="dgRadix">'+[['hex','Hex'],['dec','Dec'],['signed','Signed'],['bin','Bin']].map(([v,l])=>icOption(v,l,radix)).join('')+'</select>'+
       '<strong>'+(top?'Cycle '+(sim?.cycle||0):'Clock '+cycle)+'</strong><output id="dgNote" '+(err?'role="alert"':'aria-live="polite"')+'>'+esc(message||status)+'</output>'+
       (fault?.part?button('Locate','Locate'):'')+'</div>'+
+      (stimBar?'<div class="ic-actions" style="margin:0 0 8px"><small>Inputs:</small>'+stimBar+'</div>':'')+
       '<div class="dg-layout">'+(top?'':'<aside class="dg-parts">'+palette()+'</aside>')+
       '<section class="dg-grid"><div class="ic-actions">'+button('Minus','−')+button('Fit','Fit')+button('Plus','+')+(top?'':button('Arrange','Arrange')+button('Crit',showCrit?'Crit: On':'Crit: Off'))+
       '<small>'+(top?'Cyan · data &nbsp; Blue · control &nbsp; Gold · bypass/stall &nbsp; Red · redirect':'Drag parts · Ctrl+wheel zoom · drag background to pan · click wire to delete')+'</small></div>'+

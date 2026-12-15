@@ -90,6 +90,8 @@ function main() {
   if (a.schematic) {
     s.sheets=JSON.parse(fs.readFileSync(a.schematic,'utf8'));
     s.unit=cpu.Digital.arithmetic(s.sheets);
+    s.branch=cpu.Digital.branch(s.sheets);
+    s.hazard=cpu.Digital.hazard(s.sheets);
   }
   for (const [key,values] of Object.entries({adder:['native','ripple','prefix'],shifter:['native','staged'],
     multiplier:['native','array'],replacement:['lru','fifo']})) {
@@ -128,7 +130,7 @@ function main() {
     write('simulation.vcd',cpu.cpuVcd(waves));
     const exports = {sv_core:'rv32i_core.sv',sv_tb:'tb_rv32i.sv',hex:'program.hex',asm:'program.s',sdc:'rv32i_core.sdc'};
     if (!cpu.cpuNodes[s.node].pdk.startsWith('generic')) exports.librelane='config.json';
-    for (const [fmt,file] of Object.entries(exports)) write(file,fmt==='sv_core' && s.unit?cpu.cpuRtl(s,s.unit):cpu.cpuExportCode(s,fmt));
+    for (const [fmt,file] of Object.entries(exports)) write(file,fmt==='sv_core' && s.unit?cpu.cpuRtl(s,{alu:s.unit,branch:s.branch,hazard:s.hazard}):cpu.cpuExportCode(s,fmt));
     if (a.unicorn) {
       if (report.trap) throw Error('Unicorn comparison requires a trap-free program');
       write('expected.json',JSON.stringify({pcs,regs:report.regs,memory:report.memory,

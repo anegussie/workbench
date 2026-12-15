@@ -264,6 +264,30 @@ assert.match(fullRtl,/sheet_1 alu_sheet/);
 assert.match(fullRtl,/sheet_4 br_sheet/);
 assert.match(fullRtl,/sheet_5 hz_sheet/);
 assert.equal(fullRtl.match(/^module sheet_1\(/gm).length,1);
+
+// Templates (Ripple4, Bht2, RegBench), RegFile x0 hardwiring, Assert, and sheet VCD
+const td=dig.initial();
+td.push(dig.template('Ripple4',20),dig.template('Bht2',21),dig.template('RegBench',22));
+const rip4=dig.compile(td,20);
+assert.deepEqual({...rip4.evaluate({a:9,b:10}).out},{sum:3,cout:1});
+const bht2=dig.compile(td,21);
+let bs=bht2.evaluate({taken:1,en:1});
+assert.equal(bs.out.pred,0);
+bs=bht2.evaluate({taken:1,en:1},bs.next);
+assert.equal(bs.out.pred,1);
+const rb=dig.compile(td,22);
+let rs=rb.evaluate({rs1:0,rs2:1,rd:0,imm:99,we:1});
+rs=rb.evaluate({rs1:0,rs2:1,rd:1,imm:42,we:1},rs.next);
+assert.equal(rs.out.res,42);
+rs=rb.evaluate({rs1:1,rs2:0,rd:2,imm:8,we:1},rs.next);
+assert.equal(rs.out.res,50);
+assert.equal(rs.out.rb,0);
+assert.match(dig.vcd(rb,[{cycle:0,v:rs.v}]),/\$enddefinitions \$end/);
+td.push({id:23,name:'Check',n:[gate(1,'Input',1,'ok',{},1),gate(2,'Assert',1,'inv',{a:1}),gate(3,'Output',1,'y',{a:1})]});
+const chk=dig.compile(td,23);
+assert.deepEqual([...chk.evaluate({ok:1}).failed],[]);
+assert.deepEqual([...chk.evaluate({ok:0}).failed],['inv']);
+assert.match(chk.rtl(),/assert\(n2\)/);
 if(rtlDir){
   function verify(code,expected,negative=false){
     const cwd=path.resolve(rtlDir);
