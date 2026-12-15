@@ -182,12 +182,18 @@ function cpuStepSim(s) {
   const ex=x?cpuExecute(x,read(x.rs1,'A'),read(x.rs2,'B')):null;
   if (s.arithmetic && ex && ['ADD','ADDI','SUB'].includes(ex.op))
     ex.val=s.arithmetic(ex.a,ex.op==='ADDI'?ex.imm:ex.b,ex.op==='SUB');
+  if (s.branch && ex && ex.f==='B') {
+    ex.taken=!!s.branch(ex.a,ex.b,(ex.word>>>12)&7);
+    ex.trap=ex.taken&&(ex.target&3)?'PC alignment':'';
+  }
   const commit=single?cpuMemory(s,ex):wb;
   const redirect=ex&&(ex.trap||ex.taken!==!!ex.predicted);
   const next=ex?.taken?ex.target:ex?.pc+4;
   if (s.predictor && ex?.f==='B' && !ex.trap) s.predictor.resolve(ex);
   const dep=e=>e?.rd && (p.IF?.rs1===e.rd||p.IF?.rs2===e.rd);
-  const stall=!single&&!redirect&&((dep(ex)&&(!s.forwarding||ex.f==='L'&&ex.size))||(!s.forwarding&&dep(mem)));
+  const stall=!single&&!redirect&&(s.hazard&&p.IF
+    ? !!s.hazard(p.IF.rs1,p.IF.rs2,ex?.rd||0,ex?.f==='L'&&ex?.size?1:0,mem?.rd||0,s.forwarding?1:0)
+    : ((dep(ex)&&(!s.forwarding||ex.f==='L'&&ex.size))||(!s.forwarding&&dep(mem))));
   if (commit && !commit.trap) {
     if (commit.rd) s.regs[commit.rd]=commit.val;
     s.retired++;

@@ -210,24 +210,60 @@ wrong[0].n[5].i.a=5;
 const wrongUnit=dig.arithmetic(wrong);
 assert.throws(()=>simulate({...settings,asm:cpu.cpuSimPrograms.sum10.asm,unit:wrongUnit}),/val mismatch/);
 
-const gate=(id,t,w,name,i={},v=0)=>dig.item(id,t,0,0,w,name,i,v);
+const gate=(id,t,w,name,i={},v=0,q=null,m=null)=>dig.item(id,t,0,0,w,name,i,v,q,m);
 const parts=[gate(1,'Input',8,'data'),gate(2,'Input',8,'other'),gate(3,'Input',4,'addr'),gate(4,'Input',1,'enable'),
   gate(5,'RAM',8,'ram',{d:1,addr:3,we:4}),gate(6,'Output',8,'read',{a:5}),
-  gate(7,'Counter',4,'counter',{en:4}),gate(8,'Output',4,'count',{a:7}),
-  {...gate(9,'Slice',8,'upper',{a:1},4),q:4},gate(10,'Output',4,'high',{a:9})];
-for(const op of ['And','Or','Xor','Nand','Nor','Xnor','Mul','Equal','Less','Shl','Shr','Not']){
+  gate(7,'Counter',4,'counter',{en:4},3),gate(8,'Output',4,'count',{a:7}),
+  gate(9,'Slice',8,'upper',{a:1},4,4),gate(10,'Output',4,'high',{a:9}),
+  gate(11,'SignExt',8,'sext',{a:1},0,16),gate(12,'Output',16,'sext_o',{a:11}),
+  gate(13,'ROM',8,'rom',{addr:3},0,null,[10,20,30,40,50,60]),gate(14,'Output',8,'rom_o',{a:13}),
+  gate(15,'Input',2,'sel2',{},2),gate(16,'Mux4',8,'m4',{a:1,b:2,c:13,d:1,sel:15}),gate(17,'Output',8,'m4_o',{a:16}),
+  gate(18,'Register',8,'reg_rst',{d:1,en:4},7),gate(19,'Output',8,'reg_o',{a:18})];
+for(const op of ['And','Or','Xor','Nand','Nor','Xnor','Mul','Equal','Less','SLess','Shl','Shr','Sra','Not']){
   const id=parts.length+1;
   parts.push(gate(id,op,8,'gate'+id,op==='Not'?{a:1}:{a:1,b:2}),
-    gate(id+1,'Output',['Equal','Less'].includes(op)?1:8,'port'+id,{a:id}));
+    gate(id+1,'Output',['Equal','Less','SLess'].includes(op)?1:8,'port'+id,{a:id}));
 }
-drawings.push({id:4,name:'All',n:parts});
-const ram=dig.compile(drawings,4);
-const vec={data:0xf5,other:2,addr:5,enable:1};
+drawings.push({id:10,name:'All',n:parts});
+// Multi-output FullAdder instantiated twice into a 2-bit adder sheet
+drawings.push({id:11,name:'Ripple2',n:[
+  gate(1,'Input',1,'a0'),gate(2,'Input',1,'b0'),gate(3,'Input',1,'a1'),gate(4,'Input',1,'b1'),gate(5,'Constant',1,'c0'),
+  gate(6,'@6',1,'fa0',{a:1,b:2,cin:5}),gate(7,'@6',1,'fa1',{a:3,b:4,cin:'6.cout'}),
+  gate(8,'Output',1,'s0',{a:'6.sum'}),gate(9,'Output',1,'s1',{a:'7.sum'}),gate(10,'Output',1,'cout',{a:'7.cout'})
+]});
+const ram=dig.compile(drawings,10);
+const vec={data:0xf5,other:2,addr:5,enable:1,sel2:2};
 const written=ram.evaluate(vec);
 assert.equal(written.out.high,15);
+assert.equal(written.out.sext_o,0xfff5);
+assert.equal(written.out.rom_o,60);
+assert.equal(written.out.m4_o,60);
+assert.equal(written.out.reg_o,7);
+assert.equal(written.out.count,3);
 assert.equal(ram.evaluate(vec,written.next).out.read,245);
 assert.equal(ram.evaluate({...vec,addr:2},written.next).out.read,0);
-assert.equal(ram.evaluate(vec,written.next).out.count,1);
+assert.equal(ram.evaluate(vec,written.next).out.count,4);
+assert.equal(ram.evaluate(vec,written.next).out.reg_o,245);
+assert.ok(ram.fo4>0 && ram.ge>0 && ram.critical.size>0);
+assert.match(ram.rtl(),/^integer j;$/m);
+
+// Multi-output sub-sheet & truth table checks
+const r2=dig.compile(drawings,11);
+assert.deepEqual({...r2.evaluate({a0:1,b0:1,a1:1,b1:0}).out},{s0:0,s1:0,cout:1});
+const faTt=dig.truthTable(dig.compile(drawings,6));
+assert.equal(faTt.rows.length,8);
+
+// Live BranchCmp & HazardUnit CPU core bindings + RTL generation
+const brUnit=dig.branch(drawings), hzUnit=dig.hazard(drawings);
+for(const [stages,forwarding] of [[1,false],[5,true],[5,false]]){
+  const r=simulate({...settings,asm,stages,forwarding,unit,branch:brUnit,hazard:hzUnit});
+  assert.equal(r.trap,null);
+}
+const fullRtl=cpu.cpuRtl(settings,{alu:unit,branch:brUnit,hazard:hzUnit});
+assert.match(fullRtl,/sheet_1 alu_sheet/);
+assert.match(fullRtl,/sheet_4 br_sheet/);
+assert.match(fullRtl,/sheet_5 hz_sheet/);
+assert.equal(fullRtl.match(/^module sheet_1\(/gm).length,1);
 if(rtlDir){
   function verify(code,expected,negative=false){
     const cwd=path.resolve(rtlDir);

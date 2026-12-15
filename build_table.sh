@@ -94,9 +94,23 @@ def pool_markup(block):
     def index(match):
         key = match[1]
         return 'uiMarkup[%d]' % fragments.setdefault(key, len(fragments))
-    return re.sub(r"'(<[^'\\\n]{24,})'(?![ \t]*:)", index, block[0])
+    return re.sub(r"'(<[^'\\\n]{16,})'(?![ \t]*:)", index, block[0])
 
-body = re.sub(r'^function (?:render\w+|\w+Report|(?:ic|sch|ana|ant|dsp|pcb|eng)\w+)\([^\n]*\{\n.*?^\}', pool_markup, body, flags=re.M | re.S)
+def pool_render_text(block):
+    out = []
+    for line in pool_markup(block).split('\n'):
+        if '`' not in line:
+            def rep(m):
+                q = m[0]
+                if q.startswith("'") and len(q) >= 42 and '\\' not in q and not re.match(r'[ \t]*:', line[m.end():]):
+                    return 'uiMarkup[%d]' % fragments.setdefault(q[1:-1], len(fragments))
+                return q
+            line = literal.sub(rep, line)
+        out.append(line)
+    return '\n'.join(out)
+
+body = re.sub(r'^function (?:render\w+|\w+Report)\([^\n]*\{\n.*?^\}', pool_render_text, body, flags=re.M | re.S)
+body = re.sub(r'^function (?:(?:ic|sch|ana|ant|dsp|pcb|eng|cpu)\w+)\([^\n]*\{\n.*?^\}', pool_markup, body, flags=re.M | re.S)
 body = re.sub(r'(?ms)^[ \t]*/\*(?:(?!\*/).)*\*/[ \t]*$', '', body)
 # Academy data is initialized after elementReady. Pool long static labels,
 # descriptions and SVG only. Formula functions stay in the plain script.

@@ -59,6 +59,7 @@ wire [31:0] remainder=b==0?a:((signed_op && a[31])?-remn:remn);`;
 }
 
 function cpuRtl(s,arithmetic=null) {
+  const u=arithmetic&&(arithmetic.alu||arithmetic.branch||arithmetic.hazard)?arithmetic:{alu:arithmetic};
   const pipe=s.stages===5;
   const instructions=cpuInstructions(s.isa);
   const cases=instructions.map(({op,code,mask,format:f})=>{
@@ -112,14 +113,15 @@ wire [31:0] addr=a+(xi[6:0]==35?{{20{xi[31]}},xi[31:25],xi[11:7]}:k);
 wire load=xi[6:0]==3, access=load || xi[6:0]==35;
 wire [31:0] target=op==OP_JALR?(addr & 32'hfffffffe):xp+(op==OP_JAL?j:br);
 ${cpuUnits(s)}
-${arithmetic?'wire [31:0] edited_sum; sheet_1 alu_sheet(.p_a(a), .p_b(v), .p_sub(sub), .p_sum(edited_sum));':''}
+${u.alu?'wire [31:0] edited_sum; sheet_1 alu_sheet(.p_a(a), .p_b(v), .p_sub(sub), .p_sum(edited_sum));':''}
+${u.branch?'wire edited_taken; sheet_4 br_sheet(.p_a(a), .p_b(b), .p_f3(xi[14:12]), .p_taken(edited_taken));':''}
 reg taken;
 reg [31:0] y;
 always @* begin
 taken=0;
 y=0;
 case(op)
-OP_ADD,OP_ADDI,OP_SUB: y=${arithmetic?'edited_sum':'sum'};
+OP_ADD,OP_ADDI,OP_SUB: y=${u.alu?'edited_sum':'sum'};
 ${s.isa==='RV32IM'?`OP_MUL: y=product[31:0];
 OP_MULHU: y=product[63:32];
 OP_MULHSU: y=hi;
@@ -136,12 +138,12 @@ OP_OR,OP_ORI: y=a|v;
 OP_LUI: y=u;
 OP_AUIPC: y=xp+u;
 OP_JAL,OP_JALR: begin y=xp+4; taken=1; end
-OP_BEQ: taken=a==b;
+${u.branch?'OP_BEQ,OP_BNE,OP_BLT,OP_BGE,OP_BLTU,OP_BGEU: taken=edited_taken;':`OP_BEQ: taken=a==b;
 OP_BNE: taken=a!=b;
 OP_BLT: taken=$signed(a)<$signed(b);
 OP_BGE: taken=$signed(a)>=$signed(b);
 OP_BLTU: taken=a<b;
-OP_BGEU: taken=a>=b;
+OP_BGEU: taken=a>=b;`}
 default: y=0;
 endcase
 end
@@ -165,9 +167,10 @@ assign dmem_wstrb=(!rst_n || !mv || |mt)?0:
 assign dmem_we=|dmem_wstrb;
 ${pipe?`wire [8:0] dd=decode(di);
 wire [4:0] da=dd[8]?di[19:15]:0,db=dd[7]?di[24:20]:0;
-wire dx=xv && xr!=0 && (da==xr || db==xr);
+${u.hazard?`wire edited_stall; sheet_5 hz_sheet(.p_rs1(da), .p_rs2(db), .p_ex_rd(xv?xr:5'd0), .p_ex_load(xv && load), .p_mem_rd(mv?mr:5'd0), .p_fwd(1'b${s.forwarding?1:0}), .p_stall(edited_stall));
+wire stall=dv && !kill && edited_stall;`:`wire dx=xv && xr!=0 && (da==xr || db==xr);
 wire dm=mv && mr!=0 && (da==mr || db==mr);
-wire stall=dv && !kill && (${s.forwarding?'dx && load':'dx || dm'});
+wire stall=dv && !kill && (${s.forwarding?'dx && load':'dx || dm'});`}
 assign trap=wv?wt:0;
 assign commit_valid=wv && wt==0;
 assign commit_pc=wp;
@@ -208,7 +211,7 @@ end
 end
 \x60endif
 endmodule
-${arithmetic?arithmetic.rtl():''}`;
+${(()=>{const seen=new Set();return [u.alu,u.branch,pipe?u.hazard:null].filter(Boolean).flatMap(m=>m.rtl().split(/(?=^module sheet_)/m)).filter(b=>{const k=b.match(/^module (sheet_\d+)/)?.[1];if(!k||seen.has(k))return false;seen.add(k);return true;}).join('');})()}`;
 }
 
 function cpuBench(s,asm) {

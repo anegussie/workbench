@@ -18,6 +18,8 @@ const cpu = loadCpu();
 function simulate(s,waves=[],pcs=[]) {
   const model = cpu.cpuCreateSim(s.asm,s.forwarding,s.stages,s.isa);
   if (s.unit) model.arithmetic=s.unit.exec;
+  if (s.branch) model.branch=s.branch.exec;
+  if (s.hazard) model.hazard=s.hazard.exec;
   const reference = cpu.cpuCreateSim(s.asm,false,1,s.isa);
   const coverage = new Set();
   while (!model.done && model.cycle < 4096) {

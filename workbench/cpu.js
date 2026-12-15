@@ -81,20 +81,21 @@ function cpuEvaluate(s) {
   const st = Math.max(1, Math.min(7, +s.stages || 5));
 
   // Stage FO4 depths (scaled by pipeline depth)
+  const aluFo4 = Math.max(8, isa.aluFo4 + (s.sheetDeltaFo4 || 0));
   const fwdFo4 = st>1 && s.forwarding ? 3 : 0;
   const stageMap = st === 1
-    ? [{ name: 'Single-Cycle (IF+ID+EX+MEM+WB)', fo4: Math.round((isa.decFo4 + isa.aluFo4 + 16) * 1.05) }]
+    ? [{ name: 'Single-Cycle (IF+ID+EX+MEM+WB)', fo4: Math.round((isa.decFo4 + aluFo4 + 16) * 1.05) }]
     : st === 3
       ? [
           { name: 'IF / ID', fo4: Math.round((12 + isa.decFo4) * 0.92) },
-          { name: 'EX / ALU', fo4: Math.round((isa.aluFo4 + fwdFo4 + 4) * 1.05) },
+          { name: 'EX / ALU', fo4: Math.round((aluFo4 + fwdFo4 + 4) * 1.05) },
           { name: 'MEM / WB', fo4: Math.round((16 + (s.dcacheKb > 0 ? 4 : 0)) * 0.95) }
         ]
       : st === 5
         ? [
             { name: 'IF (Fetch)', fo4: 14 + (s.icacheKb > 0 ? 4 : 0) },
             { name: 'ID (Decode/RF)', fo4: isa.decFo4 + 5 },
-            { name: 'EX (ALU/Fwd)', fo4: isa.aluFo4 + fwdFo4 },
+            { name: 'EX (ALU/Fwd)', fo4: aluFo4 + fwdFo4 },
             { name: 'MEM (D$/LSU)', fo4: 15 + (s.dcacheKb > 0 ? 5 : 0) },
             { name: 'WB (Commit)', fo4: 9 }
           ]
@@ -103,7 +104,7 @@ function cpuEvaluate(s) {
             { name: 'IF2 (I$ Tag)', fo4: 13 + (s.icacheKb > 16 ? 2 : 0) },
             { name: 'ID (Decode)', fo4: Math.round(isa.decFo4 * 0.85) },
             { name: 'RR (RegRead)', fo4: 11 },
-            { name: 'EX (ALU/Fwd)', fo4: Math.round((isa.aluFo4 + fwdFo4) * 0.78) },
+            { name: 'EX (ALU/Fwd)', fo4: Math.round((aluFo4 + fwdFo4) * 0.78) },
             { name: 'MEM (D$)', fo4: 14 + (s.dcacheKb > 16 ? 2 : 0) },
             { name: 'WB (Commit)', fo4: 8 }
           ];
@@ -134,7 +135,7 @@ function cpuEvaluate(s) {
   // Area & Power
   const pipeKge = st * (isa.bits === 64 ? 2.8 : 1.4) + (s.bpred === 'bht2' ? 2.5 : 0) + (st>1 && s.forwarding ? 1.8 : 0);
   const rfKge = isa.bits === 64 ? 11.5 : 5.8;
-  const logicKge = isa.baseKge + isa.mulKge + isa.fpKge + pipeKge + rfKge;
+  const logicKge = Math.max(1, isa.baseKge + isa.mulKge + isa.fpKge + pipeKge + rfKge + (s.sheetDeltaGe || 0) / 1000);
   const logicAreaMm2 = (logicKge / nd.kgePerMm2) / 0.68; // 68% target utilization
   const sramAreaMm2 = ic.areaMm2 + dc.areaMm2;
   const totalAreaMm2 = logicAreaMm2 + sramAreaMm2;
