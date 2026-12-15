@@ -552,6 +552,8 @@ function spawnText(bin, args, opts) {
     const child = spawn(bin, args, opts);
     let out = '', err = '', done = false;
     const timer = setTimeout(() => { if (!done) { done = true; try { child.kill('SIGKILL'); } catch {} resolve({stdout: out, stderr: err + '\nTIMEOUT', status: -1}); } }, opts.timeout || 300000);
+    const onAbort = () => { if (!done) { done = true; clearTimeout(timer); try { child.kill('SIGKILL'); } catch {} resolve({stdout: out, stderr: err + '\nABORTED', status: -1}); } };
+    if (opts.signal) { if (opts.signal.aborted) onAbort(); else opts.signal.addEventListener('abort', onAbort, {once: true}); }
     child.stdout.on('data', d => { out += d; if (out.length > 64 * 1024 * 1024) out = out.slice(-64 * 1024 * 1024); });
     child.stderr.on('data', d => { err += d; });
     child.on('error', e => { if (!done) { done = true; clearTimeout(timer); resolve({stdout: out, stderr: err + '\n' + e.message, status: -1}); } });
@@ -572,7 +574,7 @@ async function runFormalAsync(req, env) {
   try {
     const runOnce = async source => {
       fs.writeFileSync(path.join(dir, 'design.sv'), source);
-      const r = await spawnText(env.yosys, ['-p', script], {cwd: dir, timeout: env.timeout || 300000});
+      const r = await spawnText(env.yosys, ['-p', script], {cwd: dir, timeout: env.timeout || 300000, signal: env.signal});
       return r.stdout + r.stderr;
     };
     if (req.perProperty && props.length) {

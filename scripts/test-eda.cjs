@@ -106,10 +106,11 @@ const fs=require('fs');const a=process.argv.slice(2);
 if(a[0]==='-V'){console.log('Yosys 0.99 (fixture)');process.exit(0);}
 if(a[0]==='-p'){
   const src=fs.readFileSync('design.sv','utf8');
-  const nassert=(src.match(/assert\\s*\\(/g)||[]).length;
+  if(src.includes('SLOW_FORMAL')){setTimeout(()=>{console.log('SUCCESS!');process.exit(0);},30000);}
+  else {const nassert=(src.match(/assert\\s*\\(/g)||[]).length;
   if(src.includes('MODEL_FAIL')||(nassert===1&&src.includes('assert(rf[0]==0)'))){console.log('ERROR: Assertion failed in rv32i_core (design.sv:3:1)');console.log('Counterexample:');console.log('  0: rst_n = 0');console.log('  1: rst_n = 1 commit_valid = 1 rf0 = 7');}
   else {console.log('Executing SAT...');console.log('SUCCESS!');}
-  process.exit(0);
+  process.exit(0);}
 }
 const fx=JSON.parse(fs.readFileSync(${JSON.stringify(fx)},'utf8'));
 const script=fs.readFileSync(a[a.indexOf('-s')+1],'utf8');
@@ -297,6 +298,16 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(log)},'utf8'));`);
         await new Promise(r => setTimeout(r, 100));
         job = await (await fetch(cbase + '/formal-job?id=' + jobStart.id)).json();
       }
+      const slowStart = await post('/formal-job', {sv: fsv + '// SLOW_FORMAL\n', depth: 4});
+      await new Promise(r => setTimeout(r, 300));
+      const cancelRes = await post('/formal-job-cancel', {id: slowStart.id});
+      let slowJob = null;
+      for (let i = 0; i < 30 && (!slowJob || slowJob.status === 'running'); i++) {
+        await new Promise(r => setTimeout(r, 100));
+        slowJob = await (await fetch(cbase + '/formal-job?id=' + slowStart.id)).json();
+      }
+      check('formal job cancel terminates a running proof quickly',
+        slowJob.status === 'done' && slowJob.result.success === false);
       check('async formal job completes and stays pollable while other endpoints respond',
         jobStart.status === 'running' && job.status === 'done' && job.result.ok && job.result.perProperty &&
         job.result.properties.map(x => x.status).join() === 'fail,pass,pass');

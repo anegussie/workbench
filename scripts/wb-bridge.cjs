@@ -282,19 +282,26 @@ function createBridgeServer(opts = {}) {
         if (typeof body.sv !== 'string' || !body.sv.trim()) return send(400, {error: 'Missing SystemVerilog source'});
         store.putSource(shaOf(body.sv), body.sv);
         const id = 'job' + (++jobSeq) + '-' + Date.now().toString(36);
-        const job = {id, kind: 'formal', status: 'running', started: new Date().toISOString(), result: null, error: null};
+        const job = {id, kind: 'formal', status: 'running', started: new Date().toISOString(), result: null, error: null, controller: new AbortController()};
         jobs.set(id, job);
         while (jobs.size > 20) jobs.delete(jobs.keys().next().value);
-        runFormalAsync(body, {yosys: yosysBin, timeout: opts.timeout})
+        runFormalAsync(body, {yosys: yosysBin, timeout: opts.timeout, signal: job.controller.signal})
           .then(r => { job.status = 'done'; job.result = r; job.finished = new Date().toISOString(); })
           .catch(e => { job.status = 'error'; job.error = e.message; job.finished = new Date().toISOString(); });
         return send(200, {id, status: job.status, started: job.started});
+      }
+      if (req.method === 'POST' && req.url === '/formal-job-cancel') {
+        const body = await readJson(req);
+        const job = jobs.get(body.id || '');
+        if (!job) return send(404, {error: 'Unknown or expired job id'});
+        if (job.status === 'running') job.controller.abort();
+        return send(200, {id: job.id, status: job.status, cancelling: job.status === 'running'});
       }
       if (req.method === 'GET' && req.url.startsWith('/formal-job')) {
         const q = new URL(req.url, 'http://127.0.0.1').searchParams;
         const job = jobs.get(q.get('id') || '');
         if (!job) return send(404, {error: 'Unknown or expired job id (bridge keeps the last 20)'});
-        return send(200, job);
+        return send(200, {...job, controller: undefined});
       }
       if (req.method === 'POST' && req.url === '/formal') {
         const body = await readJson(req);
