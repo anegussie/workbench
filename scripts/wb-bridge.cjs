@@ -318,6 +318,55 @@ function createBridgeServer(opts = {}) {
         const snapshotId = store.putSnapshot({time: snapTime, ok, rtlSha256: shaOf(body.sv), stages});
         return send(200, {ok, stages, time: snapTime, snapshotId, rtlSha256: shaOf(body.sv)});
       }
+      if (req.method === 'POST' && req.url === '/review') {
+        const body = await readJson(req);
+        const rev = body.revision || {};
+        const srcOf = sha => (sha && /^[0-9a-f]{64}$/.test(sha)) ? store.getSource(sha) : null;
+        const aText = srcOf(rev.rtlSha256), bText = srcOf(body.currentRtlSha256);
+        const diffLines = (a, b) => {
+          const A = String(a).split('\n'), B = String(b).split('\n');
+          if (A.length * B.length > 4_000_000) return ['(diff skipped: source too large)'];
+          const dp = Array.from({length: A.length + 1}, () => new Uint32Array(B.length + 1));
+          for (let i = A.length - 1; i >= 0; i--) for (let j = B.length - 1; j >= 0; j--)
+            dp[i][j] = A[i] === B[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+          const out = []; let i = 0, j = 0;
+          while (i < A.length && j < B.length) {
+            if (A[i] === B[j]) { i++; j++; }
+            else if (dp[i + 1][j] >= dp[i][j + 1]) out.push('- ' + A[i++]);
+            else out.push('+ ' + B[j++]);
+          }
+          while (i < A.length) out.push('- ' + A[i++]);
+          while (j < B.length) out.push('+ ' + B[j++]);
+          return out;
+        };
+        const diff = aText && bText ? diffLines(aText, bText) : null;
+        const formal = body.formal || null;
+        const lines = [
+          '# Design review: ' + (body.title || rev.name || 'Unnamed revision'),
+          '',
+          'Generated: ' + new Date().toISOString(),
+          '',
+          '## Revision metrics',
+          '| Metric | Value |',
+          '|---|---|',
+          '| RTL SHA-256 | ' + (rev.rtlSha256 || '—') + ' |',
+          '| Cells (generic) | ' + (rev.cells ?? '—') + ' |',
+          '| Mapped area (µm²) | ' + (rev.area ?? '—') + ' |',
+          '| Logic depth | ' + (rev.depth ?? '—') + ' |',
+          '| WNS (ns) | ' + (rev.wns ?? '—') + ' |',
+          '| Fmax (MHz) | ' + (rev.fmax ?? '—') + ' |',
+          '',
+          '## Formal (' + (formal ? (formal.perProperty ? 'per-property' : 'combined') + ' bounded, depth ' + formal.depth : 'not run') + ')',
+          ...(formal ? (formal.properties || []).map(pr => '- ' + pr.label + ': ' + String(pr.status).toUpperCase()) : ['- not run for this revision']),
+          '',
+          '## Signoff snapshots',
+          ...((body.snapshots || []).length ? body.snapshots.map(s => '- ' + (s.time || '') + ' · ' + (s.ok ? 'PASS' : 'FAIL') + ' · ' + (s.id || '')) : ['- none recorded']),
+          '',
+          '## RTL diff (revision → current)',
+          diff ? '```diff\n' + diff.join('\n').slice(0, 60000) + '\n```' : '(source snapshot unavailable for one side)'
+        ];
+        return send(200, {ok: true, markdown: lines.join('\n'), diffLines: diff ? diff.length : null});
+      }
       if (req.method === 'POST' && req.url === '/run-ngspice') {
         const { deck } = await readJson(req);
         if (typeof deck !== 'string' || !deck.trim()) return send(400, { error: 'Missing SPICE deck' });

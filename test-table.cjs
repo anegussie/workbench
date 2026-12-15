@@ -2177,6 +2177,13 @@ suite('CPU RTL editor and regression workbench',async()=>{
     check('coverage closure creates directed tests for every uncovered category',await page.evaluate(()=>JSON.parse(projectFiles.getItem('pt.cpu.rtl.1.programs')).filter(c=>c.name.startsWith('Directed:')).length>=3));
     await click('synth');
     check('WNS trend renders across seeded revisions',/WNS trend/.test(await page.innerText('#rtPanel')));
+    const reviewCalls=[];
+    await page.route('http://127.0.0.1:8765/review',route=>{reviewCalls.push(route.request().postDataJSON());
+      return route.fulfill({json:{ok:true,markdown:'# Design review: prefix adder\n\n| WNS (ns) | 0.5 |',diffLines:3}});});
+    const dlPromise=page.waitForEvent('download',{timeout:4500});
+    await click('ReviewExp');
+    const dl=await dlPromise;
+    check('review export posts revision metrics and downloads markdown',reviewCalls.length===1&&!!reviewCalls[0].revision.rtlSha256&&dl.suggestedFilename()==='review.md');
     result='offline';await run();
     check('offline bridge is skipped with setup guidance',await page.isVisible('.rt-skipped')&&/wb-bridge/.test(await page.innerText('#rtPanel')));
     await page.setViewportSize({width:390,height:844});

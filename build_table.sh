@@ -167,8 +167,22 @@ def inline_module(match):
         source = fh.read()
     if '</script' in source.lower():
         sys.exit('Cannot inline script: ' + path)
+    def pool_arrow40(block):
+        out = []
+        for line in block[0].split('\n'):
+            if chr(96) not in line:
+                def rep(m):
+                    q = m[0]
+                    if q.startswith("'") and chr(92) not in q and len(q) >= 40:
+                        return 'uiMarkup[%d]' % fragments.setdefault(q[1:-1], len(fragments))
+                    return q
+                line = literal.sub(rep, line)
+            out.append(line)
+        return '\n'.join(out)
     if match.group(1).startswith(('workbench/', 'studio/')):
         source = re.sub(r'^([ \t]*)function \w+\([^\n]*\{(?:\n.*?\n\1\}|[^\n]+\})', pool_render_text, source, flags=re.M | re.S)
+        if match.group(1).endswith(('cpudraw.js', 'rtl.js')):
+            source = re.sub(r'^([ \t]*)const \w+\s*=\s*(?:\([^)]*\)|[A-Za-z_]\w*)\s*=>\s*\{(?:\n.*?\n\1\}|[^\n]+\})', pool_arrow40, source, flags=re.M | re.S)
     return '<script>\n' + fold(compact(source.rstrip())) + '\n</script>'
 
 html = re.sub(r'<script src="((?:studio|workbench)/[a-z]+\.js)"></script>', inline_module, html)

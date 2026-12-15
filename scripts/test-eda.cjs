@@ -291,6 +291,14 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(log)},'utf8'));`);
       const rtlRes = await (await fetch(cbase + '/rtl/' + shaFsv)).json();
       check('RTL source is retrievable by content hash', rtlRes.sv && rtlRes.sv.includes('module rv32i_core'));
       const missing = await (await fetch(cbase + '/rtl/' + '0'.repeat(64))).json();
+      const shaCur = require('node:crypto').createHash('sha256').update(uniq + sv).digest('hex');
+      csrv._store.putSource(shaCur, uniq + sv);
+      const review = await post('/review', {revision: {name: 'prefix adder', rtlSha256: shaFsv, cells: 900, area: 1200, depth: 20, wns: 0.5, fmax: 120},
+        currentRtlSha256: shaCur,
+        formal: {depth: 6, perProperty: false, properties: [{label: 'x0 remains zero', status: 'pass'}]}});
+      check('review export composes metrics, formal verdicts and RTL diff',
+        review.ok && review.markdown.includes('# Design review: prefix adder') && review.markdown.includes('WNS (ns) | 0.5') &&
+        review.markdown.includes('X0 REMAINS ZERO: PASS'.toLowerCase()) === false && review.markdown.includes('x0 remains zero: PASS'));
       check('unknown RTL hash 404s cleanly', !!missing.error);
     } finally { csrv.close(); }
     } finally { vsrv.close(); }

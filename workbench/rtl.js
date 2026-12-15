@@ -521,7 +521,7 @@ const RtlStudio=(()=>{
             trend.map((h2,i)=>'<circle cx="'+(20+i*(520/Math.max(1,trend.length-1))).toFixed(1)+'" cy="'+(58-(hi>lo?(h2.wns-lo)/(hi-lo):0.5)*48).toFixed(1)+'" r="3" fill="var(--cyan)"><title>'+esc(h2.name||'Unnamed')+' · WNS '+h2.wns.toFixed(2)+' ns</title></circle>').join('')+
             '<line x1="20" x2="540" y1="'+(58-(hi>lo?(0-lo)/(hi-lo):0.5)*48).toFixed(1)+'" y2="'+(58-(hi>lo?(0-lo)/(hi-lo):0.5)*48).toFixed(1)+'" stroke="#ef4444" stroke-width="1" stroke-dasharray="4 3"/></svg><p><small>Dashed line = 0 ns (timing closure). Hover points for revision WNS.</small></p>';
         }
-        out+='<div class="ic-actions">'+btn('RevDiff','View RTL diff vs current')+'</div>'+(revDiff&&revDiffSha===sel.rtl?'<details open><summary>RTL diff · revision → current</summary><pre>'+revDiff+'</pre></details>':'')+
+        out+='<div class="ic-actions">'+btn('RevDiff','View RTL diff vs current')+btn('ReviewExp','Review export')+'</div>'+(revDiff&&revDiffSha===sel.rtl?'<details open><summary>RTL diff · revision → current</summary><pre>'+revDiff+'</pre></details>':'')+
         '<details><summary>Synthesis history ('+synthHistory.length+')</summary>'+synthHistory.map(h2=>'<p><small>'+esc(new Date(h2.time).toLocaleString())+' · '+esc(h2.name||'Unnamed')+' · '+esc(h2.top||'')+' · cells '+(h2.cells??'—')+' · WNS '+(h2.wns==null?'—':h2.wns.toFixed(2))+' · RTL '+esc((h2.rtl||'').slice(0,12))+'</small></p>').join('')+'</details>';
       }
       return out;
@@ -608,6 +608,20 @@ const RtlStudio=(()=>{
           revDiff=d.sv?changes(d.sv,sv):'<span class="rt-fail">'+esc(d.error||'Source expired')+'</span>';
         }catch(e){revDiff='<span class="rt-fail">Bridge unreachable</span>';}
         revDiffSha=sel2.rtl;render();
+      });
+      on('ReviewExp',async()=>{
+        const r2=synthHistory[synthRev<0?0:Math.min(synthRev,synthHistory.length-1)];
+        if(!r2)return;
+        let cs=null;
+        try{const h=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(sv));cs=[...new Uint8Array(h)].map(b=>b.toString(16).padStart(2,'0')).join('');}catch{}
+        const body={revision:{name:r2.name,rtlSha256:r2.rtl,cells:r2.cells,area:r2.area,depth:r2.depth,wns:r2.wns,fmax:r2.fmax},currentRtlSha256:cs,
+          formal:formal&&formalSentSv===sv?{depth:formal.depth,perProperty:formalPerProp,properties:formal.properties}:null};
+        try{
+          const r=await fetch('http://127.0.0.1:8765/review',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+          const d=await r.json();
+          if(!r.ok||!d.markdown)throw Error(d.error||'review failed');
+          downloadText('review.md',d.markdown,'text/markdown');
+        }catch(e){warn.textContent=e.message;}
       });
       panel.querySelectorAll('[data-revbtn],[data-revdots]').forEach(b=>b.onclick=()=>{synthRev=+(b.dataset.revbtn??b.dataset.revdots);render();});
       on('DlGen',()=>downloadText('generic.v',synth.reports['generic.v'],'text/plain'));
