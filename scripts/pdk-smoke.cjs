@@ -46,7 +46,7 @@ function toBsim4Deck(deck, node, libPath, corner = 'tt') {
   const suffix = isGf ? 'u' : '';
   return deck
     .replace(/^\.model nch.*\n\.model pch.*$/m, `.lib "${libPath}" ${section}`)
-    .replace(/^(M\d+) (.+?) ([np])ch w=(\S+)u l=(\S+)u$/gm,
+    .replace(/^(M\w+) (.+?) ([np])ch w=(\S+)u l=(\S+)u$/gm,
       (_, id, pins, t, w, l) => `X${id} ${pins} ${t === 'n' ? nMod : pMod} W=${w}${suffix} L=${l}${suffix}`);
 }
 

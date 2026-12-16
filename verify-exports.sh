@@ -184,6 +184,17 @@ if command -v ngspice >/dev/null 2>&1; then
       });
       console.log("  ok  " + topo + " PVT sweep matches 45 single-corner runs");
     }
+    // The cascode estimates must describe the circuit that is drawn and exported.
+    for (const topo of ["folded", "telescopic"]) for (const node of ["sky130", "gf180", "n65", "n28"]) for (const l of [0.5, 1]) {
+      const s = ctx.icSkyOtaPreset();
+      ctx.icApplyNode(s, node); Object.assign(s.ota, {topo, l1: l, l2: l}); s.deviceModel = "sq";
+      const log = run(ctx.icOtaStbDeck(s)), tr = ctx.icParseTrace(fs.readFileSync(path.join(dir, "ic-stb.txt"), "utf8")), e = ctx.icEvaluateOta(s);
+      const off = {gainDb: tr.rows[0][1] - e.gainDb, gbwPct: 100 * (tr.unity / 1e6 / e.gbwMhz - 1), pmDeg: tr.pm - e.pmDeg, powerPct: 100 * (ctx.icMeasuredPower(log) / e.powerUw - 1)};
+      const triode = ctx.icParseOp(log).filter(d => Math.abs(d.vds) < Math.abs(d.vdsat)).map(d => d.name);
+      if (!(Math.abs(off.gainDb) < 3 && Math.abs(off.gbwPct) < 6 && Math.abs(off.pmDeg) < 8 && Math.abs(off.powerPct) < 5) || triode.length)
+        throw new Error([topo, node, l, JSON.stringify(off), "triode: " + triode].join(" "));
+    }
+    console.log("  ok  folded and telescopic estimates agree with ngspice on four processes");
   ' "$OUT" "$ROOT"
 else
   echo "  skip ngspice (not installed)"

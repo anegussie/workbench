@@ -1579,7 +1579,7 @@ suite('IC design OTA measurement workflow',async()=>{
       return r[1][1]===20&&r[3][1]===null&&icAlignTrace(c,d,1)[1][1]===3&&
         icAlignTrace(c,b,1)===null&&icAlignTrace(a,{...b,head:['frequency','foo','bar']},1)===null;
     }));
-    for(const [topo,n] of [['folded',8],['telescopic',8],['miller',5]]){
+    for(const [topo,n] of [['folded',10],['telescopic',8],['miller',5]]){
       await page.selectOption('#icOtaTopo',topo);
       check(topo+' renders the complete netlist',await page.locator('#icSvgOta [data-icdev]').count()===n);
     }
@@ -1858,7 +1858,7 @@ suite('IC design models and workspace', async () => {
       const modParsed=icParseSpiceModel('.model nfet_01v8 nmos (vth0=0.42 u0=350 toxe=4.1n)\n.model pfet_01v8 pmos (vth0=-0.46 kp=110u lambda=0.07)\n');
       return fDeck.includes('Folded-cascode OTA') && fDeck.includes('ic-noise.txt') && fDeck.includes('OP_BEGIN') &&
         pvtDeck.includes('45-Corner PVT Sweep') && pvtDeck.includes('altermod nch') &&
-        stb.includes('Lfb out inp 1e6') && stp.includes('Vfb inp out 0') &&
+        stb.includes('Lfb out inp 1e9') && stp.includes('Vfb inp out 0') &&
         trStep.stepMetrics && trStep.stepMetrics.overshootPct>5 && trStep.stepMetrics.slewVus>0 &&
         trBgr.bgrMetrics && trBgr.bgrMetrics.tcPpm>10 && trBgr.bgrMetrics.tcPpm<100 &&
         trSram.snmMetrics && trSram.snmMetrics.snmMv>400 && trSram.snmMetrics.mirror.length===5 &&
@@ -9376,7 +9376,7 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
       const cases = icPvtSpiceTb(s).split('.control\n')[1].split('destroy all').slice(0, 45), list = icCornerList(s);
       return cases.length === 45 && !/altermod \w+ \S+=\S+ \S+=/.test(cases.join('')) && cases.every((c, i) => {
         const v = icApplyCorner(s, list[i]).values, at = re => +c.match(re)?.[1], near = (a, b) => Math.abs(a - b) < 1e-3 * Math.abs(b);
-        return near(at(/alter Vdd = (\S+)/), v.vdd) && near(at(/alter Vcm = (\S+)/), v.vdd / 2) && near(at(/alter Vbc = (\S+)/), v.vdd * 0.45) &&
+        return near(at(/alter Vdd = (\S+)/), v.vdd) && near(at(/alter Vcm = (\S+)/), v.vdd / 2) && near(at(/alter Vddb = (\S+)/), v.vdd) &&
           near(at(/altermod nch vto=(\S+)/), v.vtn) && near(at(/altermod nch kp=(\S+)/), v.kn * 1e-6) &&
           near(at(/altermod pch vto=(\S+)/), -v.vtp) && near(at(/altermod pch kp=(\S+)/), v.kp * 1e-6) && +c.match(/set temp = (\S+)/)[1] === list[i].temp;
       });

@@ -34,7 +34,7 @@ function applyPdkToDeck(deck, node, pdkRoot, corner = 'TT') {
   if (!lib) throw Error('Missing '+node+' library for '+corner);
   const result = toBsim4Deck(deck,node,lib,corner);
   const section = result.match(/^\.lib ".+" (\S+)/m)?.[1];
-  if (!result.includes('.lib "' + lib + '" ') || /^\.model [np]ch\b|^M\d+\s/m.test(result) || !/^XM\d+\s/m.test(result))
+  if (!result.includes('.lib "' + lib + '" ') || /^\.model [np]ch\b|^M\w+\s/m.test(result) || !/^XM\d+\s/m.test(result))
     throw Error('Incomplete PDK substitution for '+corner);
   return result.replace(/^\* Level 1.*$/m,'* PDK '+node+' · '+section);
 }

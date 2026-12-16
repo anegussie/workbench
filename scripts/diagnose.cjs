@@ -38,7 +38,7 @@ function diagnoseNgspice(text) {
       severity: 'error',
       summary: 'DC operating point failed to converge.',
       fixes: [
-        'Use closed-loop DC feedback (Lfb=1e6, Cinj=1e6) instead of open-loop high-gain OTA biasing',
+        'Use closed-loop DC feedback (Lfb=1e9, Cinj=1e6) instead of open-loop high-gain OTA biasing',
         'Add .nodeset v(out)=VDD/2 and .options itl1=500 gminsteps=20'
       ]
     });

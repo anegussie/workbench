@@ -643,9 +643,10 @@ function icSpiceNetlist(s,circuit){
 }
 // Loop gain with the feedback closed at DC, so every corner keeps a valid operating point.
 function icLoopProbe(s){ return ['folded','telescopic','telescope'].includes(s.ota.topo)?'-v(out)/v(inn)':'-v(out)/v(inp)'; }
+// The 1 GH choke stays far above a cascode output resistance even at 10 Hz.
 function icOtaStbDeck(s){
   const base=icReferenceDeck(s,'ota'), s1=['folded','telescopic','telescope'].includes(s.ota.topo);
-  const fb=s1?'Vref inp vcm dc 0\nLfb out inn 1e6\nCinj inn acsrc 1e6\nVac acsrc 0 ac 1':'Vref inn vcm dc 0\nLfb out inp 1e6\nCinj inp acsrc 1e6\nVac acsrc 0 ac 1';
+  const fb=s1?'Vref inp vcm dc 0\nLfb out inn 1e9\nCinj inn acsrc 1e6\nVac acsrc 0 ac 1':'Vref inn vcm dc 0\nLfb out inp 1e9\nCinj inp acsrc 1e6\nVac acsrc 0 ac 1';
   return '* Closed-loop DC-feedback AC stability (STB) testbench\n'+
     base.replace(/^Vin .*\nVref .*$/m,fb).replace(/\.end\s*$/,'.control\nset wr_singlescale\nset wr_vecnames\nop\n'+icOpCommands(base).join('\n')+'\nac dec 20 10 1g\nlet loop_t = '+icLoopProbe(s)+'\nlet gain_db = db(loop_t)\nlet phase_deg = 180/pi*ph(loop_t)\nwrdata ic-stb.txt gain_db phase_deg\nquit\n.endc\n.end\n');
 }
@@ -695,7 +696,7 @@ function icPdkSpiceTb(s,circuit='mos'){
   // inspect its expanded subcircuits and bind those probes.
   return (kit.prefix==='X'?deck.replace(/^print @m\d+.*$/gmi,''):deck).replace(/^\* Level 1.*$/m,'* Process '+(s.node||'custom')+' | '+kit.section+' | replace $PDK_ROOT with the local path')
     .replace(/^\.model nch.*\n\.model pch.*$/m,()=>'.lib "'+kit.lib+'" '+kit.section)
-    .replace(/^(M\d+) (.+?) ([np])ch w=(\S+)u l=(\S+)u$/gm,(_,id,pins,type,w,l)=>
+    .replace(/^(M\w+) (.+?) ([np])ch w=(\S+)u l=(\S+)u$/gm,(_,id,pins,type,w,l)=>
       (kit.prefix==='X'?'X':'')+id+' '+pins+' '+kit[type]+' W='+w+suffix+' L='+l+suffix);
 }
 function icXschemExport(s,circuit,pdkMode=false){
@@ -1022,8 +1023,8 @@ function icInspectorHtml(s,name,op){
 function icOtaSchematicSvg(s,op,interactive=false){
   const o=s.ota,m=o.topo==='miller',f=o.topo==='folded';
   // Columns list devices connected vertically. Identical pin labels share a net.
-  const columns=m?[[3,1],[4,2],[5]]:f?[[3,1],[4,2],[5,7],[6,8]]:[[7,5,3,1],[8,6,4,2]];
-  const h=m||f?330:450,dx=f?168:m?206:250,x0=f?76:m?96:170;
+  const columns=m?[[3,1],[4,2],[5]]:f?[[3,1],[4,2],[5,9,7],[6,10,8]]:[[7,5,3,1],[8,6,4,2]];
+  const h=m?330:450,dx=f?168:m?206:250,x0=f?76:m?96:170;
   const devices=icOtaDevices(s);
   const line=d=>'<path d="'+d+'" stroke="#93afbe" fill="none" stroke-width="1.8"/>';
   const label=(x,y,t,c='#c4d6e3',a='start')=>'<text x="'+x+'" y="'+y+'" text-anchor="'+a+'" fill="'+c+'">'+t+'</text>';
@@ -1032,7 +1033,7 @@ function icOtaSchematicSvg(s,op,interactive=false){
   const vddEnd=x0+dx*(m?2:1),low=h-83;
   body+=line('M'+x0+' 25H'+vddEnd)+pin(x0,12,'vdd');
   columns.forEach((col,i)=>{
-    const x=x0+i*dx,step=(low-25)/columns[0].length;
+    const x=x0+i*dx,step=(low-25)/(m?2:col.length);
     body+=line('M'+x+' 25V'+(25+step*col.length));
     if(f&&i>1)body+=pin(x,22,'fn'+(i-1));
     col.forEach((num,j)=>{
@@ -1521,22 +1522,15 @@ function icStudyPoint(k,a,b,s){
 const icMosStudies=new Set(['folded','telescope','mirror','cmos','ldo','sram','comparator','bandgap','flop','lc']);
 function icStudyDeck(k,a,b,s,mode='ideal'){
   const p=s.values,v=p.vdd,f=p.freq,metric=icStudyPoint(k,a,b,s);
+  if(mode==='mos'&&['folded','telescope'].includes(k))
+    return icReferenceDeck({...s,ota:{...s.ota,topo:k==='folded'?k:'telescopic',cl:k==='folded'?b:1}},'ota').replace(/^\.op[\s\S]*/m,
+      ['.control','set wr_singlescale','set wr_vecnames','op','ac dec 20 10 1g','let gain_db=db(v(out))','let phase_deg=180/pi*ph(v(out))','wrdata ic-wave.txt gain_db phase_deg','quit','.endc','.end',''].join('\n'));
   if(mode==='mos'&&icMosStudies.has(k)){
     const hdr=['* '+icStudies[k][1]+' - transistor-level MOSFET deck',
       '.model nch nmos (level=1 vto='+p.vtn+' kp='+(p.kn*1e-6).toExponential(3)+' lambda='+p.lambda+' cgso=2e-10 cgdo=2e-10)',
       '.model pch pmos (level=1 vto=-'+p.vtp+' kp='+(p.kp*1e-6).toExponential(3)+' lambda='+p.lambda+' cgso=2e-10 cgdo=2e-10)',
       'Vdd vdd 0 '+v,'.temp '+p.temp];
     const mos={
-      folded:['Vcm vcm 0 '+(v/2).toFixed(3),'Vin inp vcm dc 0 ac 1','Vref inn vcm dc 0','Vbp vbp 0 '+(v-p.vtp-.25).toFixed(3),'Vbc vbc 0 '+(v*.45).toFixed(3),'Itail tail 0 '+s.ota.itail+'u',
-        'M1 fn1 inp tail 0 nch w='+s.ota.w1+'u l='+s.ota.l1+'u','M2 fn2 inn tail 0 nch w='+s.ota.w1+'u l='+s.ota.l1+'u',
-        'M3 fn1 vbp vdd vdd pch w='+s.ota.w2+'u l='+s.ota.l2+'u','M4 fn2 vbp vdd vdd pch w='+s.ota.w2+'u l='+s.ota.l2+'u',
-        'M5 d1 vbc fn1 vdd pch w='+s.ota.w2+'u l='+s.ota.l2+'u','M6 out vbc fn2 vdd pch w='+s.ota.w2+'u l='+s.ota.l2+'u',
-        'M7 d1 d1 0 0 nch w='+s.ota.w1+'u l='+s.ota.l1+'u','M8 out d1 0 0 nch w='+s.ota.w1+'u l='+s.ota.l1+'u','Cl out 0 '+b+'p'],
-      telescope:['Vcm vcm 0 '+(v/2).toFixed(3),'Vin inp vcm dc 0 ac 1','Vref inn vcm dc 0','Vbn vbn 0 '+(v*.65).toFixed(3),'Vbp vbp 0 '+(v*.35).toFixed(3),'Itail tail 0 '+s.ota.itail+'u',
-        'M1 n1 inp tail 0 nch w='+s.ota.w1+'u l='+s.ota.l1+'u','M2 n2 inn tail 0 nch w='+s.ota.w1+'u l='+s.ota.l1+'u',
-        'M3 d1 vbn n1 0 nch w='+s.ota.w1+'u l='+s.ota.l1+'u','M4 out vbn n2 0 nch w='+s.ota.w1+'u l='+s.ota.l1+'u',
-        'M5 p1 d1 vdd vdd pch w='+s.ota.w2+'u l='+s.ota.l2+'u','M6 p2 d1 vdd vdd pch w='+s.ota.w2+'u l='+s.ota.l2+'u',
-        'M7 d1 vbp p1 vdd pch w='+s.ota.w2+'u l='+s.ota.l2+'u','M8 out vbp p2 vdd pch w='+s.ota.w2+'u l='+s.ota.l2+'u','Cl out 0 1p'],
       mirror:['Iref vdd g '+a+'u','Vd out 0 '+(v/2).toFixed(3),'M1 g g 0 0 nch w='+p.w+'u l='+p.l+'u','M2 out g 0 0 nch w='+(p.w*b).toFixed(2)+'u l='+p.l+'u'],
       cmos:['Vin in 0 pulse(0 '+v+' 0 10p 10p 1n 2n)','Mn out in 0 0 nch w='+p.w+'u l='+p.l+'u','Mp out in vdd vdd pch w='+(p.w*2).toFixed(2)+'u l='+p.l+'u','Cl out 0 '+b+'f'],
       ldo:['Vref ref 0 '+(v*0.6).toFixed(3),'Eea gate 0 out ref 200','Mpass out gate vdd vdd pch w=200u l='+p.l+'u','Iload out 0 '+a+'m','Cout out 0 1u'],
@@ -1556,10 +1550,9 @@ function icStudyDeck(k,a,b,s,mode='ideal'){
       lc:['* Cross-coupled NMOS LC VCO startup','L1 vdd out '+a/2+'n','L2 vdd outb '+a/2+'n','C1 out outb '+b+'p ic=0.2','R1 out outb 2k',
         'M1 out outb tail 0 nch w='+(p.w*3).toFixed(2)+'u l='+p.l+'u','M2 outb out tail 0 nch w='+(p.w*3).toFixed(2)+'u l='+p.l+'u','Itail tail 0 1m']
     }[k];
-    const isAc=['folded','telescope'].includes(k), isTr=['cmos','comparator','flop','lc'].includes(k);
-    const an=isAc?'ac dec 20 10 1g':k==='sram'?'dc Vin 0 '+v+' '+(v/100).toFixed(4):k==='bandgap'?'dc temp -40 125 5':isTr?(k==='lc'?'tran 10p 15n uic':'tran 10p 4n'):'dc Vdd '+(v*0.8).toFixed(3)+' '+v+' '+(v*0.02).toFixed(4);
-    const out=isAc?['let gain_db=db(v(out))','let phase_deg=180/pi*ph(v(out))','wrdata ic-wave.txt gain_db phase_deg']:
-      k==='mirror'?['let output_v=i(vd)','wrdata ic-wave.txt output_v']:['let output_v=v(out)','wrdata ic-wave.txt output_v'];
+    const isTr=['cmos','comparator','flop','lc'].includes(k);
+    const an=k==='sram'?'dc Vin 0 '+v+' '+(v/100).toFixed(4):k==='bandgap'?'dc temp -40 125 5':isTr?(k==='lc'?'tran 10p 15n uic':'tran 10p 4n'):'dc Vdd '+(v*0.8).toFixed(3)+' '+v+' '+(v*0.02).toFixed(4);
+    const out=k==='mirror'?['let output_v=i(vd)','wrdata ic-wave.txt output_v']:['let output_v=v(out)','wrdata ic-wave.txt output_v'];
     return [...hdr,...mos,'.control','set wr_singlescale','set wr_vecnames','op',an,...out,'quit','.endc','.end',''].join('\n');
   }
   const step='Vin in 0 pulse(0 '+v+' 0 1p 1p 5n 10n)',ac='Vin in 0 ac 1',ramp='Vin in 0 pulse(0 '+v+' 0 10n 10n 1n 30n)';
