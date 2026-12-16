@@ -837,6 +837,59 @@ body:has(#cpu-view:not([style*="display: none"]) .dg-studio){overflow:hidden}
 .sch-limit[data-status=warn]{stroke:#f2b63c}
 .sch-canvas [data-part]{pointer-events:bounding-box}
 .sch-pick{fill:#39d2c01f;stroke:#39d2c0;stroke-width:2;vector-effect:non-scaling-stroke;pointer-events:none}
+.menu{position:relative;display:inline-block}
+.menu>summary{list-style:none;cursor:pointer;padding:7px 11px;border:1px solid var(--border);border-radius:6px;background:var(--bg2);color:var(--text);font-size:13px;font-weight:600;white-space:nowrap}
+.menu>summary::-webkit-details-marker{display:none}
+.ic-title .menu>summary>span,.menu>summary>span{margin:0;flex:none;font-size:11px;color:inherit}
+.menu[open]>summary,.menu>summary:hover{border-color:var(--cyan)}
+.menu>div{position:absolute;z-index:20;right:0;top:calc(100% + 5px);display:grid;min-width:230px;padding:6px;background:var(--bg2);border:1px solid var(--border);border-radius:8px;box-shadow:0 10px 28px #0007}
+.menu.flip>div{right:auto;left:0}
+.menu>div button{text-align:left;background:none;border-color:transparent;font-weight:500;white-space:nowrap}
+.menu>div button:hover:not(:disabled){background:var(--bg);border-color:var(--border)}
+.menu>div small{padding:4px 10px;color:var(--muted)}
+.pb-badge.pb-badge.est{background:none;border-style:dashed}
+.ic-stages{display:flex;gap:4px;overflow-x:auto;border-bottom:1px solid var(--border);margin-bottom:12px;scrollbar-width:thin}
+.ic-stages button{background:none;border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--muted);padding:9px 14px;font-size:14px;white-space:nowrap}
+.ic-stages button:hover{color:var(--text)}
+.ic-stages button[aria-current]{color:var(--cyan);border-bottom-color:var(--cyan)}
+.ic-stages button:last-child{margin-left:auto}
+.ic-stages [data-mark]{margin-left:7px;font-size:11px;font-weight:600;color:var(--muted)}
+.ic-stages [data-open]{color:var(--orange)}
+.ic-dock-tabs .ic-next{margin-left:auto;color:var(--cyan)}
+.ic-gate{list-style:none;margin:0;padding:0}
+.ic-gate li{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;padding:9px 0;border-top:1px solid var(--border)}
+.ic-gate li:first-child{border-top:0}
+.ic-gate li>b{flex:0 0 92px;font-size:12px;color:var(--muted)}
+.ic-gate [data-state=open]>b{color:var(--orange)}.ic-gate [data-state=accepted]>b{color:#e3b341}
+.ic-gate li>span{flex:1 1 260px;min-width:0;overflow-wrap:anywhere}.ic-gate small{display:block;color:var(--muted)}
+.ic-gate form{display:flex;flex:1 1 100%;gap:8px}.ic-gate form input{flex:1;min-width:0}
+.ic-review h4{margin:20px 0 4px}
+.ic-strip{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+@media(max-width:760px){.ic-strip{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}.ic-strip button{flex:none}}
+.ic-strip button{display:flex;align-items:baseline;gap:7px;padding:5px 9px;font-size:12px;font-weight:500;background:var(--bg2)}
+.ic-strip b{font-variant-numeric:tabular-nums}
+.ic-strip small{color:var(--muted)}
+.ic-strip [data-status=fail]{border-color:#da3633}.ic-strip [data-status=warn]{border-color:#d29922}
+.ic-dock{margin-top:12px;border:var(--edge);border-radius:8px;background:var(--bg);padding:4px 12px 12px;min-width:0}
+.ic-dock-tabs{display:flex;gap:4px;border-bottom:1px solid var(--border);margin:0 -12px 10px;padding:0 8px}
+.ic-dock-tabs button{background:none;border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--muted);padding:9px 10px}
+.ic-dock-tabs [aria-selected=true]{color:var(--text);border-bottom-color:var(--cyan)}
+.ic-dock .sch-problems{margin:0;padding:0;border:0;background:none}.ic-dock .sch-problems h4{display:none}
+.ic-dock p{margin:6px 0}
+.ic-specs-head{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:10px;margin:12px 0 16px}
+.ic-specs-head label{display:grid;gap:5px;font-size:12px;color:var(--muted)}
+.ic-specs-head :is(input,select){width:100%;min-width:0}
+.ic-limit{display:inline-flex;align-items:center;gap:6px}
+.ic-limit input{width:84px;flex:none;text-align:right;padding:5px 8px}
+.ic-dock form{flex-wrap:nowrap}.ic-dock form input{flex:0 1 340px;min-width:0}.ic-dock form button{flex:none}
+.ic-dock h4{margin:16px 0 8px}
+.ic-limit small{min-width:44px;text-align:left;color:var(--muted)}
+.resume{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:16px;margin:16px 0 4px;background:var(--bg2);border:1px solid var(--border);border-radius:8px}
+.resume>div{flex:1 1 240px;display:grid;gap:3px}.resume strong{font-size:18px}.resume :is(small,span){color:var(--muted)}
+.start-screen{margin:16px 0}
+.start-screen>p{color:var(--muted);margin:0 0 4px;max-width:70ch}
+.start-screen .start-blocks{grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr))}
+.landing-head h2{margin-right:auto}
 .sch-host{container-type:inline-size}
 .sch-work{display:grid;grid-template-columns:minmax(0,1fr) 222px;gap:12px;margin-top:10px}
 .sch-work .sch-stage{margin-top:0}
@@ -928,7 +981,7 @@ body[data-theme=light] .sch-plot-wrap svg{background:#0b1219;border-radius:6px}
 .pb-proj-bar label{flex:1 1 160px;min-width:120px}
 .pb-proj-bar .pb-proj-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .pb-nav{display:flex;flex-wrap:wrap;gap:6px 14px;margin:12px 0;padding:8px 12px;background:var(--bg2);border:var(--edge);border-radius:10px;align-items:center}
-.pb-nav-grp{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.pb-nav-grp:not([hidden]){display:flex;align-items:center;gap:4px;flex-wrap:wrap}
 .pb-nav-grp small{color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:.06em;margin-right:2px;font-weight:600}
 .pb-nav-grp button{background:transparent;border-color:transparent;color:var(--muted);font-weight:550;padding:5px 9px;font-size:12.5px}
 .pb-badge{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:99px;font-size:11.5px;font-weight:600;white-space:nowrap}
@@ -1202,11 +1255,13 @@ button.legend-item:hover,button.legend-item[aria-pressed=true]{border-color:var(
   .bench[aria-hidden=false],.reference-view[aria-hidden=false]{display:grid!important;grid-template-columns:195px minmax(0,1fr);column-gap:16px;align-items:start}
   .reference-view>h2,.bench>.ic-title,.bench>.setup{grid-column:1/-1}
   .bench>:not(.ic-title,.setup,.pb-nav){grid-column:2}
+  .bench>.ic-stages{grid-column:1/-1;grid-row:3}
   .bench .task-picker{display:none}
   .bench .pb-nav{grid-column:1;grid-row:3/span 8;position:sticky;top:calc(var(--bar) + 10px);display:block;
     margin:0;padding:0 8px 8px 0;max-height:calc(100dvh - var(--bar) - 24px);overflow:auto;border:0;
     border-right:1px solid var(--border);background:none;border-radius:0;scrollbar-width:thin}
-  .bench .pb-nav-grp{display:grid;gap:1px}
+  .bench>.ic-stages~.pb-nav{grid-row:4/span 9}
+  .bench .pb-nav-grp:not([hidden]){display:grid;gap:1px}
   .pb-nav-grp button{text-align:left;padding:6px 9px;font-size:13px;white-space:normal}
   .pb-nav-grp small{padding:12px 10px 5px}
   .bench .pb-nav button[aria-pressed=true]{color:var(--cyan);background:#173936}
@@ -1612,7 +1667,7 @@ body[data-theme=light] .flag{color:var(--text)}
   <details id="actions"><summary aria-label="Actions and help" title="Actions and help">•••</summary>
     <div class="flyout">
       <label class="startup">Open on startup
-        <select id="startup" aria-label="Startup page"><option value="table">Periodic table</option><option value="home">Home</option><option value="resume">Last workspace</option></select>
+        <select id="startup" aria-label="Startup page"><option value="home">Home</option><option value="resume">Last workspace</option><option value="table">Periodic table</option></select>
       </label>
       <button id="openVerification">Project verification</button>
       <button id="tableFull">Toggle full screen</button>
@@ -1638,34 +1693,31 @@ body[data-theme=light] .flag{color:var(--text)}
   <div id="navGrip" role="separator" aria-label="Navigation width" aria-orientation="vertical" tabindex="0"></div>
   <div class="tab" role="tab" aria-selected="false" tabindex="-1" data-tab="home" title="Home" aria-label="Home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10L12 3L21 10V21H15V14H9V21H3Z"/></svg><span>Home</span></div>
   <div class="tab" role="tab" aria-selected="false" tabindex="-1" data-tab="projects" title="Projects" aria-label="Projects"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6H10L12 8H21V20H3ZM3 11H21"/></svg><span>Projects</span></div>
-  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="tools" title="Calculators" aria-label="Calculators"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2h14v20H5z M8 6h8v3H8z M9 13h.1 M15 13h.1 M9 17h.1 M15 17h.1"/></svg><span>Calculators</span></div>
-  <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="learn" title="Engineering Academy" aria-label="Engineering Academy"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 9l10-5 10 5-10 5-10-5z M6 11.5v5.5c0 1.5 2.7 3 6 3s6-1.5 6-3v-5.5"/></svg><span>Academy</span></div>
-  <button class="nav-label" aria-controls="nav-science" aria-expanded="true">Scientific reference</button>
-  <div id="nav-science" class="nav-items" role="presentation">
+  <button class="nav-label" aria-controls="nav-chip" aria-expanded="true">Chip design</button>
+  <div id="nav-chip" class="nav-items" role="presentation">
+    <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="ic" title="IC Design" aria-label="IC Design"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5z M9 9h6v6H9z M8 2v3m4-3v3m4-3v3M8 19v3m4-3v3m4-3v3M2 8h3m-3 4h3m-3 4h3M19 8h3m-3 4h3m-3 4h3"/></svg><span>IC Design</span></div>
+    <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="cpu" title="CPU Design" aria-label="CPU Design"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 9h6v6H9z M9 2v4m6-4v4M9 18v4m6-4v4M2 9h4m-4 6h4M18 9h4m-4 6h4"/></svg><span>CPU Design</span></div>
+    <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="studio" title="Schematic Studio" aria-label="Schematic Studio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h4l2-3 4 6 2-3h4v7M15 13h9m-9 4h9m-4 0v4H4V6"/><circle cx="4" cy="13" r="3"/></svg><span>Schematic Studio</span></div>
+  </div>
+  <button class="nav-label" aria-controls="nav-system" aria-expanded="true">Board &amp; system</button>
+  <div id="nav-system" class="nav-items" role="presentation">
+    <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="ana" title="Board Analog" aria-label="Board Analog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5l15 7-15 7V5zM7 9.5h3M8.5 8v3M7 14.5h3M19 12h3"/></svg><span>Board Analog</span></div>
+    <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="pcb" title="PCB Design" aria-label="PCB Design"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M2 9h5l3 3h5M22 16h-6l-2 2H9M14 3v4"/><circle cx="16" cy="12" r="1.6"/><circle cx="14" cy="8" r="1.4"/><circle cx="7" cy="18" r="1.5"/></svg><span>PCB Design</span></div>
+    <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="dsp" title="DSP Design" aria-label="DSP Design"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h3l2.5-7 4 14 3-10 2.5 5 2-2h3"/></svg><span>DSP Design</span></div>
+    <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="ant" title="Antenna & RF" aria-label="Antenna & RF"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V8M7 20h10M12 8l-4-4M12 8l4-4M5 10a9 9 0 0 1 0-6M19 10a9 9 0 0 0 0-6"/></svg><span>Antenna & RF</span></div>
+  </div>
+  <button class="nav-label" aria-controls="nav-reference" aria-expanded="true">Reference</button>
+  <div id="nav-reference" class="nav-items" role="presentation">
+    <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="tools" title="Calculators" aria-label="Calculators"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2h14v20H5z M8 6h8v3H8z M9 13h.1 M15 13h.1 M9 17h.1 M15 17h.1"/></svg><span>Calculators</span></div>
+    <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="learn" title="Engineering Academy" aria-label="Engineering Academy"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 9l10-5 10 5-10 5-10-5z M6 11.5v5.5c0 1.5 2.7 3 6 3s6-1.5 6-3v-5.5"/></svg><span>Academy</span></div>
     <div class="tab active" role="tab" aria-selected="true" tabindex="0" data-tab="table" title="Periodic table" aria-label="Periodic table"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h5v5H3z M16 5h5v5h-5z M3 14h5v5H3z M10 14h4v5h-4z M16 14h5v5h-5z"/></svg><span>Periodic table</span></div>
     <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="trends" title="Periodic trends" aria-label="Periodic trends"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v17h18 M6 14l5-6 4 3 6-7"/></svg><span>Periodic trends</span></div>
     <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="chem" title="Chemistry" aria-label="Chemistry"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6 M10 3v7L4 19q-1 2 2 2h12q3 0 2-2l-6-9V3 M8 14h8"/></svg><span>Chemistry</span></div>
     <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="phys" title="Physics" aria-label="Physics"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12h.1 M4 4C-2 10 14 26 20 20S10-2 4 4 M20 4C14-2-2 14 4 20S26 10 20 4"/></svg><span>Physics</span></div>
     <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="data" title="Element database" aria-label="Element database"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3z M3 9h18 M3 14h18 M9 4v16"/></svg><span>Element database</span></div>
-  </div>
-  <button class="nav-label" aria-controls="nav-materials" aria-expanded="true">Materials & shop</button>
-  <div id="nav-materials" class="nav-items" role="presentation">
     <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="mats" title="Material database" aria-label="Material database"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5"/></svg><span>Material database</span></div>
     <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="eng" title="Material selection" aria-label="Material selection"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19L17 6l2 2L6 21z M3 6l3-3 4 4-3 3z M14 17l3-3 4 4-3 3z"/></svg><span>Material selection</span></div>
     <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="shop" title="Shop floor" aria-label="Shop floor"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5a5 5 0 0 0-5 6L3 17a2.8 2.8 0 0 0 4 4l6-6a5 5 0 0 0 6-7l-4 4-3-3 4-4z"/></svg><span>Shop floor</span></div>
-  </div>
-  <button class="nav-label" aria-controls="nav-electronics" aria-expanded="true">Electronics</button>
-  <div id="nav-electronics" class="nav-items" role="presentation">
-    <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="studio" title="Schematic Studio" aria-label="Schematic Studio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h4l2-3 4 6 2-3h4v7M15 13h9m-9 4h9m-4 0v4H4V6"/><circle cx="4" cy="13" r="3"/></svg><span>Schematic Studio</span></div>
-    <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="ana" title="Analog design" aria-label="Analog design"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5l15 7-15 7V5zM7 9.5h3M8.5 8v3M7 14.5h3M19 12h3"/></svg><span>Analog design</span></div>
-    <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="ic" title="IC Design" aria-label="IC Design"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5z M9 9h6v6H9z M8 2v3m4-3v3m4-3v3M8 19v3m4-3v3m4-3v3M2 8h3m-3 4h3m-3 4h3M19 8h3m-3 4h3m-3 4h3"/></svg><span>IC Design</span></div>
-    <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="cpu" title="CPU Design" aria-label="CPU Design"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 9h6v6H9z M9 2v4m6-4v4M9 18v4m6-4v4M2 9h4m-4 6h4M18 9h4m-4 6h4"/></svg><span>CPU Design</span></div>
-    <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="pcb" title="PCB Design" aria-label="PCB Design"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M2 9h5l3 3h5M22 16h-6l-2 2H9M14 3v4"/><circle cx="16" cy="12" r="1.6"/><circle cx="14" cy="8" r="1.4"/><circle cx="7" cy="18" r="1.5"/></svg><span>PCB Design</span></div>
-  </div>
-  <button class="nav-label" aria-controls="nav-signals" aria-expanded="true">Signals & RF</button>
-  <div id="nav-signals" class="nav-items" role="presentation">
-    <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="dsp" title="DSP Design" aria-label="DSP Design"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h3l2.5-7 4 14 3-10 2.5 5 2-2h3"/></svg><span>DSP Design</span></div>
-    <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="ant" title="Antenna & RF" aria-label="Antenna & RF"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V8M7 20h10M12 8l-4-4M12 8l4-4M5 10a9 9 0 0 1 0-6M19 10a9 9 0 0 0 0-6"/></svg><span>Antenna & RF</span></div>
   </div>
 </div>
 
@@ -1810,6 +1862,7 @@ body[data-theme=light] .flag{color:var(--text)}
 <div id="dp" role="dialog" aria-modal="true" aria-label="Element dossier"><div id="dc"><button class="cb" id="closeDetail" title="Close dossier" aria-label="Close dossier">&times;</button><div id="db"></div></div></div>
 <script src="elements.js"></script>
 <script src="workbench/ic.js"></script>
+<script src="workbench/flow.js"></script>
 <script src="workbench/cpuisa.js"></script>
 <script src="workbench/cpurtl.js"></script>
 <script src="workbench/cpulab.js"></script>
@@ -1850,7 +1903,7 @@ const BY_Z = new Map(), BY_S = new Map();
 function ELEMENTS_SAFE(){ return (typeof ELEMENTS === 'undefined' || !ELEMENTS) ? [] : ELEMENTS; }
 function PROPS_SAFE(){ return (typeof PROPS === 'undefined' || !PROPS) ? {} : PROPS; }
 function elByZ(z){ return BY_Z.get(z); }
-const TABS = ['home', 'projects', 'tools', 'learn', 'table', 'trends', 'chem', 'phys', 'data', 'mats', 'eng', 'shop', 'studio', 'ana', 'ic', 'cpu', 'pcb', 'dsp', 'ant'];
+const TABS = ['home', 'projects', 'ic', 'cpu', 'studio', 'ana', 'pcb', 'dsp', 'ant', 'tools', 'learn', 'table', 'trends', 'chem', 'phys', 'data', 'mats', 'eng', 'shop'];
 const CAT_COLORS = {
   'alkali':'#ff746b','alkaline':'#ffb647','transition':'#729bff','post-transition':'#56ced7',
   'metalloid':'#66d995','nonmetal':'#48dfc3','halogen':'#b18aff','noble':'#eb8bff',
@@ -10206,16 +10259,21 @@ const icAnalogFields = {
 };
 Object.assign(icFields,icAnalogFields);
 const icModelKeys = ['vtn','vtp','kn','kp','lambda','slope','exponent','tcr'];
+const icDockHtml = '<div id="icDock"></div>';   // the schematic places it under the drawing, other pages at the end
 const icNavGroups = [
-  {group:'Overview',tasks:['dashboard','schematics','corners','library']},
-  {group:'Devices',tasks:['process','mos','sizing','noise','physics']},
-  {group:'Analog Blocks',tasks:['mirror','source','pair','ota','ldo']},
-  {group:'Digital & Physical',tasks:['power','timing','wire','em']},
-  {group:'Mixed-Signal & Export',tasks:['adc','pll','spice','results']}
+  {group:'Specs',tasks:['specs','dashboard','process']},
+  {group:'Design',tasks:['schematics','ota','ldo','pll','sizing','mos','library','mirror','source','pair']},
+  {group:'Simulate',tasks:['spice','results']},
+  {group:'Verify',tasks:['corners','noise','adc']},
+  {group:'Physical',tasks:['em','wire','timing','power']},
+  {group:'Review',tasks:['review']},
+  {group:'Reference',tasks:['physics']}
 ];
 const icTasks = {};
 function initIcTasks(){
 Object.assign(icTasks,{
+  specs:{label:'Specs',title:'Block specification',fields:[],axes:[],custom:true,note:'Every limit the block is judged against, with its worst estimated case and any simulated value.'},
+  review:{label:'Sign-off review',title:'Block sign-off review',fields:[],axes:[],custom:true,note:'What each stage still needs, what was accepted and why. Nothing here blocks work; it records the state of this design.'},
   process:{label:'PDK manager',title:'Process & device characterization',fields:[],axes:[],custom:true,note:'Local model references, voltage limits, routing and measured gm/ID sweeps.'},
   results:{label:'Results',title:'Simulation & timing review',fields:[],axes:[],custom:true,note:'Inspect simulator traces and timing paths locally.'},
   library:{label:'Circuit library',title:'Circuit design studies',fields:[],axes:[],custom:true,note:'Editable first-order models with reference testbenches.'},
@@ -10269,10 +10327,42 @@ const icDefaultLut = [
 ];
 function icDefaultEkv(){ return {n:1.35,ecrit:6.0,avt:4.0,abeta:1.5,gamma:0.67,kf:10,cox:8.5,fmin:10,fmax:1e7}; }
 function icDefaultCorners(){ return {active:'TT',vddTol:10,tMin:-40,tMax:125,dvth:0.06,muScale:0.15,trials:200,seed:4242,goal:95,variation:'both',ageVth:0,ageMu:0}; }
-function icDefaultOta(){ return {topo:'miller',itail:100,i2:120,w1:20,l1:0.5,w2:40,l2:0.5,cl:2.0,cc:0.8,rz:1.2,targetGbw:50,targetPm:60,targetGain:60,targetPower:500,parasitics:false}; }
+function icDefaultOta(){ return {topo:'miller',itail:100,i2:120,w1:20,l1:0.5,w2:40,l2:0.5,cl:2.0,cc:0.8,rz:1.2,targetGbw:50,targetPm:60,targetGain:60,targetPower:500,targetOffset:5,targetNoise:100,targetHead:0.15,parasitics:false}; }
 function icDefaultEm(){ return {jmax:[1.0,1.0,1.5,1.5,3.0],ccFactor:0.15,miller:1.5,repR:250,repCin:8,ocvPct:5}; }
 function icDefaultLdo(){ return {vin:1.8,vout:1.2,iload:50,iq:40,cout:2.2,esr:150,rpass:2.0,eaGainDb:55,eaPoleKhz:200,vbe0:680,vbeTc:-2.0,nRatio:8,r2r1:11.1,eaVosMv:1.5}; }
 function icDefaultPll(){ return {fref:25,ndiv:80,icp:100,kvco:120,fbw:500,pmTgt:55,vcoPn:-115,bits:12,csamp:2.0,ron:150,tsampNs:15,capMatchPct:0.1}; }
+// What the block is. An OTA keeps its limits in s.ota.target*, where the optimizer and CLI read them;
+// the other blocks keep theirs in s.limits. Each spec: name, unit, direction, default limit, value, fix.
+const icBlocks = {
+  ota:{label:'OTA',task:'ota'},
+  ldo:{label:'LDO regulator',task:'ldo',evaluate:s=>icEvaluateLdo(s),specs:{
+    ldoHead:['Dropout headroom','V',1,0.1,r=>r.headroomV,'Raise VIN or use a wider pass device'],
+    ldoPmFull:['Phase margin, full load','°',1,45,r=>r.pmFull,'Raise ESR or Cout, or move the error-amp pole up'],
+    ldoPmLight:['Phase margin, 10% load','°',1,45,r=>r.pmLight,'Raise ESR or Cout, or move the error-amp pole up'],
+    ldoPsrr:['PSRR at 100 kHz','dB',1,20,r=>r.psrrDb,'Raise error-amp gain or lower Cout'],
+    ldoEff:['Efficiency','%',1,60,r=>r.effPct,'Lower VIN or the quiescent current']}},
+  bgr:{label:'Bandgap reference',task:'ldo',evaluate:s=>icEvaluateLdo(s),specs:{
+    bgrTc:['Temperature coefficient','ppm/K',-1,50,r=>Math.abs(r.netTcPpm),'Trim R2/R1 toward zero net drift'],
+    bgrVos:['Reference error from amp offset','mV',-1,20,r=>r.vosErrMv,'Lower the amplifier offset or raise N']}},
+  pll:{label:'Charge-pump PLL',task:'pll',evaluate:s=>icEvaluatePll(s),specs:{
+    pllRatio:['fref / loop bandwidth','×',1,10,r=>r.gardnerRatio,'Lower the loop bandwidth or raise fref'],
+    pllJitter:['RMS jitter','ps',-1,5,r=>r.jitterPs,'Widen the loop or lower the VCO phase noise'],
+    pllLock:['Lock time','µs',-1,20,r=>r.lockUs,'Widen the loop bandwidth']}},
+  sar:{label:'SAR ADC',task:'pll',evaluate:s=>icEvaluatePll(s),specs:{
+    sarSettle:['Settling error','LSB',-1,0.5,r=>r.settleErrLsb,'Lower switch Ron or Cs, or lengthen acquisition'],
+    sarKtc:['kT/C noise','LSB',-1,0.5,r=>r.ktcUv/r.lsbUv,'Raise the sampling capacitor'],
+    sarDnl:['DNL (3σ)','LSB',-1,0.5,r=>r.dnl3SigLsb,'Improve unit-capacitor matching']}}
+};
+const icOtaLimits = {
+  gainDb:['OTA open-loop gain','dB',1,'targetGain'], gbwMhz:['OTA unity-gain BW','MHz',1,'targetGbw'], pmDeg:['OTA phase margin','°',1,'targetPm'],
+  sigVos3Mv:['Input-referred offset (3σ)','mV',-1,'targetOffset'], noiseUv:['Integrated noise (RMS)','µVrms',-1,'targetNoise'],
+  powerUw:['Quiescent power','µW',-1,'targetPower'], headMargin:['Saturation headroom','V',1,'targetHead']
+};
+function icBlockKind(s){ return Object.hasOwn(icBlocks,s.block) ? s.block : 'ota'; }
+function icLimits(s,kind=icBlockKind(s)){
+  const specs = icBlocks[kind].specs||{};
+  return Object.fromEntries(Object.entries(specs).map(([k,d])=>[k,s.limits?.[k]>0 && Number.isFinite(s.limits[k]) ? s.limits[k] : d[3]]));
+}
 function icDefaults(){
   return {version:2,values:Object.fromEntries(Object.entries(icFields).map(([k,f]) => [k,f[2]])),
     profile:'example',polarity:'n',layer:1,withVia:false,custom:null,
@@ -10361,6 +10451,7 @@ function icValidate(s){
   return {
     version,values,profile,polarity,layer,withVia,custom,
     ...icValidateLab(s),
+    block:icBlockKind(s), limits:Object.assign({},...Object.keys(icBlocks).map(k=>icLimits(s,k))),
     meta: s.meta && typeof s.meta.name==='string' ? {...s.meta} : {id:'ic-default',name:'Analog Reference Block',rev:'Rev A'},
     deviceModel: ['sq','ekv','lut'].includes(s.deviceModel) ? s.deviceModel : 'sq',
     ekv: {...icDefaultEkv(),...(s.ekv||{})},
@@ -10568,24 +10659,35 @@ function icCheckAll(s){
   const mk = (name,corner,calc,target,status,task,hint,spec)=>checks.push({name,corner,calc,target,status,task,hint,...spec});
   // Numeric form of an OTA spec: signed margin at the case that limits it.
   const spec = (key,hit,limit,unit,dir=1)=>({key,unit,dir,at:hit.c,margin:dir*(hit.r[key]-limit)});
-  const o = s.ota;
+  const o = {...icDefaultOta(),...s.ota}, kind = icBlockKind(s);
+  if(kind!=='ota'){
+    const block = icBlocks[kind], limits = icLimits(s,kind);
+    const cases = corners.map(c=>({c,r:block.evaluate(icApplyCorner(s,c))}));
+    for(const [key,[name,unit,dir,,value,hint]] of Object.entries(block.specs)){
+      const worst = cases.reduce((a,b)=>dir*(value(b.r)-value(a.r))<0?b:a), v = value(worst.r), limit = limits[key], margin = dir*(v-limit);
+      const u = unit==='°'?'':' ';
+      mk(name,icCondition(worst.c),icFmt(v)+u+unit,(dir>0?'≥ ':'≤ ')+icFmt(limit)+u+unit,margin<0?'fail':margin<0.1*limit?'warn':'pass',block.task,hint,
+        {key,unit,dir,at:worst.c,margin});
+    }
+  } else {
   mk('OTA open-loop gain',icCondition(worstGain.c),icFmt(worstGain.r.gainDb)+' dB','≥ '+o.targetGain+' dB',
     worstGain.r.gainDb<o.targetGain?'fail':worstGain.r.gainDb<o.targetGain+3?'warn':'pass','ota','Increase channel L or switch to folded cascode',spec('gainDb',worstGain,o.targetGain,'dB'));
   mk('OTA unity-gain BW',icCondition(worstGbw.c),icFmt(worstGbw.r.gbwMhz)+' MHz','≥ '+o.targetGbw+' MHz',
     worstGbw.r.gbwMhz<o.targetGbw?'fail':worstGbw.r.gbwMhz<o.targetGbw*1.1?'warn':'pass','ota','Increase input pair W1 or tail current',spec('gbwMhz',worstGbw,o.targetGbw,'MHz'));
   mk('OTA phase margin',icCondition(worstPm.c),icFmt(worstPm.r.pmDeg)+'°','≥ '+o.targetPm+'°',
     worstPm.r.pmDeg<o.targetPm?'fail':worstPm.r.pmDeg<o.targetPm+5?'warn':'pass','ota',o.topo==='miller'?'Increase CC, tune nulling RZ or boost stage-2 gm2':'Raise cascode gm or lower the GBW',spec('pmDeg',worstPm,o.targetPm,'°'));
-  mk('Input-referred offset (3σ)','TT / '+s.values.temp+'°C',icFmt(nomOta.sigVos3Mv)+' mV','≤ 5 mV',
-    nomOta.sigVos3Mv>5?'fail':nomOta.sigVos3Mv>4?'warn':'pass','noise','Increase input pair area W1·L1',spec('sigVos3Mv',otaCorners[0],5,'mV',-1));
-  mk('Integrated noise (RMS)','TT / '+s.values.temp+'°C',icFmt(nomOta.noiseUv)+' µVrms','≤ 100 µVrms',
-    nomOta.noiseUv>100?'fail':nomOta.noiseUv>85?'warn':'pass','noise','Raise gm1 or widen input pair to reduce 1/f',spec('noiseUv',otaCorners[0],100,'µVrms',-1));
+  mk('Input-referred offset (3σ)','TT / '+s.values.temp+'°C',icFmt(nomOta.sigVos3Mv)+' mV','≤ '+o.targetOffset+' mV',
+    nomOta.sigVos3Mv>o.targetOffset?'fail':nomOta.sigVos3Mv>0.8*o.targetOffset?'warn':'pass','noise','Increase input pair area W1·L1',spec('sigVos3Mv',otaCorners[0],o.targetOffset,'mV',-1));
+  mk('Integrated noise (RMS)','TT / '+s.values.temp+'°C',icFmt(nomOta.noiseUv)+' µVrms','≤ '+o.targetNoise+' µVrms',
+    nomOta.noiseUv>o.targetNoise?'fail':nomOta.noiseUv>0.85*o.targetNoise?'warn':'pass','noise','Raise gm1 or widen input pair to reduce 1/f',spec('noiseUv',otaCorners[0],o.targetNoise,'µVrms',-1));
   mk('Quiescent power',icCondition(worstPwr.c),icFmt(worstPwr.r.powerUw)+' µW','≤ '+o.targetPower+' µW',
     worstPwr.r.powerUw>o.targetPower?'fail':worstPwr.r.powerUw>o.targetPower*0.85?'warn':'pass','ota','Reduce Itail or stage-2 bias current',spec('powerUw',worstPwr,o.targetPower,'µW',-1));
-  mk('Saturation headroom',icCondition(worstHead.c),icFmt(worstHead.r.headMargin)+' V','≥ 0.15 V',
-    worstHead.r.headMargin<0.15?'fail':worstHead.r.headMargin<0.22?'warn':'pass','corners','Reduce Vov or widen input devices',spec('headMargin',worstHead,0.15,'V'));
+  mk('Saturation headroom',icCondition(worstHead.c),icFmt(worstHead.r.headMargin)+' V','≥ '+o.targetHead+' V',
+    worstHead.r.headMargin<o.targetHead?'fail':worstHead.r.headMargin<o.targetHead+0.07?'warn':'pass','corners','Reduce Vov or widen input devices',spec('headMargin',worstHead,o.targetHead,'V'));
+  }
   mk('Interconnect EM (M'+s.layer+')',s.values.temp+'°C',icFmt(emEv.jDc)+' mA/µm','≤ '+icFmt(emEv.jLim)+' mA/µm',
     emEv.jDc>emEv.jLim?'fail':emEv.jDc>emEv.jLim*0.85?'warn':'pass','em','Widen M'+s.layer+' to ≥ '+icFmt(emEv.minWidthEm)+' µm or move up a metal layer');
-  mk('STA setup / hold (OCV ±'+s.em.ocvPct+'%)','OCV worst',icFmt(emEv.setupOcv)+' / '+icFmt(emEv.holdOcv)+' ps','≥ 0 ps',
+  if(kind==='ota') mk('STA setup / hold (OCV ±'+s.em.ocvPct+'%)','OCV worst',icFmt(emEv.setupOcv)+' / '+icFmt(emEv.holdOcv)+' ps','≥ 0 ps',
     (emEv.setupOcv<0||emEv.holdOcv<0)?'fail':(emEv.setupOcv<30||emEv.holdOcv<15)?'warn':'pass','em','Adjust clock period, skew or buffer hold path');
   const summary = {
     pass:checks.filter(c=>c.status==='pass').length,
@@ -10879,6 +10981,8 @@ function icSaveStorage(){
       icProjects[idx].pinned = icPinned ? JSON.parse(JSON.stringify(icPinned)) : null;
     }
     projectFiles.setItem(icProjKey,JSON.stringify({activeId:icActiveProjId,projects:icProjects}));
+    if(typeof icRefreshFrame==='function') icRefreshFrame();
+    if(typeof WorkbenchHub!=='undefined') WorkbenchHub.statusChanged();
     return true;
   }catch{ return false; }
 }
@@ -10889,7 +10993,7 @@ function icSwitchProject(id){
   icActiveProjId = pr.id;
   icState = icValidate(JSON.parse(JSON.stringify(pr.state)));
   icPinned = pr.pinned ? icValidate(JSON.parse(JSON.stringify(pr.pinned))) : null;
-  icViews.clear(); icSaveStorage(); renderIC();
+  icViews.clear(); icSelDev = icSpecPick = ''; icSaveStorage(); renderIC();
 }
 function icCreateProject(fn){
   icSaveStorage();
@@ -10899,7 +11003,7 @@ function icCreateProject(fn){
   icProjects.push({id, state:s, pinned:null});
   icActiveProjId = id;
   icState = icValidate(JSON.parse(JSON.stringify(s)));
-  icPinned = null; icViews.clear(); icSaveStorage(); renderIC();
+  icPinned = null; icViews.clear(); icSelDev = icSpecPick = ''; icSaveStorage(); renderIC();
 }
 function icCloneRev(){
   icSaveStorage();
@@ -10912,7 +11016,7 @@ function icCloneRev(){
   icProjects.push({id, state:s, pinned:snap});
   icActiveProjId = id;
   icState = icValidate(JSON.parse(JSON.stringify(s)));
-  icPinned = snap; icViews.clear(); icSaveStorage(); renderIC();
+  icPinned = snap; icViews.clear(); icSelDev = icSpecPick = ''; icSaveStorage(); renderIC();
 }
 // Store sweep choices apart from process inputs. Each tool has its own axes.
 const icViews = new Map();
@@ -11023,7 +11127,7 @@ function icSchematic(task,s,op){
 function renderIcDashboard(box,s){
   const rep = icCheckAll(s);
   const {checks,summary,otaCorners} = rep;
-  const nom = otaCorners[0].r;
+  const nom = otaCorners[0].r, isOta = icBlockKind(s)==='ota';
   box.innerHTML = '<div class="ic-box pb-wide">'+
     '<div class="ic-title"><h3>'+esc(s.meta.name)+' · '+esc(s.meta.rev)+'</h3>'+
     boardBadge('pass',summary.pass+' Pass')+' '+
@@ -11033,24 +11137,25 @@ function renderIcDashboard(box,s){
     '<div class="pb-kpi-grid">'+
       '<div class="pb-kpi"><small>Device Model</small><strong>'+({sq:'Square-Law',ekv:'All-Region EKV',lut:'PDK gm/ID LUT'}[s.deviceModel])+'</strong></div>'+
       '<div class="pb-kpi"><small>Nominal VDD / Temp</small><strong>'+s.values.vdd+' V · '+s.values.temp+' °C</strong></div>'+
-      '<div class="pb-kpi"><small>Nominal OTA Gain</small><strong>'+icFmt(nom.gainDb)+' dB</strong></div>'+
-      '<div class="pb-kpi"><small>Nominal GBW / PM</small><strong>'+icFmt(nom.gbwMhz)+' MHz · '+icFmt(nom.pmDeg)+'°</strong></div>'+
+      (isOta?'<div class="pb-kpi"><small>Nominal OTA Gain</small><strong>'+icFmt(nom.gainDb)+' dB</strong></div>'+
+      '<div class="pb-kpi"><small>Nominal GBW / PM</small><strong>'+icFmt(nom.gbwMhz)+' MHz · '+icFmt(nom.pmDeg)+'°</strong></div>':
+      '<div class="pb-kpi"><small>Block</small><strong>'+icBlocks[icBlockKind(s)].label+'</strong></div>')+
       '<div class="pb-kpi"><small>PVT Window</small><strong>±'+s.corners.vddTol+'% · '+s.corners.tMin+'…'+s.corners.tMax+'°C</strong></div>'+
       '<div class="pb-kpi"><small>Routing Stack</small><strong style="font-size:14px">'+esc(icProfile(s).name)+'</strong></div>'+
     '</div>'+
     '<div class="scroll-x"><table class="pb-table"><thead><tr><th>Verification check</th><th>Worst corner</th><th class="num">Calculated</th><th class="num">Target</th><th>Status</th><th>Corrective action</th></tr></thead><tbody>'+
     checks.map(c=>'<tr class="pb-click" data-ic-jump="'+c.task+'" tabindex="0">'+
       '<td><b>'+esc(c.name)+'</b></td><td class="u-mut">'+esc(c.corner)+'</td><td class="num">'+esc(c.calc)+'</td>'+
-      '<td class="num">'+esc(c.target)+'</td><td>'+boardBadge(c.status)+'</td><td class="u-mut">'+esc(c.hint)+' →</td></tr>').join('')+
+      '<td class="num">'+esc(c.target)+'</td><td>'+schBadge(c)+'</td><td class="u-mut">'+esc(c.hint)+' →</td></tr>').join('')+
     '</tbody></table></div>'+
     '<div class="ic-actions" style="margin-top:14px">'+
       '<button id="icLoadOtaPreset">Load SKY130 1.8V OTA Example</button>'+
       '<button id="icOpenCorners">PVT Corner Matrix →</button>'+
       '<button id="icOpenOta">OTA Designer →</button>'+
       '<button id="icOpenSpice">Export SPICE Netlist →</button>'+
-      '<button id="icSignoffMd">Estimated design report (.md) ↓</button>'+
+      (isOta?'<button id="icSignoffMd">Estimated design report (.md) ↓</button>':'')+
     '</div></div>';
-  icMarginPanel(box,s,rep);
+  if(isOta) icMarginPanel(box,s,rep);
   box.querySelectorAll('[data-ic-jump]').forEach(tr=>{
     const go=()=>icGoto(tr.dataset.icJump);
     tr.onclick=go; tr.onkeydown=e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); go(); } };
@@ -11059,7 +11164,7 @@ function renderIcDashboard(box,s){
   ui('icOpenCorners').onclick=()=>icGoto('corners');
   ui('icOpenOta').onclick=()=>icGoto('ota');
   ui('icOpenSpice').onclick=()=>icGoto('spice');
-  ui('icSignoffMd').onclick=()=>downloadText((s.meta.name||'ic-block').toLowerCase().replace(/[^a-z0-9]+/g,'-')+'-signoff.md',icSignoffReportMd(s),'text/markdown');
+  if(isOta) ui('icSignoffMd').onclick=()=>downloadText((s.meta.name||'ic-block').toLowerCase().replace(/[^a-z0-9]+/g,'-')+'-signoff.md',icSignoffReportMd(s),'text/markdown');
 }
 function icSignoffReportMd(s){
   const rep=icCheckAll(s), mc=icRunMonteCarlo(s), lay=icLayoutPlan(s), pa=icPassiveArea(s);
@@ -12295,7 +12400,7 @@ function schSpecStrip(specs){
   return '<div class="sch-specs" style="--cols:'+cols+'" role="group" aria-label="Spec margins">'+specs.map((c,i)=>
     '<button type="button" class="sch-spec" data-sch-spec="'+i+'" data-status="'+c.status+'" aria-pressed="false">'+
     '<small>'+esc(c.name)+'</small><strong>'+esc(c.calc)+'</strong><span>'+esc(c.target)+'</span>'+
-    (c.margin==null?'':'<span>Margin '+schMargin(c)+'</span>')+boardBadge(c.status)+'</button>').join('')+
+    (c.margin==null?'':'<span>Margin '+schMargin(c)+'</span>')+(c.sim?'<span>Sim '+c.sim.scope+' '+icFmt(c.sim.value)+(c.unit==='°'?'':' ')+esc(c.unit)+'</span>':'')+schBadge(c)+'</button>').join('')+
     '</div><p class="sch-limit-note" data-sch-note role="status"></p>';
 }
 function schMargin(c){
@@ -12304,7 +12409,7 @@ function schMargin(c){
 }
 function schProblems(rows){
   return '<section class="sch-problems" aria-label="Problems"><h4>Problems'+(rows.length?' ('+rows.length+')':'')+'</h4>'+
-    (rows.length?'<ul>'+rows.map((c,i)=>'<li>'+boardBadge(c.status)+'<span><b>'+esc(c.name)+'</b> '+esc(c.calc)+' vs '+esc(c.target)+
+    (rows.length?'<ul>'+rows.map((c,i)=>'<li>'+schBadge(c)+'<span><b>'+esc(c.name)+'</b> '+esc(c.calc)+' vs '+esc(c.target)+
       (c.hint?'<small>'+esc(c.hint)+'</small>':'')+'</span><button type="button" data-sch-problem="'+i+'" aria-label="Fix '+esc(c.name)+'">Fix →</button></li>').join('')+'</ul>':
     '<p>Every check in this workspace passes.</p>')+'</section>';
 }
@@ -12325,20 +12430,32 @@ function schCleanSvg(svg){
   copy.querySelectorAll('.sch-limit,.sch-pick').forEach(el=>el.remove());
   return copy;
 }
+function schMenu(label,html){
+  return '<details class="menu"><summary>'+label+' <span aria-hidden="true">▾</span></summary><div>'+html+'</div></details>';
+}
+/* An estimate never carries the solid badge of a simulated result. A check with no simulated value is
+   an estimate; a simulated pass counts only when it covers every corner. */
+function schBadge(c){
+  const word = {pass:'pass',warn:'marginal',fail:'fail'}[c.status];
+  if(!word) return boardBadge(c.status);
+  if(c.sim && c.sim.margin<0) return boardBadge('fail','Simulated fail');
+  if(c.sim?.scope==='PVT') return boardBadge('pass','Simulated pass');
+  return boardBadge(c.status,'Est. '+word).replace('pb-badge ','pb-badge est ');
+}
 function schRenderStage(opts){
   const light = opts.theme === 'light';
   const flow = opts.flow === true;
   const z = opts.zoom || 100;
   return '<section class="ic-box pb-wide">'+
-    '<div class="ic-title"><h3>'+esc(opts.title)+'</h3>'+opts.controlsHtml+
-      '<button type="button" data-sch-lab style="color:var(--cyan)">Circuit lab</button><button type="button" data-sch-full>Full screen</button>'+
+    '<div class="ic-title">'+(opts.title?'<h3>'+esc(opts.title)+'</h3>':'')+opts.controlsHtml+
+      '<button type="button" data-sch-full>Full screen</button>'+
       '<button type="button" data-sch-z="-15" title="Zoom out">−</button>'+
       '<button type="button" data-sch-z="0" title="Fit to view" data-sch-zread>'+z+'%</button>'+
       '<button type="button" data-sch-z="15" title="Zoom in">+</button>'+
-      '<button type="button" data-sch-flow aria-pressed="'+flow+'">'+(flow?'Pause tracing':'Trace lines')+'</button>'+
-      '<button type="button" data-sch-theme aria-pressed="'+light+'">'+(light?'☀ Print Light':'☾ Dark')+'</button>'+
-      '<button type="button" data-sch-svg>SVG ↓</button>'+
-      '<button type="button" data-sch-png>PNG 3× ↓</button>'+
+      schMenu('View','<button type="button" data-sch-flow aria-pressed="'+flow+'">'+(flow?'Pause tracing':'Trace lines')+'</button>'+
+      '<button type="button" data-sch-theme aria-pressed="'+light+'">'+(light?'☀ Print Light':'☾ Dark')+'</button>'+(opts.viewBtns||''))+
+      schMenu('Studio','<button type="button" data-sch-lab>Circuit lab</button>'+(opts.simBtns||''))+
+      schMenu('Download','<button type="button" data-sch-svg>SVG ↓</button><button type="button" data-sch-png>PNG 3× ↓</button>'+(opts.exportBtns||''))+
       (opts.extraBtns||'')+
     '</div>'+
     (opts.specHtml||'')+
@@ -12507,7 +12624,8 @@ function icDigitalSramSvg(cr, pr){
 }
 
 function renderIcSchematics(box,s){
-  const topo = box.dataset.topo || 'ota_'+s.ota.topo;   // open on the circuit this design uses
+  const kind = icBlockKind(s), home = kind==='ota' ? 'ota_'+s.ota.topo : kind;
+  const topo = box.dataset.topo || home;   // open on the circuit this design uses
   const zoom = +(box.dataset.zoom || 100);
   const annot = box.dataset.annot !== '0';
   const corner = box.dataset.corner || 'TT';
@@ -12520,10 +12638,9 @@ function renderIcSchematics(box,s){
   const tin = (lbl, grp, key, val, step='any') => '<label>'+lbl+'<input type="number" step="'+step+'" aria-label="IC schematic '+lbl+'" data-icsch-g="'+grp+'" data-icsch-k="'+key+'" value="'+val+'"></label>';
 
   // The strip judges the circuit on screen across every corner; Problems lists the saved design.
-  const shown = isOta&&sc.ota.topo!==s.ota.topo ? {...s,ota:{...s.ota,topo:sc.ota.topo}} : s;
+  const shown = isOta&&topo!==home ? {...s,block:'ota',ota:{...s.ota,topo:sc.ota.topo}} : s;
   const saved = icCheckAll(s), rep = shown===s ? saved : icCheckAll(shown);
-  const specs = isOta ? rep.checks.filter(c=>c.key) : topo==='dig_sta' ? rep.checks.filter(c=>c.name.startsWith('STA')) : [];
-  const problems = saved.checks.filter(c=>c.status!=='pass').sort((a,b)=>STATUS_RANK[a.status]-STATUS_RANK[b.status]);
+  const specs = isOta||topo===home ? icWithEvidence(shown,rep.checks).filter(c=>c.key) : topo==='dig_sta' ? rep.checks.filter(c=>c.name.startsWith('STA')) : [];
 
   if(isOta){
     svgHtml = icOtaSchematicSvg(sc,annot&&icDesignKey(sc)===icDesignKey(s)?icCurrentResults(s)?.op:null); srcTask='ota'; xschKey='ota';
@@ -12544,8 +12661,6 @@ function renderIcSchematics(box,s){
           '<rect x="258" y="'+y+'" width="'+wGb.toFixed(1)+'" height="14" rx="3" fill="#38bdf8" fill-opacity="0.7"/>'+
           '<text x="'+(262+wGb).toFixed(1)+'" y="'+(y+11)+'" fill="#cbd5e1" font-size="9">'+p.ev.gbwMhz.toFixed(1)+' MHz</text>';
       }).join('')+'</svg>';
-    tuneHtml = tin('Itail (µA)','ota','itail',s.ota.itail,5)+tin('W1 (µm)','ota','w1',s.ota.w1,1)+tin('L1 (µm)','ota','l1',s.ota.l1,0.05)+
-      tin('Cc (pF)','ota','cc',s.ota.cc,0.1)+tin('Rz (kΩ)','ota','rz',s.ota.rz,0.2)+tin('CL (pF)','ota','cl',s.ota.cl,0.2);
     probeHtml = '<div class="pb-kpi"><small>Corner ('+corner+')</small><strong>'+sc.values.vdd.toFixed(2)+'V · '+sc.values.temp+'°C</strong></div>'+
       '<div class="pb-kpi"><small>DC Gain / GBW</small><strong>'+otaEv.gainDb.toFixed(1)+' dB · '+otaEv.gbwMhz.toFixed(1)+' MHz</strong></div>'+
       '<div class="pb-kpi"><small>Phase Margin</small><strong>'+otaEv.pmDeg.toFixed(1)+'°</strong></div>'+
@@ -12693,10 +12808,10 @@ function renderIcSchematics(box,s){
   }
   const cleanSvg = (annot ? svgHtml : svgHtml.replace(/<rect[^>]*rx="4"[^>]*><\/rect><text[^>]*>[^<]*<\/text>/g,'')).replace(/<div style="display:flex[\s\S]*?<\/div>/,'');
   box.innerHTML = schRenderStage({
-    title:'IC Transistor-Level Schematic Viewer',
-    specHtml:specs.length?schSpecStrip(specs):'', problemHtml:schProblems(problems), sideHtml,
+    title:'',   // the page list already names this view
+    specHtml:specs.length?schSpecStrip(specs):'', problemHtml:icDockHtml, sideHtml,
     svgHtml:cleanSvg, theme:box.dataset.theme||'dark', flow:box.dataset.flow==='1', zoom, tuneHtml, probeHtml, plotHtml,
-    controlsHtml:'<select id="icSchTopo" aria-label="IC schematic topology" style="width:auto">'+
+    controlsHtml:'<select id="icSchTopo" aria-label="IC schematic topology" style="width:auto;max-width:190px">'+
         icOption('ota_miller','Two-Stage Miller OTA',topo)+icOption('ota_folded','Folded-Cascode OTA',topo)+icOption('ota_telescopic','Telescopic OTA',topo)+
         icOption('ldo','PMOS Pass-FET LDO',topo)+icOption('bgr','Kuijk / Brokaw Bandgap',topo)+
         icOption('pll','Type-II Charge-Pump PLL',topo)+icOption('sar','Switched-Cap SAR ADC',topo)+
@@ -12704,13 +12819,15 @@ function renderIcSchematics(box,s){
         icOption('dig_sram','Digital: 6T SRAM Bitcell',topo)+
         icOption('mirror','Current Mirror',topo)+icOption('pair','Differential Pair',topo)+
       '</select>'+
-      '<select id="icSchCorner" aria-label="PVT corner for schematic" style="width:auto">'+
+      '<select id="icSchCorner" aria-label="PVT corner for schematic" style="width:auto;max-width:150px">'+
         icOption('TT','PVT: TT (Nom)',corner)+icOption('FF','PVT: FF (Fast/Cold)',corner)+
         icOption('SS','PVT: SS (Slow/Hot)',corner)+icOption('FS','PVT: FS',corner)+icOption('SF','PVT: SF',corner)+
       '</select>'+
-      '<button id="icSchAnnot" aria-pressed="'+annot+'">'+(annot?'✓ DC Badges':'DC Badges')+'</button>',
-    extraBtns:'<button id="icSchSim">Simulate in Studio →</button><button id="icSchOta5">Simulate 5T CMOS OTA →</button><button id="icSchMiller">Simulate Miller OTA →</button><button id="icSchEdit">Edit Sizing →</button>'+
-      '<button id="icSchXsch">xschem (.sch) ↓</button><button id="icSchCir">SPICE (.cir) ↓</button>',
+      '',
+    viewBtns:'<button id="icSchAnnot" aria-pressed="'+annot+'">'+(annot?'✓ DC Badges':'DC Badges')+'</button>',
+    simBtns:'<button id="icSchSim">This circuit in Studio →</button><button id="icSchOta5">5T CMOS OTA in Studio →</button><button id="icSchMiller">Transistor Miller OTA in Studio →</button>',
+    exportBtns:'<button id="icSchXsch">xschem (.sch) ↓</button><button id="icSchCir">SPICE (.cir) ↓</button>',
+    extraBtns:isOta?'':'<button id="icSchEdit">Edit sizing →</button>',
     cols:['Instance','Device / Role','Sizing / Value',isOta?'Connections':'Operating Point'], rows:devices
   });
   ui('icSchTopo').onchange=e=>{ box.dataset.topo=e.target.value; renderIcSchematics(box,s); };
@@ -12719,7 +12836,7 @@ function renderIcSchematics(box,s){
   ui('icSchSim').onclick=()=>SchematicStudio.openProject(StudioExport.buildFromIc(sc,topo));
   ui('icSchOta5').onclick=()=>SchematicStudio.openProject(StudioExport.buildFromIc(sc,'ota_5t'));
   ui('icSchMiller').onclick=()=>SchematicStudio.openProject(StudioExport.buildFromIc(sc,'ota_miller_mos'));
-  ui('icSchEdit').onclick=()=>icGoto(srcTask);
+  if(ui('icSchEdit')) ui('icSchEdit').onclick=()=>icGoto(srcTask);
   if(!isOta&&!['mirror','pair'].includes(topo)){
     ui('icSchXsch').disabled=ui('icSchCir').disabled=true;
     ui('icSchCir').insertAdjacentHTML('afterend','<small>Diagram only · no equivalent device deck</small>');
@@ -12734,7 +12851,7 @@ function renderIcSchematics(box,s){
   let limit = null, picked = '';
   // One selection drives the drawing, the device table and the inspector.
   const inspect = name => {
-    picked = name;
+    picked = icSelDev = name;
     const op = icDesignKey(sc)===icDesignKey(s)?icCurrentResults(s)?.op:null;
     ui('icInspector').innerHTML = icInspectorHtml(sc,name,op)+'<button type="button" data-sch-designer>Open in OTA Designer →</button>';
     schOutline(box, limit?.parts.includes(name)?[]:[name], '', 'sch-pick');
@@ -12749,17 +12866,29 @@ function renderIcSchematics(box,s){
     });
   };
   schBindCanvas(box, 'ic-'+topo+'-'+corner, ()=>renderIcSchematics(box,s),false,'ic-'+topo,isOta?inspect:undefined);
-  schBindProblems(box,'ic',problems);
+  icDrawDock(s);
   if(isOta){
-    const select = name => [...box.querySelectorAll('[data-sch-row]')].find(r=>r.cells[0].textContent===name).click();
+    const deviceRow = name => [...box.querySelectorAll('[data-sch-row]')].find(r=>r.cells[0].textContent===name);
+    const select = name => deviceRow(name).click();
     const focus = check => {
       limit = icShowLimit(box,shown,check);
-      if(shown!==s) box.querySelector('[data-sch-note]').append(' Preview only: the saved design uses the '+({miller:'Miller',folded:'folded-cascode',telescopic:'telescopic'}[s.ota.topo])+' topology.');
+      if(shown!==s) box.querySelector('[data-sch-note]').append(' Preview only: the saved design is '+(kind==='ota'?'the '+({miller:'Miller',folded:'folded-cascode',telescopic:'telescopic'}[s.ota.topo])+' topology.':'a different block ('+icBlocks[kind].label+').'));
       box.querySelectorAll('[data-sch-spec]').forEach(b=>b.setAttribute('aria-pressed',String(specs[+b.dataset.schSpec]===check)));
     };
     box.querySelectorAll('[data-sch-spec]').forEach(b=>b.onclick=()=>{ const c=specs[+b.dataset.schSpec]; box.dataset.spec=c.key; focus(c); select(limit?.parts[0]||'M1'); });
     focus(icFocusCheck(specs,box.dataset.spec));
-    select(picked||limit?.parts[0]||'M1');   // a restored selection survives corner and size changes
+    // A selection the engineer made survives corner, size and stage changes. The automatic one does not.
+    const chosen = deviceRow(icSelDev) ? icSelDev : '';
+    select(picked||chosen||limit?.parts[0]||'M1');
+    icSelDev = chosen;
+  } else if(topo===home){
+    const open = specs.find(c=>c.key===icSpecPick)||specs.find(c=>c.status==='fail')||specs.find(c=>c.status==='warn');
+    const explain = c => {
+      box.querySelector('[data-sch-note]').textContent = c ? c.name+(c.margin<0?' misses its limit by ':' has a margin of ')+icFmt(Math.abs(+c.margin.toPrecision(3)))+' '+c.unit+' at '+c.corner+'.'+(c.status==='pass'?'':' '+c.hint+'.') : 'Every estimated spec is met at its worst corner.';
+      box.querySelectorAll('[data-sch-spec]').forEach(b=>b.setAttribute('aria-pressed',String(specs[+b.dataset.schSpec]===c)));
+    };
+    box.querySelectorAll('[data-sch-spec]').forEach(b=>b.onclick=()=>explain(specs[+b.dataset.schSpec]));
+    explain(open);
   } else if(specs.length){
     box.querySelector('[data-sch-note]').textContent = 'Setup and hold use the OCV derates from Interconnect & EM.';
     box.querySelector('[data-sch-spec]').onclick=()=>icGoto('em');
@@ -12805,9 +12934,12 @@ function renderIC(){
   const device = ['mos','sizing','mirror','source','pair'].includes(icTask);
   const fields = task.fields.filter(k=>k!=='vias'||s.withVia);
   const projOptions = icProjects.map(pr=>icOption(pr.id,(pr.state.meta?.name||'Block')+' ('+(pr.state.meta?.rev||'Rev A')+')',icActiveProjId)).join('');
-  v.innerHTML = '<div class="ic-title"><h2>IC Design Workbench</h2><span>PVT, analog &amp; physical estimates</span>'+
-    '<button id="icPdkSpice">Device / PDK (.cir) ↓</button>'+
-    '<button id="icSave">Export setup</button><button id="icRead">Import setup</button>'+
+  v.innerHTML = '<div class="ic-title"><h2 id="icBlockTitle"></h2><span id="icContext"></span>'+
+    schMenu('Simulate',(icBlockKind(s)==='ota'?'<button id="icRunNow">Run local ngspice</button>':'')+
+      '<button data-ic-to="spice">Testbench and netlist →</button><button data-ic-to="results">Import or review results →</button>')+
+    schMenu('Export','<button id="icPdkSpice">Device / PDK (.cir) ↓</button>'+
+      (icBlockKind(s)==='ota'?'<button id="icReport">Estimated design report (.md) ↓</button>':'')+
+      '<button id="icSave">Export setup (.json) ↓</button><button id="icRead">Import setup (.json) ↑</button>')+
     '<input id="icFile" aria-label="Import IC setup JSON" type="file" accept=".json" hidden></div>'+
     '<div class="pb-proj-bar">'+
       '<label for="icProjSel">Block project<select id="icProjSel">'+projOptions+'</select></label>'+
@@ -12841,11 +12973,14 @@ function renderIC(){
         '<label>'+(key==='sheet'?'M'+(i+1)+' · mΩ/□':'Via '+(i+1)+' · Ω')+
         '<input type="number" step="any" min="0" aria-label="'+(key==='sheet'?'Sheet resistance in milliohms per square M':'Via resistance in ohms ')+(i+1)+'" data-stack="'+key+'" data-index="'+i+'" value="'+x+'"></label>').join('')).join('')+'</div>' : '')+
     '</section><div id="icMessage" role="status"></div>'+
+    '<nav class="ic-stages" aria-label="Design stages">'+icNavGroups.map(g=>
+      '<button data-ic-stage="'+g.group+'"'+(g.tasks.includes(icTask)?' aria-current="step"':'')+'>'+g.group+'<span data-mark></span></button>').join('')+'</nav>'+
     '<nav class="pb-nav" aria-label="IC workflow navigation">'+
-      icNavGroups.map(g=>'<div class="pb-nav-grp"><small>'+g.group+'</small>'+
+      icNavGroups.map(g=>'<div class="pb-nav-grp"'+(g.tasks.includes(icTask)?'':' hidden')+'><small>'+g.group+'</small>'+
         g.tasks.map(k=>'<button data-ictask="'+k+'" aria-pressed="'+(icTask===k)+'">'+icTasks[k].label+'</button>').join('')+
       '</div>').join('')+
     '</nav>'+
+    '<div id="icStrip"></div>'+
     (task.custom ? '<div id="icCustom"></div>' :
     '<div class="ic-layout"><section class="ic-box"><h3>'+task.title+'</h3>'+
     '<div id="icOverview" role="status"></div>'+
@@ -12862,10 +12997,12 @@ function renderIC(){
     '<label for="icHigh">To<input type="number" step="any" id="icHigh"></label></div>'+
     '<div id="icPlot"></div></section></div>'+
     '<div id="icMetrics"></div>'+(icTask==='sizing'?icGmIdChartSvg(s):''))+
+    (icTask==='schematics'?'':icDockHtml)+
     '<p class="ic-source">'+(s.profile==='sky' ? '<a href="'+icMetalURL+'" target="_blank" rel="noopener">SKY130 · Table 91</a> supplies routing resistances only. ' :
     s.profile==='custom' ? 'Custom routing data. ' : 'Illustrative routing values. ')+
     'MOSFET, EKV, mismatch and noise parameters are editable estimates. Verify with your PDK, corner models and extracted circuit.</p>';
 
+  icBindFrame(v);
   // Project bar handlers
   ui('icProjSel').onchange=e=>icSwitchProject(e.target.value);
   ui('icProjName').onchange=e=>{ s.meta.name=e.target.value.trim()||'Untitled Block'; icSaveStorage(); renderIC(); };
@@ -12918,7 +13055,9 @@ function renderIC(){
   if(task.custom){
     const drawCustom = () => {
       const box = ui('icCustom');
-      if(icTask==='dashboard') renderIcDashboard(box,s);
+      if(icTask==='specs') renderIcSpecs(box,s);
+      else if(icTask==='review') renderIcReview(box,s);
+      else if(icTask==='dashboard') renderIcDashboard(box,s);
       else if(icTask==='process') icProcessPanel(box,s);
       else if(icTask==='results') icResultPanel(box,s);
       else if(icTask==='library') icLibraryPanel(box,s);
@@ -15683,7 +15822,9 @@ function renderBoardSchematics(box,s){
         icOption('hv_iso','HV Isolation & Creepage',topo)+icOption('emc_io','EMC / ESD I/O Filter',topo)+
       '</select>'+
       '<button id="pbSchAnnot" aria-pressed="'+annot+'">'+(annot?'✓ Margin Badges':'Margin Badges')+'</button>',
-    extraBtns:'<button id="pbSchSim">Simulate in Studio →</button><button id="pbSchEdit">Edit Calc →</button><button id="pbSchKicad" title="Component sketch without wiring. Power export includes the first four rails.">KiCad sketch · unwired ↓</button>',
+    simBtns:'<button id="pbSchSim">This circuit in Studio →</button>',
+    exportBtns:'<button id="pbSchKicad" title="Component sketch without wiring. Power export includes the first four rails.">KiCad sketch · unwired ↓</button>',
+    extraBtns:'<button id="pbSchEdit">Edit values →</button>',
     cols:['Ref / Block','Function / Net','Value / Spec','Design Margin'], rows
   });
   ui('pbSchTopo').onchange=e=>{ box.dataset.topo=e.target.value; renderBoardSchematics(box,s); };
@@ -18409,7 +18550,8 @@ function renderDspSchematics(box,s){
         icOption('dig_axi','Digital: AXI-Stream Skid Buffer',topo)+
       '</select>'+
       '<button id="dspSchAnnot" aria-pressed="'+annot+'">'+(annot?'✓ Bit-Width Badges':'Bit-Width Badges')+'</button>',
-    extraBtns:'<button id="dspSchSim">Simulate in Studio →</button><button id="dspSchEdit">Edit Block →</button><button id="dspSchSv">SV RTL (.sv) ↓</button>',
+    simBtns:'<button id="dspSchSim">This circuit in Studio →</button>',exportBtns:'<button id="dspSchSv">SV RTL (.sv) ↓</button>',
+    extraBtns:'<button id="dspSchEdit">Edit block →</button>',
     cols:['Block / Stage','Function','Word-Length / Sizing','Notes'], rows
   });
   ui('dspSchTopo').onchange=e=>{ box.dataset.topo=e.target.value; renderDspSchematics(box,s); };
@@ -19668,7 +19810,8 @@ function renderAntSchematics(box,s){
         icOption('wilkinson','Wilkinson Power Divider',topo)+icOption('patch','Inset-Fed Patch Geometry',topo)+
         icOption('stub','Single-Stub Impedance Tuner',topo)+icOption('array','Phased Array Beamformer',topo)+
       '</select>',
-    extraBtns:'<button id="antSchSim">Simulate in Studio →</button><button id="antSchEdit">Edit Tool →</button><button id="antSchMod">KiCad (.kicad_mod) ↓</button>',
+    simBtns:'<button id="antSchSim">This circuit in Studio →</button>',exportBtns:'<button id="antSchMod">KiCad (.kicad_mod) ↓</button>',
+    extraBtns:'<button id="antSchEdit">Edit values →</button>',
     cols:['Element / Port','Function','Dimension / Spec','RF Notes'], rows
   });
   ui('antSchTopo').onchange=e=>{ box.dataset.topo=e.target.value; renderAntSchematics(box,s); };
@@ -21157,7 +21300,9 @@ function renderAnaSchematics(box,s){
         icOption('inamp','3-Op-Amp In-Amp',topo)+icOption('smps','SMPS Buck / Boost',topo)+
         icOption('adc','SAR ADC Kickback Driver',topo)+icOption('refldo','LC Pi-Filter + LDO + Ref',topo)+
       '</select>',
-    extraBtns:'<button id="anaSchSim">Simulate in Studio →</button><button id="anaSchEdit">Edit Calc →</button><button id="anaSchBom">Copy BOM</button><button id="anaSchKicad">KiCad (.kicad_sch) ↓</button><button id="anaSchCir">SPICE (.cir) ↓</button>',
+    simBtns:'<button id="anaSchSim">This circuit in Studio →</button>',
+    exportBtns:'<button id="anaSchBom">Copy BOM</button><button id="anaSchKicad">KiCad (.kicad_sch) ↓</button><button id="anaSchCir">SPICE (.cir) ↓</button>',
+    extraBtns:'<button id="anaSchEdit">Edit values →</button>',
     cols:['Component','Function','Synthesized Value','Operating Point / Margin'], rows
   });
   ui('anaSchTopo').onchange=e=>{ box.dataset.topo=e.target.value; renderAnaSchematics(box,s); };
@@ -21252,7 +21397,7 @@ function renderAnaChain(box,s){
 }
 function renderAna(){
   const v = ui('ana-view'), s = anaState;
-  v.innerHTML = '<div class="ic-title"><h2>Analog Circuit Design Workbench</h2><span>Signal Chains · Filters · Stability · SMPS · SPICE</span>'+
+  v.innerHTML = '<div class="ic-title"><h2>Board Analog Workbench</h2><span>Signal Chains · Filters · Stability · SMPS · SPICE</span>'+
     '<button id="anaSimStudio">Simulate in Studio →</button>'+
     '<button id="anaReport">Sign-Off Report ↓</button>'+
     '<button id="anaExp">Export setup</button><button id="anaImp">Import setup</button>'+
@@ -21353,7 +21498,7 @@ function organizeBench(view,tab,task){
   const context = benches[tab].tasks[task];
   const info = document.createElement('details');
   info.className = 'task-info';
-  info.innerHTML = '<summary>Inspector</summary><aside><h3>'+esc(context.title || context.label)+'</h3>'+
+  info.innerHTML = '<summary>Page info</summary><aside><h3>'+esc(context.title || context.label)+'</h3>'+
     (context.note ? '<p>'+esc(context.note)+'</p>' : '')+'<dl></dl><button>Project settings</button></aside>';
   view.querySelector('.ic-title').append(info);
   info.ontoggle = ()=>{
@@ -21570,7 +21715,11 @@ function renderShortcuts(){
 }
 function syncNavigation(t){
   const current = tabNode(t);
-  document.querySelectorAll('.nav-label').forEach(btn=>expandCategory(btn,btn.nextElementSibling.contains(current)));
+  // The design groups stay as the user left them; Reference folds away unless it is in use.
+  document.querySelectorAll('.nav-label').forEach(btn=>{
+    const here = btn.nextElementSibling.contains(current);
+    if(here || btn.getAttribute('aria-controls')==='nav-reference') expandCategory(btn,here);
+  });
   const pin = ui('pinPage');
   pin.hidden = t==='home' || t==='projects';
   pin.textContent = pins.has(t) ? '★' : '☆';
@@ -21639,9 +21788,35 @@ function designStatusSummary(rows){
 function openCheck(r){
   WorkbenchHub.gotoProblem(r.tab, r.task, WorkbenchHub.problemFocusFor(r.tab, r.task, r.name), r.key);
 }
+/* A workspace opens with example values. They are not a design, so their failures are not the
+   user's problems until something is changed, created or opened on purpose. */
+function designStarted(tab){
+  if(preferences.started?.[tab]) return true;
+  const same = (a,b) => JSON.stringify(a)===JSON.stringify(b);
+  try{
+    if(tab==='ic') return icProjects.length>1 || !same(icValidate(structuredClone(icState)),icValidate(icDefaults()));
+    if(tab==='pcb') return boardProjects.length>1 || !same(boardValidate(structuredClone(board)),boardValidate(boardDefaults()));
+    if(tab==='ana') return !same(anaValidate(structuredClone(anaState)),anaValidate(anaDefaults()));
+    if(tab==='cpu') return !same(cpuValidateState(cpuState),cpuValidateState(cpuDefaults())) || !!projectFiles.getItem('pt.cpu.rtl.1.runs');
+  }catch{}
+  return false;
+}
+function startDesign(tab){
+  preferences.started = {...preferences.started,[tab]:true};
+  savePreferences();
+}
+function startedRow(r){
+  const needs = [r.tab];
+  if(/^System chain/.test(r.name)){
+    if(/CPU/.test(r.name)) needs.push('cpu');
+    if(/SMPS|ADC/.test(r.name)) needs.push('ana');
+    if(/PCB|trace|board/i.test(r.name)) needs.push('pcb');
+  }
+  return needs.every(designStarted);
+}
 function renderDesignStatus(view){
   let rows = [];
-  try{ rows = projectFiles.verifyRows(); }catch(e){ rows = []; }
+  try{ rows = projectFiles.verifyRows().filter(startedRow); }catch(e){ rows = []; }
   const {domains, total} = designStatusSummary(rows);
   const section = document.createElement('section');
   section.className = 'design-status';
@@ -21658,9 +21833,10 @@ function renderDesignStatus(view){
     title.textContent = tabName(d.tab);
     const stat = document.createElement('span');
     stat.className = 'pb-status ' + (d.overall || '');
-    stat.textContent = d.overall ? STATUS_WORD[d.overall] : 'No checks';
+    const estimated = d.overall==='pass' && d.rows.some(r => /estimat/i.test(r.basis||''));
+    stat.textContent = d.overall ? STATUS_WORD[d.overall]+(estimated?' (estimated)':'') : 'Not started';
     const detail = document.createElement('small');
-    detail.textContent = d.rows.length ? d.counts.pass + ' of ' + d.rows.length + ' pass' : 'Nothing to verify yet';
+    detail.textContent = d.rows.length ? d.counts.pass + ' of ' + d.rows.length + ' pass' : 'Example values only';
     const next = document.createElement('button');
     next.type = 'button';
     next.textContent = d.worst ? 'Fix: ' + d.worst.name : d.rows.length ? 'Resume ' + tabName(d.tab) : 'Open ' + tabName(d.tab);
@@ -21694,10 +21870,30 @@ function renderDesignStatus(view){
   }
   view.append(section);
 }
+function renderResume(view){
+  const last = (Array.isArray(preferences.recent)?preferences.recent:[]).find(k=>benches[k]||k==='studio') || ['ic','cpu','ana','pcb'].find(designStarted);
+  const bench = benches[last], task = preferences.tasks?.[last];
+  const known = bench && Object.hasOwn(bench.tasks,task);
+  const name = projectList().find(p=>p.active && p.tab===last)?.name;
+  const section = document.createElement('section');
+  section.className = 'resume';
+  section.innerHTML = '<div><small>Continue where you left off</small><strong>'+esc(name||tabName(last))+'</strong><span>'+
+    esc([tabName(last),known?bench.tasks[task].label:''].filter(Boolean).join(' · '))+'</span></div>'+
+    '<button type="button" class="primary" data-resume>Resume →</button>'+
+    (typeof icRenderStart==='function'?'<button type="button" data-new-block>New block</button>':'');
+  section.querySelector('[data-resume]').onclick = ()=>known ? bench.go(task) : switchTab(last);
+  const add = section.querySelector('[data-new-block]');
+  if(add) add.onclick = ()=>{
+    const old = view.querySelector('.start-screen');
+    if(old) old.remove(); else icRenderStart(view,section);
+    add.setAttribute('aria-expanded',String(!old));
+  };
+  view.append(section);
+}
 function renderLanding(tab){
   const view = ui(tab+'-view'), home = tab==='home';
   view.innerHTML = '<div class="landing-head"><h2>'+(home?'Home':'Projects')+'</h2>'+
-    '<button class="primary">'+(home?'Browse calculators':'Open design sheet')+' →</button></div>';
+    '<button'+(home?'':' class="primary"')+'>'+(home?'Browse calculators':'Open design sheet')+' →</button></div>';
   view.querySelector('button').onclick = home ? browseCalculators : ()=>launchCalc('Design sheet');
   function row(title,items){
     if(!items.length) return;
@@ -21741,8 +21937,12 @@ function renderLanding(tab){
     }
   }
   if(home){
-    renderDesignStatus(view);
-    const recent = (Array.isArray(preferences.recent)?preferences.recent:[]).filter(k=>TABS.includes(k));
+    if(['ic','cpu','ana','pcb'].some(designStarted)){
+      renderResume(view);
+      renderDesignStatus(view);
+    } else if(typeof icRenderStart==='function') icRenderStart(view);
+    const resumed = !!view.querySelector('.resume');
+    const recent = (Array.isArray(preferences.recent)?preferences.recent:[]).filter(k=>TABS.includes(k)).slice(resumed&&(benches[preferences.recent[0]]||preferences.recent[0]==='studio')?1:0);
     row('Continue working',recent.map(k=>{
       const task = preferences.tasks?.[k], bench = benches[k];
       if(bench && Object.hasOwn(bench.tasks,task)){
@@ -21753,8 +21953,8 @@ function renderLanding(tab){
     }));
     row('Pinned pages and favorites',[...[...pins].map(page),...[...favorites].map(calc)]);
     row('Recent calculators',recentTools.map(calc));
-    row('Electronics',['studio','ana','ic','cpu','pcb'].map(page));
-    row('Signals and RF',['dsp','ant'].map(page));
+    row('Chip design',['ic','cpu','studio'].map(page));
+    row('Board and system',['ana','pcb','dsp','ant'].map(page));
     row('Verification',[{...page('projects'),label:'Project verification',action:()=>{
       switchTab('projects');
       const panel=ui('projects-view').querySelector('.project-verify');
@@ -21762,10 +21962,10 @@ function renderLanding(tab){
       panel.scrollIntoView({block:'start'});
       panel.querySelector('summary').focus({preventScroll:true});
     }}]);
-    row('Reference and materials',['table','trends','chem','phys','data','mats','eng','shop'].map(page));
+    row('Reference and materials',['learn','table','trends','chem','phys','data','mats','eng','shop'].map(page));
     const launch=ui('startup').parentElement.cloneNode(true);
     const select=launch.querySelector('select');
-    select.id='homeStartup'; select.value=preferences.startup||'table';
+    select.id='homeStartup'; select.value=ui('startup').value;
     select.onchange=()=>{ui('startup').value=select.value;ui('startup').onchange({target:select});};
     view.querySelector('.landing-head').append(launch);
   } else {
@@ -21813,7 +22013,7 @@ function suggest(query){
   }
   const pages = ks=>ks.map(k=>({label:tabName(k),key:k}));
   if(!q){
-    group('Quick access',pages([...new Set(['home','projects','tools',...pins,'table'])]),p=>switchTab(p.key));
+    group('Quick access',pages([...new Set(['home','projects','ic',...pins,'tools','table'])]),p=>switchTab(p.key));
     group('Recent calculators',recentTools,launchCalc);
   } else {
     const elements = ELEMENTS.filter(e=>e.s.toLowerCase()===q || e.n.toLowerCase().startsWith(q) || String(e.z)===q)
@@ -21921,16 +22121,28 @@ function bindWorkspace(){
     const q = e.target.value.trim().toLowerCase();
     ui('presets').querySelectorAll('button').forEach(b => b.hidden = !b.textContent.toLowerCase().includes(q));
   };
+  // A menu opens leftwards; near the left edge of its panel it opens rightwards instead.
+  document.addEventListener('toggle',e => {
+    const menu = e.target;
+    if(!menu.matches?.('details.menu') || !menu.open) return;
+    menu.classList.remove('flip');
+    const edge = (menu.closest('section')||menu.closest('.view')||document.body).getBoundingClientRect().left;
+    menu.classList.toggle('flip',menu.lastElementChild.getBoundingClientRect().left < Math.max(0,edge));
+  },true);
+  document.addEventListener('keydown',e => {
+    const menu = e.key==='Escape' && e.target.closest?.('details.menu[open]');
+    if(menu){ menu.open=false; menu.querySelector('summary').focus(); }
+  });
   document.addEventListener('click',e => {
     if(!e.target.closest('.lookup')) ui('suggestions').hidden = true;
     if(!e.target.closest('.task-info')) document.querySelectorAll('.task-info[open]').forEach(d=>d.open=false);
+    document.querySelectorAll('details.menu[open]').forEach(d=>{ if(!d.contains(e.target)||e.target.closest('.menu>div button')) d.open=false; });
     if(!e.target.closest('#actions')) ui('actions').open = false;
     if(!e.target.closest('#filterMenu')) ui('filterMenu').open = false;
     if(!e.target.closest('#navToggle,.nav-label')) document.body.classList.remove('nav-open');
     navState();
   });
-  ui('startup').value = ['home','resume'].includes(preferences.startup) ? preferences.startup
-    : !preferences.startup && ['studio','ana','ic','cpu','pcb','dsp','ant'].includes(preferences.last) ? 'resume' : 'table';
+  ui('startup').value = ['table','resume'].includes(preferences.startup) ? preferences.startup : 'home';
   ui('startup').onchange = e=>{ preferences.startup=e.target.value; savePreferences(); };
   ui('pinPage').onclick = ()=>{
     if(pins.has(state.tab)) pins.delete(state.tab); else pins.add(state.tab);
@@ -22051,12 +22263,9 @@ function init(){
   renderSaved();
   restoreTasks();
   if(!location.hash){
-    if(preferences.startup === 'home') state.tab = 'home';
-    /* nobody has chosen a startup page yet: a returning design engineer lands back in their
-       design workspace, a first-time visitor still sees the periodic table */
-    const designTabs = ['studio','ana','ic','cpu','pcb','dsp','ant'];
-    const resume = preferences.startup === 'resume' || (!preferences.startup && designTabs.includes(preferences.last));
-    if(resume && TABS.includes(preferences.last)){
+    /* Home shows where every design stands and offers to resume the last one. */
+    if(!['table','resume'].includes(preferences.startup)) state.tab = 'home';
+    if(preferences.startup === 'resume' && TABS.includes(preferences.last)){
       state.tab = preferences.last;
       if(state.tab === 'tools' && toolTitles.includes(preferences.tool)){
         focusedTool = preferences.tool;
@@ -23245,7 +23454,7 @@ function openCommandPalette(initial){
     ['Workspace','Schematic Studio','Universal circuit editor & simulator',()=>switchTab('studio')],
     ['Workspace','IC Design Workbench','Transistor gm/ID, PVT, SRAM, PDK SPICE',()=>switchTab('ic')],
     ['Workspace','CPU Design Workbench','RV32I/IM pipeline, cache, digital schematics & RTL',()=>switchTab('cpu')],
-    ['Workspace','Analog Design Workbench','Filters, TIA, In-Amp, SMPS, E96 divider',()=>switchTab('ana')],
+    ['Workspace','Board Analog Workbench','Filters, TIA, In-Amp, SMPS, E96 divider',()=>switchTab('ana')],
     ['Workspace','DSP Design Workbench','FIR/IIR/CIC, RTL, Sandbox, FFT',()=>switchTab('dsp')],
     ['Workspace','PCB Design Workbench','Stackup, traces, PDN, KiCad .kicad_dru',()=>switchTab('pcb')],
     ['Workspace','Antenna & RF Workbench','Smith chart, VNA, Friis, RF filters',()=>switchTab('ant')],
@@ -23263,7 +23472,7 @@ function openCommandPalette(initial){
   for(const [k,v] of Object.entries(boardTasks)) cmds.push(['PCB Design',v.label,v.title||'',()=>{boardTask=k;switchTab('pcb');}]);
   for(const [k,v] of Object.entries(dspTasks)) cmds.push(['DSP Design',v.label,'DSP tab',()=>dspGo(k)]);
   for(const [k,v] of Object.entries(antTasks)) cmds.push(['Antenna & RF',v.label,'RF tab',()=>antGo(k)]);
-  for(const [k,v] of Object.entries(anaTasks)) cmds.push(['Analog Design',v.label,'Analog tab',()=>anaGoto(k)]);
+  for(const [k,v] of Object.entries(anaTasks)) cmds.push(['Board Analog',v.label,'Board Analog tab',()=>anaGoto(k)]);
   if(typeof cpuTasks!=='undefined') for(const [k,v] of Object.entries(cpuTasks)) cmds.push(['CPU Design',v.label,'CPU tab',()=>{switchTab('cpu');if(typeof cpuGo==='function')cpuGo(k);}]);
   for(const [tpl,lbl] of [['Ripple4','4-bit Ripple Adder'],['Bht2','2-bit Branch Predictor'],['RegBench','32x32 RegFile ALU'],['ImmGen','RV32I ImmGen'],['FullAlu','Full RV32I ALU']]){
     cmds.push(['CPU Template',lbl,'Spawn schematic sheet',()=>{switchTab('cpu');if(typeof cpuGo==='function')cpuGo('schematic');const sel=ui('dgTpl');if(sel){sel.value=tpl;sel.dispatchEvent(new Event('change'));}}]);

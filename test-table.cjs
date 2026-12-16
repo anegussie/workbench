@@ -108,7 +108,8 @@ async function launch(target) {
   const page = await SHARED_BROWSER.newPage({ viewport: { width: 1440, height: 1000 } });
   const errs = watch(page);
   try {
-    await page.goto('file://' + target);
+    // The app opens on Home; most suites start from the periodic table.
+    await page.goto('file://' + target + '#t=table');
     await page.waitForSelector('#pt .cell', { timeout: 20000 });
   } catch (e) {
     await page.close();
@@ -133,6 +134,19 @@ async function visitTab(page,key){
     await page.click('[aria-controls="'+group+'"]');
   }
   await tab.click();
+}
+
+// Design-stage tabs show one stage's pages at a time, as a user would find them.
+async function icPage(page,key){
+  const b = page.locator('[data-ictask="'+key+'"]');
+  if(!await b.isVisible()) await page.click('[data-ic-stage="'+await b.evaluate(el=>el.closest('.pb-nav-grp').querySelector('small').textContent)+'"]');
+  await b.click();
+}
+// Click a control that lives inside a toolbar menu.
+async function menuClick(page,selector){
+  const menu = page.locator(selector).locator('xpath=ancestor::details[contains(@class,"menu")]');
+  if(await menu.count() && !await menu.evaluate(el=>el.open)) await menu.locator('summary').click();
+  await page.click(selector);
 }
 
 // Numerical regression suites exercise multiple panels together.
@@ -1092,7 +1106,7 @@ suite('Schematic Studio connected projects and instruments',async()=>{
     await st('ac').click();await st('phase').selectOption('angle');
     check('Bode phase readout',(await st('plot').textContent()).includes('°'));
     await page.evaluate(()=>boardGo('schematics'));
-    await page.click('#pbCustom [data-sch-lab]');
+    await menuClick(page,'#pbCustom [data-sch-lab]');
     await page.selectOption('#pbCustom [data-lab="model"]','divider');
     await page.click('#pbCustom [data-lab="studio"]');
     check('Circuit Lab transfers to a new named Studio project',(await st('projects').locator('option:checked').textContent()).includes('divider'));
@@ -1144,7 +1158,7 @@ suite('Circuit lab analysis and schematic probes', async () => {
     });
     check('lab opens in each viewer with workspace inputs',homes.join(',')==='gate,filter,dsp,feed,rail',homes.join(','));
     const lab=k=>page.locator('#pbCustom [data-lab="'+k+'"]');
-    await page.click('#pbCustom [data-sch-lab]');
+    await menuClick(page,'#pbCustom [data-sch-lab]');
     await lab('model').selectOption('divider');
     await page.click('#pbCustom [data-lab-id=R2]');
     check('pointer selects correct symbol and branch current',await lab('part').inputValue()==='R2'&&await lab('quantity').inputValue()==='i');
@@ -1488,7 +1502,7 @@ suite('IC analog circuits and comparison', async () => {
 
     await visitTab(page,'ic');
     await page.click('#ic-view .setup summary');
-    const task = t => page.click('[data-ictask="'+t+'"]');
+    const task = t => icPage(page,t);
     await task('mirror');
     await page.selectOption('#icResult','1');
     await page.selectOption('#icAxis','offset');
@@ -1503,7 +1517,7 @@ suite('IC analog circuits and comparison', async () => {
     check('use point applies +10 mV and computes a negative delta',await page.evaluate(()=>
       icState.values.offset===10 && document.querySelector('#icOverview .ic-change').textContent.includes('Δ -')));
     const pending=page.waitForEvent('download',{timeout:5000});
-    await page.click('#icSave');
+    await menuClick(page,'#icSave');
     const content=fs.readFileSync(await (await pending).path());
     await task('pair');
     await page.click('[data-type=p]');
@@ -1646,7 +1660,7 @@ suite('IC design models and workspace', async () => {
       close(model.m1[0],12.5)&&close(model.m1[1],12.5)&&close(model.m1[3],2.25125)&&close(model.m1[4],3.25));
     check('two parallel vias add 2.25 ohms at the receiver',close(model.via[0],14.75)&&close(model.via[4],3.2725));
 
-    const task = key => page.click('[data-ictask="'+key+'"]');
+    const task = key => icPage(page,key);
     const read = selector => page.locator(selector).innerText();
     const download = async selector => {
       const pending = page.waitForEvent('download',{timeout:5000});
@@ -1671,7 +1685,7 @@ suite('IC design models and workspace', async () => {
     check('inverted range blocks export and removes old chart',await page.evaluate(()=>document.getElementById('icCSV').disabled&&!document.getElementById('icGraph')));
     await page.click('#icEdit'); await page.click('#icCopy');
     await page.fill('[data-stack="sheet"][data-index="0"]','200');
-    const setup = JSON.parse(await download('#icSave'));
+    const setup = JSON.parse(await (async()=>{ await page.locator('details.menu',{has:page.locator('#icSave')}).locator('summary').click(); return download('#icSave'); })());
     check('editable custom routing values are exported',setup.profile==='custom'&&setup.custom.sheet[0]===200);
     await page.click('[data-metal="5"]');
     check('top layer has no upper via',await page.evaluate(()=>!document.getElementById('icVia')&&!icState.withVia));
@@ -1751,8 +1765,8 @@ suite('IC design models and workspace', async () => {
     const deviceLabel=await deviceRow.locator('td').first().innerText();
     await deviceRow.press('Enter');
     await page.selectOption('#icSchCorner','FF');
-    await page.fill('#icCustom [data-icsch-k="w1"]','24');
-    await page.locator('#icCustom [data-icsch-k="w1"]').press('Tab');
+    await page.fill('#icInspector [data-linked="w1"]','24');
+    await page.locator('#icInspector [data-linked="w1"]').press('Tab');
     check('schematic keyboard probe survives corner and parameter changes',
       (await page.locator('#icCustom [data-sch-callout]').innerText()).includes(deviceLabel));
     check('schematic probe matches grouped identifiers without matching M10 for M1',await page.evaluate(()=>{
@@ -3025,7 +3039,7 @@ suite('workbench shortcuts and filters', async () => {
     await page.fill('#search','heatsink');
     await page.press('#search','Enter');
     await visitTab(page,'home');
-    await page.click('#home-view .primary');
+    await page.locator('#home-view').getByRole('button',{name:'Browse calculators'}).click();
     check('Browse calculators returns to the library',await page.isVisible('#toolLinks.grouped'));
     check('no errors in shortcuts and filters',!errs.length,errs.join('; '));
   } finally { await browser.close(); }
@@ -3246,6 +3260,7 @@ suite('engineering correctness and project round trip',async()=>{
       return hasFail&&domains.has('ic')&&domains.has('pcb')&&visible&&['ic','pcb','ana','cpu'].includes(state.tab);
     }));
     check('status bar shows project, context conditions, verification counts and opens problems',await page.evaluate(async()=>{
+      startDesign('ic');
       WorkbenchHub.refreshStatusBar(true);
       await new Promise(r=>setTimeout(r,300));
       const bar=ui('wbStatus');
@@ -4448,7 +4463,7 @@ suite('responsive layout', async () => {
     for (const w of [360, 390, 420, 480, 540, 640, 760, 1024]) {
       const page = await browser.newPage({ viewport: { width: w, height: 900 } });
       const errs = watch(page);
-      await page.goto('file://' + TARGET);
+      await page.goto('file://' + TARGET + '#t=table');
       await page.waitForSelector('#pt .cell', { timeout: 20000 });
       const worst = await page.evaluate(() => {
         let max = 0, who = '';
@@ -4570,7 +4585,7 @@ suite('standalone bundle', async () => {
       };
     });
     const srcPage = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
-    await srcPage.goto('file://' + SOURCE);
+    await srcPage.goto('file://' + SOURCE + '#t=table');
     await srcPage.waitForSelector('#pt .cell');
     const a = await metrics(srcPage);
     const b2 = await metrics(page);
@@ -8987,10 +9002,12 @@ suite('review regressions: unit-glued search, symbol lists, phase slider, Studio
 
 /* Project Home: the first view for design engineers is status, not a launcher. Each domain card
    reads the same checks as Project verification and jumps to its worst unresolved item. A returning
-   user with no startup choice reopens their design workspace; a first-time visitor sees the table. */
+   user resumes the last design from Home; a first-time visitor is offered a new block. */
 suite('Project Home: design status cards and smart startup', async () => {
   const { browser, page, errs } = await launch(TARGET);
-  await page.evaluate(() => switchTab('home'));
+  const blank = await page.evaluate(() => { switchTab('home'); return ui('home-view').innerText; });
+  check('example values are not reported as failures', !/\d+ fail|Fix:/.test(blank) && /New block/.test(blank), blank.slice(0, 200));
+  await page.evaluate(() => { ['ic', 'cpu', 'ana', 'pcb'].forEach(startDesign); switchTab('home'); });
   const cards = await page.evaluate(() => [...document.querySelectorAll('#home-view .ds-card')].map(c => c.querySelector('strong').textContent));
   check('Home shows four domain status cards', cards.length === 4, cards.join(','));
   const banner = await page.textContent('#home-view .ds-banner');
@@ -9009,8 +9026,9 @@ suite('Project Home: design status cards and smart startup', async () => {
   await page.evaluate(() => { preferences.startup = undefined; delete preferences.startup; switchTab('ic'); });
   await page.goto('file://' + TARGET);
   await page.waitForSelector('#pt .cell', { state: 'attached' });
-  const resumed = await page.evaluate(() => state.tab);
-  check('no startup choice plus a design workspace reopens it', resumed === 'ic', resumed);
+  check('no startup choice opens Home', await page.evaluate(() => state.tab) === 'home');
+  await page.click('#home-view [data-resume]');
+  check('Resume reopens the last design workspace', await page.evaluate(() => state.tab) === 'ic');
   await page.evaluate(() => { preferences.startup = 'table'; savePreferences(); });
   await page.goto('file://' + TARGET);
   await page.waitForSelector('#pt .cell', { state: 'attached' });
@@ -9068,7 +9086,7 @@ suite('workspace first view: schematic with margins, remembered task, Fix routin
         [...ui('icCustom').querySelectorAll('.sch-limit')].map(r => r.parentNode.dataset.part).join() === icLimitingPart(icState, c).parts.join();
     }));
     const download = page.waitForEvent('download');
-    await page.click('#icCustom [data-sch-svg]');
+    await menuClick(page,'#icCustom [data-sch-svg]');
     const svg = fs.readFileSync(await (await download).path(), 'utf8');
     check('exported schematics omit the review outline', svg.includes('<svg') && !svg.includes('sch-limit'));
     check('the schematic opens on the design\'s own topology', await page.evaluate(() => {
@@ -9113,6 +9131,7 @@ suite('workspace first view: schematic with margins, remembered task, Fix routin
     await page.press('#icCustom [data-sch-lever]', 'Tab');
     check('editing the lever updates the design', await page.evaluate(k => icState.ota[k] === 2, param));
     await page.evaluate(() => switchTab('home'));
+    await page.evaluate(() => { startDesign('cpu'); switchTab('home'); });
     await page.click('#home-view .ds-card:nth-child(2) button.primary');
     await page.waitForFunction(() => document.activeElement?.id === 'rtVerify');
     check('CPU Fix opens RTL verification, not a preset', await page.evaluate(() => cpuTask === 'rtl'));
@@ -9170,7 +9189,7 @@ suite('IC schematic inspector: shared selection, honest estimates, live sizing',
       ui('icInspector').textContent.startsWith(icLimitingPart(icState, icCheckAll(icState).checks.filter(c => c.key)[0]).parts[0])));
     const download = page.waitForEvent('download');
     await page.locator('#icCustom [data-sch-row]').nth(1).press('Enter');
-    await page.click('#icCustom [data-sch-svg]');
+    await menuClick(page,'#icCustom [data-sch-svg]');
     check('exports omit the selection', !fs.readFileSync(await (await download).path(), 'utf8').includes('sch-pick'));
     await page.click('[data-sch-designer]');
     check('the designer opens on the same device', await page.evaluate(() => icTask === 'ota' && ui('icInspector').textContent.startsWith('M2')));
@@ -9187,6 +9206,201 @@ suite('IC schematic inspector: shared selection, honest estimates, live sizing',
         return document.documentElement.scrollWidth <= innerWidth && (stacked ? b.top >= a.bottom : b.left >= a.right);
       }, stacked));
     }
+    check('no page errors', errs.length === 0, errs.join('; '));
+  } finally { await browser.close(); }
+});
+
+/* Chip designers start from a block and its limits. The offset and noise limits used to be constants in
+   the code, every IC block was judged as an OTA, and an estimated pass looked like a simulated one. */
+suite('chip design flow: start screen, stages, specs, evidence, history', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.goto('about:blank');
+    await page.goto('file://' + TARGET);
+    await page.waitForSelector('#home-view [data-new]');
+    check('a first visit opens Home with new-block choices', await page.locator('#home-view [data-new]').count() === 5);
+    check('the sidebar leads with chip design and folds Reference', await page.evaluate(() =>
+      [...document.querySelectorAll('#navigation .tab')].slice(0, 5).map(t => t.dataset.tab).join() === 'home,projects,ic,cpu,studio' &&
+      document.getElementById('nav-reference').classList.contains('folded') && !document.getElementById('nav-chip').classList.contains('folded')));
+    check('arrow-key order matches the sidebar', await page.evaluate(() => [...document.querySelectorAll('#navigation .tab')].map(t => t.dataset.tab).join() === TABS.join()));
+
+    await page.click('#home-view [data-new="ldo"]');
+    const ldo = await page.evaluate(() => ({ task: icTask, names: icCheckAll(icState).checks.map(c => c.name).join('|'), rows: document.querySelectorAll('[data-limit]').length, title: ui('icBlockTitle').textContent }));
+    check('a new LDO opens its spec page and is judged as an LDO', ldo.task === 'specs' && ldo.rows === 5 && /Dropout/.test(ldo.names) && !/OTA/.test(ldo.names) && ldo.title === 'New LDO regulator', JSON.stringify(ldo));
+    await page.fill('[data-limit="ldoEff"]', '90');
+    await page.press('[data-limit="ldoEff"]', 'Tab');
+    check('tightening a limit turns the check into a failure', await page.evaluate(() => icCheckAll(icState).checks.find(c => c.key === 'ldoEff').status === 'fail'));
+    await page.fill('[data-limit="ldoEff"]', '0');
+    await page.press('[data-limit="ldoEff"]', 'Tab');
+    check('a zero limit is refused with a reason', await page.evaluate(() => icState.limits.ldoEff === 90) && /greater than zero/.test(await page.innerText('[data-spec-note]')));
+    await page.click('[data-next]');
+    check('Design opens on the LDO schematic with its own specs', await page.evaluate(() => icTask === 'schematics' && ui('icSchTopo').value === 'ldo' &&
+      document.querySelectorAll('[data-sch-spec]').length === 5 && /Efficiency misses/.test(document.querySelector('[data-sch-note]').textContent)));
+    await reloadWorkbench(page);
+    check('block type and limits survive a reload', await page.evaluate(() => icState.block === 'ldo' && icState.limits.ldoEff === 90));
+
+    await page.evaluate(() => switchTab('home'));
+    check('Home reports the block that was started, and only that', await page.evaluate(() => {
+      const cards = [...document.querySelectorAll('#home-view .ds-card')].map(c => c.innerText);
+      return /Fix: Efficiency/.test(cards[0]) && cards.slice(1).every(c => /Not started/.test(c));
+    }));
+    await page.click('[data-new-block]');
+    await page.click('#home-view [data-new="ota"]');
+    await page.fill('[data-limit="noiseUv"]', '200');
+    await page.press('[data-limit="noiseUv"]', 'Tab');
+    check('the noise limit is editable and reaches every consumer', await page.evaluate(() => icState.ota.targetNoise === 200 &&
+      icCheckAll(icState).checks.find(c => c.key === 'noiseUv').target === '≤ 200 µVrms' && projectFiles.verifyRows().some(r => r.target === '≤ 200 µVrms')));
+    check('a design saved before these limits existed keeps the old ones', await page.evaluate(() => {
+      const old = structuredClone(icState); delete old.block; delete old.limits; for (const k of ['targetNoise', 'targetOffset', 'targetHead']) delete old.ota[k];
+      const raw = icCheckAll(old).checks, v = icValidate(structuredClone(old));
+      return raw[4].target === '≤ 100 µVrms' && raw[3].target === '≤ 5 mV' && v.block === 'ota' && v.ota.targetHead === 0.15;
+    }));
+
+    const pages = {};
+    for (const stage of ['Specs', 'Design', 'Simulate', 'Verify', 'Physical', 'Review', 'Reference']) {
+      await page.click('[data-ic-stage="' + stage + '"]');
+      pages[stage] = await page.locator('[data-ictask]:visible').count();
+    }
+    check('the stages hold every page once', Object.values(pages).reduce((a, b) => a + b) === await page.evaluate(() => Object.keys(icTasks).length), JSON.stringify(pages));
+    await page.evaluate(() => icGoto('schematics'));
+    await page.locator('#icCustom [data-sch-row]').nth(1).press('Enter');
+    await page.click('[data-ic-stage="Verify"]');
+    check('every working stage shows the spec strip and the panel', await page.locator('[data-ic-spec]').count() === 7 && await page.isVisible('#icDock [data-ic-dock="history"]'));
+    await page.click('[data-ic-stage="Design"]');
+    check('the selected device survives a stage change', (await page.innerText('#icInspector')).startsWith('M2'));
+    await page.evaluate(() => icGoto('ota'));
+    check('and carries into the OTA Designer', (await page.innerText('#icInspector')).startsWith('M2'));
+
+    const badge = () => page.evaluate(() => { icGoto('specs'); return [...document.querySelectorAll('#icCustom tbody tr')].slice(0, 2).map(r => r.lastElementChild.innerText.trim() + (r.querySelector('.pb-badge').classList.contains('est') ? '*' : '')).join('|'); });
+    check('an estimate is labelled and styled as one', /Est\. pass\*\|.*Est\. pass\*$/.test(await badge()), await badge());
+    const est = await page.evaluate(() => getComputedStyle(document.querySelector('.pb-badge.est')).borderStyle + getComputedStyle(document.querySelector('.pb-badge.est')).backgroundColor);
+    check('estimate badges are dashed and unfilled', est === 'dashedrgba(0, 0, 0, 0)', est);
+    const sim = (gain) => page.evaluate(gain => icStoreRun(icState, { design: icDesignKey(icState), sources: {}, stb: { log: true, head: ['frequency', 'gain_db'], rows: [[10, gain]], unity: 9e7, pm: 70 } }), gain);
+    await sim(80);
+    check('a nominal simulation is shown but does not claim a corner pass', /Est\. pass\*/.test(await badge()) && /80 dB · TT/.test(await page.innerText('#icCustom tbody')));
+    await sim(40);
+    check('a failing simulation overrides a passing estimate', (await badge()).startsWith('■ Simulated fail|'), await badge());
+    await page.evaluate(() => {
+      const fp = icFingerprint(icState);
+      icStoreRun(icState, { design: icDesignKey(icState), pvtDesign: icPvtDesignKey(icState), sources: {}, pvt: icCornerList(icState).map(c => ({ corner: c.name, vdd: c.vdd, temp: c.temp, gain: 75, ugf: 80, fp })) });
+    });
+    check('only a complete corner sweep earns a simulated pass', await badge() === '● Simulated pass|● Simulated pass', await badge());
+
+    await page.click('[data-ic-dock="history"]');
+    await page.fill('#icDock form input', 'Baseline');
+    await page.click('#icDock form button');
+    const rz = await page.evaluate(() => { const was = icState.ota.rz; icState.ota.rz = 3; icSaveStorage(); return was; });
+    await page.click('[data-cmp="0"]');
+    check('compare lists the changed value', /ota\.rz\s+1\.1\s+3/.test(await page.innerText('[data-diff]')), await page.innerText('[data-diff]'));
+    await reloadWorkbench(page);
+    check('checkpoints survive a reload', await page.evaluate(() => icHistory().length) === 1);
+    check('a project file with history passes its own validation', await page.evaluate(() => projectFiles.parse(JSON.stringify(projectFiles.capture())).data[icProjKey].projects.some(p => p.history?.length === 1)));
+    await page.evaluate(() => { icDockTab = 'history'; icGoto('specs'); });
+    await page.click('[data-restore="0"]');
+    check('restore brings the value back and keeps the replaced design', await page.evaluate(rz => icState.ota.rz === rz && icHistory().length === 2 && icHistory()[0].state.ota.rz === 3, rz));
+
+    await page.evaluate(() => icGoto('schematics'));
+    await page.locator('#icCustom details.menu summary').first().click();
+    await page.keyboard.press('Escape');
+    check('Escape closes a toolbar menu and keeps focus', await page.evaluate(() => !document.querySelector('#icCustom details.menu[open]') && document.activeElement.matches('.menu summary')));
+    for (const w of [1440, 1100, 390]) {
+      await page.setViewportSize({ width: w, height: 900 });
+      const wide = await page.evaluate(() => Object.keys(icTasks).filter(k => { icGoto(k); return document.documentElement.scrollWidth > innerWidth; }));
+      const clipped = await page.evaluate(async () => {
+        icGoto('schematics');
+        const bad = [];
+        for (const m of document.querySelectorAll('#ic-view details.menu')) {
+          m.open = true; await new Promise(r => setTimeout(r, 60));
+          const p = m.lastElementChild.getBoundingClientRect(), box = (m.closest('section') || m.closest('.view')).getBoundingClientRect();
+          if (p.left < Math.max(0, box.left) - 1 || p.right > Math.min(innerWidth, box.right) + 1) bad.push(m.innerText.split('\n')[0]);
+          m.open = false;
+        }
+        return bad;
+      });
+      check('menus open inside their panel at ' + w + ' px', clipped.length === 0, clipped.join());
+      check('no stage overflows at ' + w + ' px', wide.length === 0, wide.join());
+    }
+    check('no page errors', errs.length === 0, errs.join('; '));
+  } finally { await browser.close(); }
+});
+
+/* The stages warn about what is missing but never lock. An accepted item must not outlive the design
+   it was accepted for, and an estimate or a partial simulation must not close Simulate or Verify. */
+suite('IC stage checklists: warnings, accepted reasons, review', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => icNewBlock('ota'));
+    const open = () => page.evaluate(() => Object.fromEntries(Object.entries(icGates(icState)).map(([k, v]) => [k, v.filter(i => i.state === 'open').map(i => i.id).join()])));
+    let o = await open();
+    check('a new block opens with its limits unconfirmed and its process set', o.Specs === 'limits', JSON.stringify(o));
+    check('the stage tabs show the open counts', await page.evaluate(() => icFlow.slice(0, -1).every(k => {
+      const n = icGates(icState)[k].filter(i => i.state === 'open').length;
+      return document.querySelector('[data-ic-stage="' + k + '"] [data-mark]').textContent === (n ? String(n) : '✓');
+    })));
+    await page.click('[data-next]');
+    check('continuing from Specs confirms the limits', (await open()).Specs === '');
+    await page.evaluate(() => { icState.ota.targetGain = 61; icSaveStorage(); });
+    check('changing a limit asks for confirmation again', (await open()).Specs === 'limits');
+    await page.evaluate(() => icConfirmLimits(icState));
+
+    check('each estimated failure is an open Design item', o.Design === await page.evaluate(() => icCheckAll(icState).checks.filter(c => c.key && c.status === 'fail').map(c => c.key).join()), o.Design);
+    await page.click('[data-ic-next]');
+    check('Next moves on although items are open', await page.evaluate(() => icStageOf(icTask).group === 'Simulate'));
+
+    await page.click('[data-ic-stage="Design"]');
+    await page.click('[data-ic-dock="checklist"]');
+    const row = page.locator('#icDock [data-gate="Design.noiseUv"]');
+    await row.locator('[data-accept]').click();
+    await row.locator('form button').click();
+    check('a reason is required', /noiseUv/.test((await open()).Design));
+    await row.locator('input').fill('Noise budget <b>moved</b> to the filter');
+    await row.locator('form button').click();
+    check('an accepted item shows its reason and is not called met', /✓ Accepted/.test(await row.innerText()) && /Reason: Noise budget bmoved\/b to the filter/.test(await row.innerText()), await row.innerText());
+    await reloadWorkbench(page);
+    check('the acceptance survives a reload and a project export', !/noiseUv/.test((await open()).Design) &&
+      await page.evaluate(() => projectFiles.parse(JSON.stringify(projectFiles.capture())).data[icProjKey].projects.some(p => p.accepted?.['Design.noiseUv'])));
+    await page.evaluate(() => { icState.ota.cl = 2.1; icSaveStorage(); icDockTab = 'checklist'; icGoto('schematics'); });
+    check('changing the design expires the acceptance and says so', /noiseUv/.test((await open()).Design) && /acceptance expired/.test(await page.innerText('#icDock')));
+
+    const run = data => page.evaluate(data => {
+      if (data.pvt) data.pvt = icCornerList(icState).slice(0, data.pvt).map(c => ({ corner: c.name, vdd: c.vdd, temp: c.temp, gain: 75, ugf: data.ugf, fp: icFingerprint(icState) }));
+      icStoreRun(icState, { design: icDesignKey(icState), pvtDesign: icPvtDesignKey(icState), sources: {}, ...data });
+    }, data);
+    await run({ stb: { log: true, head: ['frequency', 'gain_db'], rows: [[10, 80]], unity: 9e7, pm: 70 } });
+    o = await open();
+    check('a nominal run settles Simulate but not Verify', o.Simulate === '' && o.Verify === 'corners', JSON.stringify(o));
+    await run({ pvt: 44, ugf: 80 });
+    check('an incomplete sweep does not settle Verify', (await open()).Verify === 'corners');
+    await run({ pvt: 45, ugf: 20 });
+    check('a complete sweep below the limit stays open', (await open()).Verify === 'pvt-gbwMhz', (await open()).Verify);
+    await run({ pvt: 45, ugf: 80 });
+    check('a complete passing sweep settles Verify', (await open()).Verify === '');
+
+    await page.evaluate(() => { Object.assign(icState.ota, { rz: 3, targetNoise: 200, parasitics: true }); icState.values.current = 0.5; icSaveStorage(); icGoto('review'); });
+    for (let i = 0; i < 12 && await page.locator('#icCustom [data-accept]').count(); i++) {
+      await page.locator('#icCustom [data-accept]').first().click();
+      await page.fill('#icCustom form input', 'Reviewed');
+      await page.click('#icCustom form button');
+    }
+    if (await page.locator('#icCustom [data-confirm]').count()) await page.click('#icCustom [data-confirm]');
+    check('the review settles only when every stage is met or accepted', await page.evaluate(() => icGates(icState).Review[0].ok) && /Nothing open/.test(await page.innerText('#icCustom [role=status]')), JSON.stringify(await open()));
+    const pending = page.waitForEvent('download');
+    await page.click('[data-review-md]');
+    const md = fs.readFileSync(await (await pending).path(), 'utf8');
+    check('the summary records accepted reasons and their limits', /\| Accepted \| Reviewed \(\d{4}-/.test(md) && !/OPEN/.test(md) && /do not replace foundry-model/.test(md), md.slice(0, 300));
+    await page.locator('#icCustom [data-undo]').first().click();
+    check('an acceptance can be withdrawn', /1 open/.test(await page.innerText('#icCustom [role=status]')));
+
+    await page.evaluate(() => icNewBlock('pll'));
+    o = await open();
+    check('a block without a testbench stays open until someone accounts for it', o.Simulate === 'nominal' && o.Verify === 'corners', JSON.stringify(o));
+    await page.setViewportSize({ width: 390, height: 844 });
+    check('review fits a phone with its tab in view', await page.evaluate(() => {
+      icGoto('review');
+      const tab = document.querySelector('[data-ic-stage="Review"]').getBoundingClientRect();
+      return document.documentElement.scrollWidth <= innerWidth && tab.left >= 0 && tab.right <= innerWidth && ui('icStrip').offsetHeight < 60;
+    }));
+    check('met items carry no repair advice', await page.evaluate(() => Object.values(icGates(icState)).flat().every(i => i.state !== 'met' || !i.detail || /^(Estimated|\d)/.test(i.detail))));
     check('no page errors', errs.length === 0, errs.join('; '));
   } finally { await browser.close(); }
 });

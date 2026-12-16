@@ -340,7 +340,7 @@ const WorkbenchHub=(()=>{
   }
   function gotoProblem(tab,task,focusSel='',key=''){
     if(tab==='ic'){
-      icSpecPick=key||'';
+      icSpecPick=key||''; icSelDev='';
       if(task==='ota'&&key) focusSel='[data-sch-lever]';
     }
     try{
@@ -397,17 +397,20 @@ const WorkbenchHub=(()=>{
     }catch{}
     return parts.join('');
   }
+  // Edits refresh the counts shortly after they settle, so the bar never claims a stale all-clear.
+  let statusTimer=0;
+  function statusChanged(){ clearTimeout(statusTimer); statusTimer=setTimeout(()=>refreshStatusBar(true),250); }
   function refreshStatusBar(force=false){
     const host=ui('wbStatus'); if(!host) return;
     const now=Date.now();
     let counts=statusCache.text;
     if(force||now-statusCache.at>15000){
       try{
-        const ps=collectProblems();
+        const ps=collectProblems().filter(p=>designStarted(p.tab));
         const fails=ps.filter(p=>p.status==='fail'||p.status==='invalid').length;
         const warns=ps.filter(p=>p.status==='warn').length;
         const other=ps.length-fails-warns;
-        counts='<button type="button" id="wbStatusProblems" title="Open shared problems panel">'+
+        counts=!['ic','cpu','ana','pcb'].some(designStarted)?'<span>No design started</span>':'<button type="button" id="wbStatusProblems" title="Open shared problems panel">'+
           (fails?'<span class="wb-bad">🔴 '+fails+' failed</span> ':warns?'<span class="wb-warn">🟡 '+warns+' marginal</span> ':'<span class="wb-ok">🟢 No failures</span> ')+
           (other?'<span class="wb-warn">'+other+' unverified/stale</span>':'')+'</button>';
         statusCache={at:now,text:counts};
@@ -423,5 +426,5 @@ const WorkbenchHub=(()=>{
     btn.textContent='Problems ('+n+(f?' · '+f+' failed':'')+')';
     btn.title='Shared problems panel across all disciplines';
   }
-  return {cpuToPower,cpuToPowerAlternative,openAnaAlternative,proposedSmps,cpuToPcb,previewTransfer,undoTransfer,elementToTool,runLocalSpice,traceHandoff,handoffNotes,destinationWarnings,handoffDependents,acceptHandoff,collectProblems,renderProblems,openProblems,refreshProblemCount,gotoProblem,problemFocusFor,focusProblemControl,refreshStatusBar,statusContext};
+  return {statusChanged,cpuToPower,cpuToPowerAlternative,openAnaAlternative,proposedSmps,cpuToPcb,previewTransfer,undoTransfer,elementToTool,runLocalSpice,traceHandoff,handoffNotes,destinationWarnings,handoffDependents,acceptHandoff,collectProblems,renderProblems,openProblems,refreshProblemCount,gotoProblem,problemFocusFor,focusProblemControl,refreshStatusBar,statusContext};
 })();

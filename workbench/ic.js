@@ -10,7 +10,7 @@ function icNumber(group,k,label,unit,value,min=0,max=1e9,step='any'){
 function icCondition(c){ return c.name+' · '+icFmt(c.vdd)+' V · '+c.temp+' °C'; }
 function icSpecs(s){
   const o=s.ota;
-  return [['Gain','gainDb',o.targetGain,'dB'],['GBW','gbwMhz',o.targetGbw,'MHz'],['PM','pmDeg',o.targetPm,'°'],['Power','powerUw',o.targetPower,'µW',-1],['Headroom','headMargin',0.15,'V']];
+  return [['Gain','gainDb',o.targetGain,'dB'],['GBW','gbwMhz',o.targetGbw,'MHz'],['PM','pmDeg',o.targetPm,'°'],['Power','powerUw',o.targetPower,'µW',-1],['Headroom','headMargin',o.targetHead??0.15,'V']];
 }
 function icLutDevice(s,type,idUa,wUm,lUm){
   const list=(s.curves||[]).filter(c=>c.type===type);
@@ -96,6 +96,8 @@ function icLimitingPart(s,check){
 }
 // A spec picked through a Fix control, kept so the schematic and the designer explain the same one.
 let icSpecPick='';
+// The part the engineer last selected, shared by every stage that draws the circuit.
+let icSelDev='';
 function icFocusCheck(checks,chosen){
   const open=checks.filter(c=>c.status!=='pass');
   return checks.find(c=>c.key===chosen)||open.find(c=>c.key===icSpecPick)||open.find(c=>c.status==='fail')||open[0]||null;
@@ -442,7 +444,7 @@ function icOptimize(s){
       for(const [,k,t,,d=1] of specs) gap=Math.max(gap,d*(t-r[k])/Math.max(.1,t));
     }
     const nom=icEvaluateOta({...s,ota});
-    gap=Math.max(gap,(nom.noiseUv-100)/100,(nom.sigVos3Mv-5)/5);
+    gap=Math.max(gap,nom.noiseUv/(o.targetNoise||100)-1,nom.sigVos3Mv/(o.targetOffset||5)-1);
     return {ota,gap,power:nom.powerUw};
   };
   let best=null;
@@ -1109,10 +1111,10 @@ function icOtaDesk(box,s,bode){
   desk.onclick=e=>{
     const el=e.target.closest('[data-icdev],[data-icplot],tbody tr');
     if(el?.dataset.icplot)show(el.dataset.icplot);
-    else if(el)select(el.dataset.icdev||el.firstElementChild.textContent);
+    else if(el)select(icSelDev=el.dataset.icdev||el.firstElementChild.textContent);
   };
   desk.onkeydown=e=>{
-    if(e.target.matches('g[data-icdev]')&&['Enter',' '].includes(e.key)){e.preventDefault();select(e.target.dataset.icdev);}
+    if(e.target.matches('g[data-icdev]')&&['Enter',' '].includes(e.key)){e.preventDefault();select(icSelDev=e.target.dataset.icdev);}
   };
   const limit=icShowLimit(desk,s,icFocusCheck(icCheckAll(s).checks.filter(c=>c.key)));
   // The lever is editable here, so the fix happens beside the schematic that shows it.
@@ -1120,6 +1122,7 @@ function icOtaDesk(box,s,bode){
     box.querySelector('[data-ota="'+limit.param+'"]').min+'" data-sch-lever data-linked="'+limit.param+'" value="'+s.ota[limit.param]+'"></label>');
   // Arriving from a Fix control opens the inspector on the limiting device, once.
   if(limit&&icSpecPick&&state.pick!==icSpecPick&&all.some(d=>d.name===limit.parts[0])) state.dev=limit.parts[0];
+  else if(all.some(d=>d.name===icSelDev)) state.dev=icSelDev;
   state.pick=icSpecPick;
   show(state.tab);
 }

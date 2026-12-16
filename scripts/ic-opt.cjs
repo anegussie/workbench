@@ -32,7 +32,7 @@ function optimizeContinuous(ctx, s) {
       }
     }
     const nom = ctx.icEvaluateOta({ ...s, ota });
-    const pen = Math.max(0, (nom.noiseUv - 100) / 100, (nom.sigVos3Mv - 5) / 5);
+    const pen = Math.max(0, nom.noiseUv / (o.targetNoise || 100) - 1, nom.sigVos3Mv / (o.targetOffset || 5) - 1);
     const totalGap = Math.max(gap, pen);
     // Objective: eliminate any spec miss with a small safety buffer, then minimize power.
     const obj = totalGap > 0 ? 1e4 * totalGap + nom.powerUw / 1e4 : nom.powerUw;
