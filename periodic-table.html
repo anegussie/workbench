@@ -1559,6 +1559,7 @@ body[data-theme=light] .flag{color:var(--text)}
       <label class="startup">Open on startup
         <select id="startup" aria-label="Startup page"><option value="table">Periodic table</option><option value="home">Home</option><option value="resume">Last workspace</option></select>
       </label>
+      <button id="openVerification">Project verification</button>
       <button id="tableFull">Toggle full screen</button>
       <button id="shareBtn">Copy view link</button>
       <button id="exportBtn">All elements CSV · source units</button>
@@ -1761,6 +1762,7 @@ body[data-theme=light] .flag{color:var(--text)}
 <script src="workbench/cpudraw.js"></script>
 <script src="workbench/cpu.js"></script>
 <script src="workbench/projects.js"></script>
+<script src="workbench/analysis.js"></script>
 <script src="workbench/rtl.js"></script>
 <script src="workbench/hub.js"></script>
 <script src="workbench/layout.js"></script>
@@ -10323,8 +10325,10 @@ function icLegacyCorners(s){
 }
 function icCornerList(s){
   const v=s.values.vdd, d=s.corners.vddTol/100;
-  return icLegacyCorners(s).flatMap(c=>[v,v*(1-d),v*(1+d)].flatMap(voltage=>
-    [s.values.temp,s.corners.tMin,s.corners.tMax].map(temp=>({...c,vdd:+voltage.toPrecision(10),temp}))));
+  const uniq=a=>[...new Map(a.map(x=>[+x.toPrecision(10),+x])).values()];
+  const voltages=uniq([v,v*(1-d),v*(1+d)]), temps=uniq([s.values.temp,s.corners.tMin,s.corners.tMax]);
+  return icLegacyCorners(s).flatMap(c=>voltages.flatMap(voltage=>
+    temps.map(temp=>({...c,vdd:+voltage.toPrecision(10),temp}))));
 }
 function icApplyCorner(s,corner){
   const copy = {...s,values:{...s.values}};
@@ -11290,6 +11294,7 @@ function renderIcOta(box,s){
   icOtaDesk(box,s,bode);
   icOptimizer(box,s);
   icOtaSweepPanel(box,s);
+  if(typeof EngAnalysis!=='undefined') EngAnalysis.mountIc(box,s);
   ui('icOtaTopo').onchange=e=>{ s.ota.topo=e.target.value; icSaveStorage(); renderIcOta(box,s); };
   ui('icOtaPar').onchange=e=>{ s.ota.parasitics=e.target.checked; icSaveStorage(); renderIcOta(box,s); };
   ui('icOtaAuto').onclick=()=>{
@@ -12201,11 +12206,11 @@ function schRenderStage(opts){
     (opts.plotHtml ? '<div class="sch-plot-wrap">'+opts.plotHtml+'</div>' : '')+
     '<div class="sch-callout" data-sch-callout hidden></div>'+
     '<table class="pb-table" style="margin-top:10px"><thead><tr>'+opts.cols.map((c,i)=>'<th'+(i>=2?' class="num"':'')+'>'+c+'</th>').join('')+'</tr></thead><tbody>'+
-      opts.rows.map((r,idx)=>'<tr data-sch-row="'+idx+'" style="cursor:pointer" title="Click to probe and highlight in schematic"><td><b>'+esc(r[0])+'</b></td><td>'+esc(r[1])+'</td><td class="num">'+esc(r[2])+'</td><td class="num">'+esc(r[3])+'</td></tr>').join('')+
+      opts.rows.map((r,idx)=>'<tr data-sch-row="'+idx+'" tabindex="0" style="cursor:pointer" title="Select to probe and highlight in schematic"><td><b>'+esc(r[0])+'</b></td><td>'+esc(r[1])+'</td><td class="num">'+esc(r[2])+'</td><td class="num">'+esc(r[3])+'</td></tr>').join('')+
     '</tbody></table></section>';
 }
 
-function schBindCanvas(box, fileBase, onThemeToggle,lab=false){
+function schBindCanvas(box, fileBase, onThemeToggle,lab=false,selectionView=fileBase){
   schFull(box);
   if(!lab)box.querySelector('[data-sch-lab]').onclick=()=>schLab(box,schDefaultModel(fileBase),onThemeToggle);
   const stage = box.querySelector('[data-sch-stage]');
@@ -12257,31 +12262,46 @@ function schBindCanvas(box, fileBase, onThemeToggle,lab=false){
   // Bi-directional cross-probing: table row <-> schematic SVG
   const callout = box.querySelector('[data-sch-callout]');
   const rowEls = [...box.querySelectorAll('[data-sch-row]')];
+  const keys = tr => (tr.cells[0]?.textContent||'').split(/[,\s(/]+/).filter(Boolean);
+  const matches = (text,key) => {
+    const escaped=key.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+    return new RegExp('(^|[^a-z0-9_])'+escaped+'(?=$|[^a-z0-9_])','i').test(text);
+  };
   const selectRow = tr => {
     rowEls.forEach(r=>r.classList.remove('sch-row-hi'));
     tr.classList.add('sch-row-hi');
     const c0 = tr.cells[0]?.textContent||'', c1 = tr.cells[1]?.textContent||'', c2 = tr.cells[2]?.textContent||'', c3 = tr.cells[3]?.textContent||'';
     if(callout){ callout.hidden = false; callout.innerHTML = '<b>Probe · '+esc(c0)+'</b> ('+esc(c1)+') — <span>'+esc(c2)+'</span> · <i>'+esc(c3)+'</i>'; }
-    const key = c0.split(/[,\s(/]+/)[0].toLowerCase();
+    box.dataset.schSelection=c0;
+    box.dataset.schSelectionView=selectionView;
     canvas.querySelectorAll('svg text').forEach(t=>{
-      const hit = key && t.textContent.toLowerCase().includes(key);
+      const hit = keys(tr).some(key=>matches(t.textContent,key));
       t.style.fontWeight = hit ? '700' : '';
       t.style.textDecoration = hit ? 'underline' : '';
     });
   };
-  rowEls.forEach(tr=>tr.onclick=()=>selectRow(tr));
+  rowEls.forEach(tr=>{
+    tr.onclick=()=>selectRow(tr);
+    tr.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();selectRow(tr);}};
+  });
   canvas.querySelectorAll('svg text').forEach(t=>{
+    const hit = rowEls.find(tr=>keys(tr).some(key=>matches(t.textContent||'',key)));
+    if(hit){
+      t.setAttribute('role','button');
+      t.setAttribute('tabindex','0');
+      t.setAttribute('aria-label','Inspect '+hit.cells[0].textContent);
+      t.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();e.stopPropagation();selectRow(hit);}};
+    }
     t.onclick = e => {
       e.stopPropagation();
-      const txt = (t.textContent||'').toLowerCase();
-      const hit = rowEls.find(tr=>{
-        const key = (tr.cells[0]?.textContent||'').split(/[,\s(/]+/)[0].toLowerCase();
-        return key && txt.includes(key);
-      });
       if(hit) selectRow(hit);
       else if(callout){ callout.hidden = false; callout.innerHTML = '<b>Schematic Node Probe</b> — '+esc(t.textContent||''); }
     };
   });
+  if(box.dataset.schSelectionView===selectionView){
+    const previous=rowEls.find(tr=>tr.cells[0]?.textContent===box.dataset.schSelection);
+    if(previous) selectRow(previous);
+  }
 }
 
 function icDigitalStaSvg(v, setupSlackPs, holdSlackPs){
@@ -12553,7 +12573,7 @@ function renderIcSchematics(box,s){
     const val = el.valueAsNumber; if(!Number.isFinite(val)||val<0||(!val && el.dataset.icschG==='ota' && el.dataset.icschK!=='rz')) return;
     s[el.dataset.icschG][el.dataset.icschK] = val; icSaveStorage(); renderIcSchematics(box,s);
   });
-  schBindCanvas(box, 'ic-'+topo+'-'+corner, ()=>renderIcSchematics(box,s));
+  schBindCanvas(box, 'ic-'+topo+'-'+corner, ()=>renderIcSchematics(box,s),false,'ic-'+topo);
 }
 
 function renderIcSpice(box,s){
@@ -13049,7 +13069,7 @@ const boardNavGroups = [
   {group:'Signal integrity',tasks:['impedance','interfaces','delay','xtalk']},
   {group:'Power integrity',tasks:['power','pdn']},
   {group:'Thermal & RF',tasks:['thermal','rf','emc_pcb']},
-  {group:'Manufacturing & CAD',tasks:['mfg','flex_panel','kicad']}
+  {group:'Manufacturing & CAD',tasks:['mfgreview','mfg','flex_panel','kicad']}
 ];
 
 const boardTasks = {pdn:{fields:['freq','step','ripple','response','feedR','feedL','ca','ra','la','na','cb','rb','lb','nb']}};
@@ -13098,6 +13118,8 @@ Object.assign(boardTasks,{
     note:'Checks IPC-7525 stencil aperture area ratio (≥0.66), fine-pitch solder mask web and assembly clearances, plus an editable BOM cost & alternate-part savings table with CSV export.'},
   flex_panel:{label:'Flex & Panel',title:'IPC-2223 flex bend radius & panelization cost estimator',fields:[],axes:[],custom:true,
     note:'Evaluates IPC-2223 static and dynamic flex bend radius and copper strain, plus 0° vs 90° fabrication panel packing, utilization percentage and volume unit cost estimates.'},
+  mfgreview:{label:'Manufacturing review',title:'Manufacturing readiness review',fields:[],axes:[],custom:true,
+    note:'One review page: stackup approval, fab/assembly constraints, trace & via violations, copper/drill requirements, BOM completeness, footprint consistency, KiCad rule synchronization and outstanding exceptions. Corrective fixes preview every affected rule before applying.'},
   kicad:{label:'KiCad & Reports',title:'Local KiCad .kicad_pcb analyzer, .kicad_dru exporter & review report',fields:[],axes:[],custom:true,
     note:'Parses .kicad_pcb files locally to extract nets, routed lengths, resistance and fab violations, exports KiCad custom design rules (.kicad_dru), and generates a Markdown design review report.'}
 });
@@ -13972,6 +13994,35 @@ function boardPowerTreeSvg(s,schematic=false,annot=true){
   return schematic?svg:'<div class="pb-tree-wrap">'+svg+'</div>';
 }
 
+// Single rail inspector: voltage, current, load transients, conductor
+// losses, decoupling, target impedance and temperatures for one rail.
+// The values come from the power-tree solution for that rail.
+function boardRailInspector(s,index){
+  const i=index!=null?index:s.rail;
+  if(i==null||!s.rails[i]) return '';
+  const tree=boardPowerTree(s);
+  const nd=tree.nodes[i];
+  if(!nd) return '';
+  const r=nd.r;
+  if(nd.invalid) return '<p role="status">Rail '+esc(r.name)+': no DC solution. Reduce path resistance or load.</p>';
+  const targetZ=nd.targetZ;
+  // Bulk decoupling implied by the target impedance and the load transient
+  // (C = dI * 10 us / dV with dV = targetZ * dI).
+  const bulkUf = Number.isFinite(targetZ)&&targetZ>0 ? 10000/targetZ : null;
+  const rows=[
+    ['Voltage','nominal '+icFmt(r.volts)+' V', 'load '+icFmt(nd.loadVolts)+' V'],
+    ['Current','total output '+icFmt(nd.totalOutAmps)+' A'],
+    ['Load transients','startup current '+icFmt(nd.startupAmps)+' A (multiplier '+icFmt(r.startupMult)+') · startup input '+icFmt(nd.startupInputW)+' W'],
+    ['Conductor losses','path '+icFmt(nd.pathLossW)+' W · total '+icFmt(nd.lossW)+' W'],
+    ['Decoupling','bulk capacitance '+(bulkUf==null?'—':icFmt(bulkUf)+' µF')],
+    ['Target impedance',targetZ==null?'—':icFmt(targetZ)+' mΩ'],
+    ['Temperatures','Tj '+icFmt(nd.tjC)+' °C · ambient '+icFmt(r.ambientC??25)+' °C']
+  ];
+  return '<table class="pb-table rail-inspector"><tbody>'+
+    rows.map(([k,v,d])=>'<tr><th scope="row">'+esc(k)+'</th><td>'+esc(v)+(d?' · '+esc(d):'')+'</td></tr>')+
+    '</tbody></table>';
+}
+
 function boardBgaSvg(s,bgaEval){
   const b = s.bga;
   const qRows = Math.min(8, Math.ceil(b.rows/2));
@@ -14482,6 +14533,103 @@ function boardReviewMarkdown(s){
     rep.checks.map(c=>'| '+c.name+' | '+c.calcText+' | '+c.targetText+' | '+c.marginText+' | '+c.status.toUpperCase()+' |').join('\n')+'\n';
 }
 const boardSampleKicad = '(kicad_pcb (version 20240108)\n  (net 1 "GND")\n  (net 2 "+3V3")\n  (net 3 "USB_DP")\n  (net 4 "USB_DM")\n  (footprint "Package_BGA:FBGA-256")\n  (footprint "Connector_USB:USB_C")\n  (segment (start 10 10) (end 55 10) (width 0.35) (layer "F.Cu") (net 2))\n  (segment (start 55 10) (end 55 38) (width 0.35) (layer "F.Cu") (net 2))\n  (segment (start 12 20) (end 62 20) (width 0.14) (layer "F.Cu") (net 3))\n  (segment (start 12 20.3) (end 61.5 20.3) (width 0.14) (layer "F.Cu") (net 4))\n  (via (at 55 10) (size 0.50) (drill 0.25) (layers "F.Cu" "B.Cu") (net 2))\n  (via (at 62 20) (size 0.45) (drill 0.20) (layers "F.Cu" "B.Cu") (net 3))\n)';
+
+
+const boardMfgExceptionsState={load(){try{return new Set(JSON.parse(localStorage.getItem('pt.mfg.exceptions.v1')||'[]'))}catch{return new Set()}},save(set){try{localStorage.setItem('pt.mfg.exceptions.v1',JSON.stringify([...set]))}catch{}}};
+function boardMfgFixFor(name,s){
+  const sc=boardFactor(s), fab=s.fabRules, mm=v=>v/sc;
+  const fixes={
+    'Minimum trace width':c=>{const t=mm(fab.minTrace);c.values.width=Math.max(c.values.width,t);c.values.line=Math.max(c.values.line,t);},
+    'Min trace width (power/signal)':c=>{const t=mm(fab.minTrace);c.values.width=Math.max(c.values.width,t);c.values.line=Math.max(c.values.line,t);},
+    'Min trace spacing':c=>{c.values.gap=Math.max(c.values.gap,mm(fab.minSpace));},
+    'Min finished via hole':c=>{c.values.hole=Math.max(c.values.hole,mm(fab.minHole));},
+    'Min via annular ring':c=>{const drill=c.values.hole*sc+2*(c.values.plate||25)/1000;c.values.pad=Math.max(c.values.pad,(drill+2*fab.minAnnular)/sc);},
+    'Max via aspect ratio':c=>{const need=boardHeight(c)/fab.maxAspect;c.values.hole=Math.max(c.values.hole,need/sc);const drill=c.values.hole*sc+2*(c.values.plate||25)/1000;c.values.pad=Math.max(c.values.pad,(drill+2*fab.minAnnular)/sc);},
+    'Stencil area ratio':c=>{const t=(c.mfg.padW*c.mfg.padL)/(2*(c.mfg.padW+c.mfg.padL)*0.66);c.mfg.stencilMm=Math.min(c.mfg.stencilMm,t);},
+    'Solder mask web':c=>{c.mfg.padW=Math.min(c.mfg.padW,c.mfg.pitchMm-fab.minMaskWeb);},
+    'Edge clearance':c=>{c.mfg.edgeMm=Math.max(c.mfg.edgeMm,fab.edgeClear);},
+    'Component to edge':c=>{c.mfg.edgeMm=Math.max(c.mfg.edgeMm,fab.edgeClear);}
+  };
+  return fixes[name]||null;
+}
+function boardMfgAllChecks(s){
+  const rep=boardCheckAll(s);
+  return [...rep.checks.map(c=>({...c,group:'Check'})),...rep.drcMfg.map(c=>({...c,group:'DRC-Mfg'})),...rep.drcElec.map(c=>({...c,group:'DRC-Elec'}))];
+}
+function renderBoardMfgReview(v,s){
+  const rep=boardCheckAll(s), ev=boardEvaluateMfg(s), fab=s.fabRules, scale=boardFactor(s);
+  const ack=boardMfgExceptionsState.load();
+  const allMfg=[...rep.drcMfg];
+  const incomplete=s.mfg.bom.filter(r=>!r.part?.trim()||!(r.qty>=1)||!(r.cost>=0)||!r.stock);
+  const lowStock=s.mfg.bom.filter(r=>r.stock&&r.stock!=='In stock');
+  const dupRefs=s.mfg.bom.length-new Set(s.mfg.bom.map(r=>String(r.ref||'').trim().toLowerCase())).size;
+  const hasFp=s.mfg.bom.some(r=>r.footprint);
+  const dru=boardKicadDru(s);
+  const syncOk=dru.includes(fab.name)&&dru.includes('Fab_Min_Track_And_Clearance')&&dru.includes('Fab_Via_Geometry');
+  const exceptions=[...rep.checks.map(c=>({...c,group:'Check'})),...rep.drcMfg.map(c=>({...c,group:'DRC-Mfg'})),...rep.drcElec.map(c=>({...c,group:'DRC-Elec'}))].filter(c=>c.status==='fail'||c.status==='warn');
+  const outstanding=exceptions.filter(c=>!ack.has(c.group+'::'+c.name));
+  const copperMin=Math.min(...s.stack.map(l=>l.cu)), copperMax=Math.max(...s.stack.map(l=>l.cu));
+  const sec=(title,status,body)=>'<section class="ic-box"><h3>'+esc(title)+'</h3>'+boardBadge(status)+'<div>'+body+'</div></section>';
+  const fixable=c=>boardMfgFixFor(c.name,s);
+  v.innerHTML='<div class="pb-split">'+
+    sec('Stackup approval', rep.drcElec.some(c=>c.name.includes('reference-plane')&&c.status==='fail')?'fail':'pass',
+      '<p>'+s.stack.length+' layers · '+icFmt(boardHeight(s))+' mm · '+esc(fab.name)+' profile · copper '+copperMin+'-'+copperMax+' µm</p>'+
+      rep.drcElec.filter(c=>c.name.includes('reference-plane')).map(c=>'<p>'+esc(c.calcText)+' - '+esc(c.hint||'')+'</p>').join(''))+
+    sec('Fabrication & assembly constraints', (ev.arOk&&ev.webOk&&ev.edgeOk)?'pass':'fail',
+      '<table class="pb-table"><tbody>'+
+      '<tr><th scope="row">Stencil area ratio</th><td>'+icFmt(ev.areaRatio)+' (target ≥0.66)</td><td><button type="button" data-mfgfixname="Stencil area ratio">Preview fix</button></td></tr>'+
+      '<tr><th scope="row">Solder-mask web</th><td>'+icFmt(ev.maskWeb)+' mm (target ≥ '+icFmt(fab.minMaskWeb)+' mm)</td><td><button type="button" data-mfgfixname="Solder mask web">Preview fix</button></td></tr>'+
+      '<tr><th scope="row">Edge clearance</th><td>'+icFmt(s.mfg.edgeMm)+' mm (target ≥ '+icFmt(fab.edgeClear)+' mm)</td><td><button type="button" data-mfgfixname="Edge clearance">Preview fix</button></td></tr>'+
+      '<tr><th scope="row">Courtyard gap</th><td>'+icFmt(s.mfg.courtyardMm)+' mm</td><td>⚪ Unverified - no fab courtyard target in profile</td></tr>'+
+      '</tbody></table>')+
+    sec('Trace & via violations', rep.drcMfg.some(c=>c.status==='fail')?'fail':rep.drcMfg.some(c=>c.status==='warn')?'warn':'pass',
+      '<table class="pb-table"><thead><tr><th>Rule</th><th>Result</th><th>Target</th><th>Status</th><th>Corrective action</th></tr></thead><tbody>'+
+      allMfg.map(c=>'<tr><th scope="row">'+esc(c.name)+'</th><td>'+esc(c.calcText)+'</td><td>'+esc(c.targetText)+'</td><td>'+boardBadge(c.status)+'</td><td>'+(fixable(c)?'<button type="button" data-mfgfixname="'+esc(c.name)+'">Preview fix</button>':'<button type="button" data-mfggoto="'+esc(c.task)+'">Open '+esc(c.task)+'</button>')+'</td></tr>').join('')+
+      '</tbody></table>')+
+    sec('Copper & drill requirements', 'pass',
+      '<p>Finished copper '+copperMin+'-'+copperMax+' µm · board '+icFmt(boardHeight(s))+' mm · min trace '+icFmt(fab.minTrace)+' mm · min space '+icFmt(fab.minSpace)+' mm · min hole '+icFmt(fab.minHole)+' mm · min annular '+icFmt(fab.minAnnular)+' mm · max aspect '+icFmt(fab.maxAspect)+':1</p>')+
+    sec('BOM completeness', incomplete.length?'fail':lowStock.length?'warn':'pass',
+      '<p>'+s.mfg.bom.length+' lines · $'+ev.bomUnit.toFixed(2)+' primary / $'+ev.bomAlt.toFixed(2)+' optimized</p>'+(incomplete.length?'<p>Incomplete: '+incomplete.map(r=>esc(r.ref||'?')).join(', ')+'</p>':'<p>No incomplete lines.</p>')+(lowStock.length?'<p>Low/non-stock: '+lowStock.map(r=>esc(r.ref)+' ('+esc(r.stock)+')').join(', ')+'</p>':'')+
+      '<button type="button" id="pbMfgBomCsv">Export BOM CSV</button>')+
+    sec('Footprint consistency', hasFp?(dupRefs?'fail':'pass'):'unverified',
+      hasFp?'<p>'+s.mfg.bom.filter(r=>r.footprint).length+' lines carry a footprint'+(dupRefs?'; '+dupRefs+' duplicate ref(s)':'')+'</p>':'<p>⚪ Unverified: BOM lines carry no footprint field, so footprint-to-symbol consistency cannot be checked. Add footprints in KiCad and re-export.</p>')+
+    sec('KiCad rule synchronization', syncOk?'pass':'fail',
+      '<p>Generated .kicad_dru includes the active fab profile ('+esc(fab.name)+'), min track/clearance, via geometry and edge clearance rules.</p><button type="button" id="pbMfgDru">Download .kicad_dru</button>')+
+    sec('Outstanding engineering exceptions', outstanding.length?(outstanding.some(c=>c.status==='fail')?'fail':'warn'):'pass',
+      outstanding.length?'<table class="pb-table"><thead><tr><th>Exception</th><th>Status</th><th>Acknowledge</th></tr></thead><tbody>'+
+        outstanding.map(c=>'<tr><th scope="row">'+esc(c.name)+'</th><td>'+boardBadge(c.status)+'</td><td><button type="button" data-mfgack="'+esc(c.name)+'">Ack</button> <button type="button" data-mfggoto="'+esc(c.task)+'">Open</button></td></tr>').join('')+'</tbody></table>'
+        :'<p>No outstanding fail/marginal exceptions'+(ack.size?' ('+ack.size+' acknowledged)':'')+'.</p>')+
+    '<section class="ic-box" style="grid-column:1/-1"><h3>Corrective action preview</h3><div id="pbMfgPreview" role="status">Select Preview fix on a rule. Every affected check is re-verified on the candidate before anything is written.</div></section>'+
+    '</div>';
+  const previewHost=v.querySelector('#pbMfgPreview');
+  let pending=null, snapshot=null;
+  const showDiff=(before,after)=>{
+    const key=c=>c.group+'::'+c.name;
+    const afterMap=new Map(after.map(c=>[key(c),c]));
+    return '<table class="pb-table"><thead><tr><th>Rule</th><th>Before</th><th>After</th><th>Changed</th></tr></thead><tbody>'+
+      before.map(c=>{const a=afterMap.get(key(c));return '<tr><th scope="row">'+esc(c.group+' · '+c.name)+'</th><td>'+esc(c.calcText)+' '+boardBadge(c.status)+'</td><td>'+(a?esc(a.calcText)+' '+boardBadge(a.status):'-')+'</td><td>'+(a&&(a.status!==c.status||a.calcText!==c.calcText)?'Yes':'-')+'</td></tr>';}).join('')+'</tbody></table>';
+  };
+  v.querySelectorAll('[data-mfgfixname]').forEach(btn=>btn.onclick=()=>{
+    const name=btn.dataset.mfgfixname, fix=boardMfgFixFor(name,s);
+    if(!fix){previewHost.textContent='No automatic fix for '+name+'. Open its calculator instead.';return;}
+    const candidate=JSON.parse(JSON.stringify(s)); fix(candidate);
+    try{pending=boardValidate(candidate);}catch(e){previewHost.textContent='Candidate invalid: '+e.message;return;}
+    snapshot=JSON.parse(JSON.stringify(s));
+    previewHost.innerHTML='<p><b>'+esc(name)+'</b> candidate - all affected rules re-verified:</p>'+showDiff(boardMfgAllChecks(s),boardMfgAllChecks(pending))+
+      '<p><button type="button" id="pbMfgApply">Apply fix</button> <button type="button" id="pbMfgUndo" disabled>Undo</button> <button type="button" id="pbMfgCancelFix">Cancel</button></p>';
+    previewHost.querySelector('#pbMfgCancelFix').onclick=()=>{pending=null;previewHost.textContent='Fix cancelled. No values were written.';};
+    previewHost.querySelector('#pbMfgApply').onclick=()=>{
+      Object.assign(s,pending); pending=null; boardSaveStorage();
+      previewHost.innerHTML='<p>Applied. All rules re-verified below; use Undo to restore the exact previous board.</p>'+showDiff(boardMfgAllChecks(snapshot),boardMfgAllChecks(s))+'<p><button type="button" id="pbMfgUndo2">Undo fix</button></p>';
+      const undo=()=>{Object.assign(s,boardValidate(snapshot));boardSaveStorage();renderBoardMfgReview(v,s);};
+      previewHost.querySelector('#pbMfgUndo2').onclick=undo;
+    };
+  });
+  v.querySelectorAll('[data-mfggoto]').forEach(btn=>btn.onclick=()=>boardGo(btn.dataset.mfggoto));
+  v.querySelectorAll('[data-mfgack]').forEach(btn=>btn.onclick=()=>{const set=boardMfgExceptionsState.load();exceptions.forEach(c=>{if(c.name===btn.dataset.mfgack)set.add(c.group+'::'+c.name);});set.add('Check::'+btn.dataset.mfgack);boardMfgExceptionsState.save(set);renderBoardMfgReview(v,s);});
+  const csv=ui('pbMfgBomCsv'); if(csv) csv.onclick=()=>{const rows=[['Ref','Part','Qty','UnitCost','AltCost','Stock'],...s.mfg.bom.map(r=>[r.ref,r.part,r.qty,r.cost,r.alt,r.stock])];downloadText('pcb-bom.csv',rows.map(r=>r.join(',')).join('\n'),'text/csv');};
+  const druBtn=ui('pbMfgDru'); if(druBtn) druBtn.onclick=()=>downloadText((s.meta?.name||'board').replace(/[^A-Za-z0-9_-]+/g,'-')+'.kicad_dru',boardKicadDru(s),'text/plain');
+}
 
 function renderBoardThermal(v,s){
   const th = s.thermal, ev = boardEvaluateThermal(s);
@@ -15270,6 +15418,7 @@ function renderBoard(){
     '<button id="pbDru">KiCad Rules (.kicad_dru) ↓</button>'+
     '<button id="pbSave">Export setup</button><button id="pbRead">Import setup</button>'+
     '<input id="pbFile" aria-label="Import PCB setup JSON" type="file" accept=".json" hidden></div>'+
+    WorkbenchHub.destinationWarnings(['rail','trace'])+
     '<div class="pb-proj-bar">'+
       boardSelect('pbProjSel','Project',projOptions)+
       '<label for="pbProjName">Board name<input id="pbProjName" aria-label="Board name" maxlength="48" value="'+esc(s.meta.name)+'"></label>'+
@@ -15311,7 +15460,7 @@ function renderBoard(){
     '<div class="ic-fields">'+task.fields.map(boardInput).join('')+'</div><div id="pbSolve"></div>'+
     '<details class="ic-help"><summary>Model &amp; assumptions</summary><p>'+task.note+'</p></details></section>'+
     '<section class="ic-box">'+
-    (power?'<h3>Interactive power distribution tree</h3><div id="pbTreeViz"></div><div class="ic-title" style="margin-top:14px"><h3>Parameter sweep</h3>':'<div class="ic-title"><h3>Parameter sweep</h3>')+
+    (power?'<h3>Interactive power distribution tree</h3><div id="pbTreeViz"></div><h3>Rail inspector</h3><div id="pbRailInspect"></div><div class="ic-title" style="margin-top:14px"><h3>Parameter sweep</h3>':'<div class="ic-title"><h3>Parameter sweep</h3>')+
     '<button id="pbPin">'+(boardBase?'Clear baseline':'Pin baseline')+'</button>'+
     '<button id="pbCSV">CSV ↓</button></div>'+
     '<div class="ic-range">'+boardSelect('pbResult','Plot result','')+
@@ -15384,6 +15533,7 @@ function renderBoard(){
       else if(boardTask==='bga') renderBoardBga(box,s);
       else if(boardTask==='thermal') renderBoardThermal(box,s);
       else if(boardTask==='rf') renderBoardRf(box,s);
+      else if(boardTask==='mfgreview') renderBoardMfgReview(box,s);
       else if(boardTask==='mfg') renderBoardMfg(box,s);
       else if(boardTask==='hv') renderBoardHv(box,s);
       else if(boardTask==='xtalk') renderBoardXtalk(box,s);
@@ -15478,6 +15628,7 @@ function boardRefresh(){
       boardSelectSupply(s,+b.dataset.rail);renderBoard();
     });
   }
+  if(ui('pbRailInspect')) ui('pbRailInspect').innerHTML=boardRailInspector(s);
   if(ui('pbTreeViz')){
     ui('pbTreeViz').innerHTML=boardPowerTreeSvg(s);
     v.querySelectorAll('[data-tree-rail]').forEach(g=>g.onclick=()=>{
@@ -19990,7 +20141,7 @@ function anaGenerateSpice(s, mode){
     '.end\n';
 }
 
-function renderAnaDashboard(box,s){
+function anaVerificationChecks(s){
   const bg=anaEvaluateBudget(s), fl=anaEvaluateFilter(s), ti=anaEvaluateTia(s),
         ia=anaEvaluateInamp(s), sm=anaEvaluateSmps(s), ad=anaEvaluateAdc(s);
   const rows = [
@@ -20002,6 +20153,10 @@ function renderAnaDashboard(box,s){
     {t:'smps',name:'SMPS Efficiency / Loop PM',val:sm.message||sm.effPct.toFixed(1)+'% · '+sm.pmDeg.toFixed(1)+'°',tgt:'≥ 82% · ≥ 45°',st:sm.status},
     {t:'adc',name:'SAR ADC kT/C vs 1 LSB',val:ad.ktcUv.toFixed(1)+' µVrms',tgt:'< '+ad.lsbUv.toFixed(1)+' µV',st:ad.pass?'pass':'warn'}
   ];
+  return rows;
+}
+function renderAnaDashboard(box,s){
+  const rows=anaVerificationChecks(s), bg=anaEvaluateBudget(s), sm=anaEvaluateSmps(s);
   const passN = rows.filter(r=>r.st==='pass').length;
   box.innerHTML = '<div class="pb-kpi-grid">'+
     '<div class="pb-kpi"><small>Checks Passing</small><strong>'+passN+' / '+rows.length+'</strong></div>'+
@@ -20598,6 +20753,7 @@ function renderAna(){
     '<button id="anaReport">Sign-Off Report ↓</button>'+
     '<button id="anaExp">Export setup</button><button id="anaImp">Import setup</button>'+
     '<input id="anaFile" aria-label="Import Analog setup JSON" type="file" accept=".json" hidden></div>'+
+    WorkbenchHub.destinationWarnings(['smps'])+
     '<div class="pb-proj-bar">'+
       '<label for="anaProjName">Circuit name<input id="anaProjName" aria-label="Analog circuit name" maxlength="48" value="'+esc(s.meta.name)+'"></label>'+
       '<label for="anaProjRev" style="flex:0 1 95px">Revision<input id="anaProjRev" aria-label="Analog circuit revision" maxlength="16" value="'+esc(s.meta.rev)+'"></label>'+
@@ -20612,7 +20768,13 @@ function renderAna(){
   ui('anaProjRev').onchange=e=>{ s.meta.rev=e.target.value.trim()||'Rev A'; anaSaveStorage(); renderAna(); };
   ui('anaDef').onclick=()=>{ anaState=anaDefaults(); anaSaveStorage(); renderAna(); };
   ui('anaTiaPre').onclick=()=>{ anaState=anaTiaPreset(); anaSaveStorage(); renderAna(); };
-  ui('anaSimStudio').onclick=()=>{ const topo=['filter','tia','inamp','smps','adc','refldo'].includes(anaTask)?anaTask:'filter'; SchematicStudio.openProject(StudioExport.buildFromAnalog(s,topo)); };
+  ui('anaSimStudio').onclick=()=>{
+    const topo=anaTask==='schematics'?ui('anaSchTopo').value:
+      ['filter','tia','inamp','smps','adc','refldo'].includes(anaTask)?anaTask:'filter';
+    const project=StudioExport.buildFromAnalog(s,topo);
+    if(project) SchematicStudio.openProject(project);
+    else alert('This topology is unavailable in Studio. Use the SPICE export.');
+  };
   ui('anaReport').onclick=()=>downloadText('analog-signoff-report.md',anaSignoffReportMd(s),'text/markdown');
   ui('anaExp').onclick=()=>downloadText('analog-setup.json',JSON.stringify({format:'ANA-1',task:anaTask,state:s},null,2),'application/json');
   ui('anaImp').onclick=()=>ui('anaFile').click();
@@ -21112,6 +21274,14 @@ function bindWorkspace(){
     rememberTable();
   };
   window.addEventListener('resize',adaptInspector);
+  ui('openVerification').onclick=()=>{
+    ui('actions').open=false;
+    switchTab('projects');
+    const panel=ui('projects-view').querySelector('.project-verify');
+    panel.open=true;
+    panel.scrollIntoView({block:'start'});
+    panel.querySelector('summary').focus({preventScroll:true});
+  };
   ui('tableFull').onclick=async()=>{
     ui('actions').open=false;
     try{

@@ -340,6 +340,21 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(log)},'utf8'));`);
         Math.abs(pdn.avgMa - 50) < 0.01 && pdn.targetImpedanceMohm > 0 && pdn.regulator.type === 'buck' && pdn.bulkCapacitanceUf > 0);
       const pdnHttp = await post('/pdn-proposal', {totalMw: 1800, vdd: 0.9});
       check('PDN proposal endpoint answers over HTTP', pdnHttp.ok && pdnHttp.avgMa === 2000 && pdnHttp.regulator.type === 'buck');
+      const {spawn: spawnAsync} = require('node:child_process');
+      const cliJson = args => new Promise((resolve, reject) => {
+        const ch = spawnAsync('node', ['scripts/ic-cli.cjs', ...args], {cwd: path.join(__dirname, '..')});
+        let out = '', err = '';
+        ch.stdout.on('data', d => out += d); ch.stderr.on('data', d => err += d);
+        ch.on('error', reject); ch.on('close', code => code === 0 ? resolve(JSON.parse(out)) : reject(new Error(err || ('exit ' + code))));
+      });
+      const cliPdn = await cliJson(['pdn', '--totalMw', '90', '--vdd', '1.8']);
+      check('ic-cli pdn verb matches bridge proposal', cliPdn.ok && cliPdn.avgMa === 50);
+      const cliPort = String(csrv.address().port);
+      const cliJobs = await cliJson(['jobs', '--port', cliPort]);
+      const cliSnaps = await cliJson(['snapshots', '--port', cliPort]);
+      const cliPrune = await cliJson(['prune', '--port', cliPort, '--keep', '2']);
+      check('ic-cli jobs/snapshots/prune verbs talk to the bridge',
+        Array.isArray(cliJobs.jobs) && cliJobs.jobs.length >= 1 && Array.isArray(cliSnaps.ic) && cliSnaps.ic.some(s => s.id === signIc.icSnapshotId) && cliPrune.ok === true);
       const health2 = await (await fetch(cbase + '/health')).json();
       check('health reports last STA power basis', !!health2.lastPowerBasis && /activity/.test(health2.lastPowerBasis.basis));
       const pruned = await post('/store-prune', {keep: 1});

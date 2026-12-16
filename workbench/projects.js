@@ -8,6 +8,9 @@ const projectFiles=(()=>{
   const allDomains=Object.keys(scopeLabels);
   const modelVersion='Workbench review 1';
   let key='', file=null;
+  // Unsaved editor state survives in-app navigation (e.g. following a
+  // verification link to another workspace and back).
+  let pendingEdits=null;
   try{
     const id=sessionStorage.getItem(pointer);
     if(id?.startsWith(prefix)){
@@ -77,7 +80,8 @@ const projectFiles=(()=>{
   }
   function capture(){
     const data={...file?.data};
-    for(const k of [rtlKey,rtlKey+'.programs',rtlKey+'.runs',synthKey,formalKey,TOOLS_KEY,'pt.library.v1','pt.handoffs.v1']){
+    for(const k of [rtlKey,rtlKey+'.programs',rtlKey+'.runs',synthKey,formalKey,TOOLS_KEY,'pt.library.v1','pt.handoffs.v1','pt.experiments.v1','pt.ana.alternatives.v1']){
+      if(!k)continue;
       const raw=getItem(k);
       if(raw!==null) data[k]=JSON.parse(raw);
     }
@@ -103,7 +107,7 @@ const projectFiles=(()=>{
   function activate(id){
     if(id && (!id.startsWith(prefix)||!localStorage.getItem(id))) throw Error('Project unavailable');
     sessionStorage.setItem(pointer,id);
-    pendingHash=null;
+    pendingHash=null;pendingEdits=null;
     history.replaceState(null,'',location.pathname+'#t=projects');
     location.reload();
   }
@@ -145,9 +149,9 @@ const projectFiles=(()=>{
         check(configuration);
         if(evidence!=null){
           if(bank!==icProjKey||typeof evidence!=='object'||Array.isArray(evidence))invalid();
-          const {design,pvtDesign,pvt,...results}=evidence;
-          // These two strings hold serialized design identities, including JSON quotes.
-          if(![design,pvtDesign].every(value=>value==null||
+          const {design,pvtDesign,pvt,pvtFp,...results}=evidence;
+          // These strings hold serialized design identities, including JSON quotes.
+          if(![design,pvtDesign,pvtFp].every(value=>value==null||
             (typeof value==='string'&&value.length<=1000000))) invalid();
           if(pvt!=null&&(!Array.isArray(pvt)||!pvt.every(row=>row&&typeof row.corner==='string'&&
             isNum(row.vdd)&&isNum(row.temp)&&[row.gain,row.ugf].every(value=>value==null||isNum(value))))) invalid();
@@ -222,6 +226,17 @@ const projectFiles=(()=>{
         ![targetMhz,fmaxMhz,totalMw,totalAreaMm2].every(v=>isNum(v)&&v>=0)) invalid();
       data['pt.cpu.estimate']={isa,targetMhz,fmaxMhz,totalMw,totalAreaMm2};
     }
+    const experiments=d['pt.experiments.v1'];
+    if(experiments!=null){
+      if(!Array.isArray(experiments)||experiments.length>50||
+        !experiments.every(e=>e&&typeof e.id==='string'&&typeof e.name==='string'&&typeof e.kind==='string'&&Array.isArray(e.rows))) invalid();
+      data['pt.experiments.v1']=experiments;
+    }
+    const anaAlts=d['pt.ana.alternatives.v1'];
+    if(anaAlts!=null){
+      if(!Array.isArray(anaAlts)||anaAlts.length>20||!anaAlts.every(a=>a&&typeof a.id==='string'&&a.state&&typeof a.state==='object')) invalid();
+      data['pt.ana.alternatives.v1']=anaAlts.slice(-20);
+    }
     const handoffs=d['pt.handoffs.v1'];
     if(handoffs && typeof handoffs==='object' && !Array.isArray(handoffs)){
       data['pt.handoffs.v1']={};
@@ -266,7 +281,8 @@ const projectFiles=(()=>{
   };
   const operators={min:'≥',max:'≤',near:'±'};
   const methods={estimate:'Estimate',pvt:'Imported PVT'};
-  const verdicts={invalid:'Invalid',unverified:'Unverified',fail:'Fail',warn:'Marginal',pass:'Pass',excluded:'Out of scope'};
+  const verdicts={invalid:'Invalid',unverified:'Unverified',fail:'Fail',warn:'Marginal',pass:'Pass',excluded:'Out of scope',stale:'Stale',running:'Running'};
+  const verdictIcons={pass:'🟢',warn:'🟡',fail:'🔴',unverified:'⚪',stale:'🟠',running:'🔵',invalid:'🔴',excluded:'⚪'};
   function validateScope(scope,invalid){
     if(scope===undefined) return [...allDomains];
     if(!Array.isArray(scope)||new Set(scope).size!==scope.length||
@@ -300,6 +316,12 @@ const projectFiles=(()=>{
       [source.name,source.version,source.time,source.sha256].filter(Boolean).join(' · ')
     ]);
     if(!Array.isArray(run.pvt)) return {...unknown,runs:provenance('Unverified')};
+    // Attribution comes from the fingerprint embedded in the simulated log,
+    // not from a key stamped at import time. Missing or mismatched
+    // fingerprints are Unverified and can never produce a Pass.
+    const fp=run.pvtFp??icPvtFingerprint(run.pvt);
+    if(fp!==icFingerprint(s))
+      return {status:'Unverified',detail:fp?'Log fingerprint '+fp+' does not match this design':'Log has no design fingerprint (regenerate the deck)',runs:provenance('Unverified')};
     if(!designMatches||run.pvtDesign!==icPvtDesignKey(s))
       return {status:'Stale',detail:'Design or sweep settings changed',runs:provenance('Stale')};
     const {completed,expected,unexpected,duplicates}=icPvtCoverage(s,run.pvt);
@@ -342,12 +364,33 @@ const projectFiles=(()=>{
         target:'≥ '+cpu.targetMhz+' MHz',status:cpu.fmaxMhz>=cpu.targetMhz?'pass':'fail',
         basis:data[cpuStateKey]?'Estimated':'Archived estimate'});
     }
-    if(scope.includes('ana')&&analog){
-      const ev=model.smps=anaEvaluateSmps(analog);
-      checks.push({tab:'ana',task:'smps',name:'SMPS efficiency and phase margin',
-        calc:ev.message||icFmt(ev.effPct)+'% / '+icFmt(ev.pmDeg)+'°',target:'≥ 82% / ≥ 45°',
-        status:ev.status,basis:'Estimated CCM'});
+    if(scope.includes('cpu')){
+      const runs=data[rtlKey+'.runs'], synth=data[synthKey], formal=data[formalKey];
+      const latestRun=Array.isArray(runs)?runs.at(-1):null;
+      checks.push({tab:'cpu',task:'dashboard',name:'RTL regression',
+        calc:latestRun?latestRun.name+' · '+latestRun.status+' · '+latestRun.time:'No recorded run',
+        target:'Latest run passes',status:!latestRun?'unverified':latestRun.status==='pass'?'pass':latestRun.status==='fail'?'fail':'unverified',
+        basis:latestRun?'Recorded run':'Missing evidence'});
+      const latestSynth=Array.isArray(synth)?synth.at(-1):null;
+      checks.push({tab:'cpu',task:'dashboard',name:'Synthesis timing (recorded STA)',
+        calc:latestSynth&&isNum(latestSynth.wns)?'WNS '+icFmt(latestSynth.wns)+' ns':'No recorded synthesis',
+        target:'WNS ≥ 0 ns',status:!latestSynth||!isNum(latestSynth.wns)?'unverified':latestSynth.wns>=0?'pass':'fail',
+        basis:latestSynth?'Recorded synthesis':'Missing evidence'});
+      const latestFormal=Array.isArray(formal)?formal.at(-1):null;
+      checks.push({tab:'cpu',task:'dashboard',name:'Formal properties',
+        calc:latestFormal?('depth '+latestFormal.depth+' · '+(latestFormal.success?'proved':'failed')):'No recorded proof',
+        target:'Properties proved',status:!latestFormal?'unverified':latestFormal.success?'pass':'fail',
+        basis:latestFormal?'Recorded proof':'Missing evidence'});
     }
+    if(scope.includes('ana')&&analog){
+      model.smps=anaEvaluateSmps(analog);
+      checks.push(...anaVerificationChecks(analog).map(row=>({
+        tab:'ana',task:row.t,name:row.t==='smps'?'SMPS efficiency and phase margin':row.name,calc:row.val,target:row.tgt,
+        status:row.st,basis:'Estimated'
+      })));
+    }
+    const invalidRows=(snap.invalidSpecs||[]).map(row=>({tab:row.tab||'ic',task:row.task||'ota',name:row.name,
+      calc:row.calc,target:row.target,status:'invalid',basis:'Invalid requirement'}));
     const specs=(snap.specs||[]).map(spec=>{
       const [tab,task,metric,unit,estimate,pvtKey]=metrics[spec.metric];
       const {id,label,op,target,tolerance,method}=spec;
@@ -374,7 +417,7 @@ const projectFiles=(()=>{
       return {...row,calc:fmt(value)+(condition?' · '+icCondition(condition):''),
         basis,status:margin(value)>=0?'pass':'fail'};
     });
-    return {checks,specs,pvt,model};
+    return {checks,specs:[...specs,...invalidRows],pvt,model};
   }
   function evidenceTable(pvt){
     if(!pvt) return '';
@@ -391,8 +434,8 @@ const projectFiles=(()=>{
     const rows=checks.map(({tab,task,name,calc,target,status,basis},i)=>{
       const label=esc(tabName(tab)+' · '+name);
       const heading=links?'<button data-check="'+(i+offset)+'">'+label+'</button>':label;
-      return '<tr><th scope="row">'+heading+'</th><td>'+esc(target)+'</td><td>'+esc(calc)+
-        '</td><td class="pb-status '+status+'">'+verdicts[status]+'</td><td>'+esc(basis)+'</td></tr>';
+      return '<tr'+(links?' data-verify-domain="'+esc(tab)+'" data-verify-status="'+esc(status)+'"':'')+'><th scope="row">'+heading+'</th><td>'+esc(target)+'</td><td>'+esc(calc)+
+        '</td><td class="pb-status '+status+'">'+(verdictIcons[status]||'')+' '+verdicts[status]+'</td><td>'+esc(basis)+'</td></tr>';
     });
     return '<div class="scroll-x"><table class="pb-table verify-table"><thead><tr>'+
       ['Check','Requirement','Result','Status','Basis'].map(label=>'<th scope="col">'+label+'</th>').join('')+
@@ -415,10 +458,23 @@ const projectFiles=(()=>{
     panel.className='project-verify';
     panel.open=old?.open??false;
     panel.innerHTML='<summary>Project verification · '+verificationSummary([...specs,...checks])+'</summary>'+
+      '<p class="pj-line">Design revision '+esc(snapshot.rev||'A')+' · recorded '+esc(new Date().toISOString().slice(0,19).replace('T',' '))+' · method: built-in analytic estimates unless marked Simulated/Recorded · statuses: 🟢 Pass 🟡 Marginal 🔴 Fail ⚪ Unverified 🟠 Stale 🔵 Running</p>'+
+      '<div class="pj-line"><label>Discipline <select data-verify-domain-filter><option value="">All disciplines</option>'+
+      allDomains.map(tab=>'<option value="'+tab+'">'+esc(scopeLabels[tab])+'</option>').join('')+'</select></label>'+
+      '<label>Status <select data-verify-status-filter><option value="">All statuses</option>'+
+      Object.entries(verdicts).map(([value,label])=>'<option value="'+value+'">'+esc(label)+'</option>').join('')+'</select></label></div>'+
       WorkbenchHub.handoffNotes(snapshot.data['pt.handoffs.v1']||{},snapshot.data)+
       (specs.length?'<h3>Project requirements</h3>'+verificationTable(specs,true):'')+
       (checks.length?'<h3>Built-in checks</h3>'+verificationTable(checks,true,specs.length):'')+evidenceTable(pvt);
     const all=[...specs,...checks];
+    const domain=panel.querySelector('[data-verify-domain-filter]'), status=panel.querySelector('[data-verify-status-filter]');
+    domain.value=old?.querySelector('[data-verify-domain-filter]')?.value||'';
+    status.value=old?.querySelector('[data-verify-status-filter]')?.value||'';
+    const filter=()=>panel.querySelectorAll('[data-verify-status]').forEach(row=>{
+      row.hidden=!!((domain.value&&row.dataset.verifyDomain!==domain.value)||(status.value&&row.dataset.verifyStatus!==status.value));
+    });
+    domain.onchange=status.onchange=filter;
+    filter();
     panel.onclick=e=>{
       const row=all[e.target.dataset.check];
       if(!row) return;
@@ -603,7 +659,7 @@ const projectFiles=(()=>{
     const columns=[cur.name+' · '+cur.rev,o.name+' · '+o.rev];
     const keys=report=>Object.fromEntries([...report.checks,...report.specs].map(row=>[row.id||row.tab+' / '+row.name,row]));
     const latest=keys(after), original=keys(before);
-    const describe=row=>row?[verdicts[row.status],row.calc,row.target,row.basis].join(' · '):'—';
+    const describe=row=>row?[(verdictIcons[row.status]||'')+' '+verdicts[row.status],row.calc,row.target,row.basis].join(' · '):'—';
     const changedChecks=[...new Set([...Object.keys(latest),...Object.keys(original)])].flatMap(id=>{
       const current=latest[id], previous=original[id];
       if(describe(current)===describe(previous)&&current?.name===previous?.name) return [];
@@ -637,13 +693,14 @@ const projectFiles=(()=>{
       '<label>Metric '+select('metric',Object.entries(metrics).map(([key,info])=>[key,info[2]]),metric)+'</label>'+
       '<label>Label <input data-spec-field="label" maxlength="120" value="'+esc(label)+'"></label>'+
       '<label>Limit '+select('op',[['min','At least (≥)'],['max','At most (≤)'],['near','Within (±)']],op)+'</label>'+
-      '<label>Target <input data-spec-field="target" type="number" step="any" value="'+(target??'')+'"> <small data-spec-unit>'+unit+'</small></label>'+
-      '<label data-tolerance'+(op==='near'?'':' hidden')+'>Tolerance <input data-spec-field="tolerance" type="number" min="0" step="any" value="'+tolerance+'"></label>'+
+      '<label>Target <input data-spec-field="target" type="text" inputmode="decimal" value="'+(target??'')+'" placeholder="e.g. 50MHz"> <small data-spec-unit>'+unit+'</small></label>'+
+      '<label data-tolerance'+(op==='near'?'':' hidden')+'>Tolerance <input data-spec-field="tolerance" type="text" inputmode="decimal" min="0" value="'+tolerance+'"></label>'+
       '<label>Verification method '+select('method',[['estimate',methods.estimate],['pvt',methods.pvt,!pvt]],method)+'</label>'+
       '<button type="button" data-act="remove-spec" aria-label="Remove '+id+'">Remove</button></fieldset>';
   }
   function display(host){
-    const m=meta();
+    const saved=meta();
+    const m=pendingEdits?{...saved,...pendingEdits.meta,specs:pendingEdits.specsRaw,scope:pendingEdits.scope,requirements:pendingEdits.requirements}:saved;
     host.innerHTML='<div class="pj-line"><b>'+esc(m.name)+'</b><span>'+esc(m.rev)+'</span>'+
       '<button data-act="export">Export JSON</button><button data-act="report">Review HTML</button><button data-act="import">Import copy</button>'+
       '<input hidden type="file" aria-label="Project archive" accept=".json" data-archive></div>'+
@@ -663,34 +720,65 @@ const projectFiles=(()=>{
       (file?'<button data-act="save">Apply changes</button>':'')+'<span role="status"></span></div>'+
       (list().length?'<div class="pj-line"><label>Compare with <select data-cmp><option value="">Select saved project…</option>'+
         list().map(([k,n])=>'<option value="'+esc(k)+'">'+esc(n)+'</option>').join('')+'</select></label></div><div data-cmpout></div>':'')+
-      '<p>Creating a copy includes all six design workspaces, CPU sheets, calculator inputs, the design sheet and custom grades. Imports open separately.</p>';
+      '<p>Creating a copy includes all six design workspaces, CPU sheets, calculator inputs, the design sheet and custom grades. Imports open separately.</p><div data-exp-mount></div>';
+    if(typeof EngAnalysis!=='undefined')EngAnalysis.mountProjectLibrary(host.querySelector('[data-exp-mount]'));
     const q=selector=>host.querySelector(selector);
     const status=msg=>q('[role=status]').textContent=msg;
     let dirty=false;
     let specSequence=Math.max(m.specSequence||0,0,...(m.specs||[]).map(spec=>Number(spec.id.slice(4))));
     const readScope=()=>allDomains.filter(domain=>q('[data-scope="'+domain+'"]').checked);
-    const readSpecs=()=>validateSpecs([...host.querySelectorAll('[data-spec-row]')].map(row=>{
+    // Convert an engineering-unit entry (50MHz, 350uW, 90°) into the metric's
+    // display unit. Plain numbers are already in that unit.
+    const unitValue=(text,metric)=>{
+      let t=String(text??'').trim();if(t==='')return NaN;
+      const unit=metrics[metric][3];
+      if(unit==='°'&&t.endsWith('°'))t=t.slice(0,-1);
+      if(unit==='mm²')t=t.replace(/mm[²2]$/,'');
+      if(typeof EngUnit==='undefined'||/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(t))return Number(t);
+      try{
+        const p=EngUnit.parse(t);
+        if(p.dim==='multiplier')return p.value;
+        const f=(EngUnit.table[String(unit).toLowerCase()]||[])[1];
+        return f==null?p.value:p.value/f;
+      }catch{return NaN}
+    };
+    const rawSpecs=()=>[...host.querySelectorAll('[data-spec-row]')].map(row=>{
       const field=key=>row.querySelector('[data-spec-field="'+key+'"]');
       return {id:row.dataset.specRow,label:field('label').value.trim(),metric:field('metric').value,
-        op:field('op').value,target:field('target').valueAsNumber,tolerance:field('tolerance').valueAsNumber,
-        method:field('method').value};
-    }),()=>{throw Error('Enter a finite target and a nonnegative tolerance for each requirement.');});
+        op:field('op').value,target:field('target').value.trim(),tolerance:field('tolerance').value.trim(),
+        method:field('method').value,_targetText:field('target').value,_toleranceText:field('tolerance').value};
+    });
+    const readSpecs=()=>validateSpecs(rawSpecs().map(row=>({...row,target:unitValue(row._targetText,row.metric),tolerance:unitValue(row._toleranceText,row.metric)})),
+      ()=>{throw Error('Enter a finite target and a nonnegative tolerance for each requirement (plain numbers or units like 50MHz, 350uW).');});
+    // Keep raw (possibly invalid) editor state so navigation never discards it.
+    function stash(){
+      pendingEdits={meta:{name:q('[data-name]').value,rev:q('[data-rev]').value},scope:readScope(),
+        requirements:q('[data-notes]').value,specsRaw:rawSpecs().map(r=>({id:r.id,label:r.label,metric:r.metric,op:r.op,target:r._targetText,tolerance:r._toleranceText,method:r.method}))};
+      dirty=true;
+    }
     function redrawVerification(){
+      stash();
       const snapshot={...capture(),scope:readScope()};
-      try{
-        snapshot.specs=readSpecs();
-        status('Unapplied changes');
-      }catch(error){
-        snapshot.specs=[];
-        status(error.message);
+      // Invalid rows stay visible as Invalid (and block any Pass verdict)
+      // instead of silently dropping every requirement.
+      const valid=[],invalid=[];
+      for(const row of rawSpecs()){
+        try{valid.push(...validateSpecs([{...row,target:unitValue(row._targetText,row.metric),tolerance:unitValue(row._toleranceText,row.metric)}],()=>{throw Error('invalid')}))}
+        catch{
+          const info=metrics[row.metric];
+          invalid.push({tab:info?info[0]:'ic',task:info?info[1]:'ota',name:row.id+' · '+(row.label||'Invalid requirement'),
+            calc:'Enter a finite target'+(row.op==='near'?' and nonnegative tolerance':''),target:'—'});
+        }
       }
+      snapshot.specs=valid;snapshot.invalidSpecs=invalid;
+      status(invalid.length?'Invalid requirement - fix it before saving. Unapplied changes':'Unapplied changes');
       displayVerification(host.parentElement,snapshot);
     }
     const syncAll=()=>{q('[data-all-scope]').checked=readScope().length===allDomains.length;};
     syncAll();
     host.oninput=e=>{
       if(e.target.matches('[data-open],[data-archive],[data-cmp]'))return;
-      dirty=true;
+      stash();
       status('Unapplied changes');
     };
     host.onchange=e=>{
@@ -753,9 +841,9 @@ const projectFiles=(()=>{
           return;
         }
         if(act==='open')activate(q('[data-open]').value);
-        if(act==='copy')create(read());
+        if(act==='copy'){const next=read();pendingEdits=null;create(next)}
         if(act==='save'){
-          const next=read();
+          const next=read();pendingEdits=null;
           put(next);
           clearTimeout(toolsSaveTimer);
           window.removeEventListener('pagehide',saveToolsState);

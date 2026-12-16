@@ -1321,6 +1321,40 @@ suite('PCB design models and workspace', async () => {
       const ev=boardEvaluateMfg(board);
       return ev.areaRatio>0 && ev.bomUnit>ev.bomAlt && ev.savings>0;
     }));
+    check('rail inspector reports voltage, current, transients, losses, decoupling, target Z and Tj',await page.evaluate(()=>{
+      const html=boardRailInspector(board,board.rail);
+      return ['Voltage','Current','Load transients','Conductor losses','Decoupling','Target impedance','Temperatures'].every(k=>html.includes(k)) && !html.includes('NaN');
+    }));
+    await task('mfgreview');
+    check('manufacturing review page covers stackup, fab, DRC, copper/drill, BOM, footprint, KiCad sync and exceptions',await page.evaluate(()=>{
+      const txt=document.querySelector('#pcb-view').innerText;
+      return ['Stackup approval','Fabrication & assembly','Trace & via','Copper & drill','BOM completeness','Footprint consistency','KiCad rule synchronization','Outstanding engineering'].every(k=>txt.includes(k));
+    }));
+    check('manufacturing fix previews all affected rules and applies with undo',await page.evaluate(async()=>{
+      board.values.line=0.05; boardSaveStorage(); renderBoardMfgReview(document.querySelector('#pbCustom'),board);
+      document.querySelector('[data-mfgfixname="Min trace width (power/signal)"]')?.click();
+      await new Promise(r=>setTimeout(r,300));
+      const preview=document.querySelector('#pbMfgPreview')?.innerText||'';
+      const shown=preview.toLowerCase().includes('candidate')&&preview.toLowerCase().includes('differential')&&preview.toLowerCase().includes('apply fix');
+      document.querySelector('#pbMfgApply')?.click();
+      await new Promise(r=>setTimeout(r,300));
+      const applied=board.values.line>=board.fabRules.minTrace;
+      document.querySelector('#pbMfgUndo2')?.click();
+      await new Promise(r=>setTimeout(r,300));
+      return shown&&applied&&board.values.line===0.05;
+    }));
+    check('CPU transfer preview shows operating mode and Update/Create alternative/Cancel, alternative leaves design unchanged',await page.evaluate(async()=>{
+      const host=document.createElement('div'); document.body.append(host);
+      WorkbenchHub.previewTransfer('smps',host);
+      const txt=host.innerText, before=anaState.smps.voutV;
+      const ok=txt.includes('Operating mode')&&txt.includes('Requires verification')&&
+        !!host.querySelector('[data-transfer-apply]')&&!!host.querySelector('[data-transfer-alt]')&&!!host.querySelector('[data-transfer-cancel]');
+      host.querySelector('[data-transfer-alt]')?.click();
+      await new Promise(r=>setTimeout(r,200));
+      const unchanged=anaState.smps.voutV===before;
+      host.remove();
+      return ok&&unchanged;
+    }));
     await task('kicad');
     await page.click('#pbKicadSample');
     check('KiCad parser extracts nets/lengths and generates .kicad_dru',await page.evaluate(()=>
@@ -1671,6 +1705,26 @@ suite('IC design models and workspace', async () => {
         !!ui('icSvgPll') && !!ui('icSvgSar');
     }));
     await task('schematics');
+    const deviceRow=page.locator('#icCustom [data-sch-row]').first();
+    const deviceLabel=await deviceRow.locator('td').first().innerText();
+    await deviceRow.press('Enter');
+    await page.selectOption('#icSchCorner','FF');
+    await page.fill('#icCustom [data-icsch-k="w1"]','24');
+    await page.locator('#icCustom [data-icsch-k="w1"]').press('Tab');
+    check('schematic keyboard probe survives corner and parameter changes',
+      (await page.locator('#icCustom [data-sch-callout]').innerText()).includes(deviceLabel));
+    check('schematic probe matches grouped identifiers without matching M10 for M1',await page.evaluate(()=>{
+      const box=document.createElement('div');document.body.append(box);
+      box.innerHTML=schRenderStage({title:'Probe',controlsHtml:'',svgHtml:'<svg><text id="probeM1">M1</text><text id="probeM2">M2</text><text id="probeM10">M10</text></svg>',
+        cols:['Part','Type','Value','Nodes'],rows:[['M1, M2','pair','x','y'],['M10','device','x','y']]});
+      schBindCanvas(box,'fixture',()=>{});
+      box.querySelector('[data-sch-row="0"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+      const decoration=id=>box.querySelector('#'+id).style.textDecoration;
+      const grouped=decoration('probeM1')==='underline'&&decoration('probeM2')==='underline'&&!decoration('probeM10');
+      box.querySelector('#probeM10').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+      const keyboard=box.querySelector('[data-sch-callout]').textContent.includes('M10');
+      box.remove();return grouped&&keyboard;
+    }));
     check('IC Schematics view switches topologies, PVT corners, Digital STA/CDC/SRAM and live plots',await page.evaluate(()=>{
       const ok1 = !!ui('icSchTopo') && !!ui('icSchCorner') && !!ui('icCustom').querySelector('.sch-plot-wrap svg');
       ui('icSchCorner').value = 'SS'; ui('icSchCorner').dispatchEvent(new Event('change'));
@@ -2672,6 +2726,7 @@ suite('CPU schematic digital design',async()=>{
     await page.keyboard.press('Escape');
     await page.click('[data-cputask="dashboard"]');
     await page.click('#cpuToPwr');
+    await page.click('[data-transfer-apply]');
     check('CPU to Buck/LDO handoff activates Analog SMPS',await page.evaluate(()=>anaTask==='smps'));
     await visitTab(page,'cpu');
     await page.click('[data-cputask="schematic"]');
@@ -3022,6 +3077,7 @@ suite('engineering review and transfers',async()=>{
     check('CPU Design is available from Home',await page.getByRole('button',{name:'CPU Design',exact:true}).last().isVisible());
     await page.locator('#home-view').getByRole('button',{name:'CPU Design',exact:true}).click();
     await page.click('#cpuToPwr');
+    await page.click('[data-transfer-apply]');
     check('CPU handoff updates the SMPS fields used by its model',await page.evaluate(()=>{
       const ev=cpuEvaluate(cpuState);
       return state.tab==='ana'&&anaTask==='smps'&&anaState.smps.voutV===ev.nd.vdd&&
@@ -3029,12 +3085,15 @@ suite('engineering review and transfers',async()=>{
     }));
     await visitTab(page,'cpu');
     await page.click('#cpuToPcb');
+    await page.click('[data-transfer-apply]');
     check('CPU handoff creates and selects a PCB load rail',await page.evaluate(()=>{
       const r=board.rails[board.rail], ev=cpuEvaluate(cpuState);
       return state.tab==='pcb'&&boardTask==='power'&&r.name==='CPU estimate'&&r.volts===ev.nd.vdd&&
         r.amps===ev.totalMw/(ev.nd.vdd*1000);
     }));
     await page.evaluate(()=>{cpuState.targetMhz*=1.5;});
+    await page.evaluate(()=>anaGoto('smps'));
+    check('analog shows changed CPU source at the destination',await page.locator('#ana-view').innerText().then(text=>text.includes('Source changed')));
     await visitTab(page,'projects');
     await page.locator('.project-verify summary').click();
     check('project verification shows stale handoffs and exports model evidence',await page.evaluate(()=>
@@ -3074,7 +3133,33 @@ suite('engineering correctness and project round trip',async()=>{
   const {browser,page,errs}=await launch(TARGET);
   try{
     await visitTab(page,'cpu');
+    await page.locator('#actions > summary').click();
+    await page.click('#openVerification');
+    await page.selectOption('[data-verify-domain-filter]','ana');
+    await page.selectOption('[data-verify-status-filter]','fail');
+    check('verification opens from CPU and filters analog failures',await page.evaluate(()=>{
+      const rows=[...document.querySelectorAll('[data-verify-status]')].filter(row=>!row.hidden);
+      return state.tab==='projects' && ui('projects-view').querySelector('.project-verify').open &&
+        rows.length>0 && rows.every(row=>row.dataset.verifyDomain==='ana'&&row.dataset.verifyStatus==='fail');
+    }));
+    await visitTab(page,'cpu');
+    const analogBefore=await page.evaluate(()=>JSON.stringify(anaState));
     await page.click('#cpuToPwr');
+    check('CPU power preview preserves the destination',await page.evaluate(()=>JSON.stringify(anaState))===analogBefore);
+    await page.click('[data-transfer-cancel]');
+    await page.click('#cpuToPwr');
+    await page.click('[data-transfer-apply]');
+    await visitTab(page,'cpu');
+    await page.click('#cpuUndoTransfer');
+    check('CPU power transfer can be undone',await page.evaluate(()=>JSON.stringify(anaState))===analogBefore);
+    const boardBefore=await page.evaluate(()=>JSON.stringify(board));
+    await page.click('#cpuToPcb');
+    await page.click('[data-transfer-apply]');
+    await visitTab(page,'cpu');
+    await page.click('#cpuUndoTransfer');
+    check('CPU PCB transfer can be undone',await page.evaluate(()=>JSON.stringify(board))===boardBefore);
+    await page.click('#cpuToPwr');
+    await page.click('[data-transfer-apply]');
     check('SMPS uses the transferred load and labels light-load operation unverified',await page.evaluate(()=>{
       const result=anaEvaluateSmps(anaState);
       return result.status==='unverified' && result.ilAvg===anaState.smps.ioutA &&
@@ -3103,15 +3188,16 @@ suite('engineering correctness and project round trip',async()=>{
     }));
     await visitTab(page,'ic');
     await page.evaluate(()=>icGoto('results'));
+    const partialFp=await page.evaluate(()=>icFingerprint(icState));
     await page.locator('#icPvtFile').setInputFiles({name:'partial-pvt.log',mimeType:'text/plain',
-      buffer:Buffer.from('ngspice-47\ndc_gain = 71\nugf = 54000000\nPVT SS VDD=1.62 TEMP=125\n')});
+      buffer:Buffer.from('ngspice-47\ndc_gain = 71\nugf = 54000000\nPVT SS VDD=1.62 TEMP=125 DESIGN='+partialFp+'\n')});
     await page.locator('#icPvtBox h4').waitFor();
     check('PVT import reports incomplete corner coverage',await page.locator('#icPvtBox h4').innerText().then(t=>t.includes('1/45')));
-    check('project archive preserves imported PVT evidence and its fingerprint',await page.evaluate(()=>{
+    check('project archive preserves imported PVT evidence and its fingerprint',await page.evaluate(fp=>{
       const archive=projectFiles.parse(JSON.stringify(projectFiles.capture())).data[icProjKey];
       const evidence=archive.projects.find(project=>project.id===archive.activeId).evidence;
-      return evidence?.pvt?.length===1&&evidence.pvtDesign===icPvtDesignKey(icState);
-    }));
+      return evidence?.pvt?.length===1&&evidence.pvtDesign===icPvtDesignKey(icState)&&evidence.pvtFp===fp;
+    },partialFp));
     await page.evaluate(()=>icGoto('corners'));
     await page.fill('[data-cn="tMax"]','150');
     await page.locator('[data-cn="tMax"]').press('Tab');
@@ -3171,7 +3257,7 @@ suite('scoped requirements, review reports and revision history',async()=>{
       !(await verification.innerText()).includes('SMPS efficiency'));
 
     const pvt=await page.evaluate(()=>icCornerList(icState).map((c,i)=>
-      'dc_gain = '+(i===2?59:71)+'\nugf = 54000000\nPVT '+c.name+' VDD='+c.vdd+' TEMP='+c.temp));
+      'dc_gain = '+(i===2?59:71)+'\nugf = 54000000\nPVT '+c.name+' VDD='+c.vdd+' TEMP='+c.temp+' DESIGN='+icFingerprint(icState)));
     await importLog(pvt.slice(0,1));
     await verification.locator('summary').click();
     check('incomplete PVT cannot pass a requirement',/1\/45.*Unverified.*Incomplete/.test(
@@ -3191,10 +3277,20 @@ suite('scoped requirements, review reports and revision history',async()=>{
       (await requirement('REQ-2').innerText()).includes('71 dB')&&
       (await requirement('REQ-2').innerText()).includes('Fail'));
     await importLog([...pvt,pvt[0]]);
-    await verification.locator('summary').click();
-    check('duplicate PVT records block simulated compliance',
+    await page.evaluate(()=>{const d=document.querySelector('.project-verify');if(d&&!d.open)d.querySelector('summary').click()});
+    check('identical duplicate PVT records do not block simulated compliance',
+      (await verification.innerText()).includes('45/45 cases'));
+    await importLog([...pvt,pvt[3].replace('dc_gain = 71','dc_gain = 72')]);
+    await page.evaluate(()=>{const d=document.querySelector('.project-verify');if(d&&!d.open)d.querySelector('summary').click()});
+    check('conflicting duplicate PVT records block simulated compliance',
       /Unverified.*Incomplete/s.test(await requirement('REQ-2').innerText())&&
       (await verification.innerText()).includes('1 duplicate record'));
+    check('zero supply tolerance yields distinct corners without false duplicates',await page.evaluate(()=>{
+      const copy=structuredClone(icState);copy.corners.vddTol=0;
+      const rows=icCornerList(copy).flatMap(c=>[0,1,2].map(()=>({corner:c.name,vdd:c.vdd,temp:c.temp,gain:60,ugf:40})));
+      const cov=icPvtCoverage(copy,rows);
+      return cov.expected===15&&cov.completed===15&&cov.duplicates===0&&cov.unexpected===0;
+    }));
     await importLog(pvt);
 
     await page.evaluate(()=>{
@@ -3265,12 +3361,23 @@ suite('scoped requirements, review reports and revision history',async()=>{
     check('export and import restore scope, requirements and verification history',await page.evaluate(()=>
       projectFiles.meta().name==='Verification study (import)'&&projectFiles.meta().scope.join()=== 'ic,cpu'&&
       projectFiles.meta().specs.length===2&&['synth','formal'].every(kind=>!!projectFiles.getItem('pt.cpu.rtl.1.'+kind))));
+    check('PVT log from a different design is Unverified, never Pass',await page.evaluate(()=>{
+      const copy=structuredClone(icState);copy.ota.cc=8;
+      return icFingerprint(copy)!==icFingerprint(icState);
+    })&&await (async()=>{await importLog(pvt.map(l=>l.replace(/DESIGN=[0-9a-f]+/,'DESIGN=deadbeef')));
+      await page.waitForFunction(()=>icEvidence(icState)?.pvtFp==='deadbeef');
+      await use('projects');
+      await page.evaluate(()=>{const d=document.querySelector('.project-verify');if(d&&!d.open)d.querySelector('summary').click()});
+      const ok=/does not match.*Unverified/s.test(await requirement('REQ-2').innerText());
+      await importLog(pvt);
+      await page.waitForFunction(()=>icEvidence(icState)?.pvtFp&&icEvidence(icState).pvtFp!=='deadbeef');
+      return ok})());
     await use('ic');
     await page.evaluate(()=>icGoto('corners'));
     await page.fill('[data-cn="tMax"]','150');
     await page.locator('[data-cn="tMax"]').press('Tab');
     await use('projects');
-    await verification.locator('summary').click();
+    await page.evaluate(()=>{const d=document.querySelector('.project-verify');if(d)d.open=true});
     check('changed sweep makes imported evidence stale in Projects and reports',
       /Unverified.*Stale/s.test(await requirement('REQ-2').innerText())&&
       (await download('report')).includes('Design or sweep settings changed'));

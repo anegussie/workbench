@@ -150,7 +150,31 @@ function runCommand(cmd, opts = {}) {
     const lMm = (c / (2 * f * Math.sqrt(ereff))) * 1e3 - 2 * dL;
     return { fGhz, er, hMm, erEff: ereff, widthMm: wMm, lengthMm: lMm };
   }
+  if (cmd === 'pdn') {
+    const {pdnProposal} = require('./eda-flow.cjs');
+    return pdnProposal({totalMw:+(opts.totalMw || 0), dynLogicMw:+(opts.dynMw || 0), clkMw:+(opts.clkMw || 0),
+      sramDynMw:+(opts.sramMw || 0), leakMw:+(opts.leakMw || 0), vdd:+(opts.vdd || 1.8), vin:opts.vin ? +opts.vin : null,
+      ripplePct: opts.ripplePct ? +opts.ripplePct : undefined});
+  }
   throw new Error('Unknown command: ' + cmd);
+}
+
+const BRIDGE_CMDS = ['jobs', 'prune', 'snapshots'];
+async function runBridgeCommand(cmd, opts) {
+  const base = 'http://127.0.0.1:' + (opts.port || 8765);
+  const call = async (url, body) => {
+    const r = await fetch(base + url, body ? {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)} : undefined);
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || ('bridge HTTP ' + r.status));
+    return data;
+  };
+  if (cmd === 'jobs') return call('/jobs');
+  if (cmd === 'prune') return call('/store-prune', {keep: +(opts.keep || 0)});
+  if (cmd === 'snapshots') {
+    const [digital, ic] = await Promise.all([call('/snapshots'), call('/ic-snapshots')]);
+    return {digital: digital.snapshots, ic: ic.snapshots};
+  }
+  throw new Error('Unknown bridge command: ' + cmd);
 }
 
 if (require.main === module) {
@@ -163,13 +187,17 @@ if (require.main === module) {
       opts[k] = args[i + 1] && !args[i + 1].startsWith('--') ? args[++i] : true;
     } else if (!opts.file) opts.file = args[i];
   }
-  try {
-    const res = runCommand(cmd, opts);
-    process.stdout.write(typeof res.deck === 'string' && opts.raw ? res.deck : JSON.stringify(res, null, 2) + '\n');
-  } catch (err) {
-    process.stderr.write(err.message + '\n');
-    process.exit(1);
-  }
+  (async () => {
+    try {
+      const res = BRIDGE_CMDS.includes(cmd)
+        ? await runBridgeCommand(cmd, opts).catch(e => { throw new Error(e.message + ' · start the bridge with: node scripts/wb-bridge.cjs'); })
+        : runCommand(cmd, opts);
+      process.stdout.write(typeof res.deck === 'string' && opts.raw ? res.deck : JSON.stringify(res, null, 2) + '\n');
+    } catch (err) {
+      process.stderr.write(err.message + '\n');
+      process.exit(1);
+    }
+  })();
 }
 
-module.exports = { runCommand, loadIcRuntime };
+module.exports = { runCommand, loadIcRuntime, runBridgeCommand };

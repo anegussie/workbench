@@ -113,13 +113,17 @@ function icOtaSweepPanel(box,s){
     '<label>Start<input data-sweep-start type="number" step="any"></label>'+
     '<label>End<input data-sweep-end type="number" step="any"></label>'+
     '<label>Plot margin<select data-sweep-metric>'+specs.map(([label],i)=>
-      '<option value="'+i+'">'+label+'</option>').join('')+'</select></label></div>'+
-    '<div class="ic-actions"><button data-sweep-run>Run 21-point sweep</button>'+
-    '<button data-sweep-csv disabled>Export sweep CSV</button></div>'+
+      '<option value="'+i+'">'+label+'</option>').join('')+'</select></label>'+
+    '<label>Scale<select data-sweep-scale><option value="lin">Linear</option><option value="log">Log</option></select></label>'+
+    '<label>Points<input data-sweep-n type="number" min="2" max="201" value="21"></label></div>'+
+    '<div class="ic-actions"><button data-sweep-run>Run sweep</button>'+
+    '<button data-sweep-csv disabled>Export sweep CSV</button><button data-sweep-save disabled>Save experiment</button></div>'+
+    '<label>Experiment name <input data-sweep-name value="OTA parameter sweep"></label>'+
     '<p role="status"></p><div data-sweep-plot></div>';
   box.append(panel);
   const get=key=>panel.querySelector('[data-sweep-'+key+']');
   const chart=get('plot'), csv=get('csv'), status=panel.querySelector('[role=status]');
+  const saveBtn=get('save');
   let trace;
   function reset(){
     const key=get('field').value, value=s.ota[key]||0.5;
@@ -129,7 +133,7 @@ function icOtaSweepPanel(box,s){
   }
   function clear(){
     trace=null;
-    csv.disabled=true;
+    csv.disabled=true;saveBtn.disabled=true;
     chart.textContent='';
     status.textContent='';
   }
@@ -139,7 +143,16 @@ function icOtaSweepPanel(box,s){
     icPlot(chart,trace,+get('metric').value+1,{rows:trace.rows.map(([x])=>[x,0]),label:'target'});
   }
   get('field').onchange=reset;
-  get('start').oninput=get('end').oninput=clear;
+  get('start').oninput=get('end').oninput=()=>clear();
+  get('scale').onchange=()=>clear();get('n').oninput=()=>clear();
+  saveBtn.onclick=()=>{
+    if(!trace)return;
+    try{EngExperiments.save({name:get('name').value,kind:'ota-1d-sweep',rev:s.meta.rev,
+      config:{field:get('field').value,scale:get('scale').value,points:trace.rows.length},
+      head:trace.head,rows:trace.rows.map(r=>[...r])});
+      status.textContent='Experiment saved. It persists across tasks and in project files.';
+    }catch(e){status.textContent=e.message}
+  };
   get('metric').onchange=plot;
   get('run').onclick=()=>{
     clear();
@@ -150,8 +163,11 @@ function icOtaSweepPanel(box,s){
       return;
     }
     const corners=icCornerList(s).map(c=>({c,state:icApplyCorner(s,c)}));
-    const rows=Array.from({length:21},(_,i)=>{
-      const x=lo+(hi-lo)*i/20, ota={...s.ota,[key]:x};
+    const n=Math.round(get('n').valueAsNumber),scale=get('scale').value;
+    if(!Number.isInteger(n)||n<2||n>201){status.textContent='Use 2 to 201 sweep points.';return}
+    let xs;try{xs=EngSweep.values(lo,hi,n,scale)}catch(e){status.textContent=e.message;return}
+    const rows=xs.map(x=>{
+      const ota={...s.ota,[key]:x};
       const cases=corners.map(({c,state})=>({c,r:icEvaluateOta({...state,ota})}));
       return [x,...icOtaMargins(s,cases).map(m=>m.margin)];
     });
@@ -161,8 +177,9 @@ function icOtaSweepPanel(box,s){
     }
     const axis=label+' ('+unit+')';
     trace={axis,head:[axis,...specs.map(([label,,,unit])=>label+' margin ('+unit+')')],rows};
-    status.textContent='21 samples · '+corners.length+' estimated operating cases per sample';
-    csv.disabled=false;
+    const passing=EngSweep.passRanges(rows.map(r=>({x:r[0],pass:r.slice(1).every(m=>m>=0)})));
+    status.textContent=rows.length+' samples ('+scale+') · '+corners.length+' estimated operating cases per sample'+(passing.length?' · Passing range: '+passing.map(([a,b])=>icFmt(a)+' to '+icFmt(b)+' '+unit).join(', '):' · No passing range in this interval');
+    csv.disabled=false;saveBtn.disabled=false;
     plot();
   };
   csv.onclick=()=>downloadText('ota-parameter-sweep.csv',
@@ -592,8 +609,9 @@ function icOtaStepDeck(s){
 }
 function icPvtSpiceTb(s,circuit='ota'){
   const base=icReferenceDeck(s,circuit), c=s.corners, p=s.values, d=c.vddTol/100;
-  const vList=[p.vdd,+(p.vdd*(1-d)).toPrecision(4),+(p.vdd*(1+d)).toPrecision(4)];
-  const tList=[p.temp,c.tMin,c.tMax];
+  const uniq=a=>[...new Map(a.map(v=>[+v.toPrecision(10),+v])).values()];
+  const vList=uniq([p.vdd,p.vdd*(1-d),p.vdd*(1+d)]);
+  const tList=uniq([p.temp,c.tMin,c.tMax]);
   const ac=['ota','pair'].includes(circuit), out=circuit==='pair'?'v(out2)':'v(out)';
   const corners=icLegacyCorners(s).map(cn=>{
     const vn=+(p.vtn+cn.dvtn+(c.ageVth||0)/1000).toPrecision(4), vp=+(p.vtp+cn.dvtp+(c.ageVth||0)/1000).toPrecision(4);
@@ -601,9 +619,9 @@ function icPvtSpiceTb(s,circuit='ota'){
     return '* Corner '+cn.name+'\naltermod nch vto='+vn+' kp='+kn+'\naltermod pch vto=-'+vp+' kp='+kp+'\n'+
       'foreach v_sup '+vList.join(' ')+'\n  alter Vdd = $v_sup\n  foreach t_cur '+tList.join(' ')+'\n    set temp = $t_cur\n    op\n'+
       (ac?'    ac dec 10 10 1g\n    meas ac dc_gain max vdb('+out.slice(2,-1)+')\n    meas ac ugf when vdb('+out.slice(2,-1)+')=0 fall=1\n':'    dc Vd 0 $v_sup 0.1\n')+
-      '    echo "PVT '+cn.name+' VDD=$v_sup TEMP=$t_cur"\n  end\nend';
+      '    echo "PVT '+cn.name+' VDD=$v_sup TEMP=$t_cur DESIGN='+icFingerprint(s)+'"\n  end\nend';
   }).join('\n');
-  return '* 45-Corner PVT Sweep ('+circuit+') · aging ΔVth='+(c.ageVth||0)+'mV Δμ='+(c.ageMu||0)+'%\n'+
+  return '* 45-Corner PVT Sweep ('+circuit+') · DESIGN-FINGERPRINT: '+icFingerprint(s)+' · aging ΔVth='+(c.ageVth||0)+'mV Δμ='+(c.ageMu||0)+'%\n'+
     base.replace(/\.end\s*$/,'.control\n'+corners+'\nquit\n.endc\n.end\n');
 }
 function icPdkSpiceTb(s,circuit='mos'){
@@ -662,6 +680,19 @@ const icImported=new WeakMap();
 function icDesignKey(s){
   return JSON.stringify([s.meta.id,s.meta.rev,s.node??'',s.deviceModel,s.kit,!!s.ota.parasitics,icReferenceDeck(s,'ota')]);
 }
+// Short content hash of the design deck, embedded in generated PVT logs so an
+// imported log can be attributed to the design that produced it. Logs without
+// a matching fingerprint are unverifiable and never count as current.
+function icFingerprint(s){
+  const t=icDesignKey(s);let h=0x811c9dc5;
+  for(let i=0;i<t.length;i++){h^=t.charCodeAt(i);h=Math.imul(h,0x01000193)}
+  return (h>>>0).toString(16).padStart(8,'0');
+}
+function icPvtFingerprint(rows){
+  if(!Array.isArray(rows)||!rows.length)return null;
+  const fps=new Set(rows.map(r=>r&&Object.hasOwn(r,'fp')?r.fp:false));
+  return fps.size===1&&!fps.has(false)?[...fps][0]:null;
+}
 function icPvtDesignKey(s){
   return JSON.stringify([icDesignKey(s),icPvtSpiceTb(s)]);
 }
@@ -670,8 +701,13 @@ function icPvtCoverage(s,rows){
   const expected=new Set(icCornerList(s).map(c=>key({...c,corner:c.name})));
   const complete=new Set(rows.filter(r=>Number.isFinite(r.gain)&&Number.isFinite(r.ugf)).map(key));
   const observed=new Set(rows.map(key));
+  // Identical repeats (e.g. a zero supply tolerance in an older deck) are not
+  // conflicts; only a repeated corner with differing results is a duplicate.
+  const byKey=new Map();
+  for(const r of rows){const k=key(r);if(!byKey.has(k))byKey.set(k,new Set());byKey.get(k).add(JSON.stringify([r.gain,r.ugf]))}
+  const duplicates=[...byKey.values()].filter(v=>v.size>1).length;
   return {expected:expected.size,completed:[...expected].filter(c=>complete.has(c)).length,
-    unexpected:[...observed].filter(c=>!expected.has(c)).length,duplicates:rows.length-observed.size};
+    unexpected:[...observed].filter(c=>!expected.has(c)).length,duplicates};
 }
 function icEvidence(s){
   return icImported.get(s)||(typeof icProjects!=='undefined'&&s===icState&&icProjects.find(p=>p.id===icActiveProjId)?.evidence);
@@ -847,8 +883,8 @@ function icParsePvt(text){
     if(g) cur.gain=+g[1];
     const u=line.match(/ugf\s*=\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)/i);
     if(u) cur.ugf=+u[1]/1e6;
-    const p=line.match(/^PVT\s+(\S+)\s+VDD=([+-]?[\d.eE+-]+)\s+TEMP=([+-]?[\d.eE+-]+)/);
-    if(p){ rows.push({corner:p[1],vdd:+p[2],temp:+p[3],gain:cur.gain??null,ugf:cur.ugf??null}); cur={}; }
+    const p=line.match(/^PVT\s+(\S+)\s+VDD=([+-]?[\d.eE+-]+)\s+TEMP=([+-]?[\d.eE+-]+)(?:\s+DESIGN=([0-9a-f]+))?/);
+    if(p){ rows.push({corner:p[1],vdd:+p[2],temp:+p[3],gain:cur.gain??null,ugf:cur.ugf??null,...(p[4]?{fp:p[4]}:{})}); cur={}; }
   }
   if(!rows.length) throw Error('No PVT records found. Export Multi-corner PVT (.cir) and run ngspice -b pvt.cir > pvt.log.');
   return rows;
@@ -1167,7 +1203,9 @@ function icResultPanel(box,s){
       const pr=store.pvt, gains=pr.filter(x=>x.gain!=null), ugfs=pr.filter(x=>x.ugf!=null);
       const minG=gains.length?gains.reduce((a,b)=>b.gain<a.gain?b:a):null, minU=ugfs.length?ugfs.reduce((a,b)=>b.ugf<a.ugf?b:a):null;
       const coverage=icPvtCoverage(s,pr);
-      const status=coverage.completed===coverage.expected&&!coverage.unexpected&&!coverage.duplicates?'Current settings':'Incomplete or mismatched coverage';
+      const fp=icPvtFingerprint(pr);
+      const status=fp!==icFingerprint(s)?'Unverified · log fingerprint '+(fp?'does not match this design':'missing (regenerate the deck)'):
+        coverage.completed===coverage.expected&&!coverage.unexpected&&!coverage.duplicates?'Current settings · fingerprint '+fp:'Incomplete or mismatched coverage';
       ui('icPvtBox').innerHTML='<h4>Simulated PVT · '+status+' · '+coverage.completed+'/'+coverage.expected+' cases'+(minG?' · Min gain '+icFmt(minG.gain)+' dB ('+minG.corner+')':'')+(minU?' · Min UGF '+icFmt(minU.ugf)+' MHz ('+minU.corner+')':'')+'</h4>'+
         '<div style="max-height:300px;overflow:auto">'+icTable(['Corner','VDD (V)','Temp (°C)','DC Gain (dB)','UGF (MHz)'],pr.map(r=>[r.corner,icFmt(r.vdd),r.temp,r.gain!=null?icFmt(r.gain):'—',r.ugf!=null?icFmt(r.ugf):'—']))+'</div>';
     }
@@ -1200,7 +1238,11 @@ function icResultPanel(box,s){
         else if(key==='Op') store.op=icParseOp(text);
         else if(key==='Pvt'){
           store.pvt=icParsePvt(text);
-          store.pvtDesign=icPvtDesignKey(s);
+          // Attribute by the fingerprint embedded in the log itself. Never stamp
+          // the current design key onto an imported log: a log from an earlier
+          // design (or with no fingerprint) must stay Unverified.
+          store.pvtFp=icPvtFingerprint(store.pvt);
+          store.pvtDesign=store.pvtFp===icFingerprint(s)?icPvtDesignKey(s):'unverified:'+(store.pvtFp||'none');
         }
         else if(key==='Par') store.par=icParseParasitics(text);
         else {store.paths=icParseSta(text);store.report=f.name;}

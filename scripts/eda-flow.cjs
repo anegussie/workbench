@@ -391,6 +391,32 @@ function runFlow(req, env) {
   }
 }
 
+// CPU-power -> PDN/PMIC proposal: regulator class, PDN impedance target and
+// bulk capacitance from the CPU dashboard power breakdown.
+function pdnProposal(body = {}) {
+  const vdd = Number(body.vdd) > 0 ? Number(body.vdd) : 1.8;
+  const dyn = Number(body.dynLogicMw) || 0, clk = Number(body.clkMw) || 0, sram = Number(body.sramDynMw) || 0, leak = Number(body.leakMw) || 0;
+  const totalMw = (dyn + clk + sram + leak) > 0 ? dyn + clk + sram + leak : (Number(body.totalMw) || 0);
+  if (!(totalMw > 0)) throw Error('Power estimate required (totalMw or dyn/clk/sram/leak breakdown)');
+  const dynMw = (dyn + clk + sram) || totalMw * 0.7;
+  const peakMw = dynMw * 1.8 + leak + totalMw * 0.1;
+  const avgMa = totalMw / vdd, peakMa = peakMw / vdd;
+  const ripplePct = Math.min(10, Math.max(0.5, Number(body.ripplePct) || 3));
+  const dV = vdd * ripplePct / 100, dI = Math.max(peakMa - avgMa, peakMa * 0.3) / 1000;
+  const zMohm = dV / dI * 1000;
+  const bulkUf = dI * 10e-6 / dV * 1e6;
+  const vin = Number(body.vin) > 0 ? Number(body.vin) : null;
+  const ldoEff = vin ? Math.round(vdd / vin * 1000) / 10 : null;
+  const buck = avgMa >= 1000 || (ldoEff != null && ldoEff < 70);
+  return {ok: true, vdd, totalMw: +totalMw.toFixed(2), avgMa: +avgMa.toFixed(1), peakMa: +peakMa.toFixed(1),
+    ripplePct, targetImpedanceMohm: +zMohm.toFixed(2), bulkCapacitanceUf: +bulkUf.toFixed(1),
+    bulkBasis: 'ΔI × 10 µs response / ΔV',
+    regulator: {type: buck ? 'buck' : 'LDO or buck', estEfficiencyPct: buck ? 85 : ldoEff,
+      reason: buck ? (avgMa >= 1000 ? 'average current >= 1 A favors switching regulation' : 'LDO efficiency would be below 70% at this vin/vout')
+                   : 'sub-ampere load with adequate LDO efficiency assumed; buck if vin is much higher than vdd'},
+    notes: ['Estimates from the analytical CPU power breakdown; confirm with workload traces.',
+            'Impedance target uses a 30-50% load step against the ripple budget.']};
+}
 // ---- Bounded formal verification (Yosys SAT over `ifdef FORMAL assertions) ----
 const FORMAL_LABELS = [
   [/rf\[0\]==0/, 'x0 remains zero'], [/pc\[1:0\]==0/, 'PC stays aligned'],
@@ -606,5 +632,5 @@ async function runFormalAsync(req, env) {
   } finally { fs.rmSync(dir, {recursive: true, force: true}); }
 }
 
-module.exports = {runFlow, runDse, runFormal, runFormalAsync, formalProperties, parseFormalLog, maskAssertions, parseFsm, discoverLibraries, demoLiberty, libertyInfo, parseStat, inferred, parseDepth, crossReference,
+module.exports = {runFlow, runDse, pdnProposal, runFormal, runFormalAsync, formalProperties, parseFormalLog, maskAssertions, parseFsm, discoverLibraries, demoLiberty, libertyInfo, parseStat, inferred, parseDepth, crossReference,
   nameIndex, parsePaths, parseEndpoints, parseTiming, diagnostics, srcLines, yosysScript, staScript, topOf};
