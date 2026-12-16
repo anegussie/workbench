@@ -3242,6 +3242,16 @@ suite('engineering correctness and project round trip',async()=>{
       await new Promise(r=>setTimeout(r,400));
       return hasFail&&domains.has('ic')&&domains.has('pcb')&&visible&&['ic','pcb','ana','cpu'].includes(state.tab);
     }));
+    check('following a problem focuses the corrective control in its calculator',await page.evaluate(async()=>{
+      const ps=WorkbenchHub.collectProblems();
+      const i=ps.findIndex(p=>p.tab==='pcb'&&p.task==='trace');
+      if(i<0) return false;
+      const focus=WorkbenchHub.problemFocusFor(ps[i].tab,ps[i].task,ps[i].name);
+      WorkbenchHub.gotoProblem(ps[i].tab,ps[i].task,focus);
+      await new Promise(r=>setTimeout(r,1500));
+      const active=document.activeElement;
+      return state.tab==='pcb'&&boardTask==='trace'&&active&&active.id==='pb-width'&&active.style.outline.includes('cyan');
+    }));
     check('IC corner heatmap highlights the limiting corner for the selected metric',await page.evaluate(async()=>{
       switchTab('ic'); icGoto('ota');
       await new Promise(r=>setTimeout(r,1800));

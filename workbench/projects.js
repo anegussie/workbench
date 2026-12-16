@@ -534,6 +534,7 @@ const projectFiles=(()=>{
       const row=all[e.target.dataset.check];
       if(!row) return;
       const {tab,task}=row;
+      if(typeof WorkbenchHub!=='undefined'&&WorkbenchHub.gotoProblem){ WorkbenchHub.gotoProblem(tab,task,row.focus||''); return; }
       if(tab==='cpu') cpuGo(task);
       else if(benches[tab]&&Object.hasOwn(benches[tab].tasks,task)) benches[tab].go(task);
       else switchTab(tab);

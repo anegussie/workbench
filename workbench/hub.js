@@ -290,12 +290,61 @@ const WorkbenchHub=(()=>{
     out.sort((a,b)=>(rank[a.status]??5)-(rank[b.status]??5)||a.tab.localeCompare(b.tab)||a.name.localeCompare(b.name));
     return out;
   }
-  function gotoProblem(tab,task){
+  const problemFocusByTask={
+    ic:{ota:'[data-ota="targetGain"]'},
+    pcb:{trace:'#pb-width',via:'#pb-count',impedance:'#pb-line',power:'#pbRailInspect',pdn:'#pb-ca',delay:'#pb-route',xtalk:'#pb-spacingMm'},
+    ana:{budget:'[data-ab="gain"]',filter:'[data-af="f0Hz"]',smps:'[data-as="voutV"]',inamp:'[data-ai="gain"]'},
+    cpu:{dashboard:'input'},
+    dsp:{},ant:{}
+  };
+  function problemFocusFor(tab,task,name=''){
+    const n=String(name).toLowerCase();
+    if(tab==='ic'){
+      if(n.includes('gain')) return '[data-ota="targetGain"]';
+      if(n.includes('gbw')||n.includes('bandwidth')||n.includes('unity')) return '[data-ota="targetGbw"]';
+      if(n.includes('phase margin')||n.includes(' pm')) return '[data-ota="targetPm"]';
+      if(n.includes('power')) return '[data-ota="targetPower"]';
+      if(n.includes('offset')) return '[data-ota="itail"]';
+    }
+    if(tab==='pcb'){
+      if(n.includes('trace width')||n.includes('min trace')) return '#pb-width';
+      if(n.includes('spacing')||n.includes('clearance')) return '#pb-line';
+      if(n.includes('via')) return '#pb-count';
+      if(n.includes('impedance')||n.includes('differential')) return '#pb-line';
+      if(n.includes('decoupl')||n.includes('pdn')) return '#pb-ca';
+    }
+    if(tab==='ana'){
+      if(n.includes('enob')||n.includes('noise')||n.includes('offset')) return '[data-ab="gain"]';
+      if(n.includes('filter')||n.includes('gbw margin')) return '[data-af="f0Hz"]';
+      if(n.includes('smps')||n.includes('ripple')||n.includes('efficiency')) return '[data-as="voutV"]';
+      if(n.includes('in-amp')||n.includes('diamond')) return '[data-ai="gain"]';
+    }
+    return (problemFocusByTask[tab]||{})[task]||'';
+  }
+  function focusProblemControl(tab,task,focusSel=''){
+    const sel=focusSel||problemFocusFor(tab,task);
+    const view=document.querySelector('.view[aria-hidden="false"]')||document.getElementById(tab+'-view')||document.body;
+    let el=sel&&sel!=='input'?view.querySelector(sel):null;
+    if(!el) el=view.querySelector('input,select,button');
+    if(!el) return false;
+    try{
+      let node=el;
+      while(node){ if(node.tagName==='DETAILS'&&!node.open) node.open=true; node=node.parentElement; }
+      el.scrollIntoView({block:'center',behavior:'smooth'});
+      const prev=el.style.outline, prevOffset=el.style.outlineOffset;
+      el.style.outline='2px solid var(--cyan)'; el.style.outlineOffset='2px';
+      try{ el.focus({preventScroll:true}); }catch{}
+      setTimeout(()=>{ el.style.outline=prev; el.style.outlineOffset=prevOffset; },2600);
+      return true;
+    }catch{ return false; }
+  }
+  function gotoProblem(tab,task,focusSel=''){
     try{
       if(tab==='cpu'){ if(typeof cpuGo==='function')cpuGo(task||'dashboard'); else switchTab('cpu'); }
       else if(typeof benches!=='undefined'&&benches[tab]&&Object.hasOwn(benches[tab].tasks,task)) benches[tab].go(task);
       else switchTab(tab);
     }catch{ try{switchTab(tab)}catch{} }
+    setTimeout(()=>focusProblemControl(tab,task,focusSel),450);
   }
   function renderProblems(host){
     const problems=collectProblems();
@@ -314,7 +363,7 @@ const WorkbenchHub=(()=>{
         :'<p>No open problems. Every collected check passes.</p>')+
       '<p><small>Live estimates across IC, CPU, Analog, PCB, DSP and RF plus stale cross-domain transfers. Select a problem to open its calculator.</small></p>';
     const rows=[...host.querySelectorAll('[data-prob-go]')];
-    rows.forEach(b=>b.onclick=()=>{const p=problems[+b.dataset.probGo]; const d=ui('problemsDlg'); if(d&&d.open)d.close(); gotoProblem(p.tab,p.task);});
+    rows.forEach(b=>b.onclick=()=>{const p=problems[+b.dataset.probGo]; const d=ui('problemsDlg'); if(d&&d.open)d.close(); gotoProblem(p.tab,p.task,p.focus||problemFocusFor(p.tab,p.task,p.name));});
     const filt=()=>{const dom=host.querySelector('[data-prob-domain]').value,st=host.querySelector('[data-prob-status]').value;
       host.querySelectorAll('tbody tr').forEach((tr,i)=>{const p=problems[i]; tr.hidden=!!((dom&&p.tab!==dom)||(st&&p.status!==st));});};
     host.querySelector('[data-prob-domain]').onchange=filt;
@@ -334,5 +383,5 @@ const WorkbenchHub=(()=>{
     btn.textContent='Problems ('+n+(f?' · '+f+' failed':'')+')';
     btn.title='Shared problems panel across all disciplines';
   }
-  return {cpuToPower,cpuToPowerAlternative,openAnaAlternative,proposedSmps,cpuToPcb,previewTransfer,undoTransfer,elementToTool,runLocalSpice,traceHandoff,handoffNotes,destinationWarnings,handoffDependents,acceptHandoff,collectProblems,renderProblems,openProblems,refreshProblemCount,gotoProblem};
+  return {cpuToPower,cpuToPowerAlternative,openAnaAlternative,proposedSmps,cpuToPcb,previewTransfer,undoTransfer,elementToTool,runLocalSpice,traceHandoff,handoffNotes,destinationWarnings,handoffDependents,acceptHandoff,collectProblems,renderProblems,openProblems,refreshProblemCount,gotoProblem,problemFocusFor,focusProblemControl};
 })();
