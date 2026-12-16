@@ -1952,6 +1952,23 @@ suite('CPU & Digital Processor workspace', async () => {
       ui('cpuRun').click();
       return cpuSimObj.done && cpuSimObj.regs[5]===24;
     }));
+    check('pinned architecture comparison runs on one workload and marks unsupported configs', await page.evaluate(async()=>{
+      localStorage.removeItem('pt.cpu.pins.v1');
+      cpuGo('compare');
+      await new Promise(r=>setTimeout(r,1200));
+      if(!ui('cpuPinNow')) return false;
+      ui('cpuPinNow').click();
+      await new Promise(r=>setTimeout(r,300));
+      const awaiting=ui('cpuPins').innerText.includes('awaiting run');
+      ui('cpuPinRun').click();
+      await new Promise(r=>setTimeout(r,1200));
+      const txt=ui('cpuPins').innerText;
+      const pinnedCycles=/WORKLOAD CYCLES/.test(txt)&&/(core \d+)/.test(txt);
+      const mismatch=cpuRunConfig({...cpuPinConfig(cpuState),isa:'RV32IM'},{isa:'RV32I',asm:cpuSource(cpuState)});
+      cpuPinRemove(cpuPinsLoad()[0].id);
+      localStorage.removeItem('pt.cpu.pins.v1');
+      return awaiting&&pinnedCycles&&/Unsupported|ISA mismatch/.test(mismatch.unsupported||'')&&/Unverified/.test(txt);
+    }));
     check('CPU workspace ran without exceptions', !errs.length, errs.join('; '));
   } finally { await browser.close(); }
 });

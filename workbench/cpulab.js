@@ -137,6 +137,123 @@ function cpuElf(bytes) {
   return lines.join('\n');
 }
 
+// Pinned architecture alternatives for Design Explorer. A pin records the
+// full configuration identity; execution is unsupported (explicitly) when
+// the simulator cannot run it: ISA mismatch with the workload, or a stage
+// count other than the simulatable 1/5.
+const cpuPinsKey='pt.cpu.pins.v1';
+function cpuPinsLoad(){
+  try{ const v=JSON.parse(localStorage.getItem(cpuPinsKey)); if(Array.isArray(v)) return v.filter(x=>x&&typeof x.id==='string'&&x.config); }catch{}
+  return [];
+}
+function cpuPinsSave(list){
+  try{ localStorage.setItem(cpuPinsKey,JSON.stringify(list.slice(-8))); }catch{}
+}
+function cpuPinConfig(s){
+  return {isa:s.isa,stages:s.stages,forwarding:s.forwarding,node:s.node,targetMhz:s.targetMhz,bpred:s.bpred,
+    icacheKb:s.icacheKb,dcacheKb:s.dcacheKb,ways:s.ways,lineBytes:s.lineBytes,missPenalty:s.missPenalty,
+    busBytes:s.busBytes,replacement:s.replacement,adder:s.adder,shifter:s.shifter,multiplier:s.multiplier};
+}
+function cpuPinAdd(s){
+  const list=cpuPinsLoad(), cfg=cpuPinConfig(s);
+  const pin={id:'pin-'+Date.now().toString(36),name:s.isa+' · '+s.stages+'-stage · '+s.node,time:new Date().toISOString(),config:cfg,results:null};
+  list.push(pin); cpuPinsSave(list); return pin;
+}
+function cpuPinRemove(id){ cpuPinsSave(cpuPinsLoad().filter(p=>p.id!==id)); }
+function cpuRunConfig(cfg,workload){
+  // workload: {isa, asm, programName}
+  const ev=cpuEvaluate({...cpuDefaults(),...cfg,asm:workload.asm});
+  const base={config:cfg,unsupported:null,estimates:{fmaxMhz:ev.fmaxMhz,powerMw:ev.totalMw,areaMm2:ev.totalAreaMm2}};
+  if(cfg.isa!==workload.isa) return {...base,unsupported:'ISA mismatch with workload ('+workload.isa+')'};
+  if(![1,5].includes(cfg.stages)) return {...base,unsupported:'Simulator executes 1/5 stages only'};
+  try{
+    const ic=cpuCacheTrace(cfg.icacheKb,cfg), dc=cpuCacheTrace(cfg.dcacheKb,cfg);
+    const sim=cpuCreateSim(workload.asm,cfg.forwarding,cfg.stages,cfg.isa);
+    if(cfg.stages===5&&cfg.bpred&&cfg.bpred!=='none') sim.predictor=cpuPredictor(cfg.bpred);
+    while(!sim.done&&sim.cycle<32768){
+      cpuStepSim(sim); const e=sim.commit; if(!e)continue;
+      if(!e.trap) ic.touch(e.pc);
+      if(e.size&&!e.trap) dc.touch(e.addr,e.f==='S');
+    }
+    if(!sim.done) return {...base,unsupported:'Did not finish within 32768 cycles'};
+    const cycles=sim.cycle+ic.wait+dc.wait, retired=Math.max(1,sim.retired);
+    const missRate=c=>{const n=c.hits+c.misses;return n?100*c.misses/n:0;};
+    return {...base,unsupported:null,run:{coreCycles:sim.cycle,cycles,retired,cpi:cycles/retired,
+      stalls:sim.stalls,flushes:sim.flushes,
+      branchMisses:sim.predictor?sim.predictor.misses:null,branches:sim.predictor?sim.predictor.branches:null,
+      icacheMissPct:missRate(ic),dcacheMissPct:missRate(dc),
+      energyPerInstrNj:ev.totalMw*(cycles/cfg.targetMhz)/retired,trap:sim.trap||null}};
+  }catch(e){ return {...base,unsupported:e.message}; }
+}
+function cpuPinnedSection(body,s){
+  const host=document.createElement('div'); host.id='cpuPins';
+  body.append(host);
+  const workload=()=>({isa:s.isa,asm:cpuSource(s),programName:s.asm==null?cpuSimPrograms[s.simProg].name:'Custom program'});
+  function rtlStatus(cfg){
+    let runs=null; try{runs=JSON.parse(projectFiles.getItem('pt.cpu.rtl.1.runs')||'null')}catch{}
+    const latest=Array.isArray(runs)?runs.at(-1):null;
+    const cur=cpuPinConfig(s);
+    const same=JSON.stringify(cfg)===JSON.stringify(cur)||JSON.stringify(cpuPinConfig({...s,...cfg}))===JSON.stringify(cfg);
+    if(!latest) return '⚪ Unverified';
+    return same&&latest.status==='pass'?'🟢 '+latest.status:same?'🔴 '+latest.status:'⚪ Unverified (no RTL run for this config)';
+  }
+  let baselineResults=null;
+  function draw(){
+    const pins=cpuPinsLoad(), wl=workload();
+    const cols=[{name:'Baseline (current)',config:cpuPinConfig(s),results:baselineResults}];
+    for(const pin of pins) cols.push({name:pin.name,config:pin.config,results:pin.results,id:pin.id,time:pin.time});
+    const rows=[
+      ['ISA',c=>c.isa],['Pipeline',c=>c.stages+(c.stages===1?' stage':' stages')],
+      ['Forwarding',c=>c.stages===5?(c.forwarding?'On':'Off'):'n/a'],
+      ['Branch prediction',c=>c.bpred||'none'],['Node',c=>c.node],
+      ['Target clock',c=>c.targetMhz+' MHz'],
+      ['Est. fmax',null,'fmaxMhz',v=>v.toFixed(0)+' MHz'],
+      ['Workload cycles',null,null,null,'cycles'],
+      ['CPI (total)',null,null,null,'cpi'],
+      ['Cache miss I$ / D$',null,null,null,'cacheMiss'],
+      ['Est. power',null,'powerMw',v=>v.toFixed(2)+' mW'],
+      ['Est. area',null,'areaMm2',v=>v.toFixed(3)+' mm²'],
+      ['Energy / instr (est.)',null,null,null,'energyPerInstrNj'],
+      ['RTL verification',null,null,null,'rtl']
+    ];
+    const cell=(row,col)=>{
+      const [label,cfgFn,estKey,fmt,kind]=row;
+      if(label==='RTL verification') return esc(rtlStatus(col.config));
+      if(kind==='rtl') return esc(rtlStatus(col.config));
+      if(cfgFn) return esc(cfgFn(col.config));
+      const res=col.results;
+      if(estKey){ const src=res?res.estimates:cpuRunConfigPreview(col.config,wl); return src&&src[estKey]!=null?esc(fmt(src[estKey])):'-'; }
+      if(!res) return '<span class="u-mut">awaiting run</span>';
+      if(res.unsupported) return '<span class="u-mut">Unsupported: '+esc(res.unsupported)+'</span>';
+      const r=res.run; if(!r) return '-';
+      if(kind==='cycles') return icFmt(r.cycles)+' (core '+r.coreCycles+')';
+      if(kind==='cpi') return r.cpi.toFixed(3);
+      if(kind==='cacheMiss') return r.icacheMissPct.toFixed(1)+'% / '+r.dcacheMissPct.toFixed(1)+'%';
+      if(kind==='energyPerInstrNj') return r.energyPerInstrNj.toFixed(2)+' nJ';
+      return '-';
+    };
+    function cpuRunConfigPreview(cfg,w){ try{const e=cpuEvaluate({...cpuDefaults(),...cfg,asm:w.asm});return{fmaxMhz:e.fmaxMhz,powerMw:e.totalMw,areaMm2:e.totalAreaMm2}}catch{return null} }
+    host.innerHTML='<section class="ic-box" style="margin-top:12px"><div class="ic-title"><h3>Pinned architecture comparison</h3>'+
+      '<span>'+esc(wl.programName)+' · workload ISA '+esc(wl.isa)+'</span>'+
+      '<button id="cpuPinNow">Pin current design</button><button id="cpuPinRun">Run pinned comparison</button></div>'+
+      (pins.length?'<div class="scroll-x"><table class="pb-table"><thead><tr><th>Metric</th>'+cols.map(c=>'<th>'+esc(c.name)+(c.id?' <button type="button" data-pin-del="'+c.id+'" aria-label="Remove pin">×</button>':'')+(c.time?'<br><small>'+esc(c.time.slice(0,19).replace('T',' '))+'</small>':'')+'</th>').join('')+'</tr></thead><tbody>'+
+        rows.map(r=>'<tr><th scope="row">'+esc(r[0])+'</th>'+cols.map(c=>'<td>'+cell(r,c)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'+
+        '<p>Unsupported rows are marked explicitly (ISA mismatch or non-simulatable stage count); estimates still come from the dashboard model. Empty run cells await a Run.</p>'
+        :'<p>No pinned alternatives yet. Pin the current design, change the architecture settings, pin again, then run the pinned comparison on the same workload.</p>')+
+      '</section>';
+    host.querySelector('#cpuPinNow').onclick=()=>{ cpuPinAdd(s); draw(); };
+    host.querySelector('#cpuPinRun').onclick=()=>{
+      baselineResults=cpuRunConfig(cpuPinConfig(s),wl);
+      const pinList=cpuPinsLoad();
+      const updated=pinList.map(pin=>({...pin,results:cpuRunConfig(pin.config,wl)}));
+      cpuPinsSave(updated); draw();
+    };
+    host.querySelectorAll('[data-pin-del]').forEach(b=>b.onclick=()=>{ cpuPinRemove(b.dataset.pinDel); draw(); });
+  }
+  draw();
+  return draw;
+}
+
 function cpuFields(s,fields) {
   return fields.map(([key,label,options])=>
     '<label>'+label+'<select data-field="'+key+'">'+(options.includes(s[key])?options:[s[key],...options]).map(v=>icOption(v,v,s[key])).join('')+'</select></label>').join('');
@@ -193,6 +310,7 @@ function cpuExplorer(body,s) {
     compare();
   };
   compare();
+  cpuPinnedSection(body,s);
 }
 
 function cpuWaveView(body,sim) {

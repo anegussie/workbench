@@ -171,6 +171,18 @@ for(const policy of ['lru','fifo']) {
   assert.equal(c.wait,policy==='fifo'?76:57);
 }
 assert.throws(()=>cpu.cpuCacheTrace(1,{...settings,ways:3}),/Invalid/);
+{ // pinned comparison runner: supported, ISA-mismatch and stage-limit paths
+  const wl={isa:settings.isa,asm,mProgram:undefined};
+  const cfg=cpu.cpuDefaults();
+  const ok=cpu.cpuRunConfig({...cfg,isa:'RV32IM',stages:5,forwarding:true}, {isa:'RV32IM',asm:cpu.cpuSimPrograms.dot.asm});
+  assert.equal(ok.unsupported,null);
+  assert.ok(ok.run.cycles>0 && ok.run.retired>0 && ok.run.cpi>0);
+  const mismatch=cpu.cpuRunConfig({...cfg,isa:'RV32I'}, {isa:'RV32IM',asm:''});
+  assert.match(mismatch.unsupported,/ISA mismatch/);
+  assert.ok(mismatch.estimates.powerMw>0);
+  const staged=cpu.cpuRunConfig({...cfg,isa:'RV32IM',stages:7}, {isa:'RV32IM',asm:''});
+  assert.match(staged.unsupported,/1\/5 stages/);
+}
 assert.throws(()=>cpu.cpuAssemble('.mem 7 00000000\nECALL'),/aligned/);
 assert.throws(()=>cpu.cpuElf(new Uint8Array(20)),/ELF/);
 const elf=Buffer.alloc(88);
