@@ -3242,6 +3242,17 @@ suite('engineering correctness and project round trip',async()=>{
       await new Promise(r=>setTimeout(r,400));
       return hasFail&&domains.has('ic')&&domains.has('pcb')&&visible&&['ic','pcb','ana','cpu'].includes(state.tab);
     }));
+    check('status bar shows project, context conditions, verification counts and opens problems',await page.evaluate(async()=>{
+      WorkbenchHub.refreshStatusBar(true);
+      await new Promise(r=>setTimeout(r,300));
+      const bar=ui('wbStatus');
+      const ok=bar&&bar.innerText.includes('Rev')&&bar.innerText.includes('failed')&&bar.innerText.includes('local');
+      ui('wbStatusProblems')?.click();
+      await new Promise(r=>setTimeout(r,400));
+      const opened=ui('problemsDlg').open;
+      ui('problemsDlg').close();
+      return ok&&opened;
+    }));
     check('following a problem focuses the corrective control in its calculator',await page.evaluate(async()=>{
       const ps=WorkbenchHub.collectProblems();
       const i=ps.findIndex(p=>p.tab==='pcb'&&p.task==='trace');

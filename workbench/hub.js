@@ -377,11 +377,48 @@ const WorkbenchHub=(()=>{
     renderProblems(d.querySelector('#problemsBody'));
     if(!d.open)d.showModal();
   }
+  let statusCache={at:0,text:''};
+  function statusContext(){
+    const parts=[];
+    try{
+      const meta=projectFiles.meta();
+      parts.push('<span>📁 '+esc(meta.name||'Local workspace')+' · Rev '+esc(meta.rev||'A')+'</span>');
+    }catch{}
+    try{
+      const tab=state.tab;
+      if(tab==='ic'){ const pn=icNodePresets[icState.node]?.name||icState.node||''; parts.push('<span>'+(pn?esc(pn)+' · ':'')+icFmt(icState.values.vdd)+' V · '+icFmt(icState.values.temp)+' °C</span>'); }
+      else if(tab==='cpu') parts.push('<span>'+esc(cpuState.node)+' · '+esc(cpuState.isa)+' · target '+icFmt(cpuState.targetMhz)+' MHz</span>');
+      else if(tab==='pcb') parts.push('<span>'+esc(board.fabRules?.name||board.fab)+' · '+board.stack.length+'L · rail '+esc(board.rails[board.rail]?.name||'-')+'</span>');
+      else if(tab==='ana') parts.push('<span>SMPS '+icFmt(anaState.smps.voutV)+' V · '+esc(anaState.meta.name)+'</span>');
+      else if(tab==='studio') parts.push('<span>Schematic Studio</span>');
+    }catch{}
+    return parts.join('');
+  }
+  function refreshStatusBar(force=false){
+    const host=ui('wbStatus'); if(!host) return;
+    const now=Date.now();
+    let counts=statusCache.text;
+    if(force||now-statusCache.at>15000){
+      try{
+        const ps=collectProblems();
+        const fails=ps.filter(p=>p.status==='fail'||p.status==='invalid').length;
+        const warns=ps.filter(p=>p.status==='warn').length;
+        const other=ps.length-fails-warns;
+        counts='<button type="button" id="wbStatusProblems" title="Open shared problems panel">'+
+          (fails?'<span class="wb-bad">🔴 '+fails+' failed</span> ':warns?'<span class="wb-warn">🟡 '+warns+' marginal</span> ':'<span class="wb-ok">🟢 No failures</span> ')+
+          (other?'<span class="wb-warn">'+other+' unverified/stale</span>':'')+'</button>';
+        statusCache={at:now,text:counts};
+      }catch{ counts=''; }
+    }
+    const saved=sessionStorage.getItem('pt.active.v2')?'Project saved locally':'Workspace · local storage';
+    host.innerHTML=statusContext()+counts+'<span class="wb-right">💾 '+esc(saved)+'</span>';
+    const b=ui('wbStatusProblems'); if(b) b.onclick=()=>openProblems();
+  }
   function refreshProblemCount(){
     const btn=ui('openProblems'); if(!btn)return;
     let n=0,f=0; try{const ps=collectProblems(); n=ps.length; f=ps.filter(p=>p.status==='fail'||p.status==='invalid').length;}catch{}
     btn.textContent='Problems ('+n+(f?' · '+f+' failed':'')+')';
     btn.title='Shared problems panel across all disciplines';
   }
-  return {cpuToPower,cpuToPowerAlternative,openAnaAlternative,proposedSmps,cpuToPcb,previewTransfer,undoTransfer,elementToTool,runLocalSpice,traceHandoff,handoffNotes,destinationWarnings,handoffDependents,acceptHandoff,collectProblems,renderProblems,openProblems,refreshProblemCount,gotoProblem,problemFocusFor,focusProblemControl};
+  return {cpuToPower,cpuToPowerAlternative,openAnaAlternative,proposedSmps,cpuToPcb,previewTransfer,undoTransfer,elementToTool,runLocalSpice,traceHandoff,handoffNotes,destinationWarnings,handoffDependents,acceptHandoff,collectProblems,renderProblems,openProblems,refreshProblemCount,gotoProblem,problemFocusFor,focusProblemControl,refreshStatusBar,statusContext};
 })();
