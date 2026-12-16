@@ -466,7 +466,7 @@ function createBridgeServer(opts = {}) {
         try {
           const f = path.join(dir, 'design.cir');
           fs.writeFileSync(f, deck, 'utf8');
-          const log = execFileSync(ngspiceBin, ['-b', f], { cwd: dir, env: { ...process.env, ...(opts.env || {}) }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+          const log = execFileSync(ngspiceBin, ['-b', f], { cwd: dir, env: { ...process.env, ...(opts.env || {}) }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60000, killSignal: 'SIGKILL' });
           const file = deck.match(/^wrdata (ic-(?:ac|wave|stb|step)\.txt) /m)?.[1] || 'ic-wave.txt';
           const wave = fs.existsSync(path.join(dir,file)) ? fs.readFileSync(path.join(dir,file),'utf8') : null;
           const version = execFileSync(ngspiceBin,['-v'],{encoding:'utf8'}).match(/ngspice-\S+/i)?.[0] || 'ngspice';

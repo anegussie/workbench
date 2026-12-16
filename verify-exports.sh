@@ -184,16 +184,16 @@ if command -v ngspice >/dev/null 2>&1; then
       });
       console.log("  ok  " + topo + " PVT sweep matches 45 single-corner runs");
     }
-    // The estimates must describe the circuit that is drawn and exported. The Miller bandwidth and
-    // phase estimates are first order (no loss of crossover to the second pole), so only gain and power count.
-    for (const topo of ["miller", "folded", "telescopic"]) for (const node of ["sky130", "gf180", "n65", "n28"]) for (const [l, l2] of [[0.5, 0.5], [1, 1], [0.3, 0.8]]) {
+    // The estimates must describe the circuit that is drawn and exported. Rz moves the Miller
+    // poles and zero, so it is swept from none to far past the useful range.
+    for (const topo of ["miller", "folded", "telescopic"]) for (const node of ["sky130", "gf180", "n65", "n28"]) for (const [l, l2] of [[0.5, 0.5], [1, 1], [0.3, 0.8]]) for (const rz of topo === "miller" ? [0, 1.1, 3, 6] : [1.1]) {
       const s = ctx.icSkyOtaPreset();
-      ctx.icApplyNode(s, node); Object.assign(s.ota, {topo, l1: l, l2}); s.deviceModel = "sq";
+      ctx.icApplyNode(s, node); Object.assign(s.ota, {topo, l1: l, l2, rz}); s.deviceModel = "sq";
       const log = run(ctx.icOtaStbDeck(s)), tr = ctx.icParseTrace(fs.readFileSync(path.join(dir, "ic-stb.txt"), "utf8")), e = ctx.icEvaluateOta(s);
       const off = {gainDb: tr.rows[0][1] - e.gainDb, gbwPct: 100 * (tr.unity / 1e6 / e.gbwMhz - 1), pmDeg: tr.pm - e.pmDeg, powerPct: 100 * (ctx.icMeasuredPower(log) / e.powerUw - 1)};
       const triode = ctx.icParseOp(log).filter(d => Math.abs(d.vds) < Math.abs(d.vdsat)).map(d => d.name);
-      if (!(Math.abs(off.gainDb) < 3 && (topo === "miller" || Math.abs(off.gbwPct) < 8 && Math.abs(off.pmDeg) < 8) && Math.abs(off.powerPct) < 6) || triode.length)
-        throw new Error([topo, node, l, l2, JSON.stringify(off), "triode: " + triode].join(" "));
+      if (!(Math.abs(off.gainDb) < 3 && Math.abs(off.gbwPct) < 9 && Math.abs(off.pmDeg) < (topo === "miller" ? 4 : 8) && Math.abs(off.powerPct) < 6) || triode.length)
+        throw new Error([topo, node, l, l2, rz, JSON.stringify(off), "triode: " + triode].join(" "));
     }
     console.log("  ok  Miller, folded and telescopic estimates agree with ngspice on four processes");
   ' "$OUT" "$ROOT"

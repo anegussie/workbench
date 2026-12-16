@@ -3209,7 +3209,8 @@ suite('engineering review and transfers',async()=>{
         text.includes('CPU Clock limit · estimated')&&text.includes('Verification baseline · A');
     }));
     await visitTab(page,'ic');
-    await page.evaluate(()=>{icState.ota.targetGain=70; icGoto('dashboard');});
+    // One knob away from passing, so a single suggested change must be enough.
+    await page.evaluate(()=>{icState.ota.targetGain=70; icState.ota=icOptimize(icState).ota; icState.ota.rz=+(icState.ota.rz*0.5).toPrecision(3); icGoto('dashboard');});
     const old=await page.evaluate(()=>JSON.stringify(icState.ota));
     await page.locator('#ic-view details').filter({has:page.locator('button[data-fix="0"]')}).last().locator('summary').click();
     await page.click('[data-fix="0"]');
@@ -9154,7 +9155,7 @@ suite('IC schematic inspector: shared selection, honest estimates, live sizing',
     const box = await page.locator('#icSvgOta [data-part="M5"]').boundingBox();
     await page.mouse.click(box.x + box.width * 0.45, box.y + box.height * 0.8);
     check('clicking a symbol body selects the device everywhere', (await insp()).startsWith('M5 · PMOS') && await page.evaluate(() =>
-      ui('icCustom').querySelector('.sch-row-hi').cells[0].textContent === 'M5' && ui('icCustom').querySelector('.sch-pick').parentNode.dataset.part === 'M5'));
+      ui('icCustom').querySelector('.sch-row-hi').cells[0].textContent === 'M5' && (ui('icCustom').querySelector('.sch-pick') || ui('icCustom').querySelector('.sch-limit')).parentNode.dataset.part === 'M5'));
     check('unsimulated values are marked as estimates', /≈ [\d.]+ µA/.test(await insp()) && /Unmeasured/.test(await insp()) && /Estimated bias/.test(await insp()), await insp());
     const bias = await page.evaluate(() => {
       const bad = [];
@@ -9381,6 +9382,11 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
           near(at(/altermod pch vto=(\S+)/), -v.vtp) && near(at(/altermod pch kp=(\S+)/), v.kp * 1e-6) && +c.match(/set temp = (\S+)/)[1] === list[i].temp;
       });
     }));
+    check('bandwidth and phase margin are read where the Bode curve crosses 0 dB', await page.evaluate(() => ['miller', 'folded', 'telescopic'].every(topo => [0, 1.1, 6].every(rz => {
+      const s = structuredClone(icState); Object.assign(s.ota, { topo, rz });
+      const ev = icEvaluateOta(s), [, db, ph] = icOtaBodeAt(s, [ev.gbwMhz * 1e6])[0];
+      return Math.abs(db) < 0.01 && Math.abs(180 + ph - ev.pmDeg) < 0.1 && !/^Rz .* 0k$/m.test(icReferenceDeck(s, 'ota'));
+    }))));
     check('each Miller length gets its own lambda, and every export still recognises the devices', await page.evaluate(() => {
       const s = structuredClone(icState); Object.assign(s.ota, { topo: 'miller', l1: 0.3, l2: 0.8 }); s.node = 'sky130'; s.kit = null;
       const deck = icReferenceDeck(s, 'ota'), lam = m => +deck.match(new RegExp('^\\.model ' + m + ' .*lambda=(\\S+)', 'm'))[1], want = l => s.values.lambda * s.values.l / l;

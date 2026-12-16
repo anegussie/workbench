@@ -823,7 +823,7 @@ body:has(#cpu-view:not([style*="display: none"]) .dg-studio){overflow:hidden}
 .sch-spec :is(small,span){color:var(--muted);font-size:11.5px;line-height:1.35}
 .sch-spec small{min-height:2.7em}
 .sch-spec strong{color:var(--text);font-size:15px}
-.sch-spec .pb-badge{margin-top:auto;font-size:11px}
+.sch-spec .pb-badge{margin:auto -4px 0;padding:2px 5px;gap:3px;font-size:10.5px}
 .sch-spec .pb-badge.pass{color:#56d364}.sch-spec .pb-badge.warn{color:#e3b341}.sch-spec .pb-badge:is(.fail,.invalid){color:#ff7b72}
 .sch-spec:is([data-status=fail],[data-status=invalid]){border-color:#da3633!important}
 .sch-spec[data-status=warn]{border-color:#9e6a03!important}
@@ -10539,6 +10539,13 @@ function icApplyCorner(s,corner){
   copy.values.kp = Math.max(1, copy.values.kp * corner.mkp * ageM);
   return copy;
 }
+// Loop response above the dominant pole: [magnitude, phase in degrees] relative to an ideal integrator.
+// Rz couples the second and third poles, so they enter as one quadratic. The mirror passes half the signal.
+function icOtaShape(e,fMhz){
+  const re=1-fMhz*fMhz/(e.fp2Mhz*e.fp3Mhz), im=fMhz/e.fp2Mhz, z=fMhz/e.fzMhz, m=fMhz/e.fmMhz;
+  return [Math.hypot(1,z)*Math.hypot(1,m/2)/Math.hypot(re,im)/Math.hypot(1,m),
+    (Math.atan(z)-Math.atan2(im,re)-Math.atan(m)+Math.atan(m/2))*180/Math.PI];
+}
 function icEvaluateOta(s){
   const o = s.ota, p = s.values, ek = s.ekv;
   const K = 273.15 + p.temp, vt = KB*K/QE;
@@ -10555,7 +10562,7 @@ function icEvaluateOta(s){
   const av1 = (gm1 * ro1) / 1000;
   const cParOut = o.parasitics ? (0.0015*(o.w1+o.w2) + (ek.cox*1e-3)*o.w2*o.l2*0.25) : 0; // pF estimated drain+wire
   const clEff = o.cl + cParOut;
-  let noiseLoad = 1, av0, gbwMhz, fp1Khz, fp2Mhz, fzMhz, pmDeg, srVus, powerUw, routK;
+  let noiseLoad = 1, av0, gbp, fp1Khz, fp2Mhz, fzMhz, fp3Mhz = Infinity, fmMhz = Infinity, srVus, powerUw, routK;
   if(o.topo === 'folded'||o.topo==='telescopic'){
     const fold = o.topo==='folded', dev = (type,id) => {
       const w = type==='n'?o.w1:o.w2, l = type==='n'?o.l1:o.l2, beta = (type==='n'?kn:kp)*w/l;
@@ -10569,13 +10576,12 @@ function icEvaluateOta(s){
     // The folded branches carry more current than the input pair, so their noise dominates.
     if(fold) noiseLoad += (src.gm+load.gm)/gm1;
     av0 = (gm1 * roCasc) / 1000;
-    gbwMhz = gm1 / (2*Math.PI * clEff);
-    fp1Khz = (gbwMhz * 1000) / Math.max(1, av0);
+    gbp = gm1 / (2*Math.PI * clEff); // MHz
+    fp1Khz = (gbp * 1000) / Math.max(1, av0);
     // Folding node non-dominant pole (approx C_p ~ 0.12 pF + 2 fF/µm + optional layout cap)
     const cp = 0.12 + 0.002*(o.w1 + o.w2) + (o.parasitics ? 0.003*(o.w1+o.w2) : 0);
     fp2Mhz = (fold?casc:nIn).gm / (2*Math.PI * cp);
     fzMhz = Infinity;
-    pmDeg = 90 - Math.atan(gbwMhz/fp2Mhz)*180/Math.PI;
     srVus = o.itail / clEff;
     powerUw = p.vdd * (o.itail + (o.topo==='folded'?2*o.i2:0));
     routK = roCasc;
@@ -10590,29 +10596,37 @@ function icEvaluateOta(s){
     const ro2 = lut2 ? lut2.ro/2 : 1000 / Math.max(1e-6, lam2 * o.i2 * 2); // kΩ
     const av2 = (gm2 * ro2) / 1000;
     av0 = av1 * av2;
-    gbwMhz = gm1 / (2*Math.PI * o.cc);
-    fp1Khz = (gbwMhz * 1000) / Math.max(1, av0);
-    fp2Mhz = gm2 / (2*Math.PI * clEff);
+    gbp = gm1 / (2*Math.PI * o.cc);
+    fp1Khz = (gbp * 1000) / Math.max(1, av0);
+    // Gate of M5 plus the overlaps on that node (pF). It slows the second pole and, with Rz, adds a third.
+    const c1 = 1e-3*(2/3*ek.cox*o.w2*o.l2 + 0.2*(2*o.w1+o.w2));
+    fp2Mhz = gm2*o.cc / (2*Math.PI * (c1*o.cc + c1*clEff + o.cc*clEff));
+    fp3Mhz = 1000*(1/c1 + 1/o.cc + 1/clEff) / (2*Math.PI * o.rz);
+    const betaM = kp*o.w1/o.l1, gmM = s.deviceModel==='ekv' ? id1/Math.hypot(ek.n*vt,Math.sqrt(2*id1/betaM)/2) : Math.sqrt(2*betaM*id1);
+    fmMhz = gmM / (2*Math.PI * 1e-3*(4/3*ek.cox*o.w1*o.l1 + 0.2*4*o.w1)); // two mirror gates and four overlaps
     const rzEff = o.rz - 1000/gm2; // kΩ (rz > 1/gm2 -> LHP zero, +MHz)
     fzMhz = Math.abs(rzEff) < 1e-6 ? Infinity : 1000 / (2*Math.PI * o.cc * rzEff); // +MHz = LHP, -MHz = RHP
-    const phaseP2 = Math.atan(gbwMhz / fp2Mhz) * 180 / Math.PI;
-    const phaseZ = Number.isFinite(fzMhz) ? Math.atan(gbwMhz / fzMhz) * 180 / Math.PI : 0;
-    pmDeg = 90 - phaseP2 + phaseZ;
     srVus = Math.min(o.itail / o.cc, o.i2 / clEff);
     powerUw = p.vdd * (o.itail + o.i2);
     routK = ro2;
   }
   const gainDb = 20 * Math.log10(Math.max(1e-3, av0));
+  // Where the gain really reaches 1. The later poles pull this well below the gain-bandwidth product,
+  // and the phase margin is taken there.
+  const poles = {fp2Mhz,fp3Mhz,fzMhz,fmMhz};
+  let lo = gbp*1e-3, hi = gbp*1e3;
+  for(let i=0;i<40;i++){ const f = Math.sqrt(lo*hi); if(gbp*icOtaShape(poles,f)[0] > f) lo = f; else hi = f; }
+  const gbwMhz = Math.sqrt(lo*hi), pmDeg = 90 + icOtaShape(poles,gbwMhz)[1];
   // 3-sigma input offset (Pelgrom) + integrated thermal/flicker noise
   const sigVth = ek.avt / Math.sqrt(o.w1 * o.l1); // mV
   const sigBeta = (ek.abeta / 100) / Math.sqrt(o.w1 * o.l1);
   const sigVosMv = Math.hypot(sigVth, sigBeta * (id1 / gm1) * 1000);
   const svTh = noiseLoad * 2 * 4 * KB * K * ek.gamma / (gm1 * 1e-6); // V²/Hz (diff pair = 2x)
   const sv1fAt1 = 2 * (ek.kf * 1e-24) / ((ek.cox * 1e-15) * o.w1 * o.l1); // V²
-  const fMax = Math.max(1e3, gbwMhz * 1e6 * (Math.PI/2));
+  const fMax = Math.max(1e3, gbp * 1e6 * (Math.PI/2)); // a second pole peaks the response but leaves this unchanged
   const noiseVrms = Math.sqrt(svTh * fMax + sv1fAt1 * Math.log(Math.max(2, fMax / Math.max(1, ek.fmin))));
   const headMargin = p.vdd - (p.vtn + ov1 + 0.15 + 0.15);
-  return {av0,gainDb,gbwMhz,fp1Khz,fp2Mhz,fzMhz,pmDeg,srVus,powerUw,gm1,ro1,routK,sigVos3Mv:3*sigVosMv,noiseUv:noiseVrms*1e6,headMargin};
+  return {av0,gainDb,gbwMhz,fp1Khz,...poles,pmDeg,srVus,powerUw,gm1,ro1,routK,sigVos3Mv:3*sigVosMv,noiseUv:noiseVrms*1e6,headMargin};
 }
 function icEvaluateNoiseMismatch(s){
   const p = s.values, ek = s.ekv;
@@ -10710,11 +10724,13 @@ function icReferenceDeck(s,circuit){
   const p = s.values, o = s.ota, st = icProfile(s), lay = s.layer-1;
   // Lambda follows each OTA length as in icEvaluateOta. The Miller mirror is PMOS at L1, so it needs its own model.
   const lam = l => circuit==='ota' ? +(p.lambda*p.l/Math.max(0.05,l)).toPrecision(4) : p.lambda;
-  const pmos = (name,l) => '.model '+name+' pmos (level=1 vto=-'+p.vtp+' kp='+(p.kp*1e-6).toExponential(3)+' lambda='+lam(l)+' cgso=2e-10 cgdo=2e-10)\n';
+  // Without tox, level 1 assumes a 100 nm oxide and all but loses the gate capacitance.
+  const caps = ' cgso=2e-10 cgdo=2e-10 tox='+(3.453e-8/s.ekv.cox).toPrecision(4)+')\n';
+  const pmos = (name,l) => '.model '+name+' pmos (level=1 vto=-'+p.vtp+' kp='+(p.kp*1e-6).toExponential(3)+' lambda='+lam(l)+caps;
   const hdr = '* Generated by Periodic Table IC Design Workbench ('+String(s.meta.name+' '+s.meta.rev).replace(/[\r\n]/g,' ')+')\n'+
     '* Level 1 estimate | Profile: '+st.name.replace(/[\r\n]/g,' ')+' | Temp: '+p.temp+' C\n'+
     '.param VDD='+p.vdd+'\n'+
-    '.model nch nmos (level=1 vto='+p.vtn+' kp='+(p.kn*1e-6).toExponential(3)+' lambda='+lam(o.l1)+' cgso=2e-10 cgdo=2e-10)\n'+
+    '.model nch nmos (level=1 vto='+p.vtn+' kp='+(p.kn*1e-6).toExponential(3)+' lambda='+lam(o.l1)+caps+
     pmos('pch',o.l2)+(circuit==='ota'&&o.topo==='miller'?pmos('pch1',o.l1):'')+
     'Vdd vdd 0 {VDD}\n.temp '+p.temp+'\n\n';
   if(circuit==='ota'){
@@ -10766,9 +10782,9 @@ function icReferenceDeck(s,circuit){
       'M3 d1 d1 vdd vdd pch1 w='+o.w1+'u l='+o.l1+'u\n'+
       'M4 d2 d1 vdd vdd pch1 w='+o.w1+'u l='+o.l1+'u\n'+
       'M5 out d2 vdd vdd pch w='+o.w2+'u l='+o.l2+'u\n'+
-      '* Ro2 is the output resistance of the transistor that will supply I2\n'+
+      '* Rz is never exported as zero, which ngspice cannot solve\n* Ro2 is the output resistance of the transistor that will supply I2\n'+
       'I2 out 0 '+(o.i2)+'u\nRo2 out 0 '+(1000/Math.max(1e-6,lam(o.l2)*o.i2)).toPrecision(5)+'k\n'+
-      'Rz d2 nz '+o.rz+'k\nCc nz out '+o.cc+'p\nCl out 0 '+o.cl+'p\n\n'+
+      'Rz d2 nz '+Math.max(1e-4,o.rz)+'k\nCc nz out '+o.cc+'p\nCl out 0 '+o.cl+'p\n\n'+
       '.op\n.ac dec 20 10 1g\n.noise v(out) Vin dec 20 10 100meg\n.end\n';
   }
   if(circuit==='mirror'){
@@ -11467,13 +11483,7 @@ function renderIcOta(box,s){
   const W=520, H=190, f0=100, f1=1e9, nP=80;
   let magPts='', phPts='';
   for(let i=0;i<=nP;i++){
-    const f = f0*(f1/f0)**(i/nP), fM = f/1e6, fK = f/1e3;
-    const m1 = 1/Math.hypot(1, fK/Math.max(1e-3,ev.fp1Khz));
-    const m2 = 1/Math.hypot(1, fM/Math.max(1e-3,ev.fp2Mhz));
-    const mz = Number.isFinite(ev.fzMhz) ? Math.hypot(1, fM/Math.abs(ev.fzMhz)) : 1;
-    const db = Math.max(-40, Math.min(100, 20*Math.log10(Math.max(1e-4, ev.av0*m1*m2*mz))));
-    const ph = -Math.atan(fK/Math.max(1e-3,ev.fp1Khz))*180/Math.PI - Math.atan(fM/Math.max(1e-3,ev.fp2Mhz))*180/Math.PI +
-      (Number.isFinite(ev.fzMhz) ? Math.atan(fM/ev.fzMhz)*180/Math.PI : 0);
+    const [,gain,ph] = icOtaBodeAt(s,[f0*(f1/f0)**(i/nP)],ev)[0], db = Math.max(-40, Math.min(100, gain));
     const x = 48 + 440*(i/nP);
     const ym = 16 + 148*(100 - db)/140;
     const yp = 16 + 148*(0 - Math.max(-180,Math.min(0,ph)))/180;

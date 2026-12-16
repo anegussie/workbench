@@ -42,15 +42,10 @@ function icLutDevice(s,type,idUa,wUm,lUm){
   const gm=row[0]*idUa;
   return {gm,ro:row[2]/Math.max(1e-6,gm)*1000,ft:row[3]};
 }
-function icOtaBodeAt(s,freqs){
-  const ev=icEvaluateOta(s);
+function icOtaBodeAt(s,freqs,ev=icEvaluateOta(s)){
   return freqs.map(f=>{
-    const fM=f/1e6, fK=f/1e3;
-    const m1=1/Math.hypot(1,fK/Math.max(1e-3,ev.fp1Khz)), m2=1/Math.hypot(1,fM/Math.max(1e-3,ev.fp2Mhz));
-    const mz=Number.isFinite(ev.fzMhz)?Math.hypot(1,fM/Math.abs(ev.fzMhz)):1;
-    const db=20*Math.log10(Math.max(1e-6,ev.av0*m1*m2*mz));
-    const ph=-Math.atan(fK/Math.max(1e-3,ev.fp1Khz))*180/Math.PI-Math.atan(fM/Math.max(1e-3,ev.fp2Mhz))*180/Math.PI+(Number.isFinite(ev.fzMhz)?Math.atan(fM/ev.fzMhz)*180/Math.PI:0);
-    return [f,db,ph];
+    const [mag,ph]=icOtaShape(ev,f/1e6), k=f/1e3/Math.max(1e-3,ev.fp1Khz);
+    return [f,20*Math.log10(Math.max(1e-6,ev.av0*mag/Math.hypot(1,k))),ph-Math.atan(k)*180/Math.PI];
   });
 }
 function icOtaMargins(s, cases){
