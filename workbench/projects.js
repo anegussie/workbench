@@ -922,5 +922,6 @@ const projectFiles=(()=>{
       catch(error){status(error.message);q('[data-cmpout]').replaceChildren();}
     };
   }
-  return {getItem,setItem,setItems,display,displayVerification,meta,parse,capture,report:buildReport,active:()=>!!key};
+  const verifyRows=()=>{const {checks,specs}=verify(capture());return [...specs,...checks]};
+  return {getItem,setItem,setItems,display,displayVerification,verifyRows,meta,parse,capture,report:buildReport,active:()=>!!key};
 })();

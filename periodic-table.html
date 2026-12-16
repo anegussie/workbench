@@ -981,6 +981,15 @@ body{--rail:214px;font-size:14px;font-variant-numeric:tabular-nums}
 #pinPage[aria-pressed=true]{color:#ffc852}
 button.primary{background:var(--cyan);color:#071917;border-color:transparent}
 :is(#home-view,#projects-view){max-width:1270px;margin:0 auto}
+:is(#home-view) .ds-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px}
+.design-status .ds-banner{margin:0 0 10px;color:var(--muted,#8b949e)}
+.ds-card{display:flex;flex-direction:column;gap:6px;padding:12px;border:1px solid var(--border,#30363d);border-radius:8px;background:var(--panel,#161b22)}
+.ds-card[data-status=fail],.ds-card[data-status=invalid]{border-color:#da3633}
+.ds-card[data-status=warn],.ds-card[data-status=stale]{border-color:#d29922}
+.ds-issues{list-style:none;margin:4px 0 0;padding:0;display:flex;flex-direction:column;gap:4px}
+.ds-issue{width:100%;font-size:12px;padding:4px 6px;background:transparent;border:1px solid var(--border,#30363d)}
+.ds-issue small{display:block;opacity:.75}
+.ds-card button{text-align:left;white-space:normal}
 :is(#home-view,#projects-view) h3{color:var(--text);font-size:16px;margin:26px 0 10px}
 .launch-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,250px),1fr));gap:10px}
 .launch-grid.projects{grid-template-columns:repeat(auto-fill,minmax(min(100%,310px),1fr))}
@@ -2611,6 +2620,7 @@ const RAW_UNITS = ['kg/m3','g/cm3','g/ml','g/cc','kj/mol','j/mol','kcal/mol','ca
   'years','year','hours','hour','minutes','minute','seconds','second','pounds','pound','percent','atm','bar','kpa','mpa','gpa',
   'torr','mmhg','psi','kev','mev','dalton','ppm','ppb','miles','mile','feet','foot','lbs','lb','kcal','cal','tons','ton','yrs','mins','secs','km','cm','mm','um','nm','pm','hr','sec','min','ev','kj','kg','mg','yr','y','day','days','hour','m','g','u','a','c','f','k','deg','degf','degc','deg f','deg c','deg k','degrees f','degrees c','deg fahrenheit','deg celsius','lb/in3','%'];
 const UNIT_ALT = RAW_UNITS.sort((x, y) => y.length - x.length).join('|');
+const UNIT_GLUE_RE = new RegExp('(^|[^a-z0-9_.])(-?[0-9]+(?:\\.[0-9]+)?(?:e-?[0-9]+)?)(' + UNIT_ALT.split('|').filter(u => u && u !== '%').join('|') + ')(?![a-z0-9])', 'g');
 
 function csShorthand(el){
   const cs = String(el.cs || '').toLowerCase();
@@ -2630,6 +2640,7 @@ function cmpNum(v, op, n){
   return false;
 }
 function evalCond(el, key, op, val){
+  if(typeof val === 'number' && Number.isNaN(val)) return false;   /* incompatible unit: matches nothing */
   if(typeof val === 'boolean') return !!el[key] === val;
   if(key === 'phrase') return PHRASE_FLAGS[val] ? PHRASE_FLAGS[val](el) : false;
   if(key === 'identity') return val.includes(el.z);   /* "fe ni cu" finds those three */
@@ -2849,6 +2860,10 @@ function unitConvert(key, v, u){
   if(!isFinite(v)) return v;
   if(TEMP_KEYS.includes(key)){
     const nu = normUnit(u);
+    /* a unit that is not a temperature ("mp > 1000 mohm") cannot be compared with a
+       melting point: reject it instead of reading the number as kelvin */
+    if(nu && !/^(?:deg)?(?:k|kelvin|kelvins|c|celsius|f|fahrenheit|degrees|degree|deg|degreesc|degreesf|degreesk)$/.test(nu)
+       && !/^(?:degrees|deg)(?:k|c|f|celsius|fahrenheit)$/.test(nu)) return NaN;
     /* "100 deg F" and "100 degF" are how people write it; without these the degree
        word is dropped as a search word and 100 is read as 100 kelvin, which is
        silently wrong rather than merely unhelpful */
@@ -2867,6 +2882,8 @@ function unitConvert(key, v, u){
   const dstKey = PROPS[key] ? normUnit(PROPS[key].unit) : null;
   const dst = dstKey ? UNIT_FACTORS[dstKey] : null;
   if(src && dst && src[0] === dst[0]) return v * src[1] / dst[1];
+  /* both sides are known but measure different things (mohm against density) */
+  if(src && dst && src[0] !== dst[0] && !(normUnit(u) in ENERGY_TO_EV) && !(src[0] === 'J' || src[0] === 'J/mol')) return NaN;
   /* eV <-> kJ/mol: the property itself decides which family it belongs to */
   const nu = normUnit(u);
   if(nu in ENERGY_TO_EV && (dstKey === 'ev' || dstKey === 'kjmol')){
@@ -2947,6 +2964,9 @@ function parseQuery(q){
   let s = String(q).normalize('NFKD').toLowerCase().replace(/[° ]/g, ' ').replace(/\s+/g, ' ').trim(), m;
   s = s.replace(/\b(?:angstrom|ångström)s?\b/g, 'a');
   if(!s) return {conds, words};
+  /* "mp>1000C" and "mp>1000 C" are the same query: split a unit glued to its number.
+     "s" and ordinal endings are left alone so "1900s" and "19th century" still parse. */
+  s = s.replace(UNIT_GLUE_RE, (mm, pre, num, un) => pre + num + ' ' + un).replace(/\s+/g, ' ');
   /* A written fraction is a number, so "3/4 in" must read the same as "0.75 in".
      Digits either side only, so a hyphenated symbol pair is left untouched. */
   s = s.replace(/\b([0-9]+)\s*\/\s*([0-9]+)\b/g, (mm, n, d) => String(parseFloat(n) / parseFloat(d)));
@@ -3087,7 +3107,16 @@ function parseQuery(q){
   for(const alias of ALIAS_KEYS){
     if(s.includes(' ' + alias + ' ')){ conds.push([resolveKey(alias), 'has', null]); s = s.replace(' ' + alias + ' ', ' '); }
   }
-  words.push(...s.split(/[,/\s]+/).filter(w => w && !STOP_WORDS.has(w) && !UNIT_WORDS.has(w) && w.length > 1));
+  const rawTokens = s.split(/[,/\s]+/).filter(w => w && !STOP_WORDS.has(w));
+  words.push(...rawTokens.filter(w => !UNIT_WORDS.has(w) && w.length > 1));
+  /* single letters are symbols too: "H C N O" is hydrogen, carbon, nitrogen, oxygen.
+     They are only read that way when every leftover token is an element. */
+  const letters = rawTokens.filter(w => w.length === 1 && ELEMENT_WORDS.has(w));
+  if(letters.length && words.every(w => ELEMENT_WORDS.has(w)) &&
+     rawTokens.every(w => w.length > 1 ? words.includes(w) || UNIT_WORDS.has(w) : ELEMENT_WORDS.has(w))){
+    conds.push(['identity', '=', letters.concat(words).map(w => ELEMENT_WORDS.get(w))]);
+    return {conds, words: []};
+  }
   /* a query that is nothing but element names ("Fe Ni Cu") means those elements,
      not "text that happens to contain fe, ni and cu" */
   if(words.length && words.every(w => ELEMENT_WORDS.has(w))){
@@ -3289,6 +3318,32 @@ function labelCellValues(){
     option.textContent = option.dataset.base + (suffix ? ' · '+suffix : '');
   }
 }
+/* Phase at an arbitrary temperature (1 atm): the cells live in #pt as .cell[data-z], and the
+   table is rebuilt on every filter/colour change, so the overlay is re-applied after each render. */
+let phaseT = 298;
+function phaseAtT(e, tK){
+  if(e.sub && tK >= e.sub) return 'gas';
+  if(e.bp && tK >= e.bp) return 'gas';
+  if(e.mp && tK >= e.mp) return 'liquid';
+  return (e.mp || e.sub) ? 'solid' : null;
+}
+function applyPhaseOverlay(tK){
+  if(tK !== undefined) phaseT = tK;
+  const ptV = document.getElementById('ptTempVal'), ptH = document.getElementById('ptPhaseHint');
+  if(ptV) ptV.textContent = phaseT + ' K';
+  let s = 0, l = 0, g = 0;
+  const phases = new Map();
+  for(const e of ELEMENTS){
+    const ph = phaseAtT(e, phaseT);
+    phases.set(e.z, ph);
+    if(ph === 'solid') s++; else if(ph === 'liquid') l++; else if(ph === 'gas') g++;
+  }
+  document.querySelectorAll('#pt .cell[data-z]').forEach(c => {
+    const ph = phaseT === 298 ? null : phases.get(+c.dataset.z);
+    c.style.boxShadow = ph ? 'inset 0 0 0 2px ' + PHASE_COLORS[ph] : '';
+  });
+  if(ptH) ptH.textContent = phaseT === 298 ? '' : 'Solid ' + s + ' \u00b7 Liquid ' + l + ' \u00b7 Gas ' + g;
+}
 function renderTable(){
   renderProperties();
   labelCellValues();
@@ -3381,6 +3436,7 @@ function renderTable(){
     const wrap = ui('table-view');
     wrap.scrollLeft = match.offsetLeft + match.offsetWidth/2 - wrap.clientWidth/2;
   }
+  applyPhaseOverlay();
   updateHash();
 }
 
@@ -21056,8 +21112,11 @@ function renderAna(){
   ui('anaDef').onclick=()=>{ anaState=anaDefaults(); anaSaveStorage(); renderAna(); };
   ui('anaTiaPre').onclick=()=>{ anaState=anaTiaPreset(); anaSaveStorage(); renderAna(); };
   ui('anaSimStudio').onclick=()=>{
-    const topo=anaTask==='schematics'?ui('anaSchTopo').value:
-      ['filter','tia','inamp','smps','adc','refldo'].includes(anaTask)?anaTask:'filter';
+    /* the topology the user can see wins: the schematic selector when one is on screen
+       (whatever task hosts it), then the stored schematic choice, then the active task */
+    const topos=['filter','tia','inamp','smps','adc','refldo'];
+    const visible=document.getElementById('anaSchTopo')?.value, stored=document.getElementById('anaCustom')?.dataset.topo;
+    const topo=topos.includes(visible)?visible:topos.includes(anaTask)?anaTask:topos.includes(stored)?stored:'filter';
     const project=StudioExport.buildFromAnalog(s,topo);
     if(project) SchematicStudio.openProject(project);
     else alert('This topology is unavailable in Studio. Use the SPICE export.');
@@ -21382,6 +21441,88 @@ function launchCalc(title){
   switchTab('tools');
   openTool(title);
 }
+/* Home opens on what an engineer needs first: is the design meeting spec, what is broken,
+   and what to do next. It reads the same checks as Project verification, so the two can
+   never disagree; each card jumps straight to its worst unresolved check. */
+const STATUS_RANK = {invalid:0, fail:1, stale:2, unverified:3, warn:4, pass:5};
+const STATUS_WORD = {invalid:'Invalid', fail:'Fail', stale:'Stale', unverified:'Unverified', warn:'Marginal', pass:'Pass'};
+function designStatusSummary(rows){
+  const domains = ['ic','cpu','ana','pcb'].map(tab => {
+    const mine = rows.filter(r => r.tab === tab).sort((a,b) => STATUS_RANK[a.status] - STATUS_RANK[b.status]);
+    const counts = {invalid:0, fail:0, stale:0, unverified:0, warn:0, pass:0};
+    for(const r of mine) if(r.status in counts) counts[r.status]++;
+    const worst = mine.find(r => r.status !== 'pass') || null;
+    const overall = mine.length ? Object.keys(STATUS_RANK).find(s => counts[s]) : null;
+    return {tab, rows: mine, counts, worst, overall};
+  });
+  const total = {invalid:0, fail:0, stale:0, unverified:0, warn:0, pass:0};
+  for(const d of domains) for(const k in total) total[k] += d.counts[k];
+  return {domains, total};
+}
+function renderDesignStatus(view){
+  let rows = [];
+  try{ rows = projectFiles.verifyRows(); }catch(e){ rows = []; }
+  const {domains, total} = designStatusSummary(rows);
+  const section = document.createElement('section');
+  section.className = 'design-status';
+  section.setAttribute('aria-label', 'Design status');
+  const banner = ['fail','invalid','warn','stale','unverified'].filter(k => total[k]).map(k => total[k] + ' ' + STATUS_WORD[k].toLowerCase());
+  section.innerHTML = '<h3>Design status</h3><p class="ds-banner" role="status">' +
+    (rows.length ? esc((total.pass + ' pass') + (banner.length ? ' \u00b7 ' + banner.join(' \u00b7 ') : '')) : 'No checks yet \u2014 open a workspace and enter your requirements.') + '</p><div class="ds-grid"></div>';
+  const grid = section.querySelector('.ds-grid');
+  for(const d of domains){
+    const card = document.createElement('div');
+    card.className = 'ds-card';
+    if(d.overall) card.dataset.status = d.overall;
+    const title = document.createElement('strong');
+    title.textContent = tabName(d.tab);
+    const stat = document.createElement('span');
+    stat.className = 'pb-status ' + (d.overall || '');
+    stat.textContent = d.overall ? STATUS_WORD[d.overall] : 'No checks';
+    const detail = document.createElement('small');
+    detail.textContent = d.rows.length ? d.counts.pass + ' of ' + d.rows.length + ' pass' : 'Nothing to verify yet';
+    const next = document.createElement('button');
+    next.type = 'button';
+    const go = () => {
+      const bench = benches[d.tab];
+      if(d.worst && bench && d.worst.task && Object.hasOwn(bench.tasks, d.worst.task)){ switchTab(d.tab); bench.go(d.worst.task); }
+      else switchTab(d.tab);
+    };
+    next.textContent = d.worst ? 'Fix: ' + d.worst.name : d.rows.length ? 'Resume ' + tabName(d.tab) : 'Open ' + tabName(d.tab);
+    next.title = d.worst ? [d.worst.target, d.worst.calc].filter(Boolean).join(' \u2192 ') : '';
+    if(d.worst) next.className = 'primary';
+    next.onclick = go;
+    card.append(title, stat, detail, next);
+    /* the next two unresolved checks, each with requirement, result and how it was obtained */
+    const more = d.rows.filter(r => r.status !== 'pass' && r !== d.worst).slice(0, 2);
+    if(d.worst || more.length){
+      const list = document.createElement('ul');
+      list.className = 'ds-issues';
+      for(const r of [d.worst, ...more].filter(Boolean)){
+        const li = document.createElement('li');
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'ds-issue';
+        b.dataset.status = r.status;
+        const est = /estimat/i.test(r.basis || '') ? ' (estimated)' : '';
+        b.textContent = r.name;
+        const sub = document.createElement('small');
+        sub.textContent = STATUS_WORD[r.status] + ': ' + (r.calc || '\u2014') + ' vs ' + (r.target || '\u2014') + est;
+        b.append(sub);
+        b.onclick = () => {
+          const bench = benches[d.tab];
+          switchTab(d.tab);
+          if(bench && r.task && Object.hasOwn(bench.tasks, r.task)) bench.go(r.task);
+        };
+        li.append(b);
+        list.append(li);
+      }
+      card.append(list);
+    }
+    grid.append(card);
+  }
+  view.append(section);
+}
 function renderLanding(tab){
   const view = ui(tab+'-view'), home = tab==='home';
   view.innerHTML = '<div class="landing-head"><h2>'+(home?'Home':'Projects')+'</h2>'+
@@ -21429,6 +21570,7 @@ function renderLanding(tab){
     }
   }
   if(home){
+    renderDesignStatus(view);
     const recent = (Array.isArray(preferences.recent)?preferences.recent:[]).filter(k=>TABS.includes(k));
     row('Continue working',recent.map(k=>{
       const task = preferences.tasks?.[k], bench = benches[k];
@@ -21616,7 +21758,8 @@ function bindWorkspace(){
     if(!e.target.closest('#navToggle,.nav-label')) document.body.classList.remove('nav-open');
     navState();
   });
-  ui('startup').value = ['home','resume'].includes(preferences.startup) ? preferences.startup : 'table';
+  ui('startup').value = ['home','resume'].includes(preferences.startup) ? preferences.startup
+    : !preferences.startup && ['studio','ana','ic','cpu','pcb','dsp','ant'].includes(preferences.last) ? 'resume' : 'table';
   ui('startup').onchange = e=>{ preferences.startup=e.target.value; savePreferences(); };
   ui('pinPage').onclick = ()=>{
     if(pins.has(state.tab)) pins.delete(state.tab); else pins.add(state.tab);
@@ -21737,7 +21880,11 @@ function init(){
   renderSaved();
   if(!location.hash){
     if(preferences.startup === 'home') state.tab = 'home';
-    if(preferences.startup === 'resume' && TABS.includes(preferences.last)){
+    /* nobody has chosen a startup page yet: a returning design engineer lands back in their
+       design workspace, a first-time visitor still sees the periodic table */
+    const designTabs = ['studio','ana','ic','cpu','pcb','dsp','ant'];
+    const resume = preferences.startup === 'resume' || (!preferences.startup && designTabs.includes(preferences.last));
+    if(resume && TABS.includes(preferences.last)){
       state.tab = preferences.last;
       if(state.tab === 'tools' && toolTitles.includes(preferences.tool)){
         focusedTool = preferences.tool;
@@ -22975,22 +23122,9 @@ function initCommandPalette(){
   });
   if(ui('cmdJumpBtn'))ui('cmdJumpBtn').onclick=()=>openCommandPalette('');
   if(ui('keysBtn'))ui('keysBtn').onclick=()=>ui('keysDlg')?.showModal();
-  const ptT=ui('ptTemp'),ptV=ui('ptTempVal'),ptH=ui('ptPhaseHint'),ptR=ui('ptTempRst');
-  function applyPhaseT(t){
-    if(ptV) ptV.textContent=t+' K';
-    let s=0,l=0,g=0;
-    document.querySelectorAll('#pt .el[data-z]').forEach(c=>{
-      const e=BY_Z.get(+c.dataset.z);
-      if(!e)return;
-      if(t===298){c.style.boxShadow='';return;}
-      const ph=e.sub&&t>=e.sub?'gas':e.bp&&t>=e.bp?'gas':e.mp&&t>=e.mp?'liquid':(e.mp||e.sub)?'solid':null;
-      if(ph==='solid')s++;else if(ph==='liquid')l++;else if(ph==='gas')g++;
-      c.style.boxShadow=ph?'inset 0 0 0 2px '+PHASE_COLORS[ph]:'';
-    });
-    if(ptH) ptH.textContent=t===298?'':'Solid '+s+' · Liquid '+l+' · Gas '+g;
-  }
-  if(ptT) ptT.oninput=e=>applyPhaseT(+e.target.value);
-  if(ptR) ptR.onclick=()=>{if(ptT)ptT.value='298';applyPhaseT(298);};
+  const ptT=ui('ptTemp'),ptR=ui('ptTempRst');
+  if(ptT) ptT.oninput=e=>applyPhaseOverlay(+e.target.value);
+  if(ptR) ptR.onclick=()=>{if(ptT)ptT.value='298';applyPhaseOverlay(298);};
   const dlg=ui('cmdPal'), kd=ui('keysDlg');
   if(dlg)dlg.onclick=e=>{if(e.target===dlg)dlg.close();};
   if(kd)kd.onclick=e=>{if(e.target===kd)kd.close();};

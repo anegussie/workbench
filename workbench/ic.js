@@ -2,7 +2,7 @@
 const icCandidateUndo=new WeakMap();
 function icTable(head,rows){
   return '<div class="scroll-x"><table class="pb-table"><thead><tr>'+head.map(x=>'<th>'+esc(x)+'</th>').join('')+'</tr></thead><tbody>'+
-    rows.map(row=>'<tr>'+row.map(x=>'<td>'+esc(x)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+    rows.map(row=>'<tr>'+row.map(x=>'<td>'+(x&&typeof x==='object'&&typeof x.html==='string'?x.html:esc(x))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
 }
 function icNumber(group,k,label,unit,value,min=0,max=1e9,step='any'){
   return '<label>'+esc(label)+'<span class="ic-input"><input type="number" aria-label="'+esc(label)+'" data-'+group+'="'+k+'" value="'+esc(value)+'" min="'+min+'" max="'+max+'" step="'+step+'" required><small>'+unit+'</small></span></label>';
@@ -147,8 +147,11 @@ function icOtaSweepPanel(box,s){
   get('scale').onchange=()=>clear();get('n').oninput=()=>clear();
   saveBtn.onclick=()=>{
     if(!trace)return;
-    try{EngExperiments.save({name:get('name').value,kind:'ota-1d-sweep',rev:s.meta.rev,
-      config:{field:get('field').value,scale:get('scale').value,points:trace.rows.length},
+    try{const mi=+get('metric').value,spec=icSpecs(s)[mi]||[];
+      EngExperiments.save({name:get('name').value,kind:'ota-1d-sweep',rev:s.meta.rev,design:s,
+      config:{field:get('field').value,scale:get('scale').value,points:trace.rows.length,
+        start:get('start').valueAsNumber,end:get('end').valueAsNumber,
+        metric:{index:mi,label:spec[0]||'',unit:spec[3]||''}},
       head:trace.head,rows:trace.rows.map(r=>[...r])});
       status.textContent='Experiment saved. It persists across tasks and in project files.';
     }catch(e){status.textContent=e.message}
@@ -186,6 +189,16 @@ function icOtaSweepPanel(box,s){
     [trace.head,...trace.rows].map(row=>row.join(',')).join('\n'),'text/csv');
   reset();
 }
+
+// Power in the spec text is case-sensitive: MW is mega, mW is milli, uW/µW is micro.
+// Returns microwatts, or null when no power is written.
+function icSpecPowerUw(text){
+  const m=String(text).match(/(\d+(?:\.\d+)?)\s*([GMkmuµμnp]?)W\b/i);
+  if(!m)return null;
+  const raw=m[2],f=raw===''?1:raw==='G'?1e9:raw==='M'?1e6:raw==='k'||raw==='K'?1e3:raw==='m'?1e-3:(raw==='u'||raw==='µ'||raw==='μ')?1e-6:raw==='n'?1e-9:raw==='p'?1e-12:null;
+  // lowercase "mw" is read as milliwatt, so "m" is milli whatever the case of the W
+  return f==null?null:+(+m[1]*f*1e6).toPrecision(12);
+}
 function icParseSpecPrompt(text,s){
   const t=text.toLowerCase(), applied=[];
   const next=structuredClone(s);
@@ -198,7 +211,7 @@ function icParseSpecPrompt(text,s){
   else if(/miller|two[- ]?stage/.test(t)){next.ota.topo='miller';applied.push('Topo: Miller');}
   const num=(re,scale=1)=>{const m=t.match(re);return m?+m[1]*scale:null;};
   const g=num(/(\d+(?:\.\d+)?)\s*db/), bw=num(/(\d+(?:\.\d+)?)\s*mhz/), pm=num(/(?:pm|phase(?:\s+margin)?)\D{0,12}(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:deg|°)/);
-  const pwU=num(/(\d+(?:\.\d+)?)\s*(?:µw|uw)/), pwM=num(/(\d+(?:\.\d+)?)\s*mw/,1000), cl=num(/(\d+(?:\.\d+)?)\s*pf/);
+  const pwU=icSpecPowerUw(text), pwM=null, cl=num(/(\d+(?:\.\d+)?)\s*pf/);
   const pmMatch=t.match(/(?:pm|phase(?:\s+margin)?)\D{0,12}(\d+(?:\.\d+)?)/)||t.match(/(\d+(?:\.\d+)?)\s*(?:deg|°)/);
   if(g){next.ota.targetGain=g;applied.push('Gain ≥ '+g+' dB');}
   if(bw){next.ota.targetGbw=bw;applied.push('GBW ≥ '+bw+' MHz');}

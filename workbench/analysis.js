@@ -19,13 +19,29 @@ const EngUnit=(()=>{
   };
   const prefixes={p:1e-12,n:1e-9,u:1e-6,'µ':1e-6,'μ':1e-6,m:1e-3,k:1e3,meg:1e6,g:1e9};
   const canonical={frequency:'Hz',capacitance:'F',resistance:'ohm',power:'W',voltage:'V',current:'A',time:'s',length:'m',dimensionless:''};
+  const casePrefixes={T:1e12,G:1e9,Meg:1e6,MEG:1e6,M:1e6,k:1e3,K:1e3,m:1e-3,u:1e-6,'µ':1e-6,'μ':1e-6,n:1e-9,p:1e-12,f:1e-15};
+  const baseUnits={hz:'frequency',f:'capacitance',ohm:'resistance','ω':'resistance',w:'power',v:'voltage',a:'current',s:'time'};
+  function caseSensitiveUnit(raw){
+    const pm=raw.match(/^(Meg|MEG|[TGMkKmuµμnpf])(.+)$/);
+    if(!pm)return null;
+    const rest=pm[2].toLowerCase();
+    // a bare "mil" or "min" is a unit, not milli-/mega- of something
+    if(!Object.hasOwn(baseUnits,rest))return null;
+    // "Ms"/"MS" style capital-S is left alone; only a real base unit takes a prefix
+    return[baseUnits[rest],casePrefixes[pm[1]]];
+  }
   function parse(text,expectedDim){
     if(typeof text==='number'){if(!Number.isFinite(text))throw Error('Not a finite number.');return{value:text,dim:expectedDim||'dimensionless',unit:canonical[expectedDim]||'',raw:String(text)}}
     const m=String(text??'').trim().match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*([A-Za-zµμΩ%]*)$/);
     if(!m)throw Error('Enter a value like 4.7k, 100nF, 2.45GHz or 350uW.');
     const num=+m[1],raw=m[2]||'',lower=raw.toLowerCase();
     let dim,factor,unit;
-    if(Object.hasOwn(table,lower)){[dim,factor]=table[lower];unit=canonical[dim]}
+    // Case carries meaning once any capital is typed: M = mega, m = milli (MW vs mW,
+    // Mohm vs mohm). An all-lowercase unit keeps the old lenient reading.
+    const caseUnit=raw!==lower?caseSensitiveUnit(raw):null;
+    if(caseUnit){[dim,factor]=caseUnit;unit=canonical[dim]}
+    else if(raw==='M'){dim='multiplier';factor=1e6;unit=''}   // bare 2M is mega, not metres
+    else if(Object.hasOwn(table,lower)){[dim,factor]=table[lower];unit=canonical[dim]}
     else if(Object.hasOwn(prefixes,lower)||/^(meg|[pnumk])\w*$/i.test(lower)){
       // Bare engineering multiplier (4.7k, 2M): numeric scaling, no dimension.
       const pm=lower.match(/^(meg|[pnumkgµμ])(.*)$/);
@@ -118,7 +134,7 @@ const EngExperiments=(()=>{
     const list=load();
     const row={id:'EXP-'+Date.now().toString(36),name:exp.name.trim().slice(0,120),kind:exp.kind||'sweep',
       time:new Date().toISOString(),modelVersion:exp.modelVersion||'Workbench review 1',
-      rev:exp.rev||'',config:exp.config||{},head:exp.head||[],rows:(exp.rows||[]).slice(0,5000).map(r=>r.map(v=>typeof v==='number'?+v.toPrecision(8):v))};
+      rev:exp.rev||'',config:exp.config||{},design:exp.design?JSON.parse(JSON.stringify(exp.design)):null,head:exp.head||[],rows:(exp.rows||[]).slice(0,5000).map(r=>r.map(v=>typeof v==='number'?+v.toPrecision(8):v))};
     list.unshift(row);persist(list.slice(0,50));
     return row;
   }
@@ -135,7 +151,7 @@ const EngExperiments=(()=>{
       const list=load();
       host.innerHTML='<h3>Saved experiments ('+list.length+')</h3>'+
         (list.length?icTable(['Name','Kind','Saved','Rev',''],list.map(e=>[e.name,e.kind,e.time.slice(0,19).replace('T',' '),e.rev||'-',
-          '<button type="button" data-exp-load="'+e.id+'">Load</button> <button type="button" data-exp-csv="'+e.id+'">CSV</button> <button type="button" data-exp-del="'+e.id+'">Delete</button>'])):'<p>No saved experiments yet. Run a sweep and choose Save experiment.</p>');
+          {html:'<button type="button" data-exp-load="'+e.id+'">Load</button> <button type="button" data-exp-csv="'+e.id+'">CSV</button> <button type="button" data-exp-del="'+e.id+'">Delete</button>'}])):'<p>No saved experiments yet. Run a sweep and choose Save experiment.</p>');
       host.querySelectorAll('[data-exp-del]').forEach(b=>b.onclick=()=>{remove(b.dataset.expDel);draw()});
       host.querySelectorAll('[data-exp-csv]').forEach(b=>b.onclick=()=>download(list.find(e=>e.id===b.dataset.expCsv)));
       host.querySelectorAll('[data-exp-load]').forEach(b=>b.onclick=()=>onLoad&&onLoad(list.find(e=>e.id===b.dataset.expLoad)));
@@ -232,7 +248,10 @@ const EngAnalysis=(()=>{
       if(!grid)return;
       try{
         const{xk,yk,mi}=grid.meta;
-        EngExperiments.save({name:q('name').value,kind:'ota-2d-sweep',rev:s.meta.rev,config:{[xk]:[grid.meta.xl,grid.meta.xh],[yk]:[grid.meta.yl,grid.meta.yh]},head:[fields[yk][0],...grid.xs.map(x=>fields[xk][0]+'='+icFmt(x))],
+        const spec=icSpecs(s)[mi]||[];
+        EngExperiments.save({name:q('name').value,kind:'ota-2d-sweep',rev:s.meta.rev,design:s,
+          config:{x:{field:xk,min:grid.meta.xl,max:grid.meta.xh},y:{field:yk,min:grid.meta.yl,max:grid.meta.yh},points:grid.xs.length,
+            metric:{index:mi,label:spec[0]||'',unit:spec[3]||''},[xk]:[grid.meta.xl,grid.meta.xh],[yk]:[grid.meta.yl,grid.meta.yh]},head:[fields[yk][0],...grid.xs.map(x=>fields[xk][0]+'='+icFmt(x))],
            rows:grid.cells.map((row,i)=>[grid.ys[i],...row.map(c=>c.margin)])});
         drawLib();status.textContent='Experiment saved.';
       }catch(e){status.textContent=e.message}

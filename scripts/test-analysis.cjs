@@ -17,6 +17,20 @@ assert.throws(()=>EngUnit.parse('10nF','resistance'), /Unit mismatch/);
 assert.throws(()=>EngUnit.parse('5 furlongs'), /Unknown unit/);
 assert.strictEqual(EngUnit.parse(42,'frequency').value, 42);
 
+// Case-sensitive engineering units: M is mega, m is milli (review finding: 1 MW became 1 mW)
+assert.strictEqual(EngUnit.parse('1 MW').value, 1e6);
+assert.strictEqual(EngUnit.parse('1 mW').value, 1e-3);
+assert.strictEqual(EngUnit.parse('1 Mohm').value, 1e6);
+assert.strictEqual(EngUnit.parse('1 MΩ').value, 1e6);
+assert.strictEqual(EngUnit.parse('1 mohm').value, 1e-3);
+assert.strictEqual(EngUnit.parse('2.2 mΩ').value, 2.2e-3);
+assert.strictEqual(EngUnit.parse('40 MHz').value, 4e7);
+assert.strictEqual(EngUnit.parse('2M').value, 2e6);
+assert.strictEqual(EngUnit.parse('2M').dim, 'multiplier');
+assert.strictEqual(EngUnit.parse('1 MV').value, 1e6);
+assert.strictEqual(EngUnit.parse('5 mV').value, 5e-3);
+assert.throws(()=>EngUnit.parse('1 MW','resistance'), /Unit mismatch/);
+
 // Sweep engine: linear/log spacing, pass ranges, 2D grid
 assert.deepStrictEqual(EngSweep.values(0,10,3,'lin'), [0,5,10]);
 assert.deepStrictEqual(EngSweep.values(1,100,3,'log').map(v=>Math.round(v)), [1,10,100]);
@@ -31,6 +45,15 @@ EngExperiments.save({name:'probe',kind:'test',head:['x','m'],rows:[[1,2],[2,3]]}
 const loaded = EngExperiments.load();
 assert.strictEqual(loaded.length, 1);
 assert.strictEqual(EngExperiments.csv(loaded[0]), 'x,m\n1,2\n2,3');
+// Saved experiments carry the metric and a full design snapshot, and the Load/CSV/Delete
+// controls are real markup rather than escaped text.
+const snap = {meta:{rev:'Rev B'}, ota:{w1:10, l2:0.5}};
+EngExperiments.save({name:'snap',kind:'ota-1d-sweep',design:snap,config:{metric:{index:2,label:'Phase margin',unit:'deg'}},head:['x'],rows:[[1]]});
+const withSnap = EngExperiments.load().find(e=>e.name==='snap');
+assert.deepStrictEqual(withSnap.design, snap);
+assert.notStrictEqual(withSnap.design, snap);
+assert.strictEqual(withSnap.config.metric.label, 'Phase margin');
+EngExperiments.remove(withSnap.id);
 EngExperiments.remove(loaded[0].id);
 assert.strictEqual(EngExperiments.load().length, 0);
 

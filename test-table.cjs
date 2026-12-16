@@ -8934,6 +8934,89 @@ suite('IC panels: subthreshold swing, intrinsic density, and a Si mobility cross
   } finally { await page.close(); }
 });
 
+/* Review findings: "mp>1000C" returned 61 rows (read as 1000 K) while "mp>1000\u00b0C" returned 47;
+   "H C N O" returned all 118 because one-letter tokens were dropped as noise; the phase slider
+   queried `.el[data-z]` (the cells are `.cell`) so it reported zero of everything; and the Analog
+   header "Simulate in Studio" ignored the topology chosen in the schematic selector. */
+suite('review regressions: unit-glued search, symbol lists, phase slider, Studio routing', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  const r = await page.evaluate(() => {
+    const n = q => ELEMENTS.filter(e => matches(e, q)).length;
+    return {
+      glued: n('mp>1000C'), degree: n('mp>1000\u00b0C'), spaced: n('mp>1000 C'), kelvin: n('mp>1000K'),
+      hcno: ELEMENTS.filter(e => matches(e, 'H C N O')).map(e => e.s).join(''),
+      lower: ELEMENTS.filter(e => matches(e, 'h c n o')).map(e => e.s).join(''),
+      names: n('Fe Ni Cu'), century: n('19th century'), badUnit: n('mp>1000 mohm')
+    };
+  });
+  check('mp>1000C equals mp>1000\u00b0C', r.glued === r.degree && r.glued === r.spaced, JSON.stringify(r));
+  check('mp>1000K still reads kelvin', r.kelvin > r.glued, String(r.kelvin));
+  check('H C N O finds exactly four elements', r.hcno === 'HCNO' && r.lower === 'HCNO', r.hcno + '/' + r.lower);
+  check('three element names still find three', r.names === 3, String(r.names));
+  check('an incompatible unit matches nothing', r.badUnit === 0, String(r.badUnit));
+  check('ordinal "19th century" is not split into a unit', r.century > 0, String(r.century));
+
+  await page.evaluate(() => { const s = document.getElementById('ptTemp'); s.value = '1500'; s.dispatchEvent(new Event('input', { bubbles: true })); });
+  const hint = await page.textContent('#ptPhaseHint');
+  const m = /Solid (\d+) .* Liquid (\d+) .* Gas (\d+)/.exec(hint) || [];
+  check('1500 K reports solids, liquids and gases', +m[1] > 0 && +m[2] > 0 && +m[3] > 0, hint);
+  const outlined = await page.evaluate(() => document.querySelectorAll('#pt .cell[data-z]').length && [...document.querySelectorAll('#pt .cell[data-z]')].filter(c => c.style.boxShadow).length);
+  check('cells are outlined at 1500 K', outlined > 80, String(outlined));
+  await page.evaluate(() => { ui('search').value = 'metal'; ui('search').dispatchEvent(new Event('input', { bubbles: true })); });
+  const kept = await page.evaluate(() => [...document.querySelectorAll('#pt .cell[data-z]')].filter(c => c.style.boxShadow).length);
+  check('phase outlines survive a table re-render', kept > 80, String(kept));
+
+  await page.evaluate(() => anaGoto('schematics'));
+  await page.waitForSelector('#anaSchTopo');
+  await page.selectOption('#anaSchTopo', 'tia');
+  const names = await page.evaluate(() => {
+    const seen = [], o = SchematicStudio.openProject;
+    SchematicStudio.openProject = pr => { seen.push(pr.name || ''); };
+    document.getElementById('anaSimStudio').click();
+    document.getElementById('anaSchSim').click();
+    SchematicStudio.openProject = o;
+    return seen;
+  });
+  check('both Simulate in Studio buttons open the selected TIA', names.length === 2 && names.every(x => /TIA/.test(x)), names.join(' | '));
+  check('no page errors', errs.length === 0, errs.join('; '));
+  await browser.close();
+});
+
+/* Project Home: the first view for design engineers is status, not a launcher. Each domain card
+   reads the same checks as Project verification and jumps to its worst unresolved item. A returning
+   user with no startup choice reopens their design workspace; a first-time visitor sees the table. */
+suite('Project Home: design status cards and smart startup', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  await page.evaluate(() => switchTab('home'));
+  const cards = await page.evaluate(() => [...document.querySelectorAll('#home-view .ds-card')].map(c => c.querySelector('strong').textContent));
+  check('Home shows four domain status cards', cards.length === 4, cards.join(','));
+  const banner = await page.textContent('#home-view .ds-banner');
+  check('Home shows a status banner', /pass|No checks/.test(banner), banner);
+  const total = await page.evaluate(() => { const s = designStatusSummary(projectFiles.verifyRows()); return Object.values(s.total).reduce((a, b) => a + b, 0); });
+  const rows = await page.evaluate(() => projectFiles.verifyRows().filter(r => ['ic','cpu','ana','pcb'].includes(r.tab)).length);
+  check('card totals equal the verification rows', total === rows, total + ' vs ' + rows);
+  const issues = await page.evaluate(() => [...document.querySelectorAll('#home-view .ds-issue small')].map(s => s.textContent));
+  check('cards list unresolved checks with result vs requirement', issues.length > 0 && issues.every(s => / vs /.test(s)), issues.slice(0, 2).join(' | '));
+  const worstBtn = await page.$('#home-view .ds-card button.primary');
+  if (worstBtn) {
+    await worstBtn.click();
+    const tab = await page.evaluate(() => state.tab);
+    check('a Fix button opens its workspace', ['ic','cpu','ana','pcb'].includes(tab), tab);
+  } else check('a Fix button opens its workspace (no failing check to click)', true);
+  await page.evaluate(() => { preferences.startup = undefined; delete preferences.startup; switchTab('ic'); });
+  await page.goto('file://' + TARGET);
+  await page.waitForSelector('#pt .cell', { state: 'attached' });
+  const resumed = await page.evaluate(() => state.tab);
+  check('no startup choice plus a design workspace reopens it', resumed === 'ic', resumed);
+  await page.evaluate(() => { preferences.startup = 'table'; savePreferences(); });
+  await page.goto('file://' + TARGET);
+  await page.waitForSelector('#pt .cell', { state: 'attached' });
+  const chosen = await page.evaluate(() => state.tab);
+  check('an explicit Periodic table choice is respected', chosen === 'table', chosen);
+  check('no page errors', errs.length === 0, errs.join('; '));
+  await browser.close();
+});
+
 /* A new panel was added by reusing the id `subOut`, which the element-substitute panel already owned,
    and by declaring a second top-level `subReport`, which shadowed the existing one and silently broke
    that panel. Both slipped past every value test because the output still looked plausible; only the
