@@ -180,6 +180,9 @@ assert.throws(()=>cpu.cpuCacheTrace(1,{...settings,ways:3}),/Invalid/);
   const mismatch=cpu.cpuRunConfig({...cfg,isa:'RV32I'}, {isa:'RV32IM',asm:''});
   assert.match(mismatch.unsupported,/ISA mismatch/);
   assert.ok(mismatch.estimates.powerMw>0);
+  const applied=cpu.cpuApplyPinConfig({...settings,asm:'ADDI x1,x0,1'}, {...cfg,isa:'RV32IM',stages:5,forwarding:false,targetMhz:250});
+  assert.equal(applied.stages,5); assert.equal(applied.forwarding,false); assert.equal(applied.targetMhz,250);
+  assert.equal(applied.asm,'ADDI x1,x0,1'); // workload preserved for synchronized debugging
   const staged=cpu.cpuRunConfig({...cfg,isa:'RV32IM',stages:7}, {isa:'RV32IM',asm:''});
   assert.match(staged.unsupported,/1\/5 stages/);
 }

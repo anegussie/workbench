@@ -2009,6 +2009,29 @@ suite('CPU & Digital Processor workspace', async () => {
       localStorage.removeItem('pt.cpu.pins.v1');
       return awaiting&&pinnedCycles&&/Unsupported|ISA mismatch/.test(mismatch.unsupported||'')&&/Unverified/.test(txt);
     }));
+    check('pinned column opens in simulator with its configuration applied and workload preserved',await page.evaluate(async()=>{
+      localStorage.removeItem('pt.cpu.pins.v1');
+      const keepAsm=cpuState.asm, keepProg=cpuState.simProg;
+      cpuGo('compare');
+      await new Promise(r=>setTimeout(r,1200));
+      ui('cpuPinNow').click();
+      await new Promise(r=>setTimeout(r,300));
+      const list=cpuPinsLoad(); const pin=list[0];
+      pin.config={...pin.config,stages:1,forwarding:false,targetMhz:77};
+      pin.results=cpuRunConfig(pin.config,{isa:cpuState.isa,asm:cpuSource(cpuState)});
+      cpuPinsSave([pin]);
+      cpuGo('compare');
+      await new Promise(r=>setTimeout(r,1200));
+      const btns=[...document.querySelectorAll('[data-pin-open]')];
+      btns.at(-1)?.click();
+      await new Promise(r=>setTimeout(r,1200));
+      const ok=cpuTask==='sim'&&cpuState.stages===1&&cpuState.targetMhz===77&&!!document.querySelector('#cpuAsm');
+      cpuState=cpuValidateState({...cpuState,stages:5,targetMhz:100,asm:keepAsm,simProg:keepProg});
+      cpuSaveState(); cpuSimObj=null;
+      localStorage.removeItem('pt.cpu.pins.v1');
+      cpuGo('dashboard');
+      return ok;
+    }));
     check('CPU workspace ran without exceptions', !errs.length, errs.join('; '));
   } finally { await browser.close(); }
 });

@@ -160,6 +160,17 @@ function cpuPinAdd(s){
   list.push(pin); cpuPinsSave(list); return pin;
 }
 function cpuPinRemove(id){ cpuPinsSave(cpuPinsLoad().filter(p=>p.id!==id)); }
+function cpuApplyPinConfig(state,cfg){
+  // Synchronized debugging: load a pinned configuration onto the live state
+  // while preserving the workload (custom asm or selected sample program).
+  return cpuValidateState({...state,...cfg,asm:state.asm,simProg:state.simProg});
+}
+function cpuOpenPinInSimulator(cfg){
+  cpuState=cpuApplyPinConfig(cpuState,cfg);
+  cpuSimObj=null;
+  cpuSaveState();
+  cpuGo('sim');
+}
 function cpuRunConfig(cfg,workload){
   // workload: {isa, asm, programName}
   const ev=cpuEvaluate({...cpuDefaults(),...cfg,asm:workload.asm});
@@ -236,7 +247,7 @@ function cpuPinnedSection(body,s){
     host.innerHTML='<section class="ic-box" style="margin-top:12px"><div class="ic-title"><h3>Pinned architecture comparison</h3>'+
       '<span>'+esc(wl.programName)+' · workload ISA '+esc(wl.isa)+'</span>'+
       '<button id="cpuPinNow">Pin current design</button><button id="cpuPinRun">Run pinned comparison</button></div>'+
-      (pins.length?'<div class="scroll-x"><table class="pb-table"><thead><tr><th>Metric</th>'+cols.map(c=>'<th>'+esc(c.name)+(c.id?' <button type="button" data-pin-del="'+c.id+'" aria-label="Remove pin">×</button>':'')+(c.time?'<br><small>'+esc(c.time.slice(0,19).replace('T',' '))+'</small>':'')+'</th>').join('')+'</tr></thead><tbody>'+
+      (pins.length?'<div class="scroll-x"><table class="pb-table"><thead><tr><th>Metric</th>'+cols.map(c=>'<th>'+esc(c.name)+(c.id?' <button type="button" data-pin-del="'+c.id+'" aria-label="Remove pin">×</button>':'')+(c.results?.unsupported?' <button type="button" disabled title="Unsupported: '+esc(c.results.unsupported)+'">Open in Simulator</button>':' <button type="button" data-pin-open="'+esc(JSON.stringify(c.config))+'">Open in Simulator</button>')+(c.time?'<br><small>'+esc(c.time.slice(0,19).replace('T',' '))+'</small>':'')+'</th>').join('')+'</tr></thead><tbody>'+
         rows.map(r=>'<tr><th scope="row">'+esc(r[0])+'</th>'+cols.map(c=>'<td>'+cell(r,c)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'+
         '<p>Unsupported rows are marked explicitly (ISA mismatch or non-simulatable stage count); estimates still come from the dashboard model. Empty run cells await a Run.</p>'
         :'<p>No pinned alternatives yet. Pin the current design, change the architecture settings, pin again, then run the pinned comparison on the same workload.</p>')+
@@ -249,6 +260,10 @@ function cpuPinnedSection(body,s){
       cpuPinsSave(updated); draw();
     };
     host.querySelectorAll('[data-pin-del]').forEach(b=>b.onclick=()=>{ cpuPinRemove(b.dataset.pinDel); draw(); });
+    host.querySelectorAll('[data-pin-open]').forEach(b=>b.onclick=()=>{
+      try{ cpuOpenPinInSimulator(JSON.parse(b.dataset.pinOpen)); }
+      catch(e){ const r=host.querySelector('#cpuPinRun'); if(r) r.textContent='Open failed: '+e.message; }
+    });
   }
   draw();
   return draw;
