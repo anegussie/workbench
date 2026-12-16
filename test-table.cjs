@@ -3142,6 +3142,27 @@ suite('engineering correctness and project round trip',async()=>{
       return state.tab==='projects' && ui('projects-view').querySelector('.project-verify').open &&
         rows.length>0 && rows.every(row=>row.dataset.verifyDomain==='ana'&&row.dataset.verifyStatus==='fail');
     }));
+    check('shared problems panel collects failures across disciplines and navigates to the source',await page.evaluate(async()=>{
+      const problems=WorkbenchHub.collectProblems();
+      const domains=new Set(problems.map(p=>p.tab));
+      const hasFail=problems.some(p=>p.status==='fail');
+      WorkbenchHub.openProblems();
+      await new Promise(r=>setTimeout(r,300));
+      const dlg=ui('problemsDlg');
+      const visible=dlg.open && problems.length>0 && dlg.querySelector('#problemsBody').innerText.length>0;
+      document.querySelector('[data-prob-go]')?.click();
+      await new Promise(r=>setTimeout(r,400));
+      return hasFail&&domains.has('ic')&&domains.has('pcb')&&visible&&['ic','pcb','ana','cpu'].includes(state.tab);
+    }));
+    check('IC corner heatmap highlights the limiting corner for the selected metric',await page.evaluate(async()=>{
+      switchTab('ic'); icGoto('ota');
+      await new Promise(r=>setTimeout(r,1800));
+      const btn=document.querySelector('[data-an-corners]');
+      if(btn){btn.closest('details').open=true; btn.click();}
+      await new Promise(r=>setTimeout(r,800));
+      const txt=document.querySelector('[data-an-out]')?.innerText||'';
+      return txt.toLowerCase().includes('corner heatmap')&&txt.toLowerCase().includes('limiting corner');
+    }));
     await visitTab(page,'cpu');
     const analogBefore=await page.evaluate(()=>JSON.stringify(anaState));
     await page.click('#cpuToPwr');

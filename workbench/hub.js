@@ -223,5 +223,78 @@ const WorkbenchHub=(()=>{
       if(statusEl) statusEl.textContent='Local bridge offline · start: node scripts/wb-bridge.cjs --port 8765';
     }
   }
-  return {cpuToPower,cpuToPowerAlternative,openAnaAlternative,proposedSmps,cpuToPcb,previewTransfer,undoTransfer,elementToTool,runLocalSpice,traceHandoff,handoffNotes,destinationWarnings};
+  const problemIcons={fail:'🔴',warn:'🟡',unverified:'⚪',invalid:'🔴',stale:'🟠',running:'🔵'};
+  function collectProblems(){
+    const out=[];
+    const push=(tab,task,name,status,calc,target,basis,hint)=>{ if(status==='pass')return;
+      out.push({tab,task:task||'',name,status:status==='warn'?'warn':status,calc:String(calc??'-'),target:String(target??'-'),basis:basis||'Estimated',hint:hint||''}); };
+    const safe=fn=>{try{fn()}catch{}};
+    safe(()=>{ for(const c of icCheckAll(icState).checks) push('ic',c.task,c.name,c.status,c.calc,c.target,'Estimated · '+(c.corner||''),c.hint); });
+    safe(()=>{ const rep=boardCheckAll(board); const seen=new Set();
+      for(const c of [...rep.checks,...rep.drcMfg,...rep.drcElec]){ if(seen.has(c.name))continue; seen.add(c.name);
+        push('pcb',c.task,c.name,c.status,c.calcText,c.targetText,'Estimated',c.hint); } });
+    safe(()=>{ for(const r of anaVerificationChecks(anaState)) push('ana',r.t,r.name,r.st,r.val,r.tgt,'Estimated',''); });
+    safe(()=>{ const ev=cpuEvaluate(cpuState);
+      push('cpu','dashboard','CPU clock limit',ev.fmaxMhz>=cpuState.targetMhz?'pass':'fail',icFmt(ev.fmaxMhz)+' MHz','≥ '+cpuState.targetMhz+' MHz','Estimated','');
+      let runs=null; try{runs=JSON.parse(projectFiles.getItem('pt.cpu.rtl.1.runs')||'null')}catch{}
+      const latest=Array.isArray(runs)?runs.at(-1):null;
+      push('cpu','dashboard','RTL regression',!latest?'unverified':latest.status==='pass'?'pass':latest.status==='fail'?'fail':'unverified',
+        latest?latest.name+' · '+latest.status:'No recorded run','Latest run passes',latest?'Recorded':'Missing evidence','Run RTL regression in CPU Design');
+    });
+    safe(()=>{ for(const c of dspCheckAll(dspState).checks) push('dsp',c.task,c.name,c.status,c.calc,c.target,'Estimated',c.hint); });
+    safe(()=>{ for(const c of antCheckAll(antState).checks) push('ant',c.task,c.name,c.status,c.calc,c.target,'Estimated',c.hint); });
+    safe(()=>{ for(const {key,record,states} of handoffStates()){
+      if(states.every(x=>x==='Source matches'||x==='Destination matches'))continue;
+      const dest=key==='smps'?['ana','smps']:key==='trace'?['pcb','trace']:['pcb','power'];
+      push(dest[0],dest[1],'Transferred input: '+record.description,'stale',states.join(' · '),'Source and destination match','Handoff','Update or undo the transfer');
+    }});
+    const rank={fail:0,invalid:1,stale:2,warn:3,unverified:4};
+    out.sort((a,b)=>(rank[a.status]??5)-(rank[b.status]??5)||a.tab.localeCompare(b.tab)||a.name.localeCompare(b.name));
+    return out;
+  }
+  function gotoProblem(tab,task){
+    try{
+      if(tab==='cpu'){ if(typeof cpuGo==='function')cpuGo(task||'dashboard'); else switchTab('cpu'); }
+      else if(typeof benches!=='undefined'&&benches[tab]&&Object.hasOwn(benches[tab].tasks,task)) benches[tab].go(task);
+      else switchTab(tab);
+    }catch{ try{switchTab(tab)}catch{} }
+  }
+  function renderProblems(host){
+    const problems=collectProblems();
+    const fails=problems.filter(p=>p.status==='fail'||p.status==='invalid').length;
+    const warns=problems.filter(p=>p.status==='warn').length;
+    const other=problems.length-fails-warns;
+    host.innerHTML='<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><strong>Problems</strong>'+
+      '<span>'+fails+' failed · '+warns+' marginal · '+other+' unverified/stale</span>'+
+      '<label>Domain <select data-prob-domain><option value="">All</option>'+[...new Set(problems.map(p=>p.tab))].map(t=>'<option value="'+esc(t)+'">'+esc(t)+'</option>').join('')+'</select></label>'+
+      '<label>Status <select data-prob-status><option value="">All</option><option value="fail">Fail</option><option value="warn">Marginal</option><option value="unverified">Unverified</option><option value="stale">Stale</option></select></label>'+
+      '<button type="button" data-prob-refresh>Refresh</button></div>'+
+      (problems.length?'<div class="scroll-x"><table class="pb-table"><thead><tr>'+['Status','Domain','Problem','Result','Target','Basis / action'].map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+
+        problems.map((p,i)=>'<tr><td>'+esc((problemIcons[p.status]||'⚪')+' '+(p.status==='warn'?'Marginal':p.status))+'</td><td>'+esc(p.tab+' · '+p.task)+'</td>'+
+          '<td><button type="button" data-prob-go="'+i+'">'+esc(p.name)+'</button>'+(p.hint?'<br><small>'+esc(p.hint)+'</small>':'')+'</td>'+
+          '<td>'+esc(p.calc)+'</td><td>'+esc(p.target)+'</td><td>'+esc(p.basis)+'</td></tr>').join('')+'</tbody></table></div>'
+        :'<p>No open problems. Every collected check passes.</p>')+
+      '<p><small>Live estimates across IC, CPU, Analog, PCB, DSP and RF plus stale cross-domain transfers. Select a problem to open its calculator.</small></p>';
+    const rows=[...host.querySelectorAll('[data-prob-go]')];
+    rows.forEach(b=>b.onclick=()=>{const p=problems[+b.dataset.probGo]; const d=ui('problemsDlg'); if(d&&d.open)d.close(); gotoProblem(p.tab,p.task);});
+    const filt=()=>{const dom=host.querySelector('[data-prob-domain]').value,st=host.querySelector('[data-prob-status]').value;
+      host.querySelectorAll('tbody tr').forEach((tr,i)=>{const p=problems[i]; tr.hidden=!!((dom&&p.tab!==dom)||(st&&p.status!==st));});};
+    host.querySelector('[data-prob-domain]').onchange=filt;
+    host.querySelector('[data-prob-status]').onchange=filt;
+    host.querySelector('[data-prob-refresh]').onclick=()=>renderProblems(host);
+    if(filt) filt();
+    return problems;
+  }
+  function openProblems(){
+    const d=ui('problemsDlg'); if(!d)return;
+    renderProblems(d.querySelector('#problemsBody'));
+    if(!d.open)d.showModal();
+  }
+  function refreshProblemCount(){
+    const btn=ui('openProblems'); if(!btn)return;
+    let n=0,f=0; try{const ps=collectProblems(); n=ps.length; f=ps.filter(p=>p.status==='fail'||p.status==='invalid').length;}catch{}
+    btn.textContent='Problems ('+n+(f?' · '+f+' failed':'')+')';
+    btn.title='Shared problems panel across all disciplines';
+  }
+  return {cpuToPower,cpuToPowerAlternative,openAnaAlternative,proposedSmps,cpuToPcb,previewTransfer,undoTransfer,elementToTool,runLocalSpice,traceHandoff,handoffNotes,destinationWarnings,collectProblems,renderProblems,openProblems,refreshProblemCount,gotoProblem};
 })();

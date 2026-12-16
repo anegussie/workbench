@@ -1550,6 +1550,7 @@ body[data-theme=light] .flag{color:var(--text)}
     <select id="unitsSys" aria-label="Unit system"><option value="SI">SI</option><option value="US">US</option></select>
   </div>
   <div id="shortcutsMenu">
+    <button id="openProblems" type="button" title="Shared problems panel across all disciplines">Problems</button>
     <button id="cmdJumpBtn" type="button" title="Quick jump (⌘⇧K)" aria-label="Quick Jump Command Palette"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3Z"/></svg><span>Quick jump</span></button>
     <button id="keysBtn" type="button" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.4 9a2.65 2.65 0 1 1 4.1 2.2Q12 12 12 13.5M12 17h.01"/></svg><span>Keyboard shortcuts</span></button>
   </div>
@@ -21274,6 +21275,8 @@ function bindWorkspace(){
     rememberTable();
   };
   window.addEventListener('resize',adaptInspector);
+  ui('openProblems').onclick=()=>WorkbenchHub.openProblems();
+  if(typeof WorkbenchHub!=='undefined') setTimeout(()=>WorkbenchHub.refreshProblemCount(),2500);
   ui('openVerification').onclick=()=>{
     ui('actions').open=false;
     switchTab('projects');
@@ -22721,6 +22724,10 @@ if(typeof elementReady!=='undefined'){
     <kbd class="u-m11">Esc</kbd>
   </div>
   <div id="cmdPalList" style="max-height:55vh;overflow:auto"></div>
+</dialog>
+<dialog id="problemsDlg" aria-label="Cross-domain problems panel" style="width:min(900px,94vw);padding:14px 16px;border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--text);box-shadow:0 18px 48px rgba(0,0,0,.55)">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><strong>Problems - all disciplines</strong><button type="button" onclick="ui('problemsDlg').close()">Esc</button></div>
+  <div id="problemsBody" style="max-height:70vh;overflow:auto"></div>
 </dialog>
 <dialog id="keysDlg" aria-label="Keyboard shortcuts" style="width:min(520px,92vw);padding:14px 16px;border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--text);box-shadow:0 18px 48px rgba(0,0,0,.55)">
   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><strong>Keyboard Shortcuts</strong><button type="button" onclick="ui('keysDlg').close()" style="padding:2px 8px">Esc</button></div>

@@ -168,7 +168,7 @@ const EngAnalysis=(()=>{
       '<div class="ic-fields"><label>Metric<select data-an-metric>'+icSpecs(s).map(([label],i)=>'<option value="'+i+'"'+(i===2?' selected':'')+'>'+esc(label)+'</option>').join('')+'</select></label>'+
       '<label>2D X<select data-an-x></select></label><label>2D Y<select data-an-y></select></label>'+
       '<label>Grid<select data-an-n><option>5</option><option selected>7</option><option>9</option></select></label></div>'+
-      '<div class="ic-actions"><button type="button" data-an-sens>Run ±10% sensitivity</button><button type="button" data-an-2d>Run 2D sweep</button>'+
+      '<div class="ic-actions"><button type="button" data-an-sens>Run ±10% sensitivity</button><button type="button" data-an-corners>Run corner heatmap</button><button type="button" data-an-2d>Run 2D sweep</button>'+
       '<button type="button" data-an-save disabled>Save 2D experiment</button></div>'+
       '<label>Experiment name <input data-an-name value="OTA 2D sweep"></label><p role="status"></p><div data-an-out></div><div data-an-lib></div>';
     box.append(panel);
@@ -188,6 +188,25 @@ const EngAnalysis=(()=>{
           (r.delta>=0?'+':'')+icFmt(r.delta)+' '+unit,r.influence,icFmt(100*Math.abs(r.swing)/Math.max(...rows.map(x=>Math.abs(x.swing)),1e-12))]))+
           (fixes.length?'<p>Suggested adjustments: '+esc(fixes.map(f=>f.label+' '+f.from+' → '+f.to+' '+f.pUnit).join(' · '))+'</p>':'')+
           '<p>Base worst margin for target: '+icFmt(target.margin)+' '+unit+' at '+esc(icCondition(target.worst.c))+'.</p>';
+      }catch(e){status.textContent=e.message}
+    };
+    q('corners').onclick=()=>{
+      try{
+        const mi=+q('metric').value,[label,key,target,unit,direction=1]=icSpecs(s)[mi];
+        const cases=icCornerList(s).map(c=>({c,r:icEvaluateOta(icApplyCorner(s,c))}));
+        const procs=[...new Set(cases.map(x=>x.c.name))],temps=[...new Set(cases.map(x=>x.c.temp))].sort((a,b)=>a-b);
+        const margins=icOtaMargins(s,cases),worst=margins[mi].worst;
+        const cell=(proc,temp)=>{
+          const hit=cases.filter(x=>x.c.name===proc&&x.c.temp===temp).sort((a,b)=>direction*b.r[key]-direction*a.r[key])[0];
+          if(!hit)return '<td>-</td>';
+          const pass=direction*(hit.r[key]-target)>=0,isWorst=hit===worst;
+          return '<td title="'+esc(icCondition(hit.c))+(isWorst?' · limiting corner':'')+'" style="background:'+(pass?'rgba(40,167,69,.35)':'rgba(220,53,69,.35)')+(isWorst?';outline:2px solid currentColor':'')+'">'+icFmt(hit.r[key])+'</td>';
+        };
+        out.innerHTML='<p>Corner heatmap - '+esc(label)+' ('+esc(unit)+'), target '+(direction>0?'≥':'≤')+' '+icFmt(target)+'. Rows: process, columns: temperature. Outlined cell is the limiting corner.</p>'+
+          '<div class="scroll-x"><table class="pb-table"><thead><tr><th>Process</th>'+temps.map(t=>'<th>'+icFmt(t)+' °C</th>').join('')+'</tr></thead><tbody>'+
+          procs.map(proc=>'<tr><th>'+esc(proc)+'</th>'+temps.map(t=>cell(proc,t)).join('')+'</tr>').join('')+'</tbody></table></div>'+
+          '<p>Limiting corner: <b>'+esc(icCondition(worst.c))+'</b> · '+esc(label)+' = '+icFmt(worst.r[key])+' '+esc(unit)+' · margin '+icFmt(margins[mi].margin)+' '+esc(unit)+'.</p>';
+        status.textContent='Corner heatmap complete.';
       }catch(e){status.textContent=e.message}
     };
     q('2d').onclick=()=>{
