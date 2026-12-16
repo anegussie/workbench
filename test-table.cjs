@@ -9381,6 +9381,14 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
           near(at(/altermod pch vto=(\S+)/), -v.vtp) && near(at(/altermod pch kp=(\S+)/), v.kp * 1e-6) && +c.match(/set temp = (\S+)/)[1] === list[i].temp;
       });
     }));
+    check('each Miller length gets its own lambda, and every export still recognises the devices', await page.evaluate(() => {
+      const s = structuredClone(icState); Object.assign(s.ota, { topo: 'miller', l1: 0.3, l2: 0.8 }); s.node = 'sky130'; s.kit = null;
+      const deck = icReferenceDeck(s, 'ota'), lam = m => +deck.match(new RegExp('^\\.model ' + m + ' .*lambda=(\\S+)', 'm'))[1], want = l => s.values.lambda * s.values.l / l;
+      const near = (a, b) => Math.abs(a / b - 1) < 1e-3, pdk = icPdkSpiceTb(s, 'ota'), sweep = icPvtSpiceTb(s);
+      return near(lam('nch'), want(0.3)) && near(lam('pch1'), want(0.3)) && near(lam('pch'), want(0.8)) &&
+        icOtaDevices(s).map(d => d.p).join() === 'false,false,true,true,true' && !/[np]ch1?\b/.test(pdk.replace(/^\*.*$/gm, '')) && (pdk.match(/^XM/gm) || []).length === 5 &&
+        (sweep.match(/^altermod pch1 kp=/gm) || []).length === 45 && (icXschemExport(s, 'ota').match(/pmos4\.sym/g) || []).length === 3;
+    }));
     check('a sweep log yields phase margin and power, and unstable phase stays negative', await page.evaluate(() => {
       const r = icParsePvt('power_uw = 3.96e+02\ndc_gain             =  9.8e+01\nugf                 =  1.3e+08\nphase_ugf           =  -1.2e+02\nPVT TT VDD=1.8 TEMP=25\nphase_ugf = -200\nPVT SS VDD=1.62 TEMP=125\n');
       return r[0].power === 396 && r[0].pm === 60 && r[1].pm === -20 && r[1].power === null;

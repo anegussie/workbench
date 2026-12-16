@@ -45,8 +45,8 @@ function toBsim4Deck(deck, node, libPath, corner = 'tt') {
   const pMod = isGf ? 'pfet_03v3' : 'sky130_fd_pr__pfet_01v8';
   const suffix = isGf ? 'u' : '';
   return deck
-    .replace(/^\.model nch.*\n\.model pch.*$/m, `.lib "${libPath}" ${section}`)
-    .replace(/^(M\w+) (.+?) ([np])ch w=(\S+)u l=(\S+)u$/gm,
+    .replace(/^(?:\.model [np]ch.*\n)+/m, `.lib "${libPath}" ${section}\n`)
+    .replace(/^(M\w+) (.+?) ([np])ch1? w=(\S+)u l=(\S+)u$/gm,
       (_, id, pins, t, w, l) => `X${id} ${pins} ${t === 'n' ? nMod : pMod} W=${w}${suffix} L=${l}${suffix}`);
 }
 

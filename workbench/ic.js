@@ -695,8 +695,8 @@ function icPdkSpiceTb(s,circuit='mos'){
   // Wrapped device names depend on the local library. Only the CLI can
   // inspect its expanded subcircuits and bind those probes.
   return (kit.prefix==='X'?deck.replace(/^print @m\d+.*$/gmi,''):deck).replace(/^\* Level 1.*$/m,'* Process '+(s.node||'custom')+' | '+kit.section+' | replace $PDK_ROOT with the local path')
-    .replace(/^\.model nch.*\n\.model pch.*$/m,()=>'.lib "'+kit.lib+'" '+kit.section)
-    .replace(/^(M\w+) (.+?) ([np])ch w=(\S+)u l=(\S+)u$/gm,(_,id,pins,type,w,l)=>
+    .replace(/^(?:\.model [np]ch.*\n)+/m,()=>'.lib "'+kit.lib+'" '+kit.section+'\n')
+    .replace(/^(M\w+) (.+?) ([np])ch1? w=(\S+)u l=(\S+)u$/gm,(_,id,pins,type,w,l)=>
       (kit.prefix==='X'?'X':'')+id+' '+pins+' '+kit[type]+' W='+w+suffix+' L='+l+suffix);
 }
 function icXschemExport(s,circuit,pdkMode=false){
@@ -711,7 +711,7 @@ function icXschemExport(s,circuit,pdkMode=false){
   for(const row of icReferenceDeck(s,circuit).replaceAll('{VDD}',String(s.values.vdd)).split('\n')){
     if(!row||row.startsWith('*')||row==='.end') continue;
     if(row.startsWith('.')){code.push(row);continue;}
-    const [id,...args]=row.split(/\s+/),mos=id[0]==='M',p=args[4]==='pch';
+    const [id,...args]=row.split(/\s+/),mos=id[0]==='M',p=/^pch/.test(args[4]);
     const x=180+idx%4*360,y=140+Math.floor(idx/4)*220;
     idx++;
     const sym=mos?(pdkSyms?pdkSyms[p?'p':'n']:'devices/'+(p?'pmos4':'nmos4')):'devices/'+symbols[id[0]];
@@ -974,7 +974,7 @@ function icParseOp(text){
 }
 function icOtaDevices(s){
   return icReferenceDeck(s,'ota').split('\n').filter(line=>/^M\d+ /.test(line)).map(line=>{
-    const [name,d,g,src,b,type,w,l]=line.split(' '),p=type==='pch';
+    const [name,d,g,src,b,type,w,l]=line.split(' '),p=/^pch/.test(type);
     const group=s.ota.topo==='miller'?name==='M5'?2:1:p?2:1;
     return {name,d,g,src,b,p,group,w:parseFloat(w.slice(2)),l:parseFloat(l.slice(2))};
   });
