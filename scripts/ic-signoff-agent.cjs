@@ -9,7 +9,7 @@ const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { loadIcRuntime } = require('./ic-cli.cjs');
-const { optimizeContinuous } = require('./ic-opt.cjs');
+const { optimizeContinuous, resizeFromSimulation } = require('./ic-opt.cjs');
 const { findPdkRoot, applyPdkToDeck, runNgspiceDeck, measureOta, checkOta } = require('./ic-agent.cjs');
 
 function findNgspice(explicit) {
@@ -37,7 +37,7 @@ function runPvtSignoffAgent(opts = {}) {
   const maxIter = Math.max(1, Math.min(5, Math.floor(Number(opts.maxIter || opts['max-iter']) || 3)));
   const corners = opts.sweep==='full' ? ctx.icCornerList(s) : ctx.icLegacyCorners(s);
   const history=[];
-  let finalCorners, allPass=false;
+  let finalCorners, allPass=false, aim;
   try {
     for (let iter=1;iter<=maxIter;iter++) {
       finalCorners=corners.map((cn,i)=>{
@@ -50,15 +50,7 @@ function runPvtSignoffAgent(opts = {}) {
       allPass=finalCorners.every(c=>c.pass);
       history.push({iter,ota:{...s.ota},corners:finalCorners,allPass});
       if(allPass||iter===maxIter||finalCorners.some(c=>c.missing.length))break;
-      const worstPm = Math.min(...finalCorners.map(c => c.pmDeg ?? 0));
-      const worstGbw = Math.min(...finalCorners.map(c => c.gbwMhz ?? 0));
-      const worstGain = Math.min(...finalCorners.map(c => c.gainDb ?? 0));
-      if (worstPm < s.ota.targetPm && s.ota.topo === 'miller') {
-        s.ota.cc = +(s.ota.cc * (worstGbw > 2 * s.ota.targetGbw ? 1.6 : 1.25)).toPrecision(4);
-        s.ota.rz = +(s.ota.rz * (worstGbw > 3 * s.ota.targetGbw ? 0.65 : 1.15)).toPrecision(4);
-      }
-      if (worstGbw < s.ota.targetGbw) s.ota.w1 = +(s.ota.w1 * 1.25).toPrecision(4);
-      if (worstGain < s.ota.targetGain) s.ota.l1 = +(Math.min(2.5, s.ota.l1 * 1.2)).toPrecision(3);
+      ({ota:s.ota,aim}=resizeFromSimulation(ctx,s,finalCorners,aim));
     }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

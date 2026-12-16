@@ -195,7 +195,6 @@ suite('Analog circuit design models and workspace', async () => {
         document.querySelectorAll('[data-chain-del]').length===3;
       const checks=anaVerificationChecks(anaState).some(r=>r.t==='chain');
       anaState.chain=JSON.parse(keep); anaSaveStorage(); anaGoto('dashboard');
-      document.querySelector('#ana-view .setup summary')?.click();
       return adcBefore===adcAfter*100&&uiOk&&checks&&after.totalNoiseUv>0&&after.bwHz>0;
     }));
     await task('budget');
@@ -264,6 +263,13 @@ suite('Analog circuit design models and workspace', async () => {
       const bp = anaEvaluateFilter({...anaState, filter:{...anaState.filter, type:'bpf', f0Hz:1000, qTarget:5}});
       const nt = anaEvaluateFilter({...anaState, filter:{...anaState.filter, type:'notch', f0Hz:60, qTarget:8}});
       return bp.stages[0].r1>0 && nt.stages[0].r3>0 && Math.min(...nt.pts.map(p=>p.db))<-20;
+    }));
+    check('project settings stay open when the page redraws right after the click', await page.evaluate(() => {
+      const panel = () => document.querySelector('#ana-view details.setup'), was = panel().open;
+      panel().querySelector('summary').click(); renderAna();
+      const flipped = panel().open === !was;
+      panel().querySelector('summary').click(); renderAna();
+      return flipped && panel().open === was;
     }));
     await page.click('#anaTiaPre');
     check('10 MHz TIA preset updates TIA GBW and 4th-order Bessel filter',await page.evaluate(()=>anaState.tia.gbwMhz===150 && anaState.filter.order===4));

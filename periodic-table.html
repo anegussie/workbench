@@ -10546,10 +10546,14 @@ function icApplyCorner(s,corner){
 // Loop response above the dominant pole: [magnitude, phase in degrees] relative to an ideal integrator.
 // Rz couples the second and third poles, so they enter as one quadratic. Half the signal takes the mirror:
 // its gate node (fm) and, in a cascoded mirror, the two cascode source nodes (fc).
+// Part of each channel's charge follows its gate, so a drain current is gm(1 - jf/fq): more magnitude, less phase.
+// fq1 is the input pair, fq2 the Miller second stage, fqm the output side of the mirror.
 function icOtaShape(e,fMhz){
   const re=1-fMhz*fMhz/(e.fp2Mhz*e.fp3Mhz), im=fMhz/e.fp2Mhz, z=fMhz/e.fzMhz, m=fMhz/e.fmMhz, c=fMhz/e.fcMhz;
-  const a=1-m*c, dr=a-m*c, di=m+a*c, d=dr*dr+di*di, hr=(1+dr/d)/2, hi=-di/d/2; // (1 + H)/2, H = 1/((a + jm)(1 + jc))
-  return [Math.hypot(1,z)*Math.hypot(hr,hi)/Math.hypot(re,im), (Math.atan(z)-Math.atan2(im,re)+Math.atan2(hi,hr))*180/Math.PI];
+  const q1=fMhz/e.fq1Mhz, q2=fMhz/e.fq2Mhz, q=fMhz/e.fqmMhz;
+  const a=1-m*c, dr=a-m*c, di=m+a*c, d=dr*dr+di*di, hr=(1+(dr-q*di)/d)/2, hi=-(di+q*dr)/d/2; // (1 + H)/2, H = (1 - jq)/((a + jm)(1 + jc))
+  return [Math.hypot(1,z)*Math.hypot(1,q1)*Math.hypot(1,q2)*Math.hypot(hr,hi)/Math.hypot(re,im),
+    (Math.atan(z)-Math.atan(q1)-Math.atan(q2)-Math.atan2(im,re)+Math.atan2(hi,hr))*180/Math.PI];
 }
 // VDS beyond saturation for every device the supply can squeeze, with the output at mid-supply as in the
 // closed-loop testbench. Returns the smallest, and its device. Devices behind a cascode get their VDS from
@@ -10596,7 +10600,10 @@ function icEvaluateOta(s){
   const av1 = (gm1 * ro1) / 1000;
   const cParOut = o.parasitics ? (0.0015*(o.w1+o.w2) + (ek.cox*1e-3)*o.w2*o.l2*0.25) : 0; // pF estimated drain+wire
   const clEff = o.cl + cParOut;
-  let noiseLoad = 1, av0, gbp, fp1Khz, fp2Mhz, fzMhz, fp3Mhz = Infinity, fmMhz = Infinity, fcMhz = Infinity, srVus, powerUw, routK;
+  // Charge that follows the gate: about 0.27 of the gate capacitance in the SKY130 models. Level 1 has none.
+  const fq = (gm,w,l) => s.deviceModel==='sq' ? Infinity : gm / (2*Math.PI * 0.27e-3*2/3*ek.cox*w*l);
+  const body = 1+(icNodePresets[s.node]?.body||0); // a source is also driven through the bulk
+  let noiseLoad = 1, av0, gbp, fp1Khz, fp2Mhz, fzMhz, fp3Mhz = Infinity, fmMhz = Infinity, fcMhz = Infinity, fq1Mhz = Infinity, fq2Mhz = Infinity, fqmMhz = Infinity, srVus, powerUw, routK;
   if(o.topo === 'folded'||o.topo==='telescopic'){
     const fold = o.topo==='folded', dev = (type,id) => {
       const w = type==='n'?o.w1:o.w2, l = type==='n'?o.l1:o.l2, beta = (type==='n'?kn:kp)*w/l;
@@ -10615,8 +10622,9 @@ function icEvaluateOta(s){
     // Second pole at the source of the signal cascode, and the pole of the cascoded mirror (pF, MHz).
     const gate = (w,l) => 2/3*ek.cox*w*l;
     const cp = 1e-3*(fold ? gate(o.w2,o.l2)+0.2*(o.w1+2*o.w2) : gate(o.w1,o.l1)+0.2*2*o.w1) + (o.parasitics ? 0.003*(o.w1+o.w2) : 0);
-    fp2Mhz = (fold?casc:nIn).gm / (2*Math.PI * cp);
+    fp2Mhz = (s.deviceModel==='sq'?1:body)*(fold?casc:nIn).gm / (2*Math.PI * cp);
     const mir = fold ? [load,o.w1,o.l1] : [src,o.w2,o.l2];
+    fq1Mhz = fq(gm1,o.w1,o.l1); fqmMhz = fq(mir[0].gm,mir[1],mir[2]); // for cascodes this charge is already in the source-node poles
     const ft = c => mir[0].gm / (2*Math.PI * 1e-3*c);
     fmMhz = ft(2*gate(mir[1],mir[2]) + 0.2*4*mir[1]); fcMhz = ft(gate(mir[1],mir[2]) + 0.2*3*mir[1]);
     fzMhz = Infinity;
@@ -10642,6 +10650,7 @@ function icEvaluateOta(s){
     fp3Mhz = 1000*(1/c1 + 1/o.cc + 1/clEff) / (2*Math.PI * o.rz);
     const betaM = kp*o.w1/o.l1, gmM = s.deviceModel==='ekv' ? id1/Math.hypot(ek.n*vt,Math.sqrt(2*id1/betaM)/2) : Math.sqrt(2*betaM*id1);
     fmMhz = gmM / (2*Math.PI * 1e-3*(4/3*ek.cox*o.w1*o.l1 + 0.2*4*o.w1)); // two mirror gates and four overlaps
+    fq1Mhz = fq(gm1,o.w1,o.l1); fq2Mhz = fq(gm2,o.w2,o.l2); fqmMhz = fq(gmM,o.w1,o.l1);
     const rzEff = o.rz - 1000/gm2; // kΩ (rz > 1/gm2 -> LHP zero, +MHz)
     fzMhz = Math.abs(rzEff) < 1e-6 ? Infinity : 1000 / (2*Math.PI * o.cc * rzEff); // +MHz = LHP, -MHz = RHP
     srVus = Math.min(o.itail / o.cc, o.i2 / clEff);
@@ -10651,7 +10660,7 @@ function icEvaluateOta(s){
   const gainDb = 20 * Math.log10(Math.max(1e-3, av0));
   // Where the gain really reaches 1. The later poles pull this well below the gain-bandwidth product,
   // and the phase margin is taken there.
-  const poles = {fp2Mhz,fp3Mhz,fzMhz,fmMhz,fcMhz};
+  const poles = {fp2Mhz,fp3Mhz,fzMhz,fmMhz,fcMhz,fq1Mhz,fq2Mhz,fqmMhz};
   let lo = gbp*1e-3, hi = gbp*1e3;
   for(let i=0;i<40;i++){ const f = Math.sqrt(lo*hi); if(gbp*icOtaShape(poles,f)[0] > f) lo = f; else hi = f; }
   const gbwMhz = Math.sqrt(lo*hi), pmDeg = 180 - Math.atan(gbwMhz*1000/fp1Khz)*180/Math.PI + icOtaShape(poles,gbwMhz)[1];
@@ -21545,10 +21554,10 @@ function organizeBench(view,tab,task){
   project.before(setup);
   setup.append(summary,project,...view.querySelectorAll(':scope > .ic-bar,:scope > #pbStack,:scope > #icModel'));
   setup.open = expandedSetup.has(tab);
-  setup.ontoggle = ()=>{
-    if(!setup.isConnected) return;
-    if(setup.open) expandedSetup.add(tab); else expandedSetup.delete(tab);
-  };
+  const remember = open=>open ? expandedSetup.add(tab) : expandedSetup.delete(tab);
+  // The toggle event comes late: a redraw in between would lose the choice, so record the click itself.
+  summary.onclick = ()=>remember(!setup.open);
+  setup.ontoggle = ()=>{ if(setup.isConnected) remember(setup.open); };
   const pick = document.createElement('select');
   pick.className = 'task-picker';
   pick.setAttribute('aria-label','Workbench task');

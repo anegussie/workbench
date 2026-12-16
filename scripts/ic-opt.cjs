@@ -101,4 +101,26 @@ function optimizeContinuous(ctx, s) {
   return { ota: best.ota, gap: best.gap, power: best.power };
 }
 
-module.exports = { optimizeContinuous };
+// After a failed simulation: raise (or lower) each missed design target past what the estimate already claims,
+// by the simulated miss plus a guard, and size again. `aim` carries the design targets between rounds.
+// The specs the result is judged against never change.
+function resizeFromSimulation(ctx, s, sims, aim = {}) {
+  const o = s.ota, cases = ctx.icCornerList(s).map(c => ctx.icEvaluateOta(ctx.icApplyCorner(s, c)));
+  const next = { ...aim };
+  for (const [key, est, sim, guard, sign] of [
+    ['targetGain', 'gainDb', 'gainDb', 0.5, 1], ['targetGbw', 'gbwMhz', 'gbwMhz', 0.02 * o.targetGbw, 1],
+    ['targetPm', 'pmDeg', 'pmDeg', 1, 1], ['targetPower', 'powerUw', 'powerUw', 0.01 * o.targetPower, -1],
+    ['targetHead', 'headMargin', 'minSatMv', 0.01, 1]]) {
+    const scale = sim === 'minSatMv' ? 1e-3 : 1, limit = sim === 'minSatMv' ? 0 : o[key];
+    const seen = sims.map(r => r[sim]).filter(Number.isFinite).map(x => sign * (limit - x * scale));
+    const miss = Math.max(...seen);
+    if (!(miss > 0)) continue;
+    const claimed = Math.min(...cases.map(r => sign * r[est]));
+    next[key] = +(sign * (Math.max(claimed, sign * (aim[key] ?? o[key])) + miss + guard)).toPrecision(5);
+  }
+  const { ota } = optimizeContinuous(ctx, { ...s, ota: { ...o, ...next } });
+  for (const k of Object.keys(o)) if (k.startsWith('target')) ota[k] = o[k];
+  return { ota, aim: next };
+}
+
+module.exports = { optimizeContinuous, resizeFromSimulation };

@@ -8,6 +8,7 @@ const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { loadIcRuntime } = require('./ic-cli.cjs');
+const { resizeFromSimulation } = require('./ic-opt.cjs');
 
 function findNgspice(explicit) {
   if (explicit && fs.existsSync(explicit)) return explicit;
@@ -118,7 +119,7 @@ function closedLoopDesign(opts = {}) {
   const pdkRoot = findPdkRoot(opts.pdkRoot || opts['pdk-root'], s.node);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ic-agent-'));
   const history = [];
-  let converged = false;
+  let converged = false, aim;
 
   try {
     for (let iter = 1; iter <= maxIter; iter++) {
@@ -134,30 +135,7 @@ function closedLoopDesign(opts = {}) {
       if (pass) { converged = true; break; }
       if (iter===maxIter || missing.length) break;
 
-      // Closed-loop physical correction based on simulated ngspice discrepancy
-      const o = s.ota;
-      if (sim.pmDeg !== null && sim.pmDeg < o.targetPm) {
-        if (o.topo === 'miller') {
-          const deficit = o.targetPm - sim.pmDeg;
-          o.rz = +(o.rz * (1 + Math.min(0.6, deficit / 45))).toPrecision(4);
-          o.cc = +(o.cc * (1 + Math.min(0.4, deficit / 80))).toPrecision(4);
-        } else {
-          o.w2 = +(o.w2 * 1.25).toPrecision(4);
-        }
-      }
-      if (sim.gbwMhz !== null && sim.gbwMhz < o.targetGbw) {
-        const ratio = Math.min(1.6, o.targetGbw / Math.max(1, sim.gbwMhz));
-        o.w1 = +(o.w1 * ratio).toPrecision(4);
-        if (sim.powerUw * 1.15 <= o.targetPower) o.itail = +(o.itail * Math.min(1.25, ratio)).toPrecision(4);
-      }
-      if (sim.gainDb !== null && sim.gainDb < o.targetGain) {
-        o.l1 = +(Math.min(2.0, o.l1 * 1.25)).toPrecision(3);
-      }
-      if (sim.powerUw > o.targetPower) {
-        const scale = Math.max(0.7, (o.targetPower * 0.95) / sim.powerUw);
-        o.itail = +(Math.max(10, o.itail * scale)).toPrecision(4);
-        o.i2 = +(Math.max(10, o.i2 * scale)).toPrecision(4);
-      }
+      ({ ota: s.ota, aim } = resizeFromSimulation(ctx, s, [sim], aim));
     }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

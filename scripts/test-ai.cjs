@@ -142,6 +142,15 @@ function check(name, cond, detail = '') {
   const fs=require('node:fs'),os=require('node:os');
   const {loadIcRuntime}=require('./ic-cli.cjs');
   const {applyPdkToDeck,checkOta}=require('./ic-agent.cjs');
+  {
+    const { loadIcRuntime } = require('./ic-cli.cjs'), { optimizeContinuous, resizeFromSimulation } = require('./ic-opt.cjs');
+    const ctx = loadIcRuntime(), s = ctx.icParseSpecPrompt('SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 400 uW', ctx.icDefaults()).state;
+    const worstPm = ota => Math.min(...ctx.icCornerList(s).map(c => ctx.icEvaluateOta(ctx.icApplyCorner({ ...s, ota }, c)).pmDeg));
+    s.ota = optimizeContinuous(ctx, s).ota;
+    const was = worstPm(s.ota), { ota, aim } = resizeFromSimulation(ctx, s, [{ gainDb: 70, gbwMhz: 45, pmDeg: 56, powerUw: 300, minSatMv: 200 }]);
+    check('sign-off repair adds the simulated phase margin miss and keeps the specs',
+      worstPm(ota) >= was + 4 && ota.targetPm === 60 && Object.keys(aim).join() === 'targetPm');
+  }
   const {runPvtSignoffAgent}=require('./ic-signoff-agent.cjs');
   const runtime=loadIcRuntime(),raw=runtime.icOtaStbDeck(runtime.icSkyOtaPreset());
   const good={gainDb:80,gbwMhz:100,pmDeg:75,powerUw:200,minSatMv:10};
