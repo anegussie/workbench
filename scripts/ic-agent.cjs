@@ -17,7 +17,7 @@ function findNgspice(explicit) {
   return null;
 }
 
-const { detectPdk, toBsim4Deck } = require('./pdk-smoke.cjs');
+const { detectPdk, toBsim4Deck, trimPdkLib } = require('./pdk-smoke.cjs');
 const { createHash } = require('node:crypto');
 const digest = text => createHash('sha256').update(text).digest('hex');
 
@@ -43,7 +43,7 @@ function runNgspiceDeck(ngspiceBin, dir, name, deck, extraEnv = {}) {
   const file = path.join(dir, name);
   const env = { ...process.env, ...extraEnv };
   const invoke = text => {
-    fs.writeFileSync(file, text, 'utf8');
+    fs.writeFileSync(file, trimPdkLib(text), 'utf8');
     return execFileSync(ngspiceBin, ['-b', file], {cwd:dir,env,encoding:'utf8',stdio:['ignore','pipe','pipe'],maxBuffer:16*1024*1024,timeout:60000});
   };
   // Subcircuit instance names vary across libraries. Inspect the expanded

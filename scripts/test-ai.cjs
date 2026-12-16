@@ -129,11 +129,13 @@ function check(name, cond, detail = '') {
     mimeFor('datasheet.pdf') === 'application/pdf' && mimeFor('sch.png') === 'image/png');
 
   // 9. PDK smoke calibration & folded/telescopic STB decks
-  const { runPdkSmoke, toBsim4Deck } = require('./pdk-smoke.cjs');
+  const { runPdkSmoke, toBsim4Deck, trimPdkLib } = require('./pdk-smoke.cjs');
   const pdkRes = runPdkSmoke({ node: 'sky130', topo: 'telescopic', ngspice: '/nonexistent' });
   const bsim = toBsim4Deck('.model nch nmos\n.model pch pmos\nM1 d g s 0 nch w=10u l=0.5u\n', 'sky130', '/pdk/sky130.lib.spice', 'tt');
   check('pdk-smoke evaluates telescopic OTA and rewrites BSIM4 subckt calls',
     pdkRes.ok === true && pdkRes.analytical.gainDb > 60 && bsim.includes('XM1 d g s 0 sky130_fd_pr__nfet_01v8 W=10 L=0.5'));
+  check('pdk-smoke splits devices past 100 um and keeps an unfamiliar library whole',
+    toBsim4Deck('M1 d g s 0 nch w=250u l=0.5u\n', 'sky130', '/pdk/sky130.lib.spice', 'tt').includes('W=83.3333 L=0.5 m=3') && trimPdkLib(bsim) === bsim);
 
   // Exercise the library boundary with synthetic wrappers, independent of
   // the user's foundry installation. These fixtures only test connectivity.

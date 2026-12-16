@@ -267,24 +267,29 @@ function icAiBrief(s){
 function icParetoOta(s){
   const o=s.ota, cases=icCornerList(s).map(c=>icApplyCorner(s,c)), minW=0.4, pts=[];
   let seed=1337; const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)+0.5)/4294967296;
-  const cands=[o];
-  for(let i=0;i<96;i++){
-    const f=(lo,hi)=>lo+rand()*(hi-lo);
-    cands.push({...o,w1:+(Math.max(minW,o.w1*f(0.4,2.4))).toPrecision(3),w2:+(Math.max(minW,o.w2*f(0.4,2.4))).toPrecision(3),
-      itail:+(Math.max(5,o.itail*f(0.35,2.2))).toPrecision(3),i2:+(Math.max(5,o.i2*f(0.35,2.2))).toPrecision(3),
-      cc:o.topo==='folded'?o.cc:+(Math.max(0.1,o.cc*f(0.5,2.2))).toPrecision(3),rz:o.topo==='folded'?o.rz:+(Math.max(0.1,o.rz*f(0.4,2.4))).toPrecision(3)});
-  }
-  for(const ota of cands){
-    let wGbw=Infinity, wPm=Infinity, wGain=Infinity, wPwr=0;
-    for(const cs of cases){
-      const r=icEvaluateOta({...cs,ota});
-      if(r.gbwMhz<wGbw)wGbw=r.gbwMhz; if(r.pmDeg<wPm)wPm=r.pmDeg; if(r.gainDb<wGain)wGain=r.gainDb; if(r.powerUw>wPwr)wPwr=r.powerUw;
+  const explore=o=>{
+    const cands=[o];
+    for(let i=0;i<96;i++){
+      const f=(lo,hi)=>lo+rand()*(hi-lo);
+      cands.push({...o,w1:+(Math.max(minW,o.w1*f(0.4,2.4))).toPrecision(3),w2:+(Math.max(minW,o.w2*f(0.4,2.4))).toPrecision(3),
+        itail:+(Math.max(5,o.itail*f(0.35,2.2))).toPrecision(3),i2:+(Math.max(5,o.i2*f(0.35,2.2))).toPrecision(3),
+        cc:o.topo==='folded'?o.cc:+(Math.max(0.1,o.cc*f(0.5,2.2))).toPrecision(3),rz:o.topo==='folded'?o.rz:+(Math.max(0.1,o.rz*f(0.4,2.4))).toPrecision(3)});
     }
-    const nom=icEvaluateOta({...s,ota});
-    if(wPm>=o.targetPm-5&&wGain>=o.targetGain-6) pts.push({ota,power:nom.powerUw,wPwr,wGbw,wPm,wGain,noise:nom.noiseUv,pass:wPm>=o.targetPm&&wGain>=o.targetGain&&wGbw>=o.targetGbw&&wPwr<=o.targetPower});
-  }
-  const front=pts.filter(a=>!pts.some(b=>b!==a&&b.power<=a.power&&b.wGbw>=a.wGbw&&b.noise<=a.noise&&(b.power<a.power||b.wGbw>a.wGbw))).sort((a,b)=>a.power-b.power);
-  return {all:pts,front:front.slice(0,18)};
+    for(const ota of cands){
+      let wGbw=Infinity, wPm=Infinity, wGain=Infinity, wPwr=0;
+      for(const cs of cases){
+        const r=icEvaluateOta({...cs,ota});
+        if(r.gbwMhz<wGbw)wGbw=r.gbwMhz; if(r.pmDeg<wPm)wPm=r.pmDeg; if(r.gainDb<wGain)wGain=r.gainDb; if(r.powerUw>wPwr)wPwr=r.powerUw;
+      }
+      const nom=icEvaluateOta({...s,ota});
+      if(wPm>=o.targetPm-5&&wGain>=o.targetGain-6) pts.push({ota,power:nom.powerUw,wPwr,wGbw,wPm,wGain,noise:nom.noiseUv,pass:wPm>=o.targetPm&&wGain>=o.targetGain&&wGbw>=o.targetGbw&&wPwr<=o.targetPower});
+    }
+  };
+  explore(o);
+  if(!pts.some(p=>p.pass)) explore(icOptimize(s).ota); // nothing passes near the current sizes
+  // A design that misses a spec never hides one that passes, and passing designs are listed first when space runs out.
+  const front=pts.filter(a=>!pts.some(b=>b!==a&&b.pass>=a.pass&&b.power<=a.power&&b.wGbw>=a.wGbw&&b.noise<=a.noise&&(b.power<a.power||b.wGbw>a.wGbw)));
+  return {all:pts,front:front.sort((a,b)=>b.pass-a.pass||a.power-b.power).slice(0,18).sort((a,b)=>a.power-b.power)};
 }
 function icMarginPanel(box,s,rep){
   const tr=icCurrentResults(s)?.stb||icCurrentResults(s)?.trace, hasSim=!!(tr&&tr.log&&tr.head.includes('gain_db')), fixes=icFixAdvisor(s,rep);
@@ -432,16 +437,17 @@ function icRunMonteCarlo(s){
 // Two-stage coarse-to-fine search over all 45 corners with minimum-geometry and noise/offset penalties.
 function icOptimize(s){
   const o=s.ota, specs=icSpecs(s), cases=icCornerList(s).map(c=>icApplyCorner(s,c)), minW=0.4;
+  // gap is the largest miss, miss the sum over specs: progress on one spec counts even while another is worse.
   const evalCand=ota=>{
-    let gap=0;
+    const nom=icEvaluateOta({...s,ota}), worst=specs.map(()=>0);
     for(const cs of cases){
       const r=icEvaluateOta({...cs,ota});
-      for(const [,k,t,,d=1] of specs) gap=Math.max(gap,d*(t-r[k])/Math.max(.1,t));
+      specs.forEach(([,k,t,,d=1],i)=>{ worst[i]=Math.max(worst[i],d*(t-r[k])/Math.max(.1,t)); });
     }
-    const nom=icEvaluateOta({...s,ota});
-    gap=Math.max(gap,nom.noiseUv/(o.targetNoise||100)-1,nom.sigVos3Mv/(o.targetOffset||5)-1);
-    return {ota,gap,power:nom.powerUw};
+    worst.push(Math.max(0,nom.noiseUv/(o.targetNoise||100)-1),Math.max(0,nom.sigVos3Mv/(o.targetOffset||5)-1));
+    return {ota,gap:Math.max(...worst),miss:worst.reduce((a,b)=>a+b),power:nom.powerUw};
   };
+  const better=(a,b)=>!b||a.miss<b.miss||(a.miss===b.miss&&a.power<b.power);
   let best=null;
   const search=(base,fW,fI,fC)=>{
     for(const w of fW) for(const b of fW) for(const i of fI) for(const j of fI)
@@ -449,11 +455,22 @@ function icOptimize(s){
         const ota={...base,w1:Math.max(minW,base.w1*w),w2:Math.max(minW,base.w2*b),itail:Math.max(1,base.itail*i),i2:Math.max(1,base.i2*j),cc:Math.max(0.05,base.cc*cc),rz:Math.max(0,base.rz*rz)};
         for(const k of ['w1','w2','itail','i2','cc','rz']) ota[k]=+ota[k].toPrecision(4);
         const cand=evalCand(ota);
-        if(!best||cand.gap<best.gap||(cand.gap===best.gap&&cand.power<best.power)) best=cand;
+        if(better(cand,best)) best=cand;
       }
   };
   search(o,[.75,1,1.5],[.7,1,1.3],[.7,1,1.5,2]);
   search(best.ota,[.9,1,1.12],[.9,1,1.12],[.88,1,1.15]);
+  // Still missing something: walk on from the best point, lengths included, with repeatable random steps that shrink.
+  const range={w1:[minW,300],w2:[minW,300],l1:[Math.min(o.l1,s.values.l),2.5],l2:[Math.min(o.l2,s.values.l),2.5],itail:[1,450],i2:[1,450],cc:[.05,8],rz:[0,10]};
+  const keys=Object.keys(range).slice(0,o.topo==='miller'?8:o.topo==='folded'?6:5), steps=1500;
+  let seed=20261216;
+  const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)+.5)/4294967296;
+  for(let i=0;i<steps&&best.miss>0;i++){
+    const ota={...best.ota};
+    for(const k of keys) if(rand()<.4) ota[k]=+Math.max(range[k][0],Math.min(range[k][1],ota[k]*Math.exp((rand()-.5)*.8*(1-i/steps)))).toPrecision(4);
+    const cand=evalCand(ota);
+    if(better(cand,best)) best=cand;
+  }
   return best;
 }
 function icOptimizer(box,s){
@@ -462,7 +479,7 @@ function icOptimizer(box,s){
   ui('icOptimize').onclick=()=>{
     const {ota,gap}=icOptimize(s), target={...s,ota};
     ui('icCandidate').innerHTML='<p>'+(gap?'Closest candidate misses a target by '+icFmt(100*gap)+'%.':'All five estimated targets met.')+'</p>'+
-      icTable(['Parameter','Current','Candidate'],[['w1','W1 µm'],['w2','W2 µm'],['itail','Tail µA'],['i2','I2 µA'],['cc','CC pF'],['rz','RZ kΩ']].map(([k,label])=>[label,s.ota[k],ota[k]]))+
+      icTable(['Parameter','Current','Candidate'],[['w1','W1 µm'],['l1','L1 µm'],['w2','W2 µm'],['l2','L2 µm'],['itail','Tail µA'],['i2','I2 µA'],['cc','CC pF'],['rz','RZ kΩ']].map(([k,label])=>[label,s.ota[k],ota[k]]))+
       icTable(['Spec','Target','Nominal','Worst','Margin','Limiting case'],icMarginRows(target,icCheckAll(target)).map(r=>r.slice(0,6)))+
       '<button id="icApplyCandidate">Pin current design &amp; apply</button>';
     ui('icApplyCandidate').onclick=()=>{icPinned=structuredClone(s);s.ota=ota;icSaveStorage();renderIcOta(box,s);};
@@ -691,8 +708,10 @@ function icPdkSpiceTb(s,circuit='mos'){
   // inspect its expanded subcircuits and bind those probes.
   return (kit.prefix==='X'?deck.replace(/^print @m\d+.*$/gmi,''):deck).replace(/^\* Level 1.*$/m,'* Process '+(s.node||'custom')+' | '+kit.section+' | replace $PDK_ROOT with the local path')
     .replace(/^(?:\.model [np]ch.*\n)+/m,()=>'.lib "'+kit.lib+'" '+kit.section+'\n')
-    .replace(/^(M\w+) (.+?) ([np])ch1? w=(\S+)u l=(\S+)u$/gm,(_,id,pins,type,w,l)=>
-      (kit.prefix==='X'?'X':'')+id+' '+pins+' '+kit[type]+' W='+w+suffix+' L='+l+suffix);
+    .replace(/^(M\w+) (.+?) ([np])ch1? w=(\S+)u l=(\S+)u$/gm,(_,id,pins,type,w,l)=>{
+      const m=s.kit?1:Math.ceil(w/100); // foundry models stop at 100 µm, so wider devices go in parallel
+      return (kit.prefix==='X'?'X':'')+id+' '+pins+' '+kit[type]+' W='+(m>1?+(w/m).toPrecision(6):w)+suffix+' L='+l+suffix+(m>1?' m='+m:'');
+    });
 }
 function icXschemExport(s,circuit,pdkMode=false){
   const lines=['v {xschem version=3.4.5 file_version=1.2}','G {}','K {}','V {}','S {}','E {}'];
@@ -714,7 +733,8 @@ function icXschemExport(s,circuit,pdkMode=false){
     if(mos&&pdkSyms){
       const wm=(args[5]||'w=1u').match(/w=([\d.]+)/i)?.[1]||'1', lm=(args[6]||'l=0.5u').match(/l=([\d.]+)/i)?.[1]||'0.5';
       const nf=Math.max(1,Math.min(nfBase,Math.round(+wm/4)||1));
-      attr='L='+lm+pdkSyms.u+' W='+wm+pdkSyms.u+' nf='+nf+' mult=1';
+      const m=Math.ceil(wm/100);
+      attr='L='+lm+pdkSyms.u+' W='+(m>1?+(wm/m).toPrecision(6):wm)+pdkSyms.u+' nf='+nf+' mult='+m;
     }else attr=mos?'model='+args.slice(4).join(' ')+' m=1':'value="'+args.slice(2).join(' ')+'"';
     lines.push('C {'+sym+'.sym} '+x+' '+y+' 0 0 {name='+id+' '+attr+'}');
     const offsets=mos?[[20,p?30:-30],[-20,0],[20,p?-30:30],[20,0]]:[[0,-30],[0,30]];

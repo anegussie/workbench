@@ -10372,8 +10372,10 @@ function icDefaults(){
     deviceModel:'sq',ekv:icDefaultEkv(),lut:icDefaultLut.map(r=>r.slice()),
     corners:icDefaultCorners(),ota:icDefaultOta(),em:icDefaultEm(),ldo:icDefaultLdo(),pll:icDefaultPll()};
 }
+// SKY130 is fitted to the foundry BSIM4 models (nfet_01v8, pfet_01v8) for L = 0.5 to 1 µm, -40 to 125 °C. The others are typical textbook values.
+// Optional: n slope factor, exponent mobility, dvth corner shift, tcv threshold drop per °C (NMOS, PMOS), body threshold rise per volt of source-bulk bias.
 const icNodePresets = {
-  sky130:{name:'SKY130 (130 nm · 1.8 V)',vdd:1.8,vtn:0.45,vtp:0.48,kn:260,kp:95,lambda:0.08,l:0.5,ecrit:4.5,jmax:1.0},
+  sky130:{name:'SKY130 (130 nm · 1.8 V)',vdd:1.8,vtn:0.59,vtp:0.94,kn:324,kp:62,lambda:0.2,l:0.5,ecrit:4.5,jmax:1.0,n:1.65,exponent:0.9,dvth:0.035,tcv:[0.0005,0.0017],body:0.2},
   gf180:{name:'GF180MCU (180 nm · 3.3 V)',vdd:3.3,vtn:0.70,vtp:0.75,kn:180,kp:70,lambda:0.05,l:0.5,ecrit:5.0,jmax:1.2},
   n65:{name:'65 nm LP (1.2 V)',vdd:1.2,vtn:0.35,vtp:0.38,kn:450,kp:180,lambda:0.18,l:0.12,ecrit:3.2,jmax:0.8},
   n28:{name:'28 nm Bulk (0.9 V)',vdd:0.9,vtn:0.28,vtp:0.30,kn:680,kp:290,lambda:0.30,l:0.06,ecrit:2.5,jmax:0.6}
@@ -10381,6 +10383,8 @@ const icNodePresets = {
 function icApplyNode(s,k){
   const n=icNodePresets[k]; if(!n) return;
   Object.assign(s.values,{vdd:n.vdd,vtn:n.vtn,vtp:n.vtp,kn:n.kn,kp:n.kp,lambda:n.lambda,l:n.l});
+  s.values.exponent=n.exponent??icFields.exponent[2]; s.ekv.n=n.n??icDefaultEkv().n; s.corners.dvth=n.dvth??icDefaultCorners().dvth;
+  if(n.n) s.deviceModel='ekv'; // the fit needs weak inversion
   s.ekv.ecrit=n.ecrit; if(Array.isArray(s.em.jmax))s.em.jmax[0]=n.jmax; s.node=k; s.kit=null; s.curves=[]; s.lut=icDefaultLut.map(r=>r.slice()); s.lutSource='';
 }
 function icGmIdChartSvg(s){
@@ -10421,7 +10425,7 @@ function icGmIdChartSvg(s){
 function icSkyOtaPreset(){
   const s = icDefaults();
   s.meta = {id:'sky-ota-'+Date.now().toString(36),name:'SKY130 1.8V Miller OTA',rev:'Rev A'};
-  s.node = 'sky130'; s.profile = 'sky'; s.deviceModel = 'ekv';
+  icApplyNode(s,'sky130'); s.profile = 'sky'; s.deviceModel = 'ekv';
   s.values.vdd = 1.8; s.values.temp = 25; s.values.w = 20; s.values.l = 0.5;
   s.values.current = 1.15; s.values.width = 1.0; s.values.length = 120;
   s.ota = {topo:'miller',itail:80,i2:140,w1:24,l1:0.5,w2:48,l2:0.5,cl:2.0,cc:0.75,rz:1.1,targetGbw:50,targetPm:60,targetGain:60,targetPower:500};
@@ -10529,7 +10533,7 @@ function icCornerList(s){
     temps.map(temp=>({...c,vdd:+voltage.toPrecision(10),temp}))));
 }
 function icApplyCorner(s,corner){
-  const copy = {...s,values:{...s.values}};
+  const copy = {...s,values:{...s.values},nominal:s.nominal||s}; // bias voltages are designed once, at nominal
   const c = s.corners || icDefaultCorners(), ageV = (c.ageVth||0)/1000, ageM = Math.max(0.5, 1-(c.ageMu||0)/100);
   copy.values.vdd = Math.max(0.1, corner.vdd);
   copy.values.temp = corner.temp;
@@ -10550,22 +10554,28 @@ function icOtaShape(e,fMhz){
 // VDS beyond saturation for every device the supply can squeeze, with the output at mid-supply as in the
 // closed-loop testbench. Returns the smallest, and its device. Devices behind a cascode get their VDS from
 // the replica bias (the length ratio of six sets it), so they are not limited by the supply.
-function icOtaHeadroom(s,kn,kp,vt){
-  const o = s.ota, {vdd,vtn,vtp} = s.values, half = o.itail/2, mid = vdd/2, fold = o.topo==='folded', drop = Math.sqrt(6);
-  const dev = (type,id,g) => {
-    const ov = Math.sqrt(2*id*o['l'+g]/((type==='n'?kn:kp)*o['w'+g]));
-    return {ov, gs:(type==='n'?vtn:vtp)+ov, sat:s.deviceModel==='ekv'?2*Math.hypot(s.ekv.n*vt,ov/2):ov};
-  };
-  const input = dev('n',half,1), tail = mid-input.gs, rows = [['Itail',tail-0.1]]; // the tail transistor needs about 0.1 V
+function icOtaBias(s,type,id,g){
+  const {ota:o,values:p,ekv} = s, K = 273.15+p.temp, nvt = ekv.n*KB*K/QE, pre = icNodePresets[s.node], weak = s.deviceModel==='ekv';
+  const k = (type==='n'?p.kn:p.kp)*(K/298.15)**(-p.exponent), ov = Math.sqrt(2*id*o['l'+g]/(k*o['w'+g]));
+  const vth = (type==='n'?p.vtn:p.vtp) - (pre?.tcv?.[type==='n'?0:1]||0)*(p.temp-25);
+  return {gs:vth+(weak?2*nvt*Math.log(Math.expm1(ov/(2*nvt))):ov), sat:weak?2*Math.hypot(nvt,ov/2):ov};
+}
+// VDS given to the device behind a cascode: its nominal saturation voltage plus 0.1 V.
+function icOtaLift(s,type,id,g){ return +(icOtaBias(s.nominal||s,type,id,g).sat+0.1).toFixed(3); }
+function icOtaHeadroom(s){
+  const o = s.ota, vdd = s.values.vdd, half = o.itail/2, mid = vdd/2, fold = o.topo==='folded', body = icNodePresets[s.node]?.body||0;
+  const dev = (type,id,g) => icOtaBias(s,type,id,g);
+  const input = dev('n',half,1), tail = (mid-input.gs)/(1+body), rows = [['Itail',tail-0.1]]; // the tail transistor needs about 0.1 V
   if(o.topo==='miller'){
     const load = dev('p',half,1), out = dev('p',o.i2,2);
     rows.push(['M1',vdd-load.gs-tail-input.sat],['M2',vdd-out.gs-tail-input.sat],['M4',out.gs-load.sat],['M5',mid-out.sat]);
   }else if(fold){
-    const src = dev('p',o.i2+half,2), casc = dev('p',o.i2,2), load = dev('n',o.i2,1), fn = vdd-drop*src.ov+casc.ov, mn = (drop-1)*load.ov;
-    rows.push(['M1',fn-tail-input.sat],['M5',fn-load.gs-casc.sat],['M6',fn-mid-casc.sat],['M9',load.gs-mn-load.sat],['M10',mid-mn-load.sat]);
+    const src = dev('p',o.i2+half,2), casc = dev('p',o.i2,2), load = dev('n',o.i2,1);
+    const up = icOtaLift(s,'p',o.i2+half,2), mn = icOtaLift(s,'n',o.i2,1), fn = vdd-up;
+    rows.push(['M1',fn-tail-input.sat],['M3',up-src.sat],['M5',fn-load.gs-casc.sat],['M6',fn-mid-casc.sat],['M7',mn-load.sat],['M9',load.gs-mn-load.sat],['M10',mid-mn-load.sat]);
   }else{
-    const load = dev('p',half,2), s1 = vdd*0.62-input.gs, p1 = vdd-(drop-1)*load.ov, d1 = vdd-load.gs;
-    rows.push(['M1',s1-tail-input.sat],['M3',d1-s1-input.sat],['M4',mid-s1-input.sat],['M5',p1-d1-load.sat],['M6',p1-mid-load.sat]);
+    const load = dev('p',half,2), s1 = (vdd*0.62-input.gs)/(1+body), up = icOtaLift(s,'p',half,2), p1 = vdd-up, d1 = vdd-load.gs;
+    rows.push(['M1',s1-tail-input.sat],['M3',d1-s1-input.sat],['M4',mid-s1-input.sat],['M5',p1-d1-load.sat],['M6',p1-mid-load.sat],['M7',up-load.sat]);
   }
   const worst = rows.reduce((a,b)=>b[1]<a[1]?b:a);
   return [worst[1],worst[0]];
@@ -10644,7 +10654,7 @@ function icEvaluateOta(s){
   const poles = {fp2Mhz,fp3Mhz,fzMhz,fmMhz,fcMhz};
   let lo = gbp*1e-3, hi = gbp*1e3;
   for(let i=0;i<40;i++){ const f = Math.sqrt(lo*hi); if(gbp*icOtaShape(poles,f)[0] > f) lo = f; else hi = f; }
-  const gbwMhz = Math.sqrt(lo*hi), pmDeg = 90 + icOtaShape(poles,gbwMhz)[1];
+  const gbwMhz = Math.sqrt(lo*hi), pmDeg = 180 - Math.atan(gbwMhz*1000/fp1Khz)*180/Math.PI + icOtaShape(poles,gbwMhz)[1];
   // 3-sigma input offset (Pelgrom) + integrated thermal/flicker noise
   const sigVth = ek.avt / Math.sqrt(o.w1 * o.l1); // mV
   const sigBeta = (ek.abeta / 100) / Math.sqrt(o.w1 * o.l1);
@@ -10653,7 +10663,7 @@ function icEvaluateOta(s){
   const sv1fAt1 = 2 * (ek.kf * 1e-24) / ((ek.cox * 1e-15) * o.w1 * o.l1); // V²
   const fMax = Math.max(1e3, gbp * 1e6 * (Math.PI/2)); // a second pole peaks the response but leaves this unchanged
   const noiseVrms = Math.sqrt(svTh * fMax + sv1fAt1 * Math.log(Math.max(2, fMax / Math.max(1, ek.fmin))));
-  const [headMargin,headAt] = icOtaHeadroom(s,kn,kp,vt);
+  const [headMargin,headAt] = icOtaHeadroom(s);
   return {av0,gainDb,gbwMhz,fp1Khz,...poles,pmDeg,srVus,powerUw,gm1,ro1,routK,sigVos3Mv:3*sigVosMv,noiseUv:noiseVrms*1e6,headMargin,headAt};
 }
 function icEvaluateNoiseMismatch(s){
@@ -10763,13 +10773,13 @@ function icReferenceDeck(s,circuit){
     'Vdd vdd 0 {VDD}\n.temp '+p.temp+'\n\n';
   if(circuit==='ota'){
     // Replica bias on its own supply, so it tracks every corner but is not counted as amplifier power.
-    // Six times the length leaves the device behind each cascode about 1.4 overdrives of VDS.
-    const pBias = (n,net,ua,k) => 'Ib'+n+' '+net+' 0 '+ua+'u\nMB'+n+' '+net+' '+net+' vddb vddb pch w='+o.w2+'u l='+(+(o.l2*k).toPrecision(4))+'u\n';
+    // Each cascode gate comes from a same-size device whose source is lifted to the VDS wanted behind the cascode.
+    const pBias = (n,net,ua,lift) => 'Vs'+n+' vddb sb'+n+' '+lift+'\nIb'+n+' '+net+' 0 '+ua+'u\nMB'+n+' '+net+' '+net+' sb'+n+' vddb pch w='+o.w2+'u l='+o.l2+'u\n';
     if(o.topo==='telescopic'||o.topo==='telescope'){
       const vbn = (p.vdd*0.62).toFixed(3);
       return hdr+'* Telescopic cascode OTA testbench\n'+
         'Vcm vcm 0 '+(p.vdd/2).toFixed(3)+'\nVin inp vcm dc 0 ac 1\nVref inn vcm dc 0\n'+
-        'Vbn vbn 0 '+vbn+'\nVddb vddb 0 {VDD}\n'+pBias(1,'vbp',o.itail/2,6)+
+        'Vbn vbn 0 '+vbn+'\nVddb vddb 0 {VDD}\n'+pBias(1,'vbp',o.itail/2,icOtaLift(s,'p',o.itail/2,2))+
         'Itail ntail 0 '+(o.itail)+'u\n'+
         'M1 s1 inp ntail 0 nch w='+o.w1+'u l='+o.l1+'u\n'+
         'M2 s2 inn ntail 0 nch w='+o.w1+'u l='+o.l1+'u\n'+
@@ -10786,8 +10796,10 @@ function icReferenceDeck(s,circuit){
       const isrc = +(o.i2+o.itail/2).toPrecision(6);
       return hdr+'* Folded-cascode OTA testbench\n'+
         'Vcm vcm 0 '+(p.vdd/2).toFixed(3)+'\nVin inp vcm dc 0 ac 1\nVref inn vcm dc 0\n'+
-        'Vddb vddb 0 {VDD}\n'+pBias(1,'vbp',isrc,1)+pBias(2,'vbc',isrc,6)+
-        'Ib3 vddb vbn '+o.i2+'u\nMB3 vbn vbn 0 0 nch w='+o.w1+'u l='+(+(o.l1*6).toPrecision(4))+'u\n'+
+        'Vddb vddb 0 {VDD}\n'+pBias(2,'vbc',o.i2,icOtaLift(s,'p',isrc,2))+
+        '* MB1 and MB4 copy M3 and M5, so the mirror sees the same VDS on both sides\n'+
+        'Ib1 nb1 0 '+o.itail/2+'u\nIb4 vbp 0 '+o.i2+'u\nMB1 nb1 vbp vddb vddb pch w='+o.w2+'u l='+o.l2+'u\nMB4 vbp vbc nb1 vddb pch w='+o.w2+'u l='+o.l2+'u\n'+
+        'Vs3 sb3 0 '+icOtaLift(s,'n',o.i2,1)+'\nIb3 vddb vbn '+o.i2+'u\nMB3 vbn vbn sb3 0 nch w='+o.w1+'u l='+o.l1+'u\n'+
         'Itail ntail 0 '+(o.itail)+'u\n'+
         'M1 fn1 inp ntail 0 nch w='+o.w1+'u l='+o.l1+'u\n'+
         'M2 fn2 inn ntail 0 nch w='+o.w1+'u l='+o.l1+'u\n'+
@@ -10810,8 +10822,8 @@ function icReferenceDeck(s,circuit){
       'M3 d1 d1 vdd vdd pch1 w='+o.w1+'u l='+o.l1+'u\n'+
       'M4 d2 d1 vdd vdd pch1 w='+o.w1+'u l='+o.l1+'u\n'+
       'M5 out d2 vdd vdd pch w='+o.w2+'u l='+o.l2+'u\n'+
-      '* Rz is never exported as zero, which ngspice cannot solve\n* Ro2 is the output resistance of the transistor that will supply I2\n'+
-      'I2 out 0 '+(o.i2)+'u\nRo2 out 0 '+(1000/Math.max(1e-6,lam(o.l2)*o.i2)).toPrecision(5)+'k\n'+
+      '* Rz is never exported as zero, which ngspice cannot solve\n* Ro2 is the output resistance of the transistor that will supply I2. It returns to mid-supply, so it draws no DC power\n'+
+      'I2 out 0 '+(o.i2)+'u\nRo2 out vcm '+(1000/Math.max(1e-6,lam(o.l2)*o.i2)).toPrecision(5)+'k\n'+
       'Rz d2 nz '+Math.max(1e-4,o.rz)+'k\nCc nz out '+o.cc+'p\nCl out 0 '+o.cl+'p\n\n'+
       '.op\n.ac dec 20 10 1g\n.noise v(out) Vin dec 20 10 100meg\n.end\n';
   }

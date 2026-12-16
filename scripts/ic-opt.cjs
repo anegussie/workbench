@@ -12,7 +12,7 @@ function optimizeContinuous(ctx, s) {
   // Bounds in log-space for [w1, l1, w2, l2, itail, i2, cc, rz]
   const keys = fold ? ['w1', 'l1', 'w2', 'l2', 'itail', 'i2'] : ['w1', 'l1', 'w2', 'l2', 'itail', 'i2', 'cc', 'rz'];
   const bounds = {
-    w1: [1, 150], l1: [minL, 2.5], w2: [1, 150], l2: [minL, 2.5],
+    w1: [1, 300], l1: [minL, 2.5], w2: [1, 300], l2: [minL, 2.5],
     itail: [20, 450], i2: [20, 450], cc: [0.4, 8], rz: [0.1, 6]
   };
   const clamp = (k, v) => Math.max(bounds[k][0], Math.min(bounds[k][1], v));
@@ -24,19 +24,16 @@ function optimizeContinuous(ctx, s) {
   };
 
   function score(ota) {
-    let gap = 0;
+    const nom = ctx.icEvaluateOta({ ...s, ota }), worst = specs.map(() => 0);
     for (const cs of cases) {
       const r = ctx.icEvaluateOta({ ...cs, ota });
-      for (const [, k, t, , d = 1] of specs) {
-        gap = Math.max(gap, d * (t - r[k]) / Math.max(0.1, t));
-      }
+      specs.forEach(([, k, t, , d = 1], i) => { worst[i] = Math.max(worst[i], d * (t - r[k]) / Math.max(0.1, t)); });
     }
-    const nom = ctx.icEvaluateOta({ ...s, ota });
-    const pen = Math.max(0, nom.noiseUv / (o.targetNoise || 100) - 1, nom.sigVos3Mv / (o.targetOffset || 5) - 1);
-    const totalGap = Math.max(gap, pen);
-    // Objective: eliminate any spec miss with a small safety buffer, then minimize power.
-    const obj = totalGap > 0 ? 1e4 * totalGap + nom.powerUw / 1e4 : nom.powerUw;
-    return { ota, gap: totalGap < 5e-4 ? 0 : totalGap, power: nom.powerUw, obj };
+    worst.push(Math.max(0, nom.noiseUv / (o.targetNoise || 100) - 1), Math.max(0, nom.sigVos3Mv / (o.targetOffset || 5) - 1));
+    const totalGap = Math.max(...worst), miss = worst.reduce((a, b) => a + b);
+    // Objective: remove every spec miss (summed, so progress on one counts while another is worse), then minimize power.
+    const obj = miss > 0 ? 1e6 * (1 + miss) : nom.powerUw; // any miss ranks below every passing design
+    return { ota, gap: totalGap, power: nom.powerUw, obj };
   }
 
   // Stage 1: Seed with analytical grid + 320 deterministic quasi-random global samples

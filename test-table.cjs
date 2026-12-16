@@ -1869,7 +1869,7 @@ suite('IC design models and workspace', async () => {
         mag.includes('magic::gencell sky130_fd_pr__nfet_01v8') && mag.includes('ext2spice lvs') &&
         lvs.includes('netgen -batch lvs') && sh.includes('ngspice -b ota-stb.cir') &&
         pdkSch.includes('sky130_fd_pr/nfet_01v8.sym') && pdkSch.includes('nf=') &&
-        otaLut.gm1!==otaSq.gm1 && otaL1.ro1>otaSq.ro1 && otaPar.pmDeg<otaSq.pmDeg &&
+        otaLut.gm1!==otaSq.gm1 && otaL1.ro1>otaSq.ro1 && otaPar.pmDeg<icEvaluateOta(s).pmDeg &&
         noise.noiseVrms>0 && op.length===1 && op[0].name==='M1' && op[0].id>0 &&
         aged.values.vtn>s.values.vtn && aged.values.kn<s.values.kn && mosOk;
     }));
@@ -9273,7 +9273,7 @@ suite('chip design flow: start screen, stages, specs, evidence, history', async 
     check('and carries into the OTA Designer', (await page.innerText('#icInspector')).startsWith('M2'));
 
     const badge = () => page.evaluate(() => { icGoto('specs'); return [...document.querySelectorAll('#icCustom tbody tr')].slice(0, 2).map(r => r.lastElementChild.innerText.trim() + (r.querySelector('.pb-badge').classList.contains('est') ? '*' : '')).join('|'); });
-    check('an estimate is labelled and styled as one', /Est\. pass\*\|.*Est\. pass\*$/.test(await badge()), await badge());
+    check('an estimate is labelled and styled as one', /^\W*Est\. (pass|marginal|fail)\*\|\W*Est\. (pass|marginal|fail)\*$/.test(await badge()), await badge());
     const est = await page.evaluate(() => getComputedStyle(document.querySelector('.pb-badge.est')).borderStyle + getComputedStyle(document.querySelector('.pb-badge.est')).backgroundColor);
     check('estimate badges are dashed and unfilled', est === 'dashedrgba(0, 0, 0, 0)', est);
     const sim = (gain) => page.evaluate(gain => icStoreRun(icState, { design: icDesignKey(icState), sources: {}, stb: { log: true, head: ['frequency', 'gain_db'], rows: [[10, gain]], unity: 9e7, pm: 70 } }), gain);
@@ -9391,6 +9391,19 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
       const s = structuredClone(icState); Object.assign(s.ota, { topo: 'telescopic', w1: 150, l1: 0.69, w2: 2.55, l2: 1.45, itail: 66, i2: 21 });
       const c = icCheckAll(s).checks.find(c => c.key === 'headMargin');
       return c.status === 'fail' && /^M[56] has the least room/.test(c.hint);
+    }));
+    check('SKY130 sizing reaches every limit at all corners from the default design', await page.evaluate(() => {
+      const s = icSkyOtaPreset(), best = icOptimize(s), kept = icCheckAll({ ...s, ota: best.ota }).checks.filter(c => c.key);
+      return best.gap === 0 && kept.length >= 5 && kept.every(c => c.status !== 'fail') && icParetoOta(s).front.some(p => p.pass);
+    }));
+    check('devices wider than the foundry limit are exported in parallel', await page.evaluate(() => {
+      const s = icSkyOtaPreset(); s.ota.w1 = 250;
+      return /^XM1 .* W=83\.3333 L=0\.5 m=3$/m.test(icPdkSpiceTb(s, 'ota')) && /^XM5 .* W=48 L=0\.5$/m.test(icPdkSpiceTb(s, 'ota')) && /W=83\.3333 nf=\d+ mult=3/.test(icXschemExport(s, 'ota', true));
+    }));
+    check('cascode bias leaves the device behind it 0.1 V past saturation, and corners keep the nominal bias', await page.evaluate(() => {
+      const s = icSkyOtaPreset(); s.ota.topo = 'folded';
+      const lift = x => +icReferenceDeck(x, 'ota').match(/^Vs3 sb3 0 (\S+)$/m)[1], cold = icApplyCorner(s, icLegacyCorners(s)[2]);
+      return Math.abs(lift(s) - icOtaBias(s, 'n', s.ota.i2, 1).sat - 0.1) < 1e-3 && lift(cold) === lift(s);
     }));
     check('each Miller length gets its own lambda, and every export still recognises the devices', await page.evaluate(() => {
       const s = structuredClone(icState); Object.assign(s.ota, { topo: 'miller', l1: 0.3, l2: 0.8 }); s.node = 'sky130'; s.kit = null;
