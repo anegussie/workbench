@@ -154,7 +154,7 @@ const projectFiles=(()=>{
           if(![design,pvtDesign,pvtFp].every(value=>value==null||
             (typeof value==='string'&&value.length<=1000000))) invalid();
           if(pvt!=null&&(!Array.isArray(pvt)||!pvt.every(row=>row&&typeof row.corner==='string'&&
-            isNum(row.vdd)&&isNum(row.temp)&&[row.gain,row.ugf].every(value=>value==null||isNum(value))))) invalid();
+            isNum(row.vdd)&&isNum(row.temp)&&Object.keys(icPvtMetrics).map(k=>row[k]).every(value=>value==null||isNum(value))))) invalid();
           check(results);
         }
         p[prop]=validate(p[prop]);
@@ -267,8 +267,8 @@ const projectFiles=(()=>{
   const metrics={
     otaGain:['ic','ota','OTA worst-case gain','dB','gainDb','gain'],
     otaUgf:['ic','ota','OTA worst-case UGF','MHz','gbwMhz','ugf'],
-    otaPm:['ic','ota','OTA worst-case phase margin','°','pmDeg'],
-    otaPower:['ic','ota','OTA worst-case power','µW','powerUw'],
+    otaPm:['ic','ota','OTA worst-case phase margin','°','pmDeg','pm'],
+    otaPower:['ic','ota','OTA worst-case power','µW','powerUw','power'],
     cpuClock:['cpu','dashboard','CPU clock limit','MHz',m=>m.cpu?.fmaxMhz],
     cpuPower:['cpu','dashboard','CPU power','mW',m=>m.cpu?.totalMw],
     cpuArea:['cpu','dashboard','CPU area','mm²',m=>m.cpu?.totalAreaMm2],
@@ -331,8 +331,7 @@ const projectFiles=(()=>{
     const detail=completed+'/'+expected+' cases'+(unexpected?' · '+unexpected+' unexpected':'')+
       (duplicates?' · '+duplicates+' duplicate '+(duplicates===1?'record':'records'):'');
     if(completed!==expected||unexpected||duplicates) return {status:'Incomplete',detail,runs:provenance('Incomplete')};
-    const worst=key=>run.pvt.reduce((a,b)=>b[key]<a[key]?b:a);
-    return {status:'Simulated',detail,runs:provenance('Simulated'),cases:run.pvt,gain:worst('gain'),ugf:worst('ugf')};
+    return {status:'Simulated',detail,runs:provenance('Simulated'),cases:run.pvt};
   }
   function verify(snap){
     const {data}=snap, scope=snap.scope??allDomains;
@@ -477,13 +476,12 @@ const projectFiles=(()=>{
   function evidenceTable(pvt){
     if(!pvt) return '';
     const rows=[['OTA PVT coverage',pvt.status,pvt.detail]];
-    for(const key of ['gain','ugf']){
-      const min=pvt[key];
-      if(min) rows.push([key==='gain'?'PVT minimum gain':'PVT minimum UGF',pvt.status,
-        icFmt(min[key])+(key==='gain'?' dB':' MHz')+' · '+icCondition({...min,name:min.corner})]);
+    if(pvt.cases) for(const [key,[,label,unit]] of Object.entries(icPvtMetrics)){
+      const worst=icPvtWorst(pvt.cases,key);
+      rows.push(['PVT worst '+label,pvt.status,icFmt(worst[key])+' '+unit+' · '+icCondition({...worst,name:worst.corner})]);
     }
     return icTable(['Simulation evidence','Status','Coverage, result or provenance'],rows.concat(pvt.runs))+
-      '<p>Imported PVT logs are associated with the configuration at import. Supported PVT measurements are DC gain and unity-gain frequency.</p>';
+      '<p>Imported PVT logs are associated with the configuration at import. Supported PVT measurements are DC gain, unity-gain frequency, phase margin and power.</p>';
   }
   function verificationTable(checks,links=false,offset=0){
     const rows=checks.map(({tab,task,name,calc,target,status,basis},i)=>{

@@ -641,12 +641,13 @@ function icSpiceNetlist(s,circuit){
   const noiseCmd=circuit==='ota'?['noise v(out) Vin dec 20 10 100meg','setplot noise1','wrdata ic-noise.txt inoise_spectrum onoise_spectrum']:[];
   return deck.replace(/\.end\s*$/,['.control','set wr_singlescale','set wr_vecnames','op',...opCmd,sweep,...traces,...noiseCmd,'quit','.endc','.end',''].join('\n'));
 }
+// Loop gain with the feedback closed at DC, so every corner keeps a valid operating point.
+function icLoopProbe(s){ return ['folded','telescopic','telescope'].includes(s.ota.topo)?'-v(out)/v(inn)':'-v(out)/v(inp)'; }
 function icOtaStbDeck(s){
   const base=icReferenceDeck(s,'ota'), s1=['folded','telescopic','telescope'].includes(s.ota.topo);
   const fb=s1?'Vref inp vcm dc 0\nLfb out inn 1e6\nCinj inn acsrc 1e6\nVac acsrc 0 ac 1':'Vref inn vcm dc 0\nLfb out inp 1e6\nCinj inp acsrc 1e6\nVac acsrc 0 ac 1';
-  const probe=s1?'-v(out)/v(inn)':'-v(out)/v(inp)';
   return '* Closed-loop DC-feedback AC stability (STB) testbench\n'+
-    base.replace(/^Vin .*\nVref .*$/m,fb).replace(/\.end\s*$/,'.control\nset wr_singlescale\nset wr_vecnames\nop\n'+icOpCommands(base).join('\n')+'\nac dec 20 10 1g\nlet loop_t = '+probe+'\nlet gain_db = db(loop_t)\nlet phase_deg = 180/pi*ph(loop_t)\nwrdata ic-stb.txt gain_db phase_deg\nquit\n.endc\n.end\n');
+    base.replace(/^Vin .*\nVref .*$/m,fb).replace(/\.end\s*$/,'.control\nset wr_singlescale\nset wr_vecnames\nop\n'+icOpCommands(base).join('\n')+'\nac dec 20 10 1g\nlet loop_t = '+icLoopProbe(s)+'\nlet gain_db = db(loop_t)\nlet phase_deg = 180/pi*ph(loop_t)\nwrdata ic-stb.txt gain_db phase_deg\nquit\n.endc\n.end\n');
 }
 function icOtaStepDeck(s){
   const base=icReferenceDeck(s,'ota'), v0=(s.values.vdd/2-0.05).toFixed(3), v1=(s.values.vdd/2+0.05).toFixed(3), s1=['folded','telescopic','telescope'].includes(s.ota.topo);
@@ -654,22 +655,33 @@ function icOtaStepDeck(s){
   return '* Unity-gain OTA large-signal step settling testbench\n'+
     base.replace(/^Vcm .*\nVin .*\nVref .*$/m,stim).replace(/\.end\s*$/,'.control\nset wr_singlescale\nset wr_vecnames\ntran 100p 200n\nlet v_in = v('+(s1?'inp':'inn')+')\nlet v_out = v(out)\nwrdata ic-step.txt v_in v_out\nquit\n.endc\n.end\n');
 }
+// What a corner sweep measures: row field -> [spec key, label, unit, sign of a better value].
+const icPvtMetrics={gain:['gainDb','DC gain','dB',1],ugf:['gbwMhz','UGF','MHz',1],pm:['pmDeg','Phase margin','°',1],power:['powerUw','Power','µW',-1]};
+function icPvtWorst(rows,key){
+  const sign=icPvtMetrics[key][3],seen=rows.filter(r=>Number.isFinite(r[key]));
+  return seen.length?seen.reduce((a,b)=>sign*b[key]<sign*a[key]?b:a):null;
+}
+// Every case is the deck of icApplyCorner, the same model the estimates use, so supplies, the bias
+// voltages derived from them and both device models move together. ngspice applies only the first
+// value on an altermod line, hence one line per model parameter.
 function icPvtSpiceTb(s,circuit='ota'){
-  const base=icReferenceDeck(s,circuit), c=s.corners, p=s.values, d=c.vddTol/100;
-  const uniq=a=>[...new Map(a.map(v=>[+v.toPrecision(10),+v])).values()];
-  const vList=uniq([p.vdd,p.vdd*(1-d),p.vdd*(1+d)]);
-  const tList=uniq([p.temp,c.tMin,c.tMax]);
-  const ac=['ota','pair'].includes(circuit), out=circuit==='pair'?'v(out2)':'v(out)';
-  const corners=icLegacyCorners(s).map(cn=>{
-    const vn=+(p.vtn+cn.dvtn+(c.ageVth||0)/1000).toPrecision(4), vp=+(p.vtp+cn.dvtp+(c.ageVth||0)/1000).toPrecision(4);
-    const kn=(p.kn*cn.mkn*(1-(c.ageMu||0)/100)*1e-6).toExponential(3), kp=(p.kp*cn.mkp*(1-(c.ageMu||0)/100)*1e-6).toExponential(3);
-    return '* Corner '+cn.name+'\naltermod nch vto='+vn+' kp='+kn+'\naltermod pch vto=-'+vp+' kp='+kp+'\n'+
-      'foreach v_sup '+vList.join(' ')+'\n  alter Vdd = $v_sup\n  foreach t_cur '+tList.join(' ')+'\n    set temp = $t_cur\n    op\n'+
-      (ac?'    ac dec 10 10 1g\n    meas ac dc_gain max vdb('+out.slice(2,-1)+')\n    meas ac ugf when vdb('+out.slice(2,-1)+')=0 fall=1\n':'    dc Vd 0 $v_sup 0.1\n')+
-      '    echo "PVT '+cn.name+' VDD=$v_sup TEMP=$t_cur DESIGN='+icFingerprint(s)+'"\n  end\nend';
-  }).join('\n');
-  return '* 45-Corner PVT Sweep ('+circuit+') · DESIGN-FINGERPRINT: '+icFingerprint(s)+' · aging ΔVth='+(c.ageVth||0)+'mV Δμ='+(c.ageMu||0)+'%\n'+
-    base.replace(/\.end\s*$/,'.control\n'+corners+'\nquit\n.endc\n.end\n');
+  const ota=circuit==='ota',fp=icFingerprint(s),c=s.corners;
+  const deck=x=>(ota?icOtaStbDeck(x):icReferenceDeck(x,circuit)).replace(/^\.control$[\s\S]*?^\.endc\n/m,'');
+  const measure=ota?['let power_uw = -v(vdd)*i(vdd)*1e6','print power_uw','ac dec 20 10 1g',
+      'let loop_t = '+icLoopProbe(s),'let gain_db = db(loop_t)','let phase_deg = 180/pi*cph(loop_t)',
+      'meas ac dc_gain find gain_db at=10','meas ac ugf when gain_db=0 fall=1','meas ac phase_ugf find phase_deg when gain_db=0 fall=1']:
+    circuit==='pair'?['ac dec 10 10 1g','meas ac dc_gain max vdb(out2)','meas ac ugf when vdb(out2)=0 fall=1']:
+    circuit==='wire'?['tran 1p 1n']:['dc Vd 0 {VDD} 0.1'];
+  const cases=icCornerList(s).map(cn=>{
+    const x=deck(icApplyCorner(s,cn));
+    return ['* '+cn.name+' '+cn.vdd+' V '+cn.temp+' C',
+      ...[...x.matchAll(/^\.model (\w+) \w+ \(level=1 vto=(\S+) kp=(\S+)/gm)].filter(m=>x.includes(' '+m[1]+' w=')).flatMap(m=>['altermod '+m[1]+' vto='+m[2],'altermod '+m[1]+' kp='+m[3]]),
+      ...[...x.matchAll(/^(V\w+) \S+ \S+ ([\d.]+|\{VDD\})$/gm)].map(m=>'alter '+m[1]+' = '+m[2]),
+      'set temp = '+cn.temp,'op',...measure,
+      'echo "PVT '+cn.name+' VDD='+cn.vdd+' TEMP='+cn.temp+' DESIGN='+fp+'"','destroy all'].join('\n').replaceAll('{VDD}',cn.vdd);
+  });
+  return '* '+cases.length+'-Corner PVT Sweep ('+circuit+') · DESIGN-FINGERPRINT: '+fp+' · aging ΔVth='+(c.ageVth||0)+'mV Δμ='+(c.ageMu||0)+'%\n'+
+    deck(s).replace(/\.end\s*$/,'.control\n'+cases.join('\n')+'\nquit\n.endc\n.end\n');
 }
 function icPdkSpiceTb(s,circuit='mos'){
   const kits={
@@ -727,13 +739,17 @@ const icImported=new WeakMap();
 function icDesignKey(s){
   return JSON.stringify([s.meta.id,s.meta.rev,s.node??'',s.deviceModel,s.kit,!!s.ota.parasitics,icReferenceDeck(s,'ota')]);
 }
+function icHash(value){
+  const t=JSON.stringify(value); let h=0x811c9dc5;
+  for(let i=0;i<t.length;i++){ h^=t.charCodeAt(i); h=Math.imul(h,0x01000193); }
+  return (h>>>0).toString(16).padStart(8,'0');
+}
 // Short content hash of the design deck, embedded in generated PVT logs so an
 // imported log can be attributed to the design that produced it. Logs without
 // a matching fingerprint are unverifiable and never count as current.
 function icFingerprint(s){
-  const t=icDesignKey(s);let h=0x811c9dc5;
-  for(let i=0;i<t.length;i++){h^=t.charCodeAt(i);h=Math.imul(h,0x01000193)}
-  return (h>>>0).toString(16).padStart(8,'0');
+  // "pvt2": logs from earlier decks never varied KP or the bias voltages, so they must not match.
+  return icHash([icDesignKey(s),'pvt2']);
 }
 function icPvtFingerprint(rows){
   if(!Array.isArray(rows)||!rows.length)return null;
@@ -741,17 +757,17 @@ function icPvtFingerprint(rows){
   return fps.size===1&&!fps.has(false)?[...fps][0]:null;
 }
 function icPvtDesignKey(s){
-  return JSON.stringify([icDesignKey(s),icPvtSpiceTb(s)]);
+  return JSON.stringify([icDesignKey(s),icHash(icPvtSpiceTb(s))]);
 }
 function icPvtCoverage(s,rows){
   const key=({corner,vdd,temp})=>JSON.stringify([corner,+vdd.toPrecision(4),temp]);
   const expected=new Set(icCornerList(s).map(c=>key({...c,corner:c.name})));
-  const complete=new Set(rows.filter(r=>Number.isFinite(r.gain)&&Number.isFinite(r.ugf)).map(key));
+  const complete=new Set(rows.filter(r=>Object.keys(icPvtMetrics).every(k=>Number.isFinite(r[k]))).map(key));
   const observed=new Set(rows.map(key));
   // Identical repeats (e.g. a zero supply tolerance in an older deck) are not
   // conflicts; only a repeated corner with differing results is a duplicate.
   const byKey=new Map();
-  for(const r of rows){const k=key(r);if(!byKey.has(k))byKey.set(k,new Set());byKey.get(k).add(JSON.stringify([r.gain,r.ugf]))}
+  for(const r of rows){const k=key(r);if(!byKey.has(k))byKey.set(k,new Set());byKey.get(k).add(JSON.stringify(Object.keys(icPvtMetrics).map(m=>r[m])))}
   const duplicates=[...byKey.values()].filter(v=>v.size>1).length;
   return {expected:expected.size,completed:[...expected].filter(c=>complete.has(c)).length,
     unexpected:[...observed].filter(c=>!expected.has(c)).length,duplicates};
@@ -926,12 +942,16 @@ function icSignoffBundleSh(s){
 function icParsePvt(text){
   const rows=[]; let cur={};
   for(const line of text.split(/\r?\n/)){
-    const g=line.match(/dc_gain\s*=\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)/i);
-    if(g) cur.gain=+g[1];
-    const u=line.match(/ugf\s*=\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)/i);
-    if(u) cur.ugf=+u[1]/1e6;
+    const m=line.match(/^\s*(dc_gain|ugf|phase_ugf|power_uw)\s*=\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)/i);
+    if(m){
+      const k=m[1].toLowerCase(), v=+m[2];
+      if(k==='dc_gain') cur.gain=v;
+      else if(k==='ugf') cur.ugf=v/1e6;
+      else if(k==='power_uw') cur.power=v;
+      else{ const pm=((180+v)%360+360)%360; cur.pm=pm>180?pm-360:pm; }
+    }
     const p=line.match(/^PVT\s+(\S+)\s+VDD=([+-]?[\d.eE+-]+)\s+TEMP=([+-]?[\d.eE+-]+)(?:\s+DESIGN=([0-9a-f]+))?/);
-    if(p){ rows.push({corner:p[1],vdd:+p[2],temp:+p[3],gain:cur.gain??null,ugf:cur.ugf??null,...(p[4]?{fp:p[4]}:{})}); cur={}; }
+    if(p){ rows.push({corner:p[1],vdd:+p[2],temp:+p[3],gain:null,ugf:null,pm:null,power:null,...cur,...(p[4]?{fp:p[4]}:{})}); cur={}; }
   }
   if(!rows.length) throw Error('No PVT records found. Export Multi-corner PVT (.cir) and run ngspice -b pvt.cir > pvt.log.');
   return rows;
@@ -1218,8 +1238,8 @@ function icPlot(node,trace,col,overlay=null){
 function icResultPanel(box,s){
   const store=icCurrentResults(s)||{};
   box.innerHTML='<div class="pb-split"><section class="ic-box"><h3>Simulator trace, .op, PVT &amp; parasitics</h3><p>Open ic-ac.txt, ic-stb.txt, ic-step.txt, ic-noise.txt, CSV, .op log, 45-corner PVT log, or Magic ext2spice parasitics.</p>'+
-    '<div class="ic-actions"><select id="icStage" aria-label="Simulation stage"><option>Simulated</option><option>Post-layout</option></select><button id="icWaveLoad">Open trace</button><input id="icWaveFile" type="file" hidden><button id="icWave2Load">Compare 2nd</button><input id="icWave2File" type="file" hidden><button id="icOpLoad">Open .op log</button><input id="icOpFile" type="file" hidden><button id="icPvtLoad">Open PVT log</button><input id="icPvtFile" type="file" hidden><button id="icParLoad">Open R/C .spice</button><input id="icParFile" type="file" hidden><button id="icRunBridge">Run local ngspice</button><button id="icGetDeck">Testbenches →</button></div><div id="icTrace"></div><div id="icOpBox"></div><div id="icPvtBox"></div><div id="icParBox"></div></section>'+
-    '<section class="ic-box"><h3>OpenSTA timing paths</h3><p>Load a report_checks text report. Choose the report time unit. Negative slack is a violation.</p><div class="ic-actions"><select id="icStaUnits" aria-label="Report time unit"><option>ns</option><option>ps</option></select><button id="icStaLoad">Open timing report</button><input id="icStaFile" type="file" hidden></div><div id="icPaths"></div></section></div><p role="status" id="icResultStatus"></p>';
+    '<div class="ic-actions"><select id="icStage" aria-label="Simulation stage"><option>Simulated</option><option>Post-layout</option></select><button id="icWaveLoad">Open trace</button><input id="icWaveFile" type="file" hidden><button id="icWave2Load">Compare 2nd</button><input id="icWave2File" type="file" hidden><button id="icOpLoad">Open .op log</button><input id="icOpFile" type="file" hidden><button id="icPvtLoad">Open PVT log</button><input id="icPvtFile" type="file" hidden><button id="icParLoad">Open R/C .spice</button><input id="icParFile" type="file" hidden><button id="icRunBridge">Run local ngspice</button><button id="icGetDeck">Testbenches →</button></div><div id="icTrace"></div><div id="icOpBox"></div><div id="icParBox"></div></section>'+
+    '<section class="ic-box"><h3>OpenSTA timing paths</h3><p>Load a report_checks text report. Choose the report time unit. Negative slack is a violation.</p><div class="ic-actions"><select id="icStaUnits" aria-label="Report time unit"><option>ns</option><option>ps</option></select><button id="icStaLoad">Open timing report</button><input id="icStaFile" type="file" hidden></div><div id="icPaths"></div></section></div><section class="ic-box" id="icPvtBox" hidden></section><p role="status" id="icResultStatus"></p>';
   ui('icGetDeck').onclick=()=>icGoto('spice');
   ui('icTrace').insertAdjacentHTML('beforebegin','<div id="icResultInfo">'+icRunInfo(s)+'</div>');
   const bind=()=>icBindRun(s,ui('icRunBridge'),ui('icResultStatus'),()=>icResultPanel(box,s));
@@ -1281,15 +1301,17 @@ function icResultPanel(box,s){
     }
     ui('icOpBox').innerHTML='';
     if(store.op) icAttachSimOp(ui('icOpBox'),s);
+    ui('icPvtBox').hidden=!store.pvt;
     if(store.pvt){
-      const pr=store.pvt, gains=pr.filter(x=>x.gain!=null), ugfs=pr.filter(x=>x.ugf!=null);
-      const minG=gains.length?gains.reduce((a,b)=>b.gain<a.gain?b:a):null, minU=ugfs.length?ugfs.reduce((a,b)=>b.ugf<a.ugf?b:a):null;
+      const pr=store.pvt, metrics=Object.entries(icPvtMetrics);
+      const worst=metrics.map(([k,[,label,unit]])=>[k,label,unit,icPvtWorst(pr,k)]).filter(x=>x[3]);
       const coverage=icPvtCoverage(s,pr);
       const fp=icPvtFingerprint(pr);
       const status=fp!==icFingerprint(s)?'Unverified · log fingerprint '+(fp?'does not match this design':'missing (regenerate the deck)'):
         coverage.completed===coverage.expected&&!coverage.unexpected&&!coverage.duplicates?'Current settings · fingerprint '+fp:'Incomplete or mismatched coverage';
-      ui('icPvtBox').innerHTML='<h4>Simulated PVT · '+status+' · '+coverage.completed+'/'+coverage.expected+' cases'+(minG?' · Min gain '+icFmt(minG.gain)+' dB ('+minG.corner+')':'')+(minU?' · Min UGF '+icFmt(minU.ugf)+' MHz ('+minU.corner+')':'')+'</h4>'+
-        '<div style="max-height:300px;overflow:auto">'+icTable(['Corner','VDD (V)','Temp (°C)','DC Gain (dB)','UGF (MHz)'],pr.map(r=>[r.corner,icFmt(r.vdd),r.temp,r.gain!=null?icFmt(r.gain):'—',r.ugf!=null?icFmt(r.ugf):'—']))+'</div>';
+      ui('icPvtBox').innerHTML='<h4>Simulated PVT · '+status+' · '+coverage.completed+'/'+coverage.expected+' cases'+'</h4>'+
+        (worst.length?'<p>Worst case: '+worst.map(([k,label,unit,r])=>label+' '+icFmt(r[k])+(unit==='°'?'':' ')+unit+' ('+esc(r.corner)+', '+icFmt(r.vdd)+' V, '+r.temp+' °C)').join(' · ')+'</p>':'')+
+        '<div style="max-height:300px;overflow:auto">'+icTable(['Corner','VDD (V)','Temp (°C)',...metrics.map(([,[,label,unit]])=>label+' ('+unit+')')],pr.map(r=>[r.corner,icFmt(r.vdd),r.temp,...metrics.map(([k])=>r[k]!=null?icFmt(r[k]):'-')]))+'</div>';
     }
     if(store.par){
       const pa=store.par, outNode=pa.nodes.find(n=>/^out$/i.test(n.node))||pa.nodes[0];

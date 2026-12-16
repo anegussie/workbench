@@ -35,8 +35,8 @@ Each browser tab remembers its active project for that session.
   change the revision and choose **Create from current**.
 - Use **Verification scope** to choose which domains contribute checks.
   Add **Project requirements** with a metric, limit, and verification
-  method. OTA gain and unity-gain frequency can use imported PVT results
-  when the log covers the saved sweep with one complete record per corner.
+  method. OTA gain, unity-gain frequency, phase margin and power can use
+  imported PVT results when the log covers the saved sweep with one complete record per corner.
 - **Review HTML** exports the design configuration, checks, evidence and
   diagrams as a self-contained report. **Compare with** shows parameter,
   performance, verification and recorded RTL synthesis changes.

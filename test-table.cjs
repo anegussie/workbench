@@ -2019,7 +2019,7 @@ suite('CPU & Digital Processor workspace', async () => {
       ui('cpuPinRun').click();
       await new Promise(r=>setTimeout(r,1200));
       const txt=ui('cpuPins').innerText;
-      const pinnedCycles=/WORKLOAD CYCLES/.test(txt)&&/(core \d+)/.test(txt);
+      const pinnedCycles=/workload cycles/i.test(txt)&&/(core \d+)/.test(txt);
       const mismatch=cpuRunConfig({...cpuPinConfig(cpuState),isa:'RV32IM'},{isa:'RV32I',asm:cpuSource(cpuState)});
       cpuPinRemove(cpuPinsLoad()[0].id);
       localStorage.removeItem('pt.cpu.pins.v1');
@@ -3360,7 +3360,7 @@ suite('engineering correctness and project round trip',async()=>{
     await page.evaluate(()=>icGoto('results'));
     const partialFp=await page.evaluate(()=>icFingerprint(icState));
     await page.locator('#icPvtFile').setInputFiles({name:'partial-pvt.log',mimeType:'text/plain',
-      buffer:Buffer.from('ngspice-47\ndc_gain = 71\nugf = 54000000\nPVT SS VDD=1.62 TEMP=125 DESIGN='+partialFp+'\n')});
+      buffer:Buffer.from('ngspice-47\ndc_gain = 71\nugf = 54000000\nphase_ugf = -115\npower_uw = 390\nPVT SS VDD=1.62 TEMP=125 DESIGN='+partialFp+'\n')});
     await page.locator('#icPvtBox h4').waitFor();
     check('PVT import reports incomplete corner coverage',await page.locator('#icPvtBox h4').innerText().then(t=>t.includes('1/45')));
     check('project archive preserves imported PVT evidence and its fingerprint',await page.evaluate(fp=>{
@@ -3427,7 +3427,7 @@ suite('scoped requirements, review reports and revision history',async()=>{
       !(await verification.innerText()).includes('SMPS efficiency'));
 
     const pvt=await page.evaluate(()=>icCornerList(icState).map((c,i)=>
-      'dc_gain = '+(i===2?59:71)+'\nugf = 54000000\nPVT '+c.name+' VDD='+c.vdd+' TEMP='+c.temp+' DESIGN='+icFingerprint(icState)));
+      'dc_gain = '+(i===2?59:71)+'\nugf = 54000000\nphase_ugf = -115\npower_uw = 390\nPVT '+c.name+' VDD='+c.vdd+' TEMP='+c.temp+' DESIGN='+icFingerprint(icState)));
     await importLog(pvt.slice(0,1));
     await verification.locator('summary').click();
     check('incomplete PVT cannot pass a requirement',/1\/45.*Unverified.*Incomplete/.test(
@@ -3457,7 +3457,7 @@ suite('scoped requirements, review reports and revision history',async()=>{
       (await verification.innerText()).includes('1 duplicate record'));
     check('zero supply tolerance yields distinct corners without false duplicates',await page.evaluate(()=>{
       const copy=structuredClone(icState);copy.corners.vddTol=0;
-      const rows=icCornerList(copy).flatMap(c=>[0,1,2].map(()=>({corner:c.name,vdd:c.vdd,temp:c.temp,gain:60,ugf:40})));
+      const rows=icCornerList(copy).flatMap(c=>[0,1,2].map(()=>({corner:c.name,vdd:c.vdd,temp:c.temp,gain:60,ugf:40,pm:65,power:390})));
       const cov=icPvtCoverage(copy,rows);
       return cov.expected===15&&cov.completed===15&&cov.duplicates===0&&cov.unexpected===0;
     }));
@@ -9282,7 +9282,7 @@ suite('chip design flow: start screen, stages, specs, evidence, history', async 
     check('a failing simulation overrides a passing estimate', (await badge()).startsWith('■ Simulated fail|'), await badge());
     await page.evaluate(() => {
       const fp = icFingerprint(icState);
-      icStoreRun(icState, { design: icDesignKey(icState), pvtDesign: icPvtDesignKey(icState), sources: {}, pvt: icCornerList(icState).map(c => ({ corner: c.name, vdd: c.vdd, temp: c.temp, gain: 75, ugf: 80, fp })) });
+      icStoreRun(icState, { design: icDesignKey(icState), pvtDesign: icPvtDesignKey(icState), sources: {}, pvt: icCornerList(icState).map(c => ({ corner: c.name, vdd: c.vdd, temp: c.temp, gain: 75, ugf: 80, pm: 65, power: 390, fp })) });
     });
     check('only a complete corner sweep earns a simulated pass', await badge() === '● Simulated pass|● Simulated pass', await badge());
 
@@ -9363,7 +9363,7 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
     check('changing the design expires the acceptance and says so', /noiseUv/.test((await open()).Design) && /acceptance expired/.test(await page.innerText('#icDock')));
 
     const run = data => page.evaluate(data => {
-      if (data.pvt) data.pvt = icCornerList(icState).slice(0, data.pvt).map(c => ({ corner: c.name, vdd: c.vdd, temp: c.temp, gain: 75, ugf: data.ugf, fp: icFingerprint(icState) }));
+      if (data.pvt) data.pvt = icCornerList(icState).slice(0, data.pvt).map(c => ({ corner: c.name, vdd: c.vdd, temp: c.temp, gain: 75, ugf: data.ugf, pm: 65, power: 390, fp: icFingerprint(icState) }));
       icStoreRun(icState, { design: icDesignKey(icState), pvtDesign: icPvtDesignKey(icState), sources: {}, ...data });
     }, data);
     await run({ stb: { log: true, head: ['frequency', 'gain_db'], rows: [[10, 80]], unity: 9e7, pm: 70 } });
@@ -9371,6 +9371,37 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
     check('a nominal run settles Simulate but not Verify', o.Simulate === '' && o.Verify === 'corners', JSON.stringify(o));
     await run({ pvt: 44, ugf: 80 });
     check('an incomplete sweep does not settle Verify', (await open()).Verify === 'corners');
+    check('the sweep deck alters supply, bias and both parameters of both models in every case', await page.evaluate(() => {
+      const s = structuredClone(icState); s.ota.topo = 'folded';
+      const cases = icPvtSpiceTb(s).split('.control\n')[1].split('destroy all').slice(0, 45), list = icCornerList(s);
+      return cases.length === 45 && !/altermod \w+ \S+=\S+ \S+=/.test(cases.join('')) && cases.every((c, i) => {
+        const v = icApplyCorner(s, list[i]).values, at = re => +c.match(re)?.[1], near = (a, b) => Math.abs(a - b) < 1e-3 * Math.abs(b);
+        return near(at(/alter Vdd = (\S+)/), v.vdd) && near(at(/alter Vcm = (\S+)/), v.vdd / 2) && near(at(/alter Vbc = (\S+)/), v.vdd * 0.45) &&
+          near(at(/altermod nch vto=(\S+)/), v.vtn) && near(at(/altermod nch kp=(\S+)/), v.kn * 1e-6) &&
+          near(at(/altermod pch vto=(\S+)/), -v.vtp) && near(at(/altermod pch kp=(\S+)/), v.kp * 1e-6) && +c.match(/set temp = (\S+)/)[1] === list[i].temp;
+      });
+    }));
+    check('a sweep log yields phase margin and power, and unstable phase stays negative', await page.evaluate(() => {
+      const r = icParsePvt('power_uw = 3.96e+02\ndc_gain             =  9.8e+01\nugf                 =  1.3e+08\nphase_ugf           =  -1.2e+02\nPVT TT VDD=1.8 TEMP=25\nphase_ugf = -200\nPVT SS VDD=1.62 TEMP=125\n');
+      return r[0].power === 396 && r[0].pm === 60 && r[1].pm === -20 && r[1].power === null;
+    }));
+    await page.evaluate(() => {
+      const fp = icFingerprint(icState);
+      icStoreRun(icState, { design: icDesignKey(icState), pvtDesign: icPvtDesignKey(icState), sources: {}, pvt: icCornerList(icState).map((c, i) => ({ corner: c.name, vdd: c.vdd, temp: c.temp, gain: 75, ugf: 80, pm: i === 7 ? 40 : 65, power: i === 9 ? 9000 : 390, fp })) });
+    });
+    check('a simulated badge sits beside the simulated margin, not the estimate', await page.evaluate(() => {
+      icDockTab = 'problems'; icGoto('corners');
+      const card = [...document.querySelectorAll('[data-ic-spec]')].find(b => /Phase margin/.test(b.innerText));
+      const row = [...document.querySelectorAll('#icDock li')].find(l => /phase margin/i.test(l.innerText)), badge = row.querySelector('.pb-badge').getBoundingClientRect();
+      return /−20°/.test(card.innerText) && /Simulated fail/.test(card.innerText) && /Simulated 40°, estimated/.test(row.innerText) &&
+        badge.right <= row.querySelector('span:not(.pb-badge)').getBoundingClientRect().left;
+    }));
+    check('table headers keep the case of their units', await page.evaluate(() => {
+      icGoto('results');
+      const th = [...document.querySelectorAll('#icPvtBox th')].at(-1);
+      return th.innerText === 'Power (µW)' && getComputedStyle(th).textTransform === 'none';
+    }));
+    check('one bad corner of phase margin or power keeps Verify open', (await open()).Verify === 'pvt-pmDeg,pvt-powerUw', (await open()).Verify);
     await run({ pvt: 45, ugf: 20 });
     check('a complete sweep below the limit stays open', (await open()).Verify === 'pvt-gbwMhz', (await open()).Verify);
     await run({ pvt: 45, ugf: 80 });

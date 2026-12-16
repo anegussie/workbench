@@ -165,6 +165,26 @@ if command -v ngspice >/dev/null 2>&1; then
       ' "$OUT/ic-stb.txt" "$ROOT" "$base"
     fi
   done
+  # The corner sweep reuses one circuit and alters it 45 times. Each case must match a fresh
+  # single-corner deck, or a value that silently fails to alter would look like a passing corner.
+  node -e '
+    const fs = require("fs"), path = require("path"), {execFileSync} = require("child_process");
+    const ctx = require(process.argv[2] + "/scripts/ic-cli.cjs").loadIcRuntime(), dir = process.argv[1];
+    const run = deck => { fs.writeFileSync(path.join(dir, "case.cir"), deck); return execFileSync("ngspice", ["-b", "case.cir"], {cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"]}); };
+    for (const topo of ["miller", "folded", "telescopic"]) {
+      const s = ctx.icSkyOtaPreset();
+      s.ota.topo = topo; s.corners.ageVth = 40; s.corners.ageMu = 10;
+      const rows = ctx.icParsePvt(run(ctx.icPvtSpiceTb(s, "ota"))), list = ctx.icCornerList(s), cover = ctx.icPvtCoverage(s, rows);
+      if (cover.completed !== 45 || cover.unexpected || cover.duplicates) throw new Error(topo + " PVT coverage: " + JSON.stringify(cover));
+      list.forEach((corner, i) => {
+        const log = run(ctx.icOtaStbDeck(ctx.icApplyCorner(s, corner)));
+        const tr = ctx.icParseTrace(fs.readFileSync(path.join(dir, "ic-stb.txt"), "utf8")), r = rows[i];
+        const off = [r.gain - tr.rows[0][1], (r.ugf * 1e6 / tr.unity - 1) * 10, r.pm - tr.pm, (r.power / ctx.icMeasuredPower(log) - 1) * 100];
+        if (!off.every(x => Math.abs(x) < 0.05)) throw new Error(topo + " " + JSON.stringify(corner) + " sweep differs from a single run: " + off);
+      });
+      console.log("  ok  " + topo + " PVT sweep matches 45 single-corner runs");
+    }
+  ' "$OUT" "$ROOT"
 else
   echo "  skip ngspice (not installed)"
 fi

@@ -16,8 +16,7 @@ function icSimValues(s){
   if(Array.isArray(run.pvt)&&(run.pvtFp??icPvtFingerprint(run.pvt))===icFingerprint(s)){
     const {completed,expected,unexpected,duplicates}=icPvtCoverage(s,run.pvt);
     if(completed===expected&&!unexpected&&!duplicates){
-      out.gainDb=[Math.min(...run.pvt.map(r=>r.gain)),'PVT'];
-      out.gbwMhz=[Math.min(...run.pvt.map(r=>r.ugf)),'PVT'];
+      for(const [k,[key]] of Object.entries(icPvtMetrics)) out[key]=[icPvtWorst(run.pvt,k)[k],'PVT'];
     }
   }
   return out;
@@ -64,8 +63,8 @@ function icRefreshFrame(){
   else{
     const rows=icWithEvidence(s,icCheckAll(s).checks).filter(c=>c.key);
     strip.innerHTML='<div class="ic-strip" role="group" aria-label="Spec margins">'+rows.map((c,i)=>
-      '<button type="button" data-ic-spec="'+i+'" data-status="'+(c.sim?.margin<0?'fail':c.status)+'" title="'+esc(c.calc+' vs '+c.target+' at '+c.corner)+'"><small>'+esc(c.name.replace(/^OTA (.)/,(_,a)=>a.toUpperCase()))+
-      '</small><b>'+schMargin(c)+'</b>'+schBadge(c)+'</button>').join('')+'</div>'+
+      '<button type="button" data-ic-spec="'+i+'" data-status="'+(schSimulated(c)?c.sim.margin<0?'fail':'pass':c.status)+'" title="'+esc((schSimulated(c)?'Simulated '+icFmt(c.sim.value)+' '+c.unit+', estimated ':'Estimated ')+c.calc+' vs '+c.target+' at '+c.corner)+'"><small>'+esc(c.name.replace(/^OTA (.)/,(_,a)=>a.toUpperCase()))+
+      '</small><b>'+schMargin(schSimulated(c)?{...c,margin:c.sim.margin}:c)+'</b>'+schBadge(c)+'</button>').join('')+'</div>'+
       (icBlockKind(s)!=='ota'&&['corners','noise','ota','spice'].includes(icTask)?'<p class="sch-limit-note">This page works on the OTA model. The '+esc(icBlocks[icBlockKind(s)].label)+' limits above are already judged across every corner.</p>':'');
     strip.querySelectorAll('[data-ic-spec]').forEach(b=>b.onclick=()=>{
       icSpecPick=rows[+b.dataset.icSpec].key; icSelDev=''; icGoto('schematics');
@@ -77,11 +76,6 @@ function icRefreshFrame(){
 // What each stage still needs before the next one can rely on it. These are warnings, never locks:
 // every stage stays open, and an item can be accepted with a reason that expires when the design changes.
 const icFlow=['Specs','Design','Simulate','Verify','Physical','Review'];
-function icHash(value){
-  const t=JSON.stringify(value); let h=0x811c9dc5;
-  for(let i=0;i<t.length;i++){ h^=t.charCodeAt(i); h=Math.imul(h,0x01000193); }
-  return (h>>>0).toString(16).padStart(8,'0');
-}
 function icActiveProject(){ return icProjects.find(p=>p.id===icActiveProjId); }
 function icGateKey(s){
   return icHash([icBlockKind(s),s.node,s.deviceModel,s.ekv,s.lut,s.curves,s.kit,s.profile,s.custom,s.layer,s.ota,s.ldo,s.pll,icLimits(s),s.values,s.corners,s.em]);
@@ -104,7 +98,7 @@ function icGates(s){
   if(kind==='ota'){
     add('Simulate','nominal','Simulation matches this design',Object.keys(sim).length,stale?'The design changed after the last simulation.':'Run ngspice from the OTA Designer, or import a log.','ota');
     for(const c of keyed) if(c.sim?.scope==='TT'&&c.sim.margin<0) add('Simulate','sim-'+c.key,c.name+' meets its limit in simulation',false,'Simulated '+icFmt(c.sim.value)+' '+c.unit+' vs '+c.target+'.','schematics',c.key);
-    add('Verify','corners','Gain and bandwidth simulated at every corner',corner,stale?'The design changed after the last sweep.':'Export the PVT deck, run it, then import the log. Other specs rest on estimates.',corner?'results':'spice');
+    add('Verify','corners','Gain, bandwidth, phase margin and power simulated at every corner',corner,corner?'Estimated only: offset, noise and headroom.':stale?'The design changed after the last sweep.':'Export the PVT deck, run it, then import the log.',corner?'results':'spice');
     for(const c of keyed) if(c.sim?.scope==='PVT'&&c.sim.margin<0) add('Verify','pvt-'+c.key,c.name+' meets its limit at every corner',false,'Simulated worst '+icFmt(c.sim.value)+' '+c.unit+' vs '+c.target+'.','schematics',c.key);
     add('Physical','parasitics','Layout parasitics included',s.ota.parasitics,'Switch on "Include layout parasitics" in the OTA Designer.','ota');
   } else {
@@ -190,7 +184,8 @@ function icDrawDock(s){
   if(!host) return;
   if(icStageOf(icTask).group==='Reference'){ host.hidden=true; icMarkStages(icGates(s)); return; }
   const checks=icWithEvidence(s,icCheckAll(s).checks);
-  const bad=c=>c.sim?.margin<0||c.status!=='pass', rank=c=>c.sim?.margin<0?-1:STATUS_RANK[c.status];
+  // A marginal estimate is settled once every corner passes in simulation.
+  const bad=c=>c.sim?.margin<0||(c.status!=='pass'&&!(c.status==='warn'&&schSimulated(c))), rank=c=>c.sim?.margin<0?-1:STATUS_RANK[c.status];
   const problems=checks.filter(bad).sort((a,b)=>rank(a)-rank(b)), history=icHistory();
   const gates=icGates(s),stage=icStageOf(icTask).group,next=icFlow[icFlow.indexOf(stage)+1],open=gates[stage].filter(i=>i.state==='open').length;
   icMarkStages(gates);
