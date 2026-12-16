@@ -77,6 +77,38 @@ function icOtaStudyFields(o){
   if(o.topo==='folded'){delete fields.cc;delete fields.rz;}
   return fields;
 }
+// The sizing knob that moves one spec the most at the case that limits it, and the parts it sizes.
+// This probes the same model the checks use, so the outline follows the numbers.
+function icLimitingPart(s,check){
+  const o=s.ota,at=icApplyCorner(s,check.at);
+  const value=ota=>check.dir*icEvaluateOta({...at,ota})[check.key], base=value(o);
+  let best=null;
+  for(const [param,[label,unit]] of Object.entries(icOtaStudyFields(o))) for(const sign of [1,-1]){
+    const to=Math.max(0,o[param]+sign*(param==='rz'?Math.max(0.1,o.rz*0.1):o[param]*0.1));
+    const gain=value({...o,[param]:to})-base;
+    if(to!==o[param]&&Number.isFinite(gain)&&gain>1e-9&&(!best||gain>best.gain)) best={param,label,unit,gain,raise:to>o[param]};
+  }
+  if(!best) return null;
+  const pair=['M1','M2'],second=o.topo==='miller'?['M5']:['M5','M6'];
+  best.parts={w1:pair,l1:pair,w2:second,l2:second,itail:['Itail'],cc:['Cc'],rz:['Rz'],
+    i2:o.topo==='miller'?['I2']:o.topo==='folded'?['M3','M4']:second}[best.param];
+  return best;
+}
+// A spec picked through a Fix control, kept so the schematic and the designer explain the same one.
+let icSpecPick='';
+function icFocusCheck(checks,chosen){
+  const open=checks.filter(c=>c.status!=='pass');
+  return checks.find(c=>c.key===chosen)||open.find(c=>c.key===icSpecPick)||open.find(c=>c.status==='fail')||open[0]||null;
+}
+function icShowLimit(box,s,check){
+  const note=box.querySelector('[data-sch-note]');
+  if(!check){ note.textContent='Every spec is met at its worst corner. Select one to see what sets it.'; schOutline(box,[],''); return null; }
+  const part=icLimitingPart(s,check), gap=icFmt(Math.abs(+check.margin.toPrecision(3)))+(check.unit==='°'?'':' ')+esc(check.unit);
+  note.innerHTML='<b>'+esc(check.name)+'</b> '+(check.status==='fail'?'misses its limit by '+gap:check.status==='warn'?'passes by only '+gap:'has '+gap+' of margin')+
+    ' at '+esc(icCondition(check.at))+'.'+(part?' Strongest lever: <b>'+(part.raise?'raise ':'lower ')+esc(part.label)+'</b> ('+part.parts.join(', ')+', outlined).':'');
+  schOutline(box,part?part.parts:[],check.status);
+  return part;
+}
 function icFixAdvisor(s,rep){
   const o=s.ota, fields=icOtaStudyFields(o);
   const base=icOtaMargins(s,rep.otaCorners);
@@ -933,6 +965,38 @@ function icOpStats(r){
     ['|ID|',fmt(id*1e6,' µA')],['gm / ID',fmt(gm/id,' V⁻¹')],['|VDS|',fmt(v,' V')],
     ['|VDSAT|',fmt(sat,' V')],['Headroom',fmt(margin,' mV')],['Region',region]]};
 }
+// Bias estimate for an unsimulated device, from the same gm equations as icEvaluateOta.
+// Drain voltage is not modeled, so headroom and region stay unmeasured.
+function icOpEstimate(s,d){
+  const o=s.ota,p=s.values,half=o.itail/2;
+  const n=+d.name.slice(1),id=o.topo==='miller'?(n===5?o.i2:half):o.topo==='folded'?(n<3?half:n<5?half+o.i2:o.i2):half;
+  const K=273.15+p.temp,beta=(d.p?p.kp:p.kn)*(K/298.15)**(-p.exponent)*d.w/d.l,ov=Math.sqrt(2*id/beta);
+  const lut=s.deviceModel==='lut'?icLutDevice(s,d.p?'p':'n',id,d.w,d.l):null;
+  const gm=lut?lut.gm:s.deviceModel==='ekv'?id/Math.hypot(s.ekv.n*KB*K/QE,ov/2):Math.sqrt(2*beta*id);
+  return {name:d.name,id:id*1e-6,gm:gm*1e-6,vdsat:2*id/gm};
+}
+// Parts other than transistors that the inspector can size.
+const icOtaParts={Itail:['itail','Tail current source'],I2:['i2','Output bias current'],Rz:['rz','Nulling resistor'],
+  Cc:['cc','Miller compensation'],CL:['cl','Load capacitance']};
+// Shared by the schematic view and the OTA designer. Inputs carry data-linked; the caller applies edits.
+function icInspectorHtml(s,name,op){
+  const limits={...icOtaStudyFields({...s.ota,topo:'miller'}),cl:['CL','pF',0.05]};
+  const input=key=>{
+    const [label,unit,min]=limits[key];
+    return '<label>'+label+' ('+unit+')<input type="number" aria-label="'+label+' in '+unit+'" data-linked="'+key+'" step="any" min="'+min+'" value="'+s.ota[key]+'"></label>';
+  };
+  if(icOtaParts[name]){
+    const [key,role]=icOtaParts[name];
+    return '<h3>'+name+' · '+role+'</h3><div class="ic-size">'+input(key)+'</div>';
+  }
+  const all=icOtaDevices(s),d=all.find(a=>a.name===name)||all[0];
+  const run=op?.find(r=>r.name===d.name),stats=icOpStats(run||icOpEstimate(s,d));
+  return '<h3>'+d.name+' · '+(d.p?'PMOS':'NMOS')+'</h3><small>D '+d.d+' · G '+d.g+' · S '+d.src+' · B '+d.b+'</small>'+
+    '<div class="ic-size">'+input('w'+d.group)+input('l'+d.group)+'</div><small>Sizes '+all.filter(a=>a.group===d.group).map(a=>a.name).join(', ')+'</small>'+
+    '<dl>'+stats.fields.map(([k,v])=>'<dt>'+k+'</dt><dd class="'+(stats.margin<0&&(k==='Headroom'||k==='Region')?'ic-low':'')+'">'+
+      (run?v:v.replace(/^[\d.]+/,x=>'≈ '+icFmt(+(+x).toPrecision(3))))+'</dd>').join('')+'</dl>'+
+    '<small>'+(run?'Simulated operating point.':'Estimated bias at '+icFmt(s.values.vdd)+' V, '+icFmt(s.values.temp)+' °C. Simulate for VDS, headroom and region.')+'</small>';
+}
 function icOtaSchematicSvg(s,op,interactive=false){
   const o=s.ota,m=o.topo==='miller',f=o.topo==='folded';
   // Columns list devices connected vertically. Identical pin labels share a net.
@@ -953,7 +1017,7 @@ function icOtaSchematicSvg(s,op,interactive=false){
       const d=devices[num-1],y=25+step*(j+.5),r=op?.find(a=>a.name===d.name),stats=icOpStats(r);
       const color=stats.margin<0?'#ff987e':d.p?'#ffc781':'#70d9ff';
       const net=d.p?d.d:d.src;
-      body+='<g transform="translate('+x+' '+y+')" '+(interactive?'data-icdev="'+d.name+'" role="button" tabindex="0" aria-label="Inspect '+d.name+'"':'')+'>'+
+      body+='<g data-part="'+d.name+'" transform="translate('+x+' '+y+')" '+(interactive?'data-icdev="'+d.name+'" role="button" tabindex="0" aria-label="Inspect '+d.name+'"':'')+'>'+
         '<rect x="-30" y="-33" width="126" height="66" rx="8" fill="#0b1219" stroke="transparent"/>'+
         line('M0 -33V-16H-12V16H0V33M-18 -17V17M-38 0H-18')+
         (d.p?'<circle cx="-23" r="4" stroke="#ffc781" stroke-width="2" fill="#0b1219"/>':'')+
@@ -963,20 +1027,21 @@ function icOtaSchematicSvg(s,op,interactive=false){
     });
   });
   const mid=x0+dx/2;
-  const sink=(x,y,t)=>line('M'+x+' '+y+'v50m-10 0h20m-16 5h12m-9 5h6')+
+  const sink=(x,y,t)=>'<g data-part="'+t.split(' ')[0]+'">'+line('M'+x+' '+y+'v50m-10 0h20m-16 5h12m-9 5h6')+
     '<circle cx="'+x+'" cy="'+(y+25)+'" r="14" fill="#0b1219" stroke="#93afbe" stroke-width="2"/>'+
-    line('M'+x+' '+(y+16)+'v17m-5 -6l5 6 5 -6')+label(x+22,y+29,t);
+    line('M'+x+' '+(y+16)+'v17m-5 -6l5 6 5 -6')+label(x+22,y+29,t)+'</g>';
   body+=line('M'+x0+' '+low+'h'+dx)+pin(mid,low-10,'ntail')+sink(mid,low,'Itail '+o.itail+' µA');
   if(m){
     const x=vddEnd,y=(25+low)/2;
-    body+=line('M'+x+' '+y+'V'+low)+sink(x,low,'I2')+
-      line('M'+(x-dx)+' '+y+'v31h52l5 -7 10 14 10 -14 10 14 5 -7h44m0 -10v20m8 -20v20m0 -10h'+(dx-144))+
-      label(x-150,y+57,'Rz')+label(x-80,y+57,'Cc');
+    const cx=x-dx,cy=y+31;
+    body+=line('M'+x+' '+y+'V'+low)+sink(x,low,'I2')+line('M'+cx+' '+y+'v31h66m40 0h30m8 0h'+(dx-144))+
+      '<g data-part="Rz">'+line('M'+(cx+66)+' '+cy+'l5 -7 10 14 10 -14 10 14 5 -7')+label(x-136,y+57,'Rz')+'</g>'+
+      '<g data-part="Cc">'+line('M'+(cx+136)+' '+(cy-10)+'v20m8 -20v20')+label(x-80,y+57,'Cc')+'</g>';
   }else if(f){
     for(const i of [2,3])body+=line('M'+(x0+dx*i)+' '+low+'v6m-10 0h20m-16 5h12m-9 5h6');
   }
-  body+=line('M614 '+(low+28)+'h14v-12m0 12v12m8 -24v24m0 -12h30m-4 -8v16')+
-    label(582,low+33,'out','#5de5da')+label(610,low+57,'CL '+o.cl+'p')+'</g>';
+  body+='<g data-part="CL">'+line('M614 '+(low+28)+'h14v-12m0 12v12m8 -24v24m0 -12h30m-4 -8v16')+
+    label(582,low+33,'out','#5de5da')+label(610,low+57,'CL '+o.cl+'p')+'</g></g>';
   return icSchemWrap('icSvgOta','OTA · '+(op?'DC current':'W/L in µm')+' · matching labels share a net',body,h,686);
 }
 function icOtaDesk(box,s,bode){
@@ -991,7 +1056,7 @@ function icOtaDesk(box,s,bode){
   desk.innerHTML='<div class="ic-actions"><strong>'+esc(s.meta.name+' · '+s.meta.rev)+'</strong><small>'+
     esc(icNodePresets[s.node]?.name||profile.name)+' · TT · '+s.values.temp+' °C · '+s.values.vdd+' V · Level 1</small></div>'+
     '<div class="ic-actions" id="icDeskTools"><button id="icSimOta">Run local ngspice</button></div>'+
-    '<div role="status" id="icDeskStatus"></div>'+icRunInfo(s)+
+    '<div role="status" id="icDeskStatus"></div>'+icRunInfo(s)+'<p class="sch-limit-note" data-sch-note></p>'+
     '<div class="ic-desk-body"><div class="ic-tree"><h3>Devices</h3>'+all.map(d=>pick(d.name,d.p?'P':'N')).join('')+'</div>'+
     '<div class="ic-diagram">'+icOtaSchematicSvg(s,op,true)+'</div><div id="icInspector"></div></div>'+
     '<div class="ic-actions" id="icOtaTabs">'+Object.entries(tabs).map(([k,v])=>'<button data-icplot="'+k+'">'+v+'</button>').join('')+'</div>'+
@@ -1000,20 +1065,14 @@ function icOtaDesk(box,s,bode){
   icBindRun(s,ui('icSimOta'),ui('icDeskStatus'),()=>renderIcOta(box,s));
   const stat=d=>icOpStats(op?.find(r=>r.name===d.name));
   function select(name){
-    const d=all.find(a=>a.name===name)||all[0],stats=stat(d);
+    const d=all.find(a=>a.name===name)||all[0];
     state.dev=d.name;
     desk.querySelectorAll('[data-icdev]').forEach(el=>{
       const active=el.dataset.icdev===d.name;
       el.setAttribute('aria-pressed',active);
       if(el.closest('tr'))el.closest('tr').classList.toggle('ic-hit',active);
     });
-    const sizes=['w','l'].map(k=>{
-      const key=k+d.group,input=box.querySelector('[data-ota="'+key+'"]');
-      return '<label>'+key.toUpperCase()+' (µm)<input type="number" data-linked="'+key+'" step="any" min="'+input.min+'" value="'+d[k]+'"></label>';
-    });
-    ui('icInspector').innerHTML='<h3>'+d.name+' · '+(d.p?'PMOS':'NMOS')+'</h3><small>D '+d.d+' · G '+d.g+' · S '+d.src+' · B '+d.b+'</small>'+
-      '<div class="ic-size">'+sizes.join('')+'</div><small>Sizes '+all.filter(a=>a.group===d.group).map(a=>a.name).join(', ')+'</small>'+
-      '<dl>'+stats.fields.map(([k,v])=>'<dt>'+k+'</dt><dd class="'+(stats.margin<0&&(k==='Headroom'||k==='Region')?'ic-low':'')+'">'+v+'</dd>').join('')+'</dl>';
+    ui('icInspector').innerHTML=icInspectorHtml(s,d.name,op);
     desk.querySelectorAll('[data-linked]').forEach(el=>el.onchange=()=>{
       const target=box.querySelector('[data-ota="'+el.dataset.linked+'"]');
       target.value=el.value;target.dispatchEvent(new Event('change'));
@@ -1055,6 +1114,13 @@ function icOtaDesk(box,s,bode){
   desk.onkeydown=e=>{
     if(e.target.matches('g[data-icdev]')&&['Enter',' '].includes(e.key)){e.preventDefault();select(e.target.dataset.icdev);}
   };
+  const limit=icShowLimit(desk,s,icFocusCheck(icCheckAll(s).checks.filter(c=>c.key)));
+  // The lever is editable here, so the fix happens beside the schematic that shows it.
+  if(limit) desk.querySelector('[data-sch-note]').insertAdjacentHTML('beforeend','<label>'+limit.label+' ('+limit.unit+')<input type="number" aria-label="'+limit.label+' in '+limit.unit+', strongest lever" step="any" min="'+
+    box.querySelector('[data-ota="'+limit.param+'"]').min+'" data-sch-lever data-linked="'+limit.param+'" value="'+s.ota[limit.param]+'"></label>');
+  // Arriving from a Fix control opens the inspector on the limiting device, once.
+  if(limit&&icSpecPick&&state.pick!==icSpecPick&&all.some(d=>d.name===limit.parts[0])) state.dev=limit.parts[0];
+  state.pick=icSpecPick;
   show(state.tab);
 }
 function icAttachSimOp(box,s){

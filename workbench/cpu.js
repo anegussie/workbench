@@ -307,6 +307,7 @@ function cpuStageSvg(ev) {
 
 function renderCpu() {
   const v = ui('cpu-view'), s = cpuState, ev = cpuEvaluate(s);
+  rememberTask('cpu',cpuTask);
   v.innerHTML = '<div class="ic-title"><h2>CPU &amp; Digital Processor Workbench</h2>' +
     '<button id="cpuPreTiny">Single-cycle RV32I</button><button id="cpuPreBal">5-stage RV32I</button><button id="cpuPre65">65 nm RV32IMC</button><button id="cpuPre28">28 nm RV64GC</button></div>' +
     '<nav class="ic-tabs" aria-label="CPU design views">' +

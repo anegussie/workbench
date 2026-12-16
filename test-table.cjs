@@ -163,8 +163,9 @@ suite('Analog circuit design models and workspace', async () => {
   const {browser,page,errs} = await launch(TARGET);
   try{
     await visitTab(page,'ana');
-    await page.click('#ana-view .setup summary');
     const task = k => page.click('[data-anatask="'+k+'"]');
+    await task('dashboard');
+    await page.click('#ana-view .setup summary');
     check('Analog dashboard renders verification checks',await page.evaluate(()=>ui('anaCustom').querySelectorAll('[data-agoto]').length>=7));
     check('signal-chain builder re-evaluates downstream levels when a stage is removed',await page.evaluate(async()=>{
       const keep=JSON.stringify(anaState.chain);
@@ -254,6 +255,7 @@ suite('Analog circuit design models and workspace', async () => {
     check('10 MHz TIA preset updates TIA GBW and 4th-order Bessel filter',await page.evaluate(()=>anaState.tia.gbwMhz===150 && anaState.filter.order===4));
     await task('schematics');
     check('Analog Schematics view renders live Bode plot, inline tuner, flow toggle, Print-Light and cross-probe',await page.evaluate(()=>{
+      ui('anaSchTopo').value = 'filter'; ui('anaSchTopo').dispatchEvent(new Event('change'));
       const ok1 = !!ui('anaSchTopo') && !!ui('anaCustom').querySelector('[data-sch-stage] svg') && !!ui('anaCustom').querySelector('.sch-plot-wrap svg');
       ui('anaCustom').querySelector('[data-sch-flow]').click();
       const flowOk = ui('anaCustom').querySelector('[data-sch-stage]').classList.contains('flow');
@@ -3156,6 +3158,7 @@ suite('engineering review and transfers',async()=>{
     await visitTab(page,'home');
     check('CPU Design is available from Home',await page.getByRole('button',{name:'CPU Design',exact:true}).last().isVisible());
     await page.locator('#home-view').getByRole('button',{name:'CPU Design',exact:true}).click();
+    await page.click('[data-cputask="dashboard"]');
     await page.click('#cpuToPwr');
     await page.click('[data-transfer-apply]');
     check('CPU handoff updates the SMPS fields used by its model',await page.evaluate(()=>{
@@ -3272,7 +3275,7 @@ suite('engineering correctness and project round trip',async()=>{
       const txt=document.querySelector('[data-an-out]')?.innerText||'';
       return txt.toLowerCase().includes('corner heatmap')&&txt.toLowerCase().includes('limiting corner');
     }));
-    await visitTab(page,'cpu');
+    await visitTab(page,'cpu'); await page.click('[data-cputask="dashboard"]');
     const analogBefore=await page.evaluate(()=>JSON.stringify(anaState));
     await page.click('#cpuToPwr');
     check('CPU power preview preserves the destination',await page.evaluate(()=>JSON.stringify(anaState))===analogBefore);
@@ -9015,6 +9018,177 @@ suite('Project Home: design status cards and smart startup', async () => {
   check('an explicit Periodic table choice is respected', chosen === 'table', chosen);
   check('no page errors', errs.length === 0, errs.join('; '));
   await browser.close();
+});
+
+/* The dashboard used to be the landing page of every workspace, and icTask was never restored, so a
+   reload followed by a plain workspace link always lost the engineer's place. The schematic also
+   opened on a Miller OTA whatever topology the design used, and CPU Fix buttons focused a preset. */
+suite('workspace first view: schematic with margins, remembered task, Fix routing', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await visitTab(page, 'ic');
+    const ic = await page.evaluate(() => {
+      const rows = icCheckAll(icState).checks.filter(c => c.key), worst = rows.find(c => c.status === 'fail');
+      const cards = [...ui('icCustom').querySelectorAll('[data-sch-spec]')];
+      const part = icLimitingPart(icState, worst);
+      return { task: icTask, cards: cards.length, rows: rows.length, worst: worst.name, part: part.parts,
+        text: cards.map(c => c.innerText).join('|'), calc: rows.every(r => cards.some(c => c.innerText.includes(r.calc))),
+        pressed: ui('icCustom').querySelector('[data-sch-spec][aria-pressed=true]').innerText, note: ui('icCustom').querySelector('[data-sch-note]').innerText,
+        outlined: [...ui('icCustom').querySelectorAll('.sch-limit')].map(r => r.parentNode.dataset.part) };
+    });
+    check('first IC visit opens the schematic', ic.task === 'schematics', ic.task);
+    check('the spec strip shows every OTA check with the dashboard values', ic.cards === ic.rows && ic.calc, ic.text);
+    check('the failing spec is selected and its limiting part outlined', ic.pressed.includes(ic.worst) && ic.note.includes(ic.worst) &&
+      ic.outlined.join() === ic.part.join(), JSON.stringify(ic));
+    const fit = await page.evaluate(() => {
+      const a = ui('icCustom').querySelector('[data-sch-stage]').getBoundingClientRect(), b = ui('icSvgOta').getBoundingClientRect();
+      return { inside: b.top >= a.top && b.bottom <= a.bottom && b.left >= a.left && b.right <= a.right, share: b.height / a.height };
+    });
+    check('the schematic fills its stage without clipping', fit.inside && fit.share > 0.8, JSON.stringify(fit));
+    const lever = await page.evaluate(() => {
+      const bad = [];
+      for (const topo of ['miller', 'folded', 'telescopic']) {
+        const d = structuredClone(icState); d.ota.topo = topo;
+        for (const c of icCheckAll(d).checks.filter(c => c.key)) {
+          const p = icLimitingPart(d, c); if (!p) continue;
+          const at = icApplyCorner(d, c.at), o = d.ota;
+          const to = p.raise ? Math.max(o[p.param] * 1.05, o[p.param] + (p.param === 'rz' ? 0.05 : 0)) : o[p.param] * 0.95;
+          const gain = c.dir * (icEvaluateOta({ ...at, ota: { ...o, [p.param]: to } })[c.key] - icEvaluateOta(at)[c.key]);
+          const svg = icOtaSchematicSvg(d, null);
+          if (!(gain > 0) || !p.parts.every(x => svg.includes('data-part="' + x + '"'))) bad.push(topo + ' ' + c.name + ' ' + p.param);
+        }
+      }
+      return bad;
+    });
+    check('every suggested lever improves its spec and is drawn, in all three topologies', lever.length === 0, lever.join('; '));
+    await page.click('#icCustom [data-sch-spec="5"]');
+    check('selecting another spec moves the outline', await page.evaluate(() => {
+      const c = icCheckAll(icState).checks.filter(c => c.key)[5];
+      return ui('icCustom').querySelector('[data-sch-note]').textContent.includes(c.name) &&
+        [...ui('icCustom').querySelectorAll('.sch-limit')].map(r => r.parentNode.dataset.part).join() === icLimitingPart(icState, c).parts.join();
+    }));
+    const download = page.waitForEvent('download');
+    await page.click('#icCustom [data-sch-svg]');
+    const svg = fs.readFileSync(await (await download).path(), 'utf8');
+    check('exported schematics omit the review outline', svg.includes('<svg') && !svg.includes('sch-limit'));
+    check('the schematic opens on the design\'s own topology', await page.evaluate(() => {
+      const keep = icState.ota.topo, seen = [];
+      for (const k of ['folded', 'telescopic', 'miller']) { icState.ota.topo = k; icGoto('schematics'); seen.push(ui('icSchTopo').value === 'ota_' + k); }
+      icState.ota.topo = keep; icSaveStorage(); return seen.every(Boolean);
+    }));
+
+    await visitTab(page, 'ana');
+    const ana = await page.evaluate(() => ({ task: anaTask, topo: ui('anaSchTopo').value, cards: ui('anaCustom').querySelectorAll('[data-sch-spec]').length,
+      rows: anaVerificationChecks(anaState), problems: ui('anaCustom').querySelectorAll('[data-sch-problem]').length, outlined: ui('anaCustom').querySelectorAll('.sch-limit').length }));
+    check('first Analog visit opens the schematic of the failing circuit with the check list', ana.task === 'schematics' && ana.cards === ana.rows.length &&
+      ana.topo === ana.rows.find(r => r.st === 'fail').t && ana.outlined > 0 && ana.problems === ana.rows.filter(r => r.st !== 'pass').length, JSON.stringify(ana));
+    await page.locator('#anaCustom [data-sch-spec]').nth(3).press('Enter');
+    check('a check card opens its circuit and keeps keyboard focus', await page.evaluate(() =>
+      ui('anaSchTopo').value === 'tia' && document.activeElement.dataset.schSpec === '3'));
+    await visitTab(page, 'cpu');
+    check('first CPU visit opens the program and datapath', await page.evaluate(() => cpuTask === 'sim' && !!ui('cpuAsm')));
+
+    await page.evaluate(() => { icGoto('corners'); cpuGo('cache'); });
+    await page.goto('about:blank');
+    await page.goto('file://' + TARGET + '#t=ic');
+    await page.waitForSelector('#pt .cell', { state: 'attached' });
+    const back = await page.evaluate(() => { const a = icTask; switchTab('cpu'); return [a, cpuTask, (switchTab('ana'), anaTask)]; });
+    check('a plain workspace link reopens the last task after a reload', back.join() === 'corners,cache,schematics', back.join());
+    await page.goto('about:blank');
+    await page.goto('file://' + TARGET + '#t=ic&ic=noise');
+    await page.waitForSelector('#pt .cell', { state: 'attached' });
+    check('a link that names a task still opens that task', await page.evaluate(() => icTask === 'noise'));
+
+    await page.evaluate(() => switchTab('home'));
+    check('Home names no undefined project', !(await page.innerText('#home-view')).includes('undefined'));
+    await page.click('#home-view .ds-card:nth-child(1) button.primary');
+    await page.waitForFunction(() => document.activeElement?.dataset.schLever !== undefined);
+    check('Fix opens the failing check with its lever beside the schematic', await page.evaluate(() => {
+      const c = icCheckAll(icState).checks.find(c => c.status === 'fail');
+      return icTask === c.task && ui('icCustom').querySelector('[data-sch-note]').textContent.includes(c.name) &&
+        document.activeElement.dataset.linked === icLimitingPart(icState, c).param && !!ui('icCustom').querySelector('.ic-desk .sch-limit');
+    }));
+    const param = await page.evaluate(() => document.activeElement.dataset.linked);
+    await page.fill('#icCustom [data-sch-lever]', '2');
+    await page.press('#icCustom [data-sch-lever]', 'Tab');
+    check('editing the lever updates the design', await page.evaluate(k => icState.ota[k] === 2, param));
+    await page.evaluate(() => switchTab('home'));
+    await page.click('#home-view .ds-card:nth-child(2) button.primary');
+    await page.waitForFunction(() => document.activeElement?.id === 'rtVerify');
+    check('CPU Fix opens RTL verification, not a preset', await page.evaluate(() => cpuTask === 'rtl'));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => icGoto('schematics'));
+    check('the first view fits a phone', await page.evaluate(() => document.documentElement.scrollWidth === 390));
+    check('no page errors', errs.length === 0, errs.join('; '));
+  } finally { await browser.close(); }
+});
+
+/* The inspector existed only in the OTA designer and held dashes until ngspice had run. It now sits
+   beside the landing schematic, where one selection drives the drawing, the table and the values. */
+suite('IC schematic inspector: shared selection, honest estimates, live sizing', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await visitTab(page, 'ic');
+    const insp = () => page.innerText('#icInspector');
+    const start = await page.evaluate(() => icLimitingPart(icState, icFocusCheck(icCheckAll(icState).checks.filter(c => c.key))).parts[0]);
+    check('the inspector opens on the limiting part', (await insp()).startsWith(start + ' '), await insp());
+    const box = await page.locator('#icSvgOta [data-part="M5"]').boundingBox();
+    await page.mouse.click(box.x + box.width * 0.45, box.y + box.height * 0.8);
+    check('clicking a symbol body selects the device everywhere', (await insp()).startsWith('M5 · PMOS') && await page.evaluate(() =>
+      ui('icCustom').querySelector('.sch-row-hi').cells[0].textContent === 'M5' && ui('icCustom').querySelector('.sch-pick').parentNode.dataset.part === 'M5'));
+    check('unsimulated values are marked as estimates', /≈ [\d.]+ µA/.test(await insp()) && /Unmeasured/.test(await insp()) && /Estimated bias/.test(await insp()), await insp());
+    const bias = await page.evaluate(() => {
+      const bad = [];
+      for (const topo of ['miller', 'folded', 'telescopic']) for (const model of ['sq', 'ekv']) {
+        const d = structuredClone(icState); d.ota.topo = topo; d.deviceModel = model;
+        const all = icOtaDevices(d), est = all.map(x => icOpEstimate(d, x)), ev = icEvaluateOta(d);
+        const supply = all.reduce((sum, x, i) => sum + (x.src === 'vdd' ? est[i].id * 1e6 : 0), 0) * d.values.vdd;
+        if (Math.abs(est[0].gm * 1e6 - ev.gm1) > 1e-6 * ev.gm1) bad.push(topo + model + ' gm');
+        if (Math.abs(supply - ev.powerUw) > 1e-6 * ev.powerUw) bad.push(topo + model + ' power ' + supply + ' ' + ev.powerUw);
+      }
+      return bad;
+    });
+    check('estimated currents and gm agree with the OTA model', bias.length === 0, bias.join('; '));
+    check('the inspector shows everything without scrolling', await page.evaluate(() => ui('icInspector').scrollHeight <= ui('icInspector').clientHeight));
+    await page.fill('#icInspector [data-linked="w2"]', '80');
+    await page.press('#icInspector [data-linked="w2"]', 'Enter');
+    check('sizing in the inspector updates the design, drawing and strip, and keeps its place', await page.evaluate(() =>
+      icState.ota.w2 === 80 && ui('icSvgOta').querySelector('[data-part="M5"]').textContent.includes('80/') && ui('icInspector').textContent.startsWith('M5') &&
+      document.activeElement.dataset.linked === 'w2' && ui('icCustom').querySelector('.sch-specs').innerText.includes(icCheckAll(icState).checks[2].calc)));
+    await page.fill('#icInspector [data-linked="l2"]', '0');
+    await page.press('#icInspector [data-linked="l2"]', 'Enter');
+    check('an impossible size is refused', await page.evaluate(() => icState.ota.l2 > 0));
+    await page.selectOption('#icSchCorner', 'SS');
+    check('the selection survives a corner change and the estimate follows it', (await insp()).startsWith('M5') && /125 °C/.test(await insp()), await insp());
+    await page.selectOption('#icSchCorner', 'TT');
+    for (const name of ['Itail', 'I2', 'Rz', 'Cc', 'CL']) {
+      await page.locator('#icCustom [data-sch-row]').filter({ hasText: new RegExp('^' + name) }).first().press('Enter');
+      check(name + ' is editable from the keyboard', (await insp()).startsWith(name) && await page.locator('#icInspector [data-linked]').count() === 1);
+    }
+    await page.click('#icCustom [data-sch-spec="0"]');
+    check('choosing a spec inspects its limiting part', await page.evaluate(() =>
+      ui('icInspector').textContent.startsWith(icLimitingPart(icState, icCheckAll(icState).checks.filter(c => c.key)[0]).parts[0])));
+    const download = page.waitForEvent('download');
+    await page.locator('#icCustom [data-sch-row]').nth(1).press('Enter');
+    await page.click('#icCustom [data-sch-svg]');
+    check('exports omit the selection', !fs.readFileSync(await (await download).path(), 'utf8').includes('sch-pick'));
+    await page.click('[data-sch-designer]');
+    check('the designer opens on the same device', await page.evaluate(() => icTask === 'ota' && ui('icInspector').textContent.startsWith('M2')));
+    await page.evaluate(() => {
+      const rows = icOtaDevices(icState).map(d => ({ name: d.name, id: 1e-4, gm: 1e-3, gds: 1e-5, vds: 0.1, vdsat: 0.2 }));
+      icStoreRun(icState, { design: icDesignKey(icState), sources: {}, op: rows }); icGoto('schematics');
+    });
+    await page.locator('#icCustom [data-sch-row]').first().press('Enter');
+    check('a simulated operating point replaces the estimate', /Triode/.test(await insp()) && /Simulated/.test(await insp()) && !/≈/.test(await insp()), await insp());
+    for (const [w, stacked] of [[1440, false], [1024, false], [390, true]]) {
+      await page.setViewportSize({ width: w, height: 900 });
+      check('layout fits at ' + w + ' px', await page.evaluate(stacked => {
+        const a = ui('icCustom').querySelector('[data-sch-stage]').getBoundingClientRect(), b = ui('icInspector').getBoundingClientRect();
+        return document.documentElement.scrollWidth <= innerWidth && (stacked ? b.top >= a.bottom : b.left >= a.right);
+      }, stacked));
+    }
+    check('no page errors', errs.length === 0, errs.join('; '));
+  } finally { await browser.close(); }
 });
 
 /* A new panel was added by reusing the id `subOut`, which the element-substitute panel already owned,

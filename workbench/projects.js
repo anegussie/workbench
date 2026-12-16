@@ -370,17 +370,17 @@ const projectFiles=(()=>{
     if(scope.includes('cpu')){
       const runs=data[rtlKey+'.runs'], synth=data[synthKey], formal=data[formalKey];
       const latestRun=Array.isArray(runs)?runs.at(-1):null;
-      checks.push({tab:'cpu',task:'dashboard',name:'RTL regression',
+      checks.push({tab:'cpu',task:'rtl',name:'RTL regression',
         calc:latestRun?latestRun.name+' · '+latestRun.status+' · '+latestRun.time:'No recorded run',
         target:'Latest run passes',status:!latestRun?'unverified':latestRun.status==='pass'?'pass':latestRun.status==='fail'?'fail':'unverified',
         basis:latestRun?'Recorded run':'Missing evidence'});
       const latestSynth=Array.isArray(synth)?synth.at(-1):null;
-      checks.push({tab:'cpu',task:'dashboard',name:'Synthesis timing (recorded STA)',
+      checks.push({tab:'cpu',task:'rtl',name:'Synthesis timing (recorded STA)',
         calc:latestSynth&&isNum(latestSynth.wns)?'WNS '+icFmt(latestSynth.wns)+' ns':'No recorded synthesis',
         target:'WNS ≥ 0 ns',status:!latestSynth||!isNum(latestSynth.wns)?'unverified':latestSynth.wns>=0?'pass':'fail',
         basis:latestSynth?'Recorded synthesis':'Missing evidence'});
       const latestFormal=Array.isArray(formal)?formal.at(-1):null;
-      checks.push({tab:'cpu',task:'dashboard',name:'Formal properties',
+      checks.push({tab:'cpu',task:'rtl',name:'Formal properties',
         calc:latestFormal?('depth '+latestFormal.depth+' · '+(latestFormal.success?'proved':'failed')):'No recorded proof',
         target:'Properties proved',status:!latestFormal?'unverified':latestFormal.success?'pass':'fail',
         basis:latestFormal?'Recorded proof':'Missing evidence'});
@@ -534,7 +534,7 @@ const projectFiles=(()=>{
       const row=all[e.target.dataset.check];
       if(!row) return;
       const {tab,task}=row;
-      if(typeof WorkbenchHub!=='undefined'&&WorkbenchHub.gotoProblem){ WorkbenchHub.gotoProblem(tab,task,row.focus||''); return; }
+      if(typeof WorkbenchHub!=='undefined'&&WorkbenchHub.gotoProblem){ WorkbenchHub.gotoProblem(tab,task,row.focus||WorkbenchHub.problemFocusFor(tab,task,row.name),row.key); return; }
       if(tab==='cpu') cpuGo(task);
       else if(benches[tab]&&Object.hasOwn(benches[tab].tasks,task)) benches[tab].go(task);
       else switchTab(tab);
