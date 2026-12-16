@@ -3222,6 +3222,14 @@ suite('engineering correctness and project round trip',async()=>{
       return state.tab==='projects' && ui('projects-view').querySelector('.project-verify').open &&
         rows.length>0 && rows.every(row=>row.dataset.verifyDomain==='ana'&&row.dataset.verifyStatus==='fail');
     }));
+    check('verification center includes system-chain cross-domain checks',await page.evaluate(()=>{
+      const panel=ui('projects-view').querySelector('.project-verify');
+      const txt=panel.textContent;
+      const rows=[...panel.querySelectorAll('[data-verify-status]')].filter(r=>r.textContent.includes('System chain'));
+      return rows.length>=5&&txt.includes('SMPS capacity covers CPU load')&&
+        rows.some(r=>r.textContent.includes('SMPS capacity'))&&
+        rows.some(r=>r.dataset.verifyStatus==='unverified'||r.dataset.verifyStatus==='fail'||r.dataset.verifyStatus==='pass');
+    }));
     check('shared problems panel collects failures across disciplines and navigates to the source',await page.evaluate(async()=>{
       const problems=WorkbenchHub.collectProblems();
       const domains=new Set(problems.map(p=>p.tab));

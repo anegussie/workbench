@@ -402,6 +402,48 @@ const projectFiles=(()=>{
           basis:'Handoff'+(record.acceptedAt?' · destination accepted':'')+' · downstream: '+dependents.join(', ')});
       }
     }catch{}
+    if(scope.some(d=>['cpu','ana','pcb'].includes(d))){
+      const cpuCfg=data[cpuStateKey], cpuEst=cpuEstimate(data);
+      const vdd=cpuCfg&&cpuNodes[cpuCfg.node]?.vdd;
+      const amps=vdd&&cpuEst?cpuEst.totalMw/(vdd*1000):null;
+      const smps=analog?.smps;
+      const railRec=data['pt.handoffs.v1']?.rail;
+      const cpuRail=pcb&&railRec?pcb.rails?.find(r=>r.transferId===railRec.location):null;
+      const missing=parts=>parts.filter(Boolean).join(', ');
+      const sys=(tab,task,name,calc,target,status,basis='Estimated · system chain')=>
+        checks.push({tab,task,name,calc,target,status,basis});
+      // 1. SMPS output voltage vs CPU supply
+      if(smps&&vdd) sys('ana','smps','System chain: SMPS voltage matches CPU supply',
+        icFmt(smps.voutV)+' V vs CPU '+icFmt(vdd)+' V','Within 2% of '+icFmt(vdd)+' V',
+        Math.abs(smps.voutV-vdd)<=0.02*vdd?'pass':'fail');
+      else sys('ana','smps','System chain: SMPS voltage matches CPU supply','—','CPU and SMPS data present','unverified',
+        'Missing: '+missing([!smps&&'Analog SMPS',!vdd&&'CPU configuration']));
+      // 2. SMPS capacity vs CPU load
+      if(smps&&amps!=null) sys('ana','smps','System chain: SMPS capacity covers CPU load',
+        'SMPS '+icFmt(smps.ioutA)+' A vs CPU '+icFmt(amps)+' A','SMPS ≥ CPU load',
+        smps.ioutA>=amps?'pass':'fail');
+      else sys('ana','smps','System chain: SMPS capacity covers CPU load','—','CPU estimate and SMPS data present','unverified',
+        'Missing: '+missing([!smps&&'Analog SMPS',amps==null&&'CPU estimate']));
+      // 3. PCB CPU rail vs CPU supply
+      if(cpuRail&&vdd) sys('pcb','power','System chain: PCB CPU rail matches CPU supply',
+        icFmt(cpuRail.volts)+' V vs CPU '+icFmt(vdd)+' V','Within 2% of '+icFmt(vdd)+' V',
+        Math.abs(cpuRail.volts-vdd)<=0.02*vdd?'pass':'fail');
+      else sys('pcb','power','System chain: PCB CPU rail matches CPU supply','—','Transferred PCB rail and CPU data present','unverified',
+        'Missing: '+missing([!cpuRail&&'CPU-to-PCB rail transfer',!vdd&&'CPU configuration']));
+      // 4. PCB rail power vs SMPS output capacity
+      const tree=pcb?boardPowerTree(pcb):null;
+      if(tree&&smps) sys('pcb','power','System chain: PCB rail power within SMPS output',
+        'Rails draw '+icFmt(tree.totalInputW)+' W vs SMPS '+icFmt(smps.voutV*smps.ioutA)+' W out','Rails ≤ SMPS output',
+        tree.totalInputW<=smps.voutV*smps.ioutA?'pass':'fail');
+      else sys('pcb','power','System chain: PCB rail power within SMPS output','—','PCB rails and SMPS data present','unverified',
+        'Missing: '+missing([!tree&&'PCB rails',!smps&&'Analog SMPS']));
+      // 5. ADC reference vs SMPS rail
+      if(analog?.adc&&smps) sys('ana','adc','System chain: ADC reference within SMPS rail',
+        'Vref '+icFmt(analog.adc.vrefV)+' V vs rail '+icFmt(smps.voutV)+' V','Vref ≤ rail',
+        analog.adc.vrefV<=smps.voutV?'pass':'fail');
+      else sys('ana','adc','System chain: ADC reference within SMPS rail','—','ADC and SMPS data present','unverified',
+        'Missing: '+missing([!analog?.adc&&'ADC configuration',!smps&&'Analog SMPS']));
+    }
     const invalidRows=(snap.invalidSpecs||[]).map(row=>({tab:row.tab||'ic',task:row.task||'ota',name:row.name,
       calc:row.calc,target:row.target,status:'invalid',basis:'Invalid requirement'}));
     const specs=(snap.specs||[]).map(spec=>{
