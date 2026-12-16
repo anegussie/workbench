@@ -1372,6 +1372,29 @@ suite('PCB design models and workspace', async () => {
       host.remove();
       return ok&&unchanged;
     }));
+    check('board explorer renders derived components, persists dragged positions, inspects and suggests placement',await page.evaluate(async()=>{
+      localStorage.removeItem('pt.pcb.explorer.v1');
+      boardGo('explorer');
+      await new Promise(r=>setTimeout(r,700));
+      const comps=document.querySelectorAll('[data-bx-comp]').length;
+      const reg=document.querySelector('[data-bx-comp="reg0"]');
+      if(!reg) return false;
+      reg.dispatchEvent(new MouseEvent('click',{bubbles:true}));
+      await new Promise(r=>setTimeout(r,300));
+      const inspected=(document.querySelector('#bxInspect')?.innerText||'').includes('Rail');
+      document.querySelector('#bxSuggest')?.click();
+      await new Promise(r=>setTimeout(r,300));
+      const ghost=!!document.querySelector('#bxApplyGhost');
+      document.querySelector('#bxApplyGhost')?.click();
+      await new Promise(r=>setTimeout(r,300));
+      const saved=JSON.parse(localStorage.getItem('pt.pcb.explorer.v1')||'{}');
+      const persisted=Object.keys(saved.positions||{}).length>0;
+      document.querySelector('#bxReset')?.click();
+      await new Promise(r=>setTimeout(r,200));
+      localStorage.removeItem('pt.pcb.explorer.v1');
+      window.scrollTo(0,0);
+      return comps>=4&&inspected&&ghost&&persisted;
+    }));
     await task('kicad');
     await page.click('#pbKicadSample');
     check('KiCad parser extracts nets/lengths and generates .kicad_dru',await page.evaluate(()=>

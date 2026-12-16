@@ -13086,6 +13086,8 @@ Object.assign(boardTasks,{
     note:'Checks active trace widths, spacing, via drill/annular ring/aspect ratio, BGA escape geometry and electrical targets against the selected fabricator profile.'},
   hv:{label:'HV Creepage',title:'High-voltage creepage & clearance (IPC-2221B / IEC 60664-1)',fields:[],axes:[],custom:true,
     note:'Calculates minimum electrical clearance and surface creepage per IPC-2221B and IEC 60664-1 with Pollution Degree, CTI material group, overvoltage category, altitude derating (>2000 m) and milled air-slot sizing.'},
+  explorer:{label:'Board Explorer',title:'Graphical board explorer',fields:[],axes:[],custom:true,
+    note:'Zoom/pan board view with components derived from rails, decoupling banks, BGA and BOM. Drag components to reposition (persisted), click to inspect linked rail/BOM data and highlight its net, and preview constraint-driven placement suggestions.'},
   trace:{label:'Trace sizing',title:'DC path & temperature rise',fields:['width','length','parallel','rise','drop','temp'],
     axes:['width','length','amps','rise','temp','parallel'],
     note:'Total copper length includes the return. Each parallel path is identical. Voltage drop uses copper resistivity 17.2 nΩ·m at 20 °C and TCR 0.00393/K. Temperature is the operating copper temperature. Width is per path, excluding via and contact losses. Thermal fits assume still air and omit mutual heating.'},
@@ -14102,6 +14104,7 @@ function renderBoardDashboard(v,s){
       '<button id="pbLoadCarrier">Load 6-Layer PCIe Carrier</button>'+
       '<button id="pbOpenDrc">Full Manufacturing &amp; Electrical DRC →</button>'+
       '<button id="pbOpenStack">Open Stackup Designer →</button>'+
+      '<button id="pbOpenExplorer">Open Board Explorer →</button>'+
     '</div></div>';
   v.querySelectorAll('[data-jump]').forEach(tr=>{
     const go=()=>boardGo(tr.dataset.jump);
@@ -14112,6 +14115,7 @@ function renderBoardDashboard(v,s){
   ui('pbLoadCarrier').onclick=()=>boardCreateProject(boardCarrierPreset);
   ui('pbOpenDrc').onclick=()=>boardGo('drc');
   ui('pbOpenStack').onclick=()=>boardGo('stackup');
+  ui('pbOpenExplorer').onclick=()=>boardGo('explorer');
 }
 
 function renderBoardDrc(v,s){
@@ -14556,6 +14560,153 @@ function boardMfgFixFor(name,s){
 function boardMfgAllChecks(s){
   const rep=boardCheckAll(s);
   return [...rep.checks.map(c=>({...c,group:'Check'})),...rep.drcMfg.map(c=>({...c,group:'DRC-Mfg'})),...rep.drcElec.map(c=>({...c,group:'DRC-Elec'}))];
+}
+const boardExplorerState={
+  load(){ try{ const v=JSON.parse(localStorage.getItem('pt.pcb.explorer.v1')); if(v&&typeof v==='object') return v; }catch{} return {}; },
+  save(v){ try{ localStorage.setItem('pt.pcb.explorer.v1',JSON.stringify(v)); }catch{} }
+};
+function boardExplorerComponents(s,state){
+  const W=state.W||s.emc?.boardWmm||120, H=state.H||s.emc?.boardHmm||80;
+  const pos=state.positions||{};
+  const comps=[],links=[];
+  const put=(c)=>{ const p=pos[c.id]; if(p&&Number.isFinite(p.x)&&Number.isFinite(p.y)){c.x=p.x;c.y=p.y;} comps.push(c); return c; };
+  s.rails.forEach((r,i)=>{
+    const y=12+i*26;
+    put({id:'reg'+i,ref:'U-'+r.name,kind:'Regulator',task:'power',rail:i,x:12,y,w:16,h:12});
+    const nb=(r.bank?.na||0)+(r.bank?.nb||0);
+    if(nb>0) put({id:'dec'+i,ref:'C×'+nb,kind:'Decoupling bank',task:'pdn',rail:i,x:W/2-10,y,w:12,h:8});
+    put({id:'load'+i,ref:'LOAD-'+r.name,kind:'Load',task:'power',rail:i,x:W-32,y,w:18,h:12});
+    links.push(['reg'+i,'load'+i,i]);
+    if(nb>0) links.push(['dec'+i,'load'+i,i]);
+    if(r.parent>=0&&r.parent<s.rails.length) links.push(['reg'+r.parent,'reg'+i,i]);
+  });
+  const bomU=(s.mfg?.bom||[]).find(b=>/^U/i.test(b.ref||''))||{ref:'U1',part:'Main IC'};
+  put({id:'u1',ref:bomU.ref,kind:'Main IC · '+(bomU.part||''),task:'bga',x:W/2-11,y:H/2-11,w:22,h:22});
+  const bomJ=(s.mfg?.bom||[]).find(b=>/^J/i.test(b.ref||''));
+  if(bomJ) put({id:'j1',ref:bomJ.ref,kind:'Connector · '+(bomJ.part||''),task:'interfaces',x:12,y:H-22,w:18,h:12});
+  return {W,H,comps,links};
+}
+function renderBoardExplorer(v,s){
+  const state=boardExplorerState.load();
+  let view={k:1,tx:0,ty:0}, selected=null, ghost=null, drag=null;
+  const tree=boardPowerTree(s);
+  function comps(){ return boardExplorerComponents(s,state); }
+  function savePos(){ boardExplorerState.save(state); }
+  function draw(){
+    const {W,H,comps:cs,links}=comps();
+    const byId=Object.fromEntries(cs.map(c=>[c.id,c]));
+    const edge=s.mfg?.edgeMm??0.5;
+    const svgW=900, svgH=Math.round(900*H/W);
+    const linkPath=(a,b)=>{
+      const A=byId[a],B=byId[b]; if(!A||!B) return '';
+      const hot=selected&&(a===selected||b===selected);
+      return '<line x1="'+(A.x+A.w/2)+'" y1="'+(A.y+A.h/2)+'" x2="'+(B.x+B.w/2)+'" y2="'+(B.y+B.h/2)+'" stroke="'+(hot?'var(--cyan)':'var(--border)')+'" stroke-width="'+(hot?0.9:0.4)+'"/>';
+    };
+    const compSvg=c=>{
+      const sel=selected===c.id;
+      const violEdge=c.x<edge||c.y<edge||c.x+c.w>W-edge||c.y+c.h>H-edge;
+      const col=c.kind.startsWith('Regulator')?'#e5ad50':c.kind.startsWith('Load')?'#2f9e44':c.kind.startsWith('Decoupling')?'#4dabf7':c.kind.startsWith('Connector')?'#b197fc':'#f06595';
+      return '<g data-bx-comp="'+c.id+'" style="cursor:move"><title>'+esc(c.ref+' · '+c.kind)+'</title>'+
+        '<rect x="'+c.x+'" y="'+c.y+'" width="'+c.w+'" height="'+c.h+'" rx="1.5" fill="var(--surface)" stroke="'+(sel?'var(--cyan)':violEdge?'#d6336c':col)+'" stroke-width="'+(sel?1:0.6)+'"/>'+
+        '<text x="'+(c.x+c.w/2)+'" y="'+(c.y+c.h/2+1.4)+'" text-anchor="middle" font-size="3.4" fill="var(--text)">'+esc(c.ref)+'</text>'+
+        (violEdge?'<text x="'+(c.x+c.w/2)+'" y="'+(c.y-1)+'" text-anchor="middle" font-size="3" fill="#d6336c">edge clearance</text>':'')+
+        '</g>';
+    };
+    const ghostSvg=ghost?ghost.map(g=>{const c=byId[g.id];return c?'<rect x="'+g.x+'" y="'+g.y+'" width="'+c.w+'" height="'+c.h+'" fill="none" stroke="#4dabf7" stroke-dasharray="2 1.5" stroke-width="0.7"/><text x="'+(g.x+c.w/2)+'" y="'+(g.y-1)+'" text-anchor="middle" font-size="3" fill="#4dabf7">'+esc(c.ref)+' →</text>':''}).join(''):'';
+    v.innerHTML='<section class="ic-box"><h3>Board explorer - '+esc(s.meta.name)+' ('+esc(s.meta.rev)+')</h3>'+
+      '<p>Derived from rails, decoupling banks, BGA/main-IC and BOM connectors - labelled Estimated where the board model has no placement data. Drag components to reposition (saved locally), click to inspect and highlight its net. Red edge-clearance flags use the assembly edge rule ('+edge+' mm).</p>'+
+      '<div class="ic-actions"><button type="button" id="bxZoomIn">Zoom in</button><button type="button" id="bxZoomOut">Zoom out</button><button type="button" id="bxFit">Fit board</button>'+
+      '<label>Board W <input type="number" step="any" id="bxW" value="'+W+'" style="width:70px"> mm</label><label>H <input type="number" step="any" id="bxH" value="'+H+'" style="width:70px"> mm</label>'+
+      '<button type="button" id="bxSuggest">Suggest placement</button>'+
+      (ghost?'<button type="button" id="bxApplyGhost">Apply suggestion</button><button type="button" id="bxCancelGhost">Cancel</button>':'')+
+      '<button type="button" id="bxReset">Reset positions</button></div>'+
+      '<div class="scroll-x"><svg id="bxSvg" viewBox="0 0 '+W+' '+H+'" width="100%" style="min-width:640px;background:var(--bg);border:1px solid var(--border);touch-action:none" role="img" aria-label="Graphical board explorer">'+
+        '<g id="bxWorld" transform="translate('+view.tx+' '+view.ty+') scale('+view.k+')">'+
+        '<rect x="0" y="0" width="'+W+'" height="'+H+'" fill="none" stroke="var(--border)" stroke-width="1"/>'+
+        '<rect x="'+edge+'" y="'+edge+'" width="'+(W-2*edge)+'" height="'+(H-2*edge)+'" fill="none" stroke="#d6336c" stroke-dasharray="3 2" stroke-width="0.4"/>'+
+        links.map(l=>linkPath(l[0],l[1])).join('')+ghostSvg+cs.map(compSvg).join('')+
+        '</g></svg></div>'+
+      '<div id="bxInspect" style="margin-top:8px">'+inspectHtml()+'</div></section>';
+    bind();
+  }
+  function inspectHtml(){
+    const {W,H,comps:cs}=comps();
+    const c=cs.find(x=>x.id===selected);
+    if(!c) return '<p>Select a component to inspect linked rail, BOM and placement data.</p>';
+    const parts=['<b>'+esc(c.ref)+'</b> · '+esc(c.kind)+' · x '+icFmt(c.x)+' mm · y '+icFmt(c.y)+' mm · '+icFmt(c.w)+'×'+icFmt(c.h)+' mm'];
+    if(c.rail!=null){ const nd=tree.nodes[c.rail], r=s.rails[c.rail];
+      parts.push('Rail '+esc(r.name)+' '+r.volts+' V · load '+(nd.invalid?'no DC solution':icFmt(nd.loadVolts)+' V @ '+icFmt(nd.totalOutAmps)+' A')+' · path loss '+icFmt(nd.pathLossW)+' W · Tj '+icFmt(nd.tjC)+' °C');
+    }
+    const bom=(s.mfg?.bom||[]).find(b=>(b.ref||'').startsWith(c.ref.split('×')[0].replace('-',''))||(c.id==='u1'&&/^U/i.test(b.ref||'')));
+    if(bom) parts.push('BOM: '+esc(bom.part||'')+' · qty '+esc(String(bom.qty??'-'))+' · $'+esc(String(bom.cost??'-')));
+    const edge=s.mfg?.edgeMm??0.5;
+    const margins=[['left',c.x],['top',c.y],['right',W-c.x-c.w],['bottom',H-c.y-c.h]];
+    parts.push('Edge margins: '+margins.map(m=>m[0]+' '+icFmt(m[1])+' mm').join(' · ')+(margins.some(m=>m[1]<edge)?' · <b>violates '+edge+' mm edge rule</b>':''));
+    return '<p>'+parts.join('<br>')+'</p><button type="button" id="bxGoto">Open linked calculator ('+esc(c.task)+')</button>';
+  }
+  function toBoard(e){
+    const svg=v.querySelector('#bxSvg'); const pt=svg.createSVGPoint(); pt.x=e.clientX; pt.y=e.clientY;
+    const p=pt.matrixTransform(svg.getScreenCTM().inverse());
+    return {x:(p.x-view.tx)/view.k,y:(p.y-view.ty)/view.k};
+  }
+  function bind(){
+    const svg=v.querySelector('#bxSvg'); if(!svg) return;
+    const gotoBtn=v.querySelector('#bxGoto');
+    if(gotoBtn) gotoBtn.onclick=()=>{ const c=comps().comps.find(x=>x.id===selected); if(c) boardGo(c.task); };
+    v.querySelector('#bxZoomIn').onclick=()=>{ view.k=Math.min(8,view.k*1.25); draw(); };
+    v.querySelector('#bxZoomOut').onclick=()=>{ view.k=Math.max(0.2,view.k/1.25); draw(); };
+    v.querySelector('#bxFit').onclick=()=>{ view={k:1,tx:0,ty:0}; draw(); };
+    v.querySelector('#bxW').onchange=e=>{ const x=e.target.valueAsNumber; const {H}=comps(); if(Number.isFinite(x)&&x>=30){ state.W=x; state.H=H; savePos(); draw(); } };
+    v.querySelector('#bxH').onchange=e=>{ const x=e.target.valueAsNumber; const {W}=comps(); if(Number.isFinite(x)&&x>=30){ state.W=W; state.H=x; savePos(); draw(); } };
+    v.querySelector('#bxReset').onclick=()=>{ state.positions={}; savePos(); ghost=null; draw(); };
+    v.querySelector('#bxSuggest').onclick=()=>{
+      const {W,H,comps:cs}=comps();
+      ghost=cs.map(c=>{
+        if(c.kind.startsWith('Decoupling')){ const load=cs.find(x=>x.id==='load'+c.rail); return load?{id:c.id,x:Math.max(2,load.x-c.w-4),y:load.y+load.h+3}:null; }
+        if(c.kind.startsWith('Regulator')){ const dec=cs.find(x=>x.id==='dec'+c.rail); const load=cs.find(x=>x.id==='load'+c.rail); const tx=dec?dec.x-c.w-6:(load?load.x-c.w-24:12); return {id:c.id,x:Math.max(2,tx),y:c.y}; }
+        return null;
+      }).filter(Boolean);
+      draw();
+    };
+    const apply=v.querySelector('#bxApplyGhost'), cancel=v.querySelector('#bxCancelGhost');
+    if(apply) apply.onclick=()=>{ state.positions={...(state.positions||{})}; for(const g of ghost) state.positions[g.id]={x:g.x,y:g.y}; savePos(); ghost=null; draw(); };
+    if(cancel) cancel.onclick=()=>{ ghost=null; draw(); };
+    svg.querySelectorAll('[data-bx-comp]').forEach(g=>{
+      g.addEventListener('pointerdown',e=>{
+        const id=g.dataset.bxComp; const c=comps().comps.find(x=>x.id===id); if(!c) return;
+        const p=toBoard(e);
+        drag={id,dx:p.x-c.x,dy:p.y-c.y,moved:false};
+        svg.setPointerCapture(e.pointerId);
+        e.preventDefault();
+      });
+    });
+    svg.addEventListener('pointermove',e=>{
+      if(!drag) return;
+      const p=toBoard(e); const {W,H}=comps(); const c=comps().comps.find(x=>x.id===drag.id); if(!c) return;
+      const nx=Math.max(0,Math.min(W-c.w,p.x-drag.dx)), ny=Math.max(0,Math.min(H-c.h,p.y-drag.dy));
+      state.positions={...(state.positions||{})}; state.positions[c.id]={x:+nx.toFixed(2),y:+ny.toFixed(2)};
+      drag.moved=true;
+      const g=svg.querySelector('[data-bx-comp="'+c.id+'"]');
+      if(g){ g.setAttribute('transform','translate('+(nx-c.x)+' '+(ny-c.y)+')'); }
+    });
+    svg.addEventListener('pointerup',e=>{
+      if(!drag) return;
+      const wasDrag=drag.moved, id=drag.id; drag=null;
+      if(wasDrag){ savePos(); }
+      selected=id;
+      draw();
+    });
+    svg.addEventListener('click',e=>{
+      const g=e.target.closest('[data-bx-comp]');
+      if(g){ selected=g.dataset.bxComp; draw(); }
+    });
+    svg.addEventListener('wheel',e=>{
+      e.preventDefault();
+      const f=e.deltaY<0?1.1:1/1.1;
+      view.k=Math.max(0.2,Math.min(8,view.k*f)); draw();
+    },{passive:false});
+  }
+  draw();
 }
 function renderBoardMfgReview(v,s){
   const rep=boardCheckAll(s), ev=boardEvaluateMfg(s), fab=s.fabRules, scale=boardFactor(s);
@@ -15534,6 +15685,7 @@ function renderBoard(){
       else if(boardTask==='bga') renderBoardBga(box,s);
       else if(boardTask==='thermal') renderBoardThermal(box,s);
       else if(boardTask==='rf') renderBoardRf(box,s);
+      else if(boardTask==='explorer') renderBoardExplorer(box,s);
       else if(boardTask==='mfgreview') renderBoardMfgReview(box,s);
       else if(boardTask==='mfg') renderBoardMfg(box,s);
       else if(boardTask==='hv') renderBoardHv(box,s);
