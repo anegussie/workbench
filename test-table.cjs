@@ -9406,6 +9406,19 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
       const s = icSkyOtaPreset(); s.ota.w1 = 250;
       return /^XM1 .* W=83\.3333 L=0\.5 m=3$/m.test(icPdkSpiceTb(s, 'ota')) && /^XM5 .* W=48 L=0\.5$/m.test(icPdkSpiceTb(s, 'ota')) && /W=83\.3333 nf=\d+ mult=3/.test(icXschemExport(s, 'ota', true));
     }));
+    check('a design the optimizer calls clean passes every limit on the checklist', await page.evaluate(() =>
+      ['sky130', 'gf180'].every(node => ['miller', 'folded', 'telescopic'].every(topo => {
+        const s = icSkyOtaPreset(); icApplyNode(s, node); Object.assign(s.ota, { topo, targetPower: 1000, targetGbw: 30 });
+        const best = icOptimize(s), clean = icCheckAll({ ...s, ota: best.ota }).checks.filter(c => c.key).every(c => c.status !== 'fail');
+        return (best.gap === 0) === clean;
+      }))));
+    check('GF180 export loads the parameter file its models need, and the fit resets with the process', await page.evaluate(() => {
+      const s = icSkyOtaPreset(); icApplyNode(s, 'gf180');
+      const deck = icPdkSpiceTb(s, 'ota'), gf = [s.ekv.cox, s.ekv.avt, s.corners.dvth].join();
+      const inc = deck.indexOf('.include "$PDK_ROOT/gf180mcuD/libs.tech/ngspice/design.ngspice"'), lib = deck.indexOf('.lib "$PDK_ROOT/gf180mcuD');
+      icApplyNode(s, 'sky130');
+      return inc >= 0 && inc < lib && gf === '4.3,7.1,0.12' && s.ekv.cox === 8.5 && !icPdkSpiceTb(s, 'ota').includes('design.ngspice');
+    }));
     check('cascode bias leaves the device behind it 0.1 V past saturation, and corners keep the nominal bias', await page.evaluate(() => {
       const s = icSkyOtaPreset(); s.ota.topo = 'folded';
       const lift = x => +icReferenceDeck(x, 'ota').match(/^Vs3 sb3 0 (\S+)$/m)[1], cold = icApplyCorner(s, icLegacyCorners(s)[2]);

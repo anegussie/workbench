@@ -44,8 +44,9 @@ function toBsim4Deck(deck, node, libPath, corner = 'tt') {
   const nMod = isGf ? 'nfet_03v3' : 'sky130_fd_pr__nfet_01v8';
   const pMod = isGf ? 'pfet_03v3' : 'sky130_fd_pr__pfet_01v8';
   const suffix = isGf ? 'u' : '';
+  const params = path.join(path.dirname(libPath), 'design.ngspice'); // GF180 models read their switches from here
   return deck
-    .replace(/^(?:\.model [np]ch.*\n)+/m, `.lib "${libPath}" ${section}\n`)
+    .replace(/^(?:\.model [np]ch.*\n)+/m, `${fs.existsSync(params) ? `.include "${params}"\n` : ''}.lib "${libPath}" ${section}\n`)
     .replace(/^(M\w+) (.+?) ([np])ch1? w=(\S+)u l=(\S+)u$/gm,
       (_, id, pins, t, w, l) => {
         const m = Math.ceil(w / 100); // foundry models stop at 100 µm, so wider devices go in parallel

@@ -10372,18 +10372,18 @@ function icDefaults(){
     deviceModel:'sq',ekv:icDefaultEkv(),lut:icDefaultLut.map(r=>r.slice()),
     corners:icDefaultCorners(),ota:icDefaultOta(),em:icDefaultEm(),ldo:icDefaultLdo(),pll:icDefaultPll()};
 }
-// SKY130 is fitted to the foundry BSIM4 models (nfet_01v8, pfet_01v8) for L = 0.5 to 1 µm, -40 to 125 °C. The others are typical textbook values.
-// Optional: n slope factor, exponent mobility, dvth corner shift, tcv threshold drop per °C (NMOS, PMOS), body threshold rise per volt of source-bulk bias.
+// SKY130 (01v8) and GF180 (03v3) are fitted to the foundry BSIM4 models for L = 0.5 to 1 µm, -40 to 125 °C. The others are typical textbook values.
+// Optional: n slope factor, exponent mobility, dvth corner shift, tcv threshold drop per °C (NMOS, PMOS), body threshold rise per volt of source-bulk bias, cox fF/µm², avt mV·µm, abeta %·µm.
 const icNodePresets = {
   sky130:{name:'SKY130 (130 nm · 1.8 V)',vdd:1.8,vtn:0.59,vtp:0.94,kn:324,kp:62,lambda:0.2,l:0.5,ecrit:4.5,jmax:1.0,n:1.65,exponent:0.9,dvth:0.035,tcv:[0.0005,0.0017],body:0.2},
-  gf180:{name:'GF180MCU (180 nm · 3.3 V)',vdd:3.3,vtn:0.70,vtp:0.75,kn:180,kp:70,lambda:0.05,l:0.5,ecrit:5.0,jmax:1.2},
+  gf180:{name:'GF180MCU (180 nm · 3.3 V)',vdd:3.3,vtn:0.63,vtp:0.70,kn:134,kp:32,lambda:0.085,l:0.5,ecrit:5.0,jmax:1.2,n:1.65,exponent:1.2,dvth:0.12,tcv:[0.001,0.0013],body:0.35,cox:4.3,avt:7.1,abeta:0.7},
   n65:{name:'65 nm LP (1.2 V)',vdd:1.2,vtn:0.35,vtp:0.38,kn:450,kp:180,lambda:0.18,l:0.12,ecrit:3.2,jmax:0.8},
   n28:{name:'28 nm Bulk (0.9 V)',vdd:0.9,vtn:0.28,vtp:0.30,kn:680,kp:290,lambda:0.30,l:0.06,ecrit:2.5,jmax:0.6}
 };
 function icApplyNode(s,k){
   const n=icNodePresets[k]; if(!n) return;
   Object.assign(s.values,{vdd:n.vdd,vtn:n.vtn,vtp:n.vtp,kn:n.kn,kp:n.kp,lambda:n.lambda,l:n.l});
-  s.values.exponent=n.exponent??icFields.exponent[2]; s.ekv.n=n.n??icDefaultEkv().n; s.corners.dvth=n.dvth??icDefaultCorners().dvth;
+  s.values.exponent=n.exponent??icFields.exponent[2]; const ekv=icDefaultEkv(); for(const k of ['n','cox','avt','abeta']) s.ekv[k]=n[k]??ekv[k]; s.corners.dvth=n.dvth??icDefaultCorners().dvth;
   if(n.n) s.deviceModel='ekv'; // the fit needs weak inversion
   s.ekv.ecrit=n.ecrit; if(Array.isArray(s.em.jmax))s.em.jmax[0]=n.jmax; s.node=k; s.kit=null; s.curves=[]; s.lut=icDefaultLut.map(r=>r.slice()); s.lutSource='';
 }
@@ -10565,7 +10565,7 @@ function icOtaBias(s,type,id,g){
   return {gs:vth+(weak?2*nvt*Math.log(Math.expm1(ov/(2*nvt))):ov), sat:weak?2*Math.hypot(nvt,ov/2):ov};
 }
 // VDS given to the device behind a cascode: its nominal saturation voltage plus 0.1 V.
-function icOtaLift(s,type,id,g){ return +(icOtaBias(s.nominal||s,type,id,g).sat+0.1).toFixed(3); }
+function icOtaLift(s,type,id,g){ return +(icOtaBias({...(s.nominal||s),ota:s.ota},type,id,g).sat+0.1).toFixed(3); }
 function icOtaHeadroom(s){
   const o = s.ota, vdd = s.values.vdd, half = o.itail/2, mid = vdd/2, fold = o.topo==='folded', body = icNodePresets[s.node]?.body||0;
   const dev = (type,id,g) => icOtaBias(s,type,id,g);

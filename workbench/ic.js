@@ -707,7 +707,7 @@ function icPdkSpiceTb(s,circuit='mos'){
   // Wrapped device names depend on the local library. Only the CLI can
   // inspect its expanded subcircuits and bind those probes.
   return (kit.prefix==='X'?deck.replace(/^print @m\d+.*$/gmi,''):deck).replace(/^\* Level 1.*$/m,'* Process '+(s.node||'custom')+' | '+kit.section+' | replace $PDK_ROOT with the local path')
-    .replace(/^(?:\.model [np]ch.*\n)+/m,()=>'.lib "'+kit.lib+'" '+kit.section+'\n')
+    .replace(/^(?:\.model [np]ch.*\n)+/m,()=>(!s.kit&&s.node==='gf180'?'.include "'+kit.lib.replace(/[^/]+$/,'design.ngspice')+'"\n':'')+'.lib "'+kit.lib+'" '+kit.section+'\n')
     .replace(/^(M\w+) (.+?) ([np])ch1? w=(\S+)u l=(\S+)u$/gm,(_,id,pins,type,w,l)=>{
       const m=s.kit?1:Math.ceil(w/100); // foundry models stop at 100 µm, so wider devices go in parallel
       return (kit.prefix==='X'?'X':'')+id+' '+pins+' '+kit[type]+' W='+(m>1?+(w/m).toPrecision(6):w)+suffix+' L='+l+suffix+(m>1?' m='+m:'');
