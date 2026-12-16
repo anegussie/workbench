@@ -9254,7 +9254,7 @@ suite('chip design flow: start screen, stages, specs, evidence, history', async 
     check('a design saved before these limits existed keeps the old ones', await page.evaluate(() => {
       const old = structuredClone(icState); delete old.block; delete old.limits; for (const k of ['targetNoise', 'targetOffset', 'targetHead']) delete old.ota[k];
       const raw = icCheckAll(old).checks, v = icValidate(structuredClone(old));
-      return raw[4].target === '≤ 100 µVrms' && raw[3].target === '≤ 5 mV' && v.block === 'ota' && v.ota.targetHead === 0.15;
+      return raw[4].target === '≤ 100 µVrms' && raw[3].target === '≤ 5 mV' && v.block === 'ota' && v.ota.targetHead === 0.05;
     }));
 
     const pages = {};
@@ -9387,6 +9387,11 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
       const ev = icEvaluateOta(s), [, db, ph] = icOtaBodeAt(s, [ev.gbwMhz * 1e6])[0];
       return Math.abs(db) < 0.01 && Math.abs(180 + ph - ev.pmDeg) < 0.1 && !/^Rz .* 0k$/m.test(icReferenceDeck(s, 'ota'));
     }))));
+    check('a starved cascode fails headroom and names the device', await page.evaluate(() => {
+      const s = structuredClone(icState); Object.assign(s.ota, { topo: 'telescopic', w1: 150, l1: 0.69, w2: 2.55, l2: 1.45, itail: 66, i2: 21 });
+      const c = icCheckAll(s).checks.find(c => c.key === 'headMargin');
+      return c.status === 'fail' && /^M[56] has the least room/.test(c.hint);
+    }));
     check('each Miller length gets its own lambda, and every export still recognises the devices', await page.evaluate(() => {
       const s = structuredClone(icState); Object.assign(s.ota, { topo: 'miller', l1: 0.3, l2: 0.8 }); s.node = 'sky130'; s.kit = null;
       const deck = icReferenceDeck(s, 'ota'), lam = m => +deck.match(new RegExp('^\\.model ' + m + ' .*lambda=(\\S+)', 'm'))[1], want = l => s.values.lambda * s.values.l / l;

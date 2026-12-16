@@ -10,7 +10,7 @@ function icNumber(group,k,label,unit,value,min=0,max=1e9,step='any'){
 function icCondition(c){ return c.name+' · '+icFmt(c.vdd)+' V · '+c.temp+' °C'; }
 function icSpecs(s){
   const o=s.ota;
-  return [['Gain','gainDb',o.targetGain,'dB'],['GBW','gbwMhz',o.targetGbw,'MHz'],['PM','pmDeg',o.targetPm,'°'],['Power','powerUw',o.targetPower,'µW',-1],['Headroom','headMargin',o.targetHead??0.15,'V']];
+  return [['Gain','gainDb',o.targetGain,'dB'],['GBW','gbwMhz',o.targetGbw,'MHz'],['PM','pmDeg',o.targetPm,'°'],['Power','powerUw',o.targetPower,'µW',-1],['Headroom','headMargin',o.targetHead??0.05,'V']];
 }
 function icLutDevice(s,type,idUa,wUm,lUm){
   const list=(s.curves||[]).filter(c=>c.type===type);

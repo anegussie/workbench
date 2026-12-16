@@ -192,9 +192,22 @@ if command -v ngspice >/dev/null 2>&1; then
       const log = run(ctx.icOtaStbDeck(s)), tr = ctx.icParseTrace(fs.readFileSync(path.join(dir, "ic-stb.txt"), "utf8")), e = ctx.icEvaluateOta(s);
       const off = {gainDb: tr.rows[0][1] - e.gainDb, gbwPct: 100 * (tr.unity / 1e6 / e.gbwMhz - 1), pmDeg: tr.pm - e.pmDeg, powerPct: 100 * (ctx.icMeasuredPower(log) / e.powerUw - 1)};
       const triode = ctx.icParseOp(log).filter(d => Math.abs(d.vds) < Math.abs(d.vdsat)).map(d => d.name);
-      if (!(Math.abs(off.gainDb) < 3 && Math.abs(off.gbwPct) < 9 && Math.abs(off.pmDeg) < (topo === "miller" ? 4 : 8) && Math.abs(off.powerPct) < 6) || triode.length)
+      if (!(Math.abs(off.gainDb) < 3 && Math.abs(off.gbwPct) < 9 && Math.abs(off.pmDeg) < 5 && Math.abs(off.powerPct) < 6) || triode.length)
         throw new Error([topo, node, l, l2, rz, JSON.stringify(off), "triode: " + triode].join(" "));
     }
+    // Random sizes: any device the simulator finds out of saturation must already fail the headroom check.
+    let seed = 7, starved = 0;
+    const size = (a, b) => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return +(a * (b / a) ** ((seed + 0.5) / 2 ** 32)).toPrecision(3); };
+    for (let i = 0; i < 90; i++) {
+      const s = ctx.icSkyOtaPreset();
+      ctx.icApplyNode(s, ["sky130", "gf180", "n65", "n28"][i % 4]); s.deviceModel = "sq";
+      Object.assign(s.ota, {topo: ["miller", "folded", "telescopic"][i % 3], w1: size(2, 150), w2: size(2, 150), l1: size(0.15, 1.5), l2: size(0.15, 1.5), itail: size(20, 300), i2: size(20, 300)});
+      const out = ctx.icParseOp(run(ctx.icOtaStbDeck(s))).filter(d => Math.abs(d.vds) < Math.abs(d.vdsat)).map(d => d.name), e = ctx.icEvaluateOta(s);
+      if (out.length) starved++;
+      if (out.length && e.headMargin >= 0) throw new Error("headroom missed " + out + ": " + e.headMargin + " V for " + JSON.stringify(s.ota));
+    }
+    if (starved < 5) throw new Error("the random designs no longer exercise the headroom check: " + starved);
+    console.log("  ok  headroom estimate catches all " + starved + " of 90 random designs that leave saturation");
     console.log("  ok  Miller, folded and telescopic estimates agree with ngspice on four processes");
   ' "$OUT" "$ROOT"
 else

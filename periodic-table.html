@@ -10329,7 +10329,7 @@ const icDefaultLut = [
 ];
 function icDefaultEkv(){ return {n:1.35,ecrit:6.0,avt:4.0,abeta:1.5,gamma:0.67,kf:10,cox:8.5,fmin:10,fmax:1e7}; }
 function icDefaultCorners(){ return {active:'TT',vddTol:10,tMin:-40,tMax:125,dvth:0.06,muScale:0.15,trials:200,seed:4242,goal:95,variation:'both',ageVth:0,ageMu:0}; }
-function icDefaultOta(){ return {topo:'miller',itail:100,i2:120,w1:20,l1:0.5,w2:40,l2:0.5,cl:2.0,cc:0.8,rz:1.2,targetGbw:50,targetPm:60,targetGain:60,targetPower:500,targetOffset:5,targetNoise:100,targetHead:0.15,parasitics:false}; }
+function icDefaultOta(){ return {topo:'miller',itail:100,i2:120,w1:20,l1:0.5,w2:40,l2:0.5,cl:2.0,cc:0.8,rz:1.2,targetGbw:50,targetPm:60,targetGain:60,targetPower:500,targetOffset:5,targetNoise:100,targetHead:0.05,parasitics:false}; }
 function icDefaultEm(){ return {jmax:[1.0,1.0,1.5,1.5,3.0],ccFactor:0.15,miller:1.5,repR:250,repCin:8,ocvPct:5}; }
 function icDefaultLdo(){ return {vin:1.8,vout:1.2,iload:50,iq:40,cout:2.2,esr:150,rpass:2.0,eaGainDb:55,eaPoleKhz:200,vbe0:680,vbeTc:-2.0,nRatio:8,r2r1:11.1,eaVosMv:1.5}; }
 function icDefaultPll(){ return {fref:25,ndiv:80,icp:100,kvco:120,fbw:500,pmTgt:55,vcoPn:-115,bits:12,csamp:2.0,ron:150,tsampNs:15,capMatchPct:0.1}; }
@@ -10540,11 +10540,35 @@ function icApplyCorner(s,corner){
   return copy;
 }
 // Loop response above the dominant pole: [magnitude, phase in degrees] relative to an ideal integrator.
-// Rz couples the second and third poles, so they enter as one quadratic. The mirror passes half the signal.
+// Rz couples the second and third poles, so they enter as one quadratic. Half the signal takes the mirror:
+// its gate node (fm) and, in a cascoded mirror, the two cascode source nodes (fc).
 function icOtaShape(e,fMhz){
-  const re=1-fMhz*fMhz/(e.fp2Mhz*e.fp3Mhz), im=fMhz/e.fp2Mhz, z=fMhz/e.fzMhz, m=fMhz/e.fmMhz;
-  return [Math.hypot(1,z)*Math.hypot(1,m/2)/Math.hypot(re,im)/Math.hypot(1,m),
-    (Math.atan(z)-Math.atan2(im,re)-Math.atan(m)+Math.atan(m/2))*180/Math.PI];
+  const re=1-fMhz*fMhz/(e.fp2Mhz*e.fp3Mhz), im=fMhz/e.fp2Mhz, z=fMhz/e.fzMhz, m=fMhz/e.fmMhz, c=fMhz/e.fcMhz;
+  const a=1-m*c, dr=a-m*c, di=m+a*c, d=dr*dr+di*di, hr=(1+dr/d)/2, hi=-di/d/2; // (1 + H)/2, H = 1/((a + jm)(1 + jc))
+  return [Math.hypot(1,z)*Math.hypot(hr,hi)/Math.hypot(re,im), (Math.atan(z)-Math.atan2(im,re)+Math.atan2(hi,hr))*180/Math.PI];
+}
+// VDS beyond saturation for every device the supply can squeeze, with the output at mid-supply as in the
+// closed-loop testbench. Returns the smallest, and its device. Devices behind a cascode get their VDS from
+// the replica bias (the length ratio of six sets it), so they are not limited by the supply.
+function icOtaHeadroom(s,kn,kp,vt){
+  const o = s.ota, {vdd,vtn,vtp} = s.values, half = o.itail/2, mid = vdd/2, fold = o.topo==='folded', drop = Math.sqrt(6);
+  const dev = (type,id,g) => {
+    const ov = Math.sqrt(2*id*o['l'+g]/((type==='n'?kn:kp)*o['w'+g]));
+    return {ov, gs:(type==='n'?vtn:vtp)+ov, sat:s.deviceModel==='ekv'?2*Math.hypot(s.ekv.n*vt,ov/2):ov};
+  };
+  const input = dev('n',half,1), tail = mid-input.gs, rows = [['Itail',tail-0.1]]; // the tail transistor needs about 0.1 V
+  if(o.topo==='miller'){
+    const load = dev('p',half,1), out = dev('p',o.i2,2);
+    rows.push(['M1',vdd-load.gs-tail-input.sat],['M2',vdd-out.gs-tail-input.sat],['M4',out.gs-load.sat],['M5',mid-out.sat]);
+  }else if(fold){
+    const src = dev('p',o.i2+half,2), casc = dev('p',o.i2,2), load = dev('n',o.i2,1), fn = vdd-drop*src.ov+casc.ov, mn = (drop-1)*load.ov;
+    rows.push(['M1',fn-tail-input.sat],['M5',fn-load.gs-casc.sat],['M6',fn-mid-casc.sat],['M9',load.gs-mn-load.sat],['M10',mid-mn-load.sat]);
+  }else{
+    const load = dev('p',half,2), s1 = vdd*0.62-input.gs, p1 = vdd-(drop-1)*load.ov, d1 = vdd-load.gs;
+    rows.push(['M1',s1-tail-input.sat],['M3',d1-s1-input.sat],['M4',mid-s1-input.sat],['M5',p1-d1-load.sat],['M6',p1-mid-load.sat]);
+  }
+  const worst = rows.reduce((a,b)=>b[1]<a[1]?b:a);
+  return [worst[1],worst[0]];
 }
 function icEvaluateOta(s){
   const o = s.ota, p = s.values, ek = s.ekv;
@@ -10562,7 +10586,7 @@ function icEvaluateOta(s){
   const av1 = (gm1 * ro1) / 1000;
   const cParOut = o.parasitics ? (0.0015*(o.w1+o.w2) + (ek.cox*1e-3)*o.w2*o.l2*0.25) : 0; // pF estimated drain+wire
   const clEff = o.cl + cParOut;
-  let noiseLoad = 1, av0, gbp, fp1Khz, fp2Mhz, fzMhz, fp3Mhz = Infinity, fmMhz = Infinity, srVus, powerUw, routK;
+  let noiseLoad = 1, av0, gbp, fp1Khz, fp2Mhz, fzMhz, fp3Mhz = Infinity, fmMhz = Infinity, fcMhz = Infinity, srVus, powerUw, routK;
   if(o.topo === 'folded'||o.topo==='telescopic'){
     const fold = o.topo==='folded', dev = (type,id) => {
       const w = type==='n'?o.w1:o.w2, l = type==='n'?o.l1:o.l2, beta = (type==='n'?kn:kp)*w/l;
@@ -10578,9 +10602,13 @@ function icEvaluateOta(s){
     av0 = (gm1 * roCasc) / 1000;
     gbp = gm1 / (2*Math.PI * clEff); // MHz
     fp1Khz = (gbp * 1000) / Math.max(1, av0);
-    // Folding node non-dominant pole (approx C_p ~ 0.12 pF + 2 fF/µm + optional layout cap)
-    const cp = 0.12 + 0.002*(o.w1 + o.w2) + (o.parasitics ? 0.003*(o.w1+o.w2) : 0);
+    // Second pole at the source of the signal cascode, and the pole of the cascoded mirror (pF, MHz).
+    const gate = (w,l) => 2/3*ek.cox*w*l;
+    const cp = 1e-3*(fold ? gate(o.w2,o.l2)+0.2*(o.w1+2*o.w2) : gate(o.w1,o.l1)+0.2*2*o.w1) + (o.parasitics ? 0.003*(o.w1+o.w2) : 0);
     fp2Mhz = (fold?casc:nIn).gm / (2*Math.PI * cp);
+    const mir = fold ? [load,o.w1,o.l1] : [src,o.w2,o.l2];
+    const ft = c => mir[0].gm / (2*Math.PI * 1e-3*c);
+    fmMhz = ft(2*gate(mir[1],mir[2]) + 0.2*4*mir[1]); fcMhz = ft(gate(mir[1],mir[2]) + 0.2*3*mir[1]);
     fzMhz = Infinity;
     srVus = o.itail / clEff;
     powerUw = p.vdd * (o.itail + (o.topo==='folded'?2*o.i2:0));
@@ -10613,7 +10641,7 @@ function icEvaluateOta(s){
   const gainDb = 20 * Math.log10(Math.max(1e-3, av0));
   // Where the gain really reaches 1. The later poles pull this well below the gain-bandwidth product,
   // and the phase margin is taken there.
-  const poles = {fp2Mhz,fp3Mhz,fzMhz,fmMhz};
+  const poles = {fp2Mhz,fp3Mhz,fzMhz,fmMhz,fcMhz};
   let lo = gbp*1e-3, hi = gbp*1e3;
   for(let i=0;i<40;i++){ const f = Math.sqrt(lo*hi); if(gbp*icOtaShape(poles,f)[0] > f) lo = f; else hi = f; }
   const gbwMhz = Math.sqrt(lo*hi), pmDeg = 90 + icOtaShape(poles,gbwMhz)[1];
@@ -10625,8 +10653,8 @@ function icEvaluateOta(s){
   const sv1fAt1 = 2 * (ek.kf * 1e-24) / ((ek.cox * 1e-15) * o.w1 * o.l1); // V²
   const fMax = Math.max(1e3, gbp * 1e6 * (Math.PI/2)); // a second pole peaks the response but leaves this unchanged
   const noiseVrms = Math.sqrt(svTh * fMax + sv1fAt1 * Math.log(Math.max(2, fMax / Math.max(1, ek.fmin))));
-  const headMargin = p.vdd - (p.vtn + ov1 + 0.15 + 0.15);
-  return {av0,gainDb,gbwMhz,fp1Khz,...poles,pmDeg,srVus,powerUw,gm1,ro1,routK,sigVos3Mv:3*sigVosMv,noiseUv:noiseVrms*1e6,headMargin};
+  const [headMargin,headAt] = icOtaHeadroom(s,kn,kp,vt);
+  return {av0,gainDb,gbwMhz,fp1Khz,...poles,pmDeg,srVus,powerUw,gm1,ro1,routK,sigVos3Mv:3*sigVosMv,noiseUv:noiseVrms*1e6,headMargin,headAt};
 }
 function icEvaluateNoiseMismatch(s){
   const p = s.values, ek = s.ekv;
@@ -10707,7 +10735,7 @@ function icCheckAll(s){
   mk('Quiescent power',icCondition(worstPwr.c),icFmt(worstPwr.r.powerUw)+' µW','≤ '+o.targetPower+' µW',
     worstPwr.r.powerUw>o.targetPower?'fail':worstPwr.r.powerUw>o.targetPower*0.85?'warn':'pass','ota','Reduce Itail or stage-2 bias current',spec('powerUw',worstPwr,o.targetPower,'µW',-1));
   mk('Saturation headroom',icCondition(worstHead.c),icFmt(worstHead.r.headMargin)+' V','≥ '+o.targetHead+' V',
-    worstHead.r.headMargin<o.targetHead?'fail':worstHead.r.headMargin<o.targetHead+0.07?'warn':'pass','corners','Reduce Vov or widen input devices',spec('headMargin',worstHead,o.targetHead,'V'));
+    worstHead.r.headMargin<o.targetHead?'fail':worstHead.r.headMargin<o.targetHead+0.03?'warn':'pass','corners',worstHead.r.headAt+' has the least room. Widen devices or lower currents',spec('headMargin',worstHead,o.targetHead,'V'));
   }
   mk('Interconnect EM (M'+s.layer+')',s.values.temp+'°C',icFmt(emEv.jDc)+' mA/µm','≤ '+icFmt(emEv.jLim)+' mA/µm',
     emEv.jDc>emEv.jLim?'fail':emEv.jDc>emEv.jLim*0.85?'warn':'pass','em','Widen M'+s.layer+' to ≥ '+icFmt(emEv.minWidthEm)+' µm or move up a metal layer');
