@@ -11,7 +11,30 @@ const WorkbenchHub=(()=>{
   }
   function handoffEntry(key,source,input,description,{destination='',location,received,railId}){
     return {[transferKey]:{...readHandoffs(),[key]:
-      {source,input,description,destination,location,received,railId,revision:projectFiles.meta().rev}}};
+      {source,input,description,destination,location,received,railId,revision:projectFiles.meta().rev,at:new Date().toISOString(),acceptedAt:null}}};
+  }
+  const handoffDependentsMap={
+    smps:['Analog signal-chain power rail','Analog verification dashboard','Projects verification (Analog)'],
+    rail:['PCB rail inspector','Power tree','Manufacturing review (DRC-Elec)','Projects verification (PCB)'],
+    trace:['PCB trace DRC','Rail inspector conductor losses','Projects verification (PCB)']
+  };
+  function handoffDependents(key){ return handoffDependentsMap[key]||[]; }
+  function acceptHandoff(key){
+    const records=readHandoffs(); const r=records[key]; if(!r) return false;
+    let received=null;
+    try{
+      if(key==='smps') received=smpsInputs(anaState.smps);
+      else if(board.meta.id===r.destination){
+        if(key==='rail'){ const rail=board.rails.find(row=>row.transferId===r.location); if(rail) received=[rail.volts,rail.amps]; }
+        else if(key==='trace'){ const rail=board.rails.findIndex(row=>row.transferId===r.railId);
+          if(rail>=0&&board.stack[r.location]) received=traceDestination(board,r.location,rail); }
+      }
+    }catch{}
+    if(!received) return false;
+    records[key]={...r,received,acceptedAt:new Date().toISOString()};
+    try{ projectFiles.setItems({[transferKey]:records}); }catch{ return false; }
+    try{ if(state.tab==='ana') renderAna(); else if(state.tab==='pcb') renderBoard(); }catch{}
+    return true;
   }
   function status(message){
     const el=ui('cpuTransferStatus');
@@ -195,19 +218,34 @@ const WorkbenchHub=(()=>{
       const states=[!input?'Source snapshot unavailable':JSON.stringify(input)===JSON.stringify(r.input)?'Source matches':'Source changed',
         !r.received?'Destination snapshot unavailable':!received?'Destination unavailable':
         JSON.stringify(received)===JSON.stringify(r.received)?'Destination matches':'Destination changed'];
-      return {key,record:r,states};
+      const stale=states.some(x=>x==='Source changed'||x==='Destination changed');
+      return {key,record:r,states,stale,dependents:handoffDependents(key)};
     });
   }
   function handoffNotes(records=readHandoffs(),data=null){
-    const notes=handoffStates(records,data).map(({record:r,states})=>
-      '<li>'+esc([r.source,r.description,'revision '+r.revision,...states].join(' · '))+'</li>');
+    const notes=handoffStates(records,data).map(({record:r,states,stale,dependents})=>{
+      const bits=[r.source,r.description,'revision '+r.revision,...states];
+      if(r.at) bits.push('transferred '+(typeof r.at==='string'?r.at.slice(0,19).replace('T',' '):r.at));
+      if(stale&&dependents.length) bits.push('downstream: '+dependents.join(', '));
+      if(r.acceptedAt) bits.push('destination accepted '+(typeof r.acceptedAt==='string'?r.acceptedAt.slice(0,19).replace('T',' '):r.acceptedAt));
+      return '<li>'+esc(bits.join(' · '))+'</li>';
+    });
     return notes.length?'<h3>Transferred inputs</h3><ul>'+notes.join('')+'</ul>':'';
   }
   function destinationWarnings(keys){
     const warnings=handoffStates().filter(({key,record,states})=>keys.includes(key)&&
       (key==='smps'||record.destination===board.meta.id)&&states.some(s=>s!=='Source matches'&&s!=='Destination matches'));
-    return warnings.length?'<div class="ic-box" role="status"><strong>Transferred inputs need review</strong><ul>'+
-      warnings.map(({record,states})=>'<li>'+esc([record.description,...states].join(' · '))+'</li>').join('')+'</ul></div>':'';
+    if(!warnings.length) return '';
+    const html='<div class="ic-box" role="status"><strong>Transferred inputs need review</strong><ul>'+
+      warnings.map(({key,record,states,dependents})=>'<li>'+esc([record.description,...states].join(' · '))+
+        (dependents.length?'<br><small>Downstream affected: '+esc(dependents.join(', '))+'</small>':'')+
+        (states.includes('Destination changed')?' <button type="button" data-handoff-accept="'+esc(key)+'">Accept current destination</button>':'')+
+        '</li>').join('')+'</ul></div>';
+    setTimeout(()=>document.querySelectorAll('[data-handoff-accept]').forEach(b=>{
+      if(b.dataset.handoffBound) return; b.dataset.handoffBound='1';
+      b.onclick=()=>acceptHandoff(b.dataset.handoffAccept);
+    }),0);
+    return html;
   }
   function elementToTool(el,target){
     if(target==='pcb'&&el.s==='Cu') boardGo('trace');
@@ -246,7 +284,7 @@ const WorkbenchHub=(()=>{
     safe(()=>{ for(const {key,record,states} of handoffStates()){
       if(states.every(x=>x==='Source matches'||x==='Destination matches'))continue;
       const dest=key==='smps'?['ana','smps']:key==='trace'?['pcb','trace']:['pcb','power'];
-      push(dest[0],dest[1],'Transferred input: '+record.description,'stale',states.join(' · '),'Source and destination match','Handoff','Update or undo the transfer');
+      push(dest[0],dest[1],'Transferred input: '+record.description,'stale',states.join(' · '),'Source and destination match','Handoff · downstream: '+handoffDependents(key).join(', '),'Update, undo, or accept the destination');
     }});
     const rank={fail:0,invalid:1,stale:2,warn:3,unverified:4};
     out.sort((a,b)=>(rank[a.status]??5)-(rank[b.status]??5)||a.tab.localeCompare(b.tab)||a.name.localeCompare(b.name));
@@ -296,5 +334,5 @@ const WorkbenchHub=(()=>{
     btn.textContent='Problems ('+n+(f?' · '+f+' failed':'')+')';
     btn.title='Shared problems panel across all disciplines';
   }
-  return {cpuToPower,cpuToPowerAlternative,openAnaAlternative,proposedSmps,cpuToPcb,previewTransfer,undoTransfer,elementToTool,runLocalSpice,traceHandoff,handoffNotes,destinationWarnings,collectProblems,renderProblems,openProblems,refreshProblemCount,gotoProblem};
+  return {cpuToPower,cpuToPowerAlternative,openAnaAlternative,proposedSmps,cpuToPcb,previewTransfer,undoTransfer,elementToTool,runLocalSpice,traceHandoff,handoffNotes,destinationWarnings,handoffDependents,acceptHandoff,collectProblems,renderProblems,openProblems,refreshProblemCount,gotoProblem};
 })();

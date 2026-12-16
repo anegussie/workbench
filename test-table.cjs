@@ -3259,6 +3259,28 @@ suite('engineering correctness and project round trip',async()=>{
     await visitTab(page,'cpu');
     await page.click('#cpuUndoTransfer');
     check('CPU PCB transfer can be undone',await page.evaluate(()=>JSON.stringify(board))===boardBefore);
+    check('destination edit after transfer flags downstream stale with downstream list until accepted',await page.evaluate(async(beforeJson)=>{
+      const recordsBefore=projectFiles.getItem('pt.handoffs.v1');
+      switchTab('cpu');
+      document.querySelector('#cpuToPwr')?.click();
+      await new Promise(r=>setTimeout(r,400));
+      document.querySelector('[data-transfer-apply]')?.click();
+      await new Promise(r=>setTimeout(r,800));
+      anaState.smps.voutV=1.2; anaSaveStorage(); renderAna();
+      await new Promise(r=>setTimeout(r,400));
+      const warnTxt=document.querySelector('#ana-view').innerText;
+      const shown=warnTxt.includes('Downstream affected')&&warnTxt.includes('signal-chain');
+      const btn=document.querySelector('[data-handoff-accept="smps"]');
+      btn?.click();
+      await new Promise(r=>setTimeout(r,500));
+      const rec=JSON.parse(projectFiles.getItem('pt.handoffs.v1')).smps;
+      const accepted=typeof rec.acceptedAt==='string'&&rec.received[2]===1.2;
+      const cleared=!document.querySelector('#ana-view').innerText.includes('Transferred inputs need review');
+      anaState=anaValidate(JSON.parse(beforeJson)); anaSaveStorage();
+      if(recordsBefore) projectFiles.setItem('pt.handoffs.v1',recordsBefore);
+      switchTab('cpu');
+      return shown&&accepted&&cleared;
+    },analogBefore));
     await page.click('#cpuToPwr');
     await page.click('[data-transfer-apply]');
     check('SMPS uses the transferred load and labels light-load operation unverified',await page.evaluate(()=>{

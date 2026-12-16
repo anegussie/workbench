@@ -250,7 +250,10 @@ const projectFiles=(()=>{
           !received.every(v=>isNum(v)||['buck','boost'].includes(v)))) invalid();
         if(location!=null&&!(typeof location==='string'||Number.isInteger(location))) invalid();
         if(railId!=null&&typeof railId!=='string') invalid();
-        data['pt.handoffs.v1'][k]={source,input,description,destination,revision,received,location,railId};
+        const {at,acceptedAt}=row;
+        if(at!=null&&typeof at!=='string') invalid();
+        if(acceptedAt!=null&&typeof acceptedAt!=='string') invalid();
+        data['pt.handoffs.v1'][k]={source,input,description,destination,revision,received,location,railId,at,acceptedAt};
       }
     }
     const shared=source.shared||{};
@@ -389,6 +392,16 @@ const projectFiles=(()=>{
         status:row.st,basis:'Estimated'
       })));
     }
+    try{
+      const handoffDest={smps:['ana','smps'],rail:['pcb','power'],trace:['pcb','trace']};
+      for(const {key,record,states,stale,dependents} of WorkbenchHub.handoffStates(data['pt.handoffs.v1']||{},data)){
+        if(!handoffDest[key]||!stale) continue;
+        const [tab,task]=handoffDest[key];
+        checks.push({tab,task,name:'Transferred input: '+record.description,calc:states.join(' · '),
+          target:'Source and destination match',status:'stale',
+          basis:'Handoff'+(record.acceptedAt?' · destination accepted':'')+' · downstream: '+dependents.join(', ')});
+      }
+    }catch{}
     const invalidRows=(snap.invalidSpecs||[]).map(row=>({tab:row.tab||'ic',task:row.task||'ota',name:row.name,
       calc:row.calc,target:row.target,status:'invalid',basis:'Invalid requirement'}));
     const specs=(snap.specs||[]).map(spec=>{
@@ -442,17 +455,17 @@ const projectFiles=(()=>{
       '</tr></thead><tbody>'+rows.join('')+'</tbody></table></div>';
   }
   function verificationSummary(rows){
-    const counts={invalid:0,fail:0,unverified:0,warn:0,pass:0};
+    const counts={invalid:0,fail:0,stale:0,unverified:0,warn:0,pass:0};
     for(const {status} of rows) if(Object.hasOwn(counts,status)) counts[status]++;
-    const overall=['invalid','fail','unverified','warn','pass'].find(status=>counts[status]);
+    const overall=['invalid','fail','stale','unverified','warn','pass'].find(status=>counts[status]);
     if(!overall) return 'No in-scope checks';
     return [verdicts[overall],counts.fail+' failed',counts.warn+' marginal',counts.invalid+' invalid',
-      counts.unverified+' unverified',counts.pass+' passed'].join(' · ');
+      counts.stale+' stale',counts.unverified+' unverified',counts.pass+' passed'].join(' · ');
   }
   function displayVerification(view,snapshot=capture()){
     const old=view.querySelector('.project-verify');
     const {checks,specs,pvt}=verify(snapshot);
-    const rank={invalid:0,fail:1,unverified:2,warn:3,pass:4};
+    const rank={invalid:0,fail:1,stale:2,unverified:3,warn:4,pass:5};
     checks.sort((a,b)=>rank[a.status]-rank[b.status]);
     const panel=document.createElement('details');
     panel.className='project-verify';
