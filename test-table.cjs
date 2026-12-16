@@ -166,6 +166,23 @@ suite('Analog circuit design models and workspace', async () => {
     await page.click('#ana-view .setup summary');
     const task = k => page.click('[data-anatask="'+k+'"]');
     check('Analog dashboard renders verification checks',await page.evaluate(()=>ui('anaCustom').querySelectorAll('[data-agoto]').length>=7));
+    check('signal-chain builder re-evaluates downstream levels when a stage is removed',await page.evaluate(async()=>{
+      const keep=JSON.stringify(anaState.chain);
+      anaState=anaValidate({...anaState,chain:{stages:['source','inamp','filter','adc'],vinMv:10,loadOhm:10000}});
+      const before=anaChainEvaluate(anaState);
+      const adcBefore=before.rows.find(r=>r.id==='adc').levelMv;
+      anaState.chain.stages=['source','filter','adc'];
+      const after=anaChainEvaluate(anaState);
+      const adcAfter=after.rows.find(r=>r.id==='adc').levelMv;
+      anaGoto('chain');
+      await new Promise(r=>setTimeout(r,600));
+      const uiOk=!!document.querySelector('[data-chain-node="power"]')&&!!document.querySelector('[data-chain-node="adc"]')&&
+        document.querySelectorAll('[data-chain-del]').length===3;
+      const checks=anaVerificationChecks(anaState).some(r=>r.t==='chain');
+      anaState.chain=JSON.parse(keep); anaSaveStorage(); anaGoto('dashboard');
+      document.querySelector('#ana-view .setup summary')?.click();
+      return adcBefore===adcAfter*100&&uiOk&&checks&&after.totalNoiseUv>0&&after.bwHz>0;
+    }));
     await task('budget');
     check('signal-chain error & noise budget computes DC RTI, SNR, ENOB and NFB',await page.evaluate(()=>{
       const r = anaEvaluateBudget(anaState);

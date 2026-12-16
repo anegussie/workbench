@@ -19419,7 +19419,7 @@ function renderAnt(){
 
 // ─── Analog Circuit Design Workbench (#t=ana) ───
 const anaNavGroups = [
-  {group:'Overview',tasks:['dashboard','schematics','budget','mc']},
+  {group:'Overview',tasks:['dashboard','schematics','chain','budget','mc']},
   {group:'Filters & Stability',tasks:['filter','tia']},
   {group:'Front-Ends & Power',tasks:['inamp','smps','refldo','adc','sense','osc']},
   {group:'Export',tasks:['spice']}
@@ -19451,6 +19451,8 @@ Object.assign(anaTasks,{
     note:'Sizes precision voltage-reference RC noise filters, TL431/Zener shunt resistor min/max bounds across line/load, and LDO PSRR + LC pi-filter SMPS ripple attenuation.'},
   osc:{label:'Oscillators',title:'Wien-bridge, op-amp relaxation & 555 timer designer',
     note:'Synthesizes E96/E12 components for Wien-bridge sine oscillators, op-amp relaxation oscillators and 555 astable/monostable timers.'},
+  chain:{label:'Signal Chain',title:'Graphical signal-chain builder with level, noise and bandwidth budgets',
+    note:'Editable chain Power -> Source -> Amplifier -> Filter -> ADC/Load. Removing or replacing a stage re-evaluates downstream levels, noise and bandwidth against each stage calculator.'},
   spice:{label:'SPICE Export',title:'LTspice / ngspice .cir netlist generator',
     note:'Generates runnable SPICE .cir decks (.ac, .noise, .tran) for the active filter, photodiode TIA, 3-op-amp In-Amp or Buck power stage.'}
 });
@@ -19483,7 +19485,8 @@ function anaDefaults(){
     adc:{bits:16,tacqNs:500,cshPf:25,cfltMult:20,vrefV:4.096,vccV:5.0,vthV:2.7,vtlV:2.3,r1Kohm:10},
     sense:{iMaxA:5.0,vDropMaxMv:50,shuntTcrPpm:50,shuntRthCW:40,ampVosUv:50,faultV:24,clampV:5.3,rProtOhm:1000,divVin:12.0,divVout:3.3,divScaleKohm:10,xtalMhz:16,xtalClPf:12,xtalCstrayPf:4,xtalEsrOhm:60,xtalC0Pf:3.5,xtalVdd:3.3,xtalMaxDlUw:100},
     refldo:{vinMinV:5.0,vinMaxV:6.0,vzV:3.3,izMinMa:2.0,izMaxMa:50.0,iloadMaxMa:15.0,refEnNv:35,refRohm:1000,refCuf:10,smpsRipMv:25,smpsFswKhz:500,ldoPsrrDb:45,piLuh:4.7,piCuf:10},
-    osc:{f0Hz:1000,cNf:10,dutyPct:60,monoMs:5.0}
+    osc:{f0Hz:1000,cNf:10,dutyPct:60,monoMs:5.0},
+    chain:{stages:['source','inamp','filter','adc'],vinMv:10,loadOhm:10000}
   };
 }
 function anaTiaPreset(){
@@ -19508,8 +19511,20 @@ function anaValidate(s){
     adc:{...d.adc,...(s.adc||{})},
     sense:{...d.sense,...(s.sense||{})},
     refldo:{...d.refldo,...(s.refldo||{})},
-    osc:{...d.osc,...(s.osc||{})}
+    osc:{...d.osc,...(s.osc||{})},
+    chain:{...d.chain,...(s.chain||{})}
   };
+}
+const ANA_CHAIN_STAGES={
+  source:{label:'Source',task:'budget'},tia:{label:'TIA (photodiode)',task:'tia'},
+  inamp:{label:'In-Amp',task:'inamp'},filter:{label:'Active Filter',task:'filter'},
+  adc:{label:'SAR ADC',task:'adc'},load:{label:'Transmitter Load',task:'dashboard'}
+};
+function anaChainList(s){
+  const raw=Array.isArray(s.chain?.stages)?s.chain.stages:['source','inamp','filter','adc'];
+  const out=[];
+  for(const id of raw){ if(ANA_CHAIN_STAGES[id]&&!out.includes(id)) out.push(id); }
+  return out.length?out:['source'];
 }
 let anaTask = 'dashboard';
 let anaState = (()=>{ try{ const r=projectFiles.getItem('pt.ana.v1'); if(r) return anaValidate(JSON.parse(r)); }catch{} return anaDefaults(); })();
@@ -20142,6 +20157,61 @@ function anaGenerateSpice(s, mode){
     '.end\n';
 }
 
+function anaChainEvaluate(s){
+  const chain={...anaDefaults().chain,...(s.chain||{})};
+  const stages=anaChainList(s);
+  const bg=anaEvaluateBudget(s), fl=anaEvaluateFilter(s), ti=anaEvaluateTia(s), ia=anaEvaluateInamp(s), ad=anaEvaluateAdc(s), sm=anaEvaluateSmps(s);
+  const railV=s.inamp.vpV, railLoV=s.inamp.vnV;
+  let levelMv=Number(chain.vinMv)||0, cumGain=1, bwHz=Infinity;
+  const noiseParts=[]; const rows=[];
+  const railOk=mv=>mv>=railLoV*1000&&mv<=railV*1000;
+  for(const id of stages){
+    let gain=1,note='',status='pass',task=ANA_CHAIN_STAGES[id].task,noiseUv=0,stageBw=Infinity;
+    if(id==='source'){
+      noiseUv=bg.rmsRtiUv; stageBw=s.budget.bwHz;
+      note='Input '+icFmt(levelMv)+' mV · budget en '+bg.enTotNv.toFixed(1)+' nV/√Hz RTI';
+    } else if(id==='tia'){
+      gain=Math.max(1,s.tia.rfKohm); // mV out per µA in (source level read as photocurrent)
+      levelMv*=gain; cumGain*=gain; noiseUv=ti.rmsOutUv; stageBw=ti.bwKhz*1000;
+      status=ti.pass&&railOk(levelMv)?'pass':'fail';
+      note='Rf '+icFmt(s.tia.rfKohm)+' kΩ · BW '+icFmt(ti.bwKhz)+' kHz · PM '+ti.pmEstDeg.toFixed(0)+'°';
+    } else if(id==='inamp'){
+      gain=Math.max(1,s.inamp.gain); levelMv*=gain; cumGain*=gain;
+      noiseUv=bg.rmsRtiUv*gain; stageBw=s.filter.gbwMhz*1e6/Math.max(1,gain);
+      status=ia.pass&&railOk(levelMv)?'pass':'fail';
+      note='G='+icFmt(gain)+' · A1 '+ia.vA1.toFixed(2)+' V / A2 '+ia.vA2.toFixed(2)+' V · CMRR '+ia.cmrrDb.toFixed(0)+' dB';
+    } else if(id==='filter'){
+      gain=Math.max(0.01,s.filter.gain); levelMv*=gain; cumGain*=gain;
+      noiseUv=(bg.rmsRtoUv/Math.max(1,s.budget.gain))*gain; stageBw=fl.bwHz;
+      status=fl.pass&&railOk(levelMv)?'pass':'fail';
+      note='f0 '+icFmt(s.filter.f0Hz)+' Hz · GBW margin '+fl.gbwMargin.toFixed(1)+'×';
+    } else if(id==='adc'){
+      gain=1; noiseUv=ad.ktcUv; stageBw=ad.fcMhz*1e6;
+      status=(levelMv<=s.adc.vrefV*1000&&levelMv>=0)?'pass':'fail';
+      note='FS ±'+s.adc.vrefV+' V · '+s.adc.bits+' bit · kT/C '+ad.ktcUv.toFixed(1)+' µV < 1 LSB '+ad.lsbUv.toFixed(1)+' µV';
+    } else if(id==='load'){
+      gain=1; stageBw=Infinity;
+      const v=levelMv/1000, r=Math.max(1,Number(chain.loadOhm)||10000);
+      status=railOk(levelMv)?'pass':'fail';
+      note='Load '+icFmt(r)+' Ω · '+icFmt(v*v/r*1000)+' mW · '+(v/Math.max(1e-9,r)*1000).toFixed(2)+' mA';
+    }
+    if(id!=='source'&&id!=='tia') noiseParts.push(noiseUv);
+    else if(id==='source') noiseParts.push(noiseUv*cumGain);
+    else noiseParts.push(noiseUv);
+    bwHz=Math.min(bwHz,stageBw);
+    rows.push({id,label:ANA_CHAIN_STAGES[id].label,task,gain,levelMv,noiseUv,stageBw,status,note});
+  }
+  const totalNoiseUv=Math.hypot(...noiseParts,0);
+  const hasAdc=stages.includes('adc');
+  const vfsV=hasAdc?s.adc.vrefV:s.budget.vfsV;
+  const snrDb=totalNoiseUv>0?20*Math.log10(Math.max(1,(vfsV/Math.SQRT2)*1e6/totalNoiseUv)):120;
+  const enob=Math.max(0,(snrDb-1.76)/6.02);
+  const term=rows.length?rows[rows.length-1]:null;
+  const termFail=term&&(term.id==='adc'?term.levelMv>s.adc.vrefV*1000:term.id==='load'?false:!railOk(term.levelMv));
+  return {chain,stages,rows,totalNoiseUv,bwHz,bwFinite:isFinite(bwHz),enob,snrDb,
+    railV,smpsRailV:sm.status==='invalid'?null:s.smps.voutV,overall:rows.some(r=>r.status==='fail')?'fail':'pass',
+    termLabel:term?term.label:'-',termLevelMv:term?term.levelMv:0,termFail:!!termFail,hasAdc};
+}
 function anaVerificationChecks(s){
   const bg=anaEvaluateBudget(s), fl=anaEvaluateFilter(s), ti=anaEvaluateTia(s),
         ia=anaEvaluateInamp(s), sm=anaEvaluateSmps(s), ad=anaEvaluateAdc(s);
@@ -20154,6 +20224,10 @@ function anaVerificationChecks(s){
     {t:'smps',name:'SMPS Efficiency / Loop PM',val:sm.message||sm.effPct.toFixed(1)+'% · '+sm.pmDeg.toFixed(1)+'°',tgt:'≥ 82% · ≥ 45°',st:sm.status},
     {t:'adc',name:'SAR ADC kT/C vs 1 LSB',val:ad.ktcUv.toFixed(1)+' µVrms',tgt:'< '+ad.lsbUv.toFixed(1)+' µV',st:ad.pass?'pass':'warn'}
   ];
+  try{ const ch=anaChainEvaluate(s);
+    rows.push({t:'chain',name:'Signal Chain: '+ch.termLabel+' Level',val:icFmt(ch.termLevelMv)+' mV',tgt:ch.hasAdc?'≤ '+icFmt(ch.stages.includes('adc')?s.adc.vrefV*1000:0)+' mV (ADC FS)':'within rails '+icFmt(s.inamp.vnV*1000)+'–'+icFmt(s.inamp.vpV*1000)+' mV',st:ch.termFail?'fail':ch.overall==='pass'?'pass':'warn'});
+    rows.push({t:'chain',name:'Signal Chain Bandwidth / ENOB',val:(ch.bwFinite?icFmt(ch.bwHz)+' Hz':'unlimited')+' · '+ch.enob.toFixed(1)+' bits',tgt:'≥ filter f0 '+icFmt(s.filter.f0Hz)+' Hz',st:ch.bwFinite&&ch.bwHz>=s.filter.f0Hz?'pass':'warn'});
+  }catch{}
   return rows;
 }
 function renderAnaDashboard(box,s){
@@ -20747,6 +20821,59 @@ function renderAnaSchematics(box,s){
   schBindCanvas(box, 'analog-'+topo, ()=>renderAnaSchematics(box,s));
 }
 
+function renderAnaChain(box,s){
+  const ch=anaChainEvaluate(s);
+  const sm=anaEvaluateSmps(s);
+  const nodes=[{id:'power',label:'Power',task:'smps',levelMv:null,
+    note:sm.status==='invalid'?'SMPS invalid':'Rail '+s.smps.voutV+' V · '+icFmt(s.smps.ioutA)+' A · eff '+(sm.effPct==null?'-':sm.effPct.toFixed(1)+'%'),
+    status:sm.status==='pass'?'pass':sm.status==='fail'?'fail':'warn'},
+    ...ch.rows];
+  const W=Math.max(640,nodes.length*168), H=104;
+  const diagram='<svg viewBox="0 0 '+W+' '+H+'" width="100%" role="img" aria-label="Signal chain block diagram" style="min-width:'+Math.min(W,900)+'px">'+
+    nodes.map((n,i)=>{
+      const x=8+i*164, col=n.status==='pass'?'#2f9e44':n.status==='fail'?'#d6336c':'#e5ad50';
+      return (i?'<path d="M'+(x-16)+' 52h16" stroke="var(--border)" stroke-width="2" marker-end="url(#anaArrow)"/>':'')+
+        '<g data-chain-node="'+n.id+'" style="cursor:pointer"><rect x="'+x+'" y="18" width="148" height="68" rx="8" fill="none" stroke="'+col+'" stroke-width="2"/>'+
+        '<text x="'+(x+74)+'" y="42" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="600">'+esc(n.label)+'</text>'+
+        '<text x="'+(x+74)+'" y="62" text-anchor="middle" fill="var(--muted)" font-size="11">'+(n.levelMv==null?'supply rail':icFmt(n.levelMv)+' mV out')+'</text>'+
+        '<text x="'+(x+74)+'" y="78" text-anchor="middle" fill="'+col+'" font-size="11">'+n.status.toUpperCase()+'</text></g>';
+    }).join('')+'<defs><marker id="anaArrow" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="var(--border)"/></marker></defs></svg>';
+  const remaining=Object.keys(ANA_CHAIN_STAGES).filter(id=>!ch.stages.includes(id));
+  box.innerHTML='<section class="ic-box"><h3>Signal-chain builder</h3>'+
+    '<p>Power → '+(ch.stages.map(id=>ANA_CHAIN_STAGES[id].label).join(' → '))+' · Levels in mV. Select a block to open its calculator; removing or replacing a stage re-evaluates every downstream level, noise and bandwidth term immediately.</p>'+
+    '<div class="scroll-x">'+diagram+'</div>'+
+    '<div class="ic-fields" style="margin-top:10px">'+
+      '<label>Source level<span class="ic-input"><input type="number" step="any" id="anaChainVin" value="'+ch.chain.vinMv+'"><small>mV (µA into TIA)</small></span></label>'+
+      '<label>Load<span class="ic-input"><input type="number" step="any" id="anaChainLoad" value="'+ch.chain.loadOhm+'"><small>Ω</small></span></label>'+
+      '<label>Add stage<select id="anaChainAdd">'+remaining.map(id=>icOption(id,ANA_CHAIN_STAGES[id].label,remaining[0])).join('')+'</select></label>'+
+      '<button type="button" id="anaChainAddBtn" '+(remaining.length?'':'disabled')+'>Add stage</button>'+
+    '</div>'+
+    '<div class="scroll-x"><table class="pb-table"><thead><tr><th>Stage</th><th class="num">Gain</th><th class="num">Level out</th><th class="num">Stage BW</th><th class="num">Noise out (est.)</th><th>Budget note</th><th class="num">Status</th><th>Chain</th></tr></thead><tbody>'+
+    ch.rows.map((r,i)=>'<tr><td><button type="button" data-chain-goto="'+r.task+'"><b>'+esc(r.label)+'</b></button></td>'+
+      '<td class="num">'+(r.gain==null?'-':icFmt(r.gain)+'×')+'</td><td class="num">'+icFmt(r.levelMv)+' mV</td>'+
+      '<td class="num">'+(isFinite(r.stageBw)?icFmt(r.stageBw)+' Hz':'-')+'</td><td class="num">'+icFmt(r.noiseUv)+' µVrms</td>'+
+      '<td>'+esc(r.note)+'</td><td class="num"><span class="pb-badge '+r.status+'">'+r.status.toUpperCase()+'</span></td>'+
+      '<td><button type="button" data-chain-left="'+i+'" aria-label="Move earlier" '+(i?'':'disabled')+'>←</button> <button type="button" data-chain-right="'+i+'" aria-label="Move later" '+(i<ch.rows.length-1?'':'disabled')+'>→</button> '+
+      '<select data-chain-replace="'+i+'" aria-label="Replace stage">'+Object.keys(ANA_CHAIN_STAGES).filter(id=>!ch.stages.includes(id)||id===r.id).map(id=>icOption(id,ANA_CHAIN_STAGES[id].label,r.id)).join('')+'</select> '+
+      '<button type="button" data-chain-del="'+i+'" aria-label="Remove stage">Remove</button></td></tr>').join('')+
+    '</tbody></table></div>'+
+    '<div class="pb-kpi-grid" style="margin-top:10px">'+
+      '<div class="pb-kpi"><small>Chain Status</small><strong>'+ch.overall.toUpperCase()+'</strong></div>'+
+      '<div class="pb-kpi"><small>Total Output Noise (RSS est.)</small><strong>'+icFmt(ch.totalNoiseUv)+' µVrms</strong></div>'+
+      '<div class="pb-kpi"><small>System Bandwidth (min)</small><strong>'+(ch.bwFinite?icFmt(ch.bwHz)+' Hz':'-')+'</strong></div>'+
+      '<div class="pb-kpi"><small>Chain ENOB (est.)</small><strong>'+ch.enob.toFixed(2)+' bits</strong></div>'+
+    '</div><p><small>Estimated budget: stage gains/noise come from the Budget, TIA, In-Amp, Filter and ADC calculators; ADC/Load input above full-scale or rails fails that stage. Power rail is the SMPS output and its status carries over.</small></p></section>';
+  const save=()=>{ s.chain={...ch.chain,...s.chain,stages:anaChainList(s)}; anaSaveStorage(); renderAnaChain(box,s); };
+  box.querySelector('#anaChainVin').onchange=e=>{ const x=e.target.valueAsNumber; if(Number.isFinite(x)&&x>=0){ s.chain.vinMv=x; save(); } };
+  box.querySelector('#anaChainLoad').onchange=e=>{ const x=e.target.valueAsNumber; if(Number.isFinite(x)&&x>0){ s.chain.loadOhm=x; save(); } };
+  box.querySelector('#anaChainAddBtn').onclick=()=>{ const v=box.querySelector('#anaChainAdd').value; if(v&&ANA_CHAIN_STAGES[v]){ s.chain.stages=[...anaChainList(s),v]; save(); } };
+  box.querySelectorAll('[data-chain-goto]').forEach(b=>b.onclick=()=>anaGoto(b.dataset.chainGoto));
+  box.querySelectorAll('[data-chain-node]').forEach(g=>g.addEventListener('click',()=>{ const id=g.dataset.chainNode; anaGoto(id==='power'?'smps':ANA_CHAIN_STAGES[id].task); }));
+  box.querySelectorAll('[data-chain-del]').forEach(b=>b.onclick=()=>{ const list=anaChainList(s); list.splice(+b.dataset.chainDel,1); s.chain.stages=list.length?list:['source']; save(); });
+  box.querySelectorAll('[data-chain-left]').forEach(b=>b.onclick=()=>{ const list=anaChainList(s),i=+b.dataset.chainLeft; [list[i-1],list[i]]=[list[i],list[i-1]]; s.chain.stages=list; save(); });
+  box.querySelectorAll('[data-chain-right]').forEach(b=>b.onclick=()=>{ const list=anaChainList(s),i=+b.dataset.chainRight; [list[i+1],list[i]]=[list[i],list[i+1]]; s.chain.stages=list; save(); });
+  box.querySelectorAll('[data-chain-replace]').forEach(sel=>sel.onchange=()=>{ const list=anaChainList(s); list[+sel.dataset.chainReplace]=sel.value; s.chain.stages=[...new Set(list)]; save(); });
+}
 function renderAna(){
   const v = ui('ana-view'), s = anaState;
   v.innerHTML = '<div class="ic-title"><h2>Analog Circuit Design Workbench</h2><span>Signal Chains · Filters · Stability · SMPS · SPICE</span>'+
@@ -20802,6 +20929,7 @@ function renderAna(){
   else if(anaTask==='adc') renderAnaAdc(box,s);
   else if(anaTask==='sense') renderAnaSense(box,s);
   else if(anaTask==='osc') renderAnaOsc(box,s);
+  else if(anaTask==='chain') renderAnaChain(box,s);
   else if(anaTask==='spice') renderAnaSpice(box,s);
 }
 
