@@ -12,7 +12,7 @@ bash verify-exports.sh # Extracts the external-tool artifacts (SPICE, Xschem, Ma
 ```
 
 - **Standalone bundle limit**: `dist/periodic-table-standalone.html` must remain `< 1,800,000` bytes with all executable JS uncompressed in plain `<script>` tags.
-- **Layout sign-off**: with `magic`, `netgen` and the SKY130 PDK (`PDK_ROOT` or a ciel/volare copy), `verify-exports.sh` draws the exported matched-pair layout, requires Magic DRC to be clean and Netgen LVS to match its exported schematic; without them it prints `skip`. Build Magic against Tcl 8.6 without Tk (the SKY130 device generators do not run under Tcl 9).
+- **Layout sign-off**: with `magic`, `netgen`, `ngspice` and the SKY130 PDK (`PDK_ROOT` or a ciel/volare copy), `verify-exports.sh` runs `scripts/layout-flow.cjs` on the OTA input pair in both patterns: Magic DRC must be clean, Netgen LVS must match the exported schematic, and the OTA must simulate with the extracted pair; without them it prints `skip`. Build Magic against Tcl 8.6 without Tk (the SKY130 device generators do not run under Tcl 9).
 - **No external runtime dependencies**: The browser app must remain 100% offline-capable; Local LLM features are strictly opt-in and dormant by default.
 
 ## Headless CLI (`scripts/ic-cli.cjs`)
@@ -29,6 +29,7 @@ node scripts/ic-cli.cjs element --symbol Cu
 node scripts/ic-cli.cjs silicon --node sky130
 node scripts/ic-cli.cjs pcb-z0 --w 0.2 --h 0.1 --er 4.2
 node scripts/ic-cli.cjs rf-patch --fGhz 2.45 --er 4.4 --hMm 1.6
+node scripts/layout-flow.cjs --node sky130 --out /tmp/pair   # input pair layout: Magic DRC, Netgen LVS, then the OTA with the extracted pair in ngspice
 node scripts/cpu-calibrate.cjs --out /tmp/cpu-cal --cells   # check the CPU estimate against Yosys + OpenSTA on the SKY130/GF180 cells
 ```
 
@@ -47,7 +48,7 @@ node scripts/llm-eval.cjs --dry-run
 node scripts/llm-eval.cjs --url http://127.0.0.1:1235/v1/chat/completions --with-tools   # 45 cases; --only size,impossible,unclear,fact,fix
 node scripts/local-agent.cjs --prompt "Optimize a SKY130 Miller OTA for 60 dB, 40 MHz, 60 deg, 2 pF, under 400 uW"
 node scripts/pdf-to-ic.cjs --file datasheet.pdf --mode spec
-node scripts/wb-bridge.cjs --port 8765   # Optional loopback bridge for one-click local ngspice from browser UI
+node scripts/wb-bridge.cjs --port 8765   # Optional loopback bridge: one-click local ngspice, Yosys/OpenSTA and layout sign-off from the browser UI
 ```
 
 ## Local MCP Server (`scripts/ic-mcp.cjs`)

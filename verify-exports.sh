@@ -245,20 +245,19 @@ else
   echo "  skip verilator (not installed)"
 fi
 
-# Layout sign-off: Magic draws the matched pair from the SKY130 device generators and runs DRC; Netgen compares its
-# extraction with the exported schematic. Needs magic, netgen and the SKY130 PDK (PDK_ROOT, or a ciel/volare copy).
-SKY130_ROOT=""
-if [ -n "${PDK_ROOT:-}" ] && [ -d "$PDK_ROOT/sky130A/libs.tech/magic" ]; then SKY130_ROOT="$PDK_ROOT"
-else for d in "$HOME"/.volare/sky130-*; do [ -d "$d/sky130A/libs.tech/magic" ] && SKY130_ROOT="$d" && break; done; fi
-if command -v magic >/dev/null 2>&1 && command -v netgen >/dev/null 2>&1 && [ -n "$SKY130_ROOT" ]; then
-  (cd "$OUT" && ulimit -n 1024 && PDK_ROOT="$SKY130_ROOT" magic -dnull -noconsole -rcfile "$SKY130_ROOT/sky130A/libs.tech/magic/sky130A.magicrc" matched_pair_abba.tcl >magic.log 2>&1) ||
-    { cat "$OUT/matched_pair_abba_drc.txt" 2>/dev/null || tail -20 "$OUT/magic.log"; echo "FAIL magic DRC matched_pair_abba"; exit 1; }
-  grep -q "^DRC errors: 0$" "$OUT/matched_pair_abba_drc.txt" || { cat "$OUT/matched_pair_abba_drc.txt"; exit 1; }
-  echo "  ok  magic DRC clean: matched_pair_abba ($(grep -c '^X' "$OUT/matched_pair_abba_extracted.spice") devices, sky130A)"
-  (cd "$OUT" && PDK_ROOT="$SKY130_ROOT" bash lvs-abba.sh >/dev/null) || { echo "FAIL netgen LVS matched_pair_abba"; exit 1; }
-  echo "  ok  netgen LVS: matched_pair_abba layout matches its schematic"
+# Layout sign-off: Magic draws the OTA input pair from the SKY130 device generators and runs DRC, Netgen compares its
+# extraction with the exported schematic, and ngspice simulates the OTA with the extracted pair (scripts/layout-flow.cjs).
+# Needs magic, netgen, ngspice and the SKY130 PDK (PDK_ROOT, or a ciel/volare copy).
+if command -v magic >/dev/null 2>&1 && command -v netgen >/dev/null 2>&1 && command -v ngspice >/dev/null 2>&1 &&
+   node -e 'process.exit(require("./scripts/layout-flow.cjs").findSky130() ? 0 : 1)'; then
+  for pat in ABBA ABAB; do
+    node scripts/layout-flow.cjs --node sky130 --pattern "$pat" --out "$OUT/layout-$pat" --require > "$OUT/layout-$pat.txt" ||
+      { cat "$OUT/layout-$pat.txt"; echo "FAIL layout sign-off $pat"; exit 1; }
+    awk -v p="$pat" '/^pass +(Magic|Netgen|Extracted)/ { sub(/^pass +/, ""); print "  ok  " p " " $0 }
+      /^ +Extracted layout/ { sub(/^ +Extracted layout +/, ""); print "  ok  " p " post-layout OTA (SKY130 tt): " $0 }' "$OUT/layout-$pat.txt"
+  done
 else
-  echo "  skip magic DRC and netgen LVS (needs magic, netgen and the SKY130 PDK)"
+  echo "  skip layout DRC, LVS and post-layout simulation (needs magic, netgen, ngspice and the SKY130 PDK)"
 fi
 
 if command -v iverilog >/dev/null 2>&1 && command -v vvp >/dev/null 2>&1; then

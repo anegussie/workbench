@@ -1875,9 +1875,11 @@ suite('IC design models and workspace', async () => {
         !milConn.faults.length && !!milSol?.bias && mil.parts.filter(p=>p.t==='M'||p.t==='F').length===7 &&
         pvtParsed.length===2 && pvtParsed[1].corner==='SS' && pvtParsed[1].ugf===110 &&
         modParsed.n.vth===0.42 && modParsed.n.k>200 && modParsed.p.vth===0.46 && Math.abs(modParsed.p.k-110)<1e-6 &&
-        mag.includes('magic::gencell sky130::sky130_fd_pr__nfet_01v8 U$i w 2 l 0.5 nf 1') && mag.includes('set seq {D A B B A A B B A A B B A A B B A A B B A D}') &&
-        mag.includes('ext2spice -o ${cell}_extracted.spice') && lvs.includes('netgen -batch lvs') && lvs.includes('property errors') &&
-        (icPairSchematic(s,'ABBA').match(/^X[AB]\d+ /gm)||[]).length === 20 && sh.includes('ngspice -b ota-stb.cir') &&
+        mag.includes('magic::gencell sky130::sky130_fd_pr__nfet_01v8 U$i w 2 l 0.5 nf 1') && mag.includes('set seq {D '+'A B B A '.repeat(6)+'D}') &&
+        mag.includes('ext2spice -o ${cell}_extracted.spice') && mag.includes('ext2spice cthresh 0') && mag.includes('ext2spice -o ${cell}_pex.spice') &&
+        (()=>{ const post=icPostLayoutDeck(icPdkSpiceTb(s,'stb'),s,'ABBA');
+          return !/^XM[12] /m.test(post) && post.includes('.include "matched_pair_abba_pex.spice"') && /^Xpair 0 inp inn d1 d2 ntail matched_pair_abba$/m.test(post) && /^XM3 /m.test(post); })() && lvs.includes('netgen -batch lvs') && lvs.includes('property errors') &&
+        (icPairSchematic(s,'ABBA').match(/^X[AB]\d+ /gm)||[]).length === 2*Math.round(s.ota.w1/2) && sh.includes('ngspice -b ota-stb.cir') &&
         pdkSch.includes('sky130_fd_pr/nfet_01v8.sym') && pdkSch.includes('nf=') &&
         otaLut.gm1!==otaSq.gm1 && otaL1.ro1>otaSq.ro1 && otaPar.pmDeg<icEvaluateOta(s).pmDeg &&
         noise.noiseVrms>0 && op.length===1 && op[0].name==='M1' && op[0].id>0 &&
@@ -1896,6 +1898,43 @@ suite('IC design models and workspace', async () => {
         brief.includes('IC Engineering Design Brief') && brief.includes('45-Corner PVT Margins') &&
         pareto.front.length>=2 && surMid.ro>surLo.ro && surMid.ro<surHi.ro;
     }));
+    // The input pair layout panel: exports follow the OTA pair, and a bridge layout run renders once per design and pattern.
+    await page.evaluate(()=>{icState=icSkyOtaPreset();icGoto('physics');renderIC();});
+    await page.waitForSelector('#icLayoutRun');
+    check('the layout panel draws the OTA input pair and offers the post-layout testbench',await page.evaluate(()=>
+      document.querySelector('#icLayoutRun').closest('section').querySelector('h3').textContent.includes('12 fingers × 2 µm')&&
+      document.querySelectorAll('svg[aria-label="Matched transistor finger array"] rect').length===1+2*12+2&&
+      !ui('icPostDl').disabled&&!ui('icLayoutRun').disabled));
+    const sims={schematic:{label:'Schematic',gainDb:67.9,gbwMhz:99.8,pmDeg:37.3,powerUw:394},
+      fingers:{label:'Layout fingers, no wiring',gainDb:69.2,gbwMhz:94,pmDeg:38.9,powerUw:392},
+      extracted:{label:'Extracted layout',gainDb:69.2,gbwMhz:92.4,pmDeg:36.4,powerUw:392}};
+    let layoutBody=null;
+    await page.route('http://127.0.0.1:8765/layout-run',route=>{
+      layoutBody=route.request().postDataJSON();
+      return route.fulfill({json:{ok:true,pattern:layoutBody.pattern,cell:'matched_pair_abba',stages:[
+        {id:'drc',status:'pass',detail:{errors:0,rules:[]}},{id:'lvs',status:'pass',detail:{match:true,detail:'Circuits match uniquely',devices:26}},
+        {id:'parasitics',status:'pass',detail:{gateFf:[14.3,14.7],drainFf:[18.9,19.4],gateMismatchPct:2.9,drainMismatchPct:2.5}},
+        {id:'post',status:'pass',detail:{sims}}],evidence:{source:'foundry-model simulation',corners:1,says:'Simulated in ngspice with the SKY130 BSIM4 models.'}}});
+    });
+    await page.click('#icLayoutRun');
+    await page.waitForFunction(()=>/Extracted layout/.test(ui('icLayoutResult').textContent));
+    check('a layout run sends the design and pattern and shows every stage',layoutBody?.pattern==='ABBA'&&layoutBody.state?.ota?.w1===24&&
+      await page.evaluate(()=>{const x=ui('icLayoutResult').textContent;
+        return /Magic DRCPass0 errors/.test(x)&&/Circuits match uniquely \(26 devices\)/.test(x)&&/2\.9% apart/.test(x)&&/92\.4 MHz/.test(x)&&/36\.4°/.test(x)&&
+          ui('icLayoutStatus').textContent==='DRC clean, LVS match, post-layout simulated';}));
+    await page.selectOption('#icPat','ABAB');
+    check('another pattern does not show the ABBA result',await page.evaluate(()=>ui('icLayoutResult').textContent===''));
+    await page.selectOption('#icPat','ABBA');
+    check('the ABBA result comes back with its pattern',await page.evaluate(()=>/Extracted layout/.test(ui('icLayoutResult').textContent)));
+    await page.unroute('http://127.0.0.1:8765/layout-run');
+    await page.route('http://127.0.0.1:8765/layout-run',route=>route.abort());
+    await page.selectOption('#icPat','ABAB');
+    await page.click('#icLayoutRun');
+    await page.waitForFunction(()=>/Local bridge offline/.test(ui('icLayoutStatus').textContent));
+    check('an unreachable bridge says how to start it and leaves the button usable',await page.evaluate(()=>!ui('icLayoutRun').disabled&&ui('icLayoutResult').textContent===''));
+    await page.evaluate(()=>{icApplyNode(icState,'gf180');renderIC();});
+    check('other processes disable the layout run and say why',await page.evaluate(()=>ui('icLayoutRun').disabled&&
+      document.querySelector('.ic-unsupported')?.textContent==='Layout export needs SKY130'));
     check('IC workspace ran without exceptions',!errs.length,errs.join('; '));
   }finally{await browser.close();}
 });

@@ -2,6 +2,7 @@
 // Strictly loopback-only (127.0.0.1) Local-EDA HTTP bridge for periodic-table.html.
 // Lets the offline browser app run local ngspice, 5-corner PVT sign-off, or system co-design on demand.
 // Usage: node scripts/wb-bridge.cjs [--port 8765] [--ngspice /path/to/ngspice] [--yosys bin] [--sta bin] [--liberty a.lib,b.lib.gz]
+//        [--magic bin] [--netgen bin] [--pdkRoot dir]   (layout DRC, LVS and post-layout simulation of the SKY130 input pair)
 'use strict';
 
 const http = require('http');
@@ -12,6 +13,8 @@ const { execFileSync, spawnSync } = require('child_process');
 const { runPvtSignoffAgent } = require('./ic-signoff-agent.cjs');
 const { codesignSystem } = require('./sys-agent.cjs');
 const { runFlow, runDse, runFormal, runFormalAsync, parseFsm, pdnProposal, discoverLibraries } = require('./eda-flow.cjs');
+const { runLayoutFlow, findLayoutTools } = require('./layout-flow.cjs');
+const { loadIcRuntime } = require('./ic-cli.cjs');
 // Full simulation traces and VCD captures are kept server-side, paged by the
 // browser, and persisted on disk so a bridge restart does not lose them.
 // Diagnostic logs stay capped and never carry WBTRACE frames.
@@ -152,6 +155,9 @@ function createBridgeServer(opts = {}) {
   const iverilogBin = findBin('iverilog', opts.iverilog), vvpBin = findBin('vvp', opts.vvp), verilatorBin = findBin('verilator', opts.verilator);
   const yosysBin = findBin('yosys', opts.yosys), staBin = findBin('sta', opts.sta);
   const libraries = discoverLibraries(typeof opts.liberty === 'string' ? opts.liberty.split(',') : [], opts.pdkRoots);
+  // Layout sign-off tools; tests pass their own. The IC runtime loads on the first layout run.
+  const layoutTools = opts.layoutTools || findLayoutTools({ magic: opts.magic, netgen: opts.netgen, ngspice: ngspiceBin || undefined, pdkRoot: opts.pdkRoot });
+  let icRuntime = null;
   const store = opts.storeDir || process.env.WB_STORE_DIR ? createStore(opts.storeDir || process.env.WB_STORE_DIR) : defaultStore;
 
   const shaOf = text => require('node:crypto').createHash('sha256').update(text).digest('hex');
@@ -240,7 +246,7 @@ function createBridgeServer(opts = {}) {
     try {
       if (req.method === 'GET' && req.url === '/health') {
         return send(200, { ok: true, service: 'wb-bridge', ngspice: !!ngspiceBin, iverilog: !!(iverilogBin && vvpBin), verilator: !!verilatorBin,
-          yosys: !!yosysBin, sta: !!staBin, formal: !!yosysBin, jobs: jobs.size, lastPowerBasis, store: store.counts(), storeDir: store.dir,
+          yosys: !!yosysBin, sta: !!staBin, formal: !!yosysBin, magic: !!layoutTools.magic, netgen: !!layoutTools.netgen, layoutPdk: !!layoutTools.pdkRoot, jobs: jobs.size, lastPowerBasis, store: store.counts(), storeDir: store.dir,
           libraries: libraries.map(({ id, name, demo }) => ({ id, name, demo: !!demo })) });
       }
       if (req.method === 'GET' && req.url.startsWith('/trace')) {
@@ -457,6 +463,12 @@ function createBridgeServer(opts = {}) {
         const body = await readJson(req);
         const keepN = Math.max(0, Math.floor(Number(body.keep) || 0));
         return send(200, {ok: true, counts: store.pruneAll(keepN)});
+      }
+      if (req.method === 'POST' && req.url === '/layout-run') {
+        const body = await readJson(req);
+        if (!body.state || typeof body.state !== 'object') return send(400, { error: 'Missing IC design state' });
+        icRuntime ||= loadIcRuntime();
+        return send(200, runLayoutFlow(icRuntime, body.state, { pattern: body.pattern, tools: layoutTools, timeout: opts.timeout }));
       }
       if (req.method === 'POST' && req.url === '/run-ngspice') {
         const { deck } = await readJson(req);

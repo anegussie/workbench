@@ -464,6 +464,44 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(log)},'utf8'));`);
       check('bridge /fsm returns parsed machines without tools', fsmRes.ok && fsmRes.machines.length === 1 && fsmRes.machines[0].states.length === 4);
     } finally { srv.close(); }
 
+    // Layout sign-off: the report parsers, and the bridge route without tools, where every stage says what it skipped.
+    const lf = require('./layout-flow.cjs'), icCtx = require('./ic-cli.cjs').loadIcRuntime();
+    const drc = lf.parseDrc('DRC errors: 3\nMetal2 spacing < 0.14um (met2.2): 2\nVia1 enclosure (via.4a): 1\n');
+    check('layout DRC report gives the count and each rule', drc.errors === 3 && drc.rules.length === 2 && drc.rules[0].rule === 'Metal2 spacing < 0.14um (met2.2)' && drc.rules[1].count === 1);
+    check('a DRC report without a count is not read as clean', lf.parseDrc('').errors === null);
+    const lvsOk = lf.parseLvs('Final result: Circuits match uniquely.\n'), lvsSize = lf.parseLvs('Circuits match uniquely with property errors.\n'),
+      lvsWire = lf.parseLvs('Netlists do not match.\n');
+    check('LVS passes only on a unique match without property errors',
+      lvsOk.match && !lvsSize.match && /property errors/.test(lvsSize.detail) && !lvsWire.match && /do not match/.test(lvsWire.detail) && !lf.parseLvs('').match);
+    const par = lf.parseParasitics('.subckt p B GA GB\nC0 GA GB 1.5f\nC1 GA B 2e-15\nC2 GB B 0.002p\nX0 a b c d nfet w=1 l=1\n.ends\n');
+    check('extracted capacitors convert to fF and sum per pin',
+      par.caps.length === 3 && par.caps[0].fF === 2 && Math.abs(par.totals.GA - 3.5) < 1e-9 && Math.abs(par.totals.B - 4) < 1e-9);
+    const lsrv = createBridgeServer({pdkRoots: [], layoutTools: {magic: null, netgen: null, ngspice: null, pdkRoot: null}});
+    await new Promise(r => lsrv.listen(0, '127.0.0.1', r));
+    try {
+      const lbase = 'http://127.0.0.1:' + lsrv.address().port, post = body => fetch(lbase + '/layout-run', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+      const health = await (await fetch(lbase + '/health')).json();
+      check('bridge health reports the layout tools', health.magic === false && health.netgen === false && health.layoutPdk === false);
+      check('bridge /layout-run needs a design', (await post({})).status === 400);
+      const r = await (await post({state: icCtx.icSkyOtaPreset(), pattern: 'ABBA'})).json();
+      const st = id => r.stages.find(s => s.id === id);
+      check('without tools every layout stage is skipped with its reason and nothing claims a simulation',
+        !r.ok && st('drc').status === 'skipped' && /magic not found/.test(st('drc').detail.error) && st('lvs').status === 'skipped' &&
+        st('post').status === 'skipped' && r.evidence.source === 'none' && r.nf === 12 && r.w === 2 && r.l === 0.5);
+      const gf = icCtx.icSkyOtaPreset(); icCtx.icApplyNode(gf, 'gf180');
+      const rg = await (await post({state: gf})).json();
+      check('a GF180 design is not laid out', !rg.ok && /SKY130 only/.test(rg.stages[0].detail.error));
+    } finally { lsrv.close(); }
+    const tools = lf.findLayoutTools();
+    if (tools.magic && tools.netgen && tools.ngspice && tools.pdkRoot) {
+      const r = lf.runLayoutFlow(icCtx, icCtx.icSkyOtaPreset(), {tools}), st = id => r.stages.find(s => s.id === id);
+      const sims = st('post').detail.sims || {}, par = st('parasitics')?.detail;
+      check('installed Magic, Netgen and ngspice sign off the SKY130 input pair',
+        r.ok && st('drc').detail.errors === 0 && st('lvs').detail.devices === 26 && r.evidence.source === 'foundry-model simulation', JSON.stringify(r.stages.map(s => [s.id, s.status])));
+      check('the extracted layout is slower than the schematic and its pins load the pair evenly',
+        sims.extracted.gbwMhz < sims.fingers.gbwMhz && par.gateMismatchPct < 5 && par.drainMismatchPct < 5, JSON.stringify({sims, par}));
+    } else console.log('  skip real Magic/Netgen layout sign-off (needs magic, netgen, ngspice and the SKY130 PDK)');
+
     // Real tools, when installed, must accept the generated scripts and demo library.
     const which = n => spawnSync('which', [n], {encoding: 'utf8'}).stdout.trim();
     const realY = which('yosys'), realS = which('sta');

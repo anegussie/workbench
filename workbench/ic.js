@@ -873,7 +873,7 @@ function icPdkSpiceTb(s,circuit='mos'){
     sky130:{lib:'$PDK_ROOT/sky130A/libs.tech/ngspice/sky130.lib.spice',section:'tt',n:'sky130_fd_pr__nfet_01v8',p:'sky130_fd_pr__pfet_01v8',prefix:'X',units:'um'},
     gf180:{lib:'$PDK_ROOT/gf180mcuD/libs.tech/ngspice/sm141064.ngspice',section:'typical',n:'nfet_03v3',p:'pfet_03v3',prefix:'X',units:'m'}
   };
-  const kit=s.kit||kits[s.node], deck=icSpiceNetlist(s,circuit);
+  const kit=s.kit||kits[s.node], deck=circuit==='stb'?icOtaStbDeck(s):icSpiceNetlist(s,circuit);
   if(!kit||circuit==='wire') return '* Analytical reference · no process model selected for this test\n'+deck;
   const suffix=kit.units==='m'?'u':'';
   // Wrapped device names depend on the local library. Only the CLI can
@@ -1647,9 +1647,9 @@ function icPhysicsPanel(box,s){
 // Matched pair M1 (A) and M2 (B): nf single-finger units each, in the chosen order between two dummies.
 // Only SKY130 has device generators and rules installed and checked here (verify-exports.sh runs Magic and Netgen).
 function icPairPlan(s,pattern='ABBA'){
-  const lay=icLayoutPlan(s), nf=Math.max(1,lay.nf||1), grid=v=>Math.round(v*200)/200;
+  const lay=icLayoutPlan(s,s.ota.w1,s.ota.l1), nf=Math.max(1,lay.nf||1), grid=v=>Math.round(v*200)/200;
   const units=Array.from({length:2*nf},(_,k)=>pattern==='ABBA'?(k%4===0||k%4===3?'A':'B'):(k%2?'B':'A'));
-  return {cell:'matched_pair_'+pattern.toLowerCase(),nf,w:grid(lay.wf),l:grid(s.values.l),seq:['D',...units,'D'],
+  return {cell:'matched_pair_'+pattern.toLowerCase(),nf,w:grid(lay.wf),l:grid(s.ota.l1),seq:['D',...units,'D'],
     supported:s.node==='sky130',device:'sky130_fd_pr__nfet_01v8'};
 }
 // Magic script: places one generated nfet per unit, routes each terminal to its bus (gates above on metal2, drains and
@@ -1659,7 +1659,8 @@ function icMagicExport(s,pattern='ABBA'){
   const p=icPairPlan(s,pattern);
   const head=['# Magic VLSI matched pair: '+pattern+', '+p.nf+' fingers of W = '+p.w+' um, L = '+p.l+' um per device, dummies at both ends',
     '# Run: ulimit -n 1024; magic -dnull -noconsole -rcfile $PDK_ROOT/sky130A/libs.tech/magic/sky130A.magicrc '+p.cell+'.tcl',
-    '# Writes '+p.cell+'.mag, '+p.cell+'_drc.txt, '+p.cell+'_extracted.spice and '+p.cell+'.gds.'];
+    '# Writes '+p.cell+'.mag, '+p.cell+'_drc.txt, '+p.cell+'_extracted.spice (for LVS), '+p.cell+'_pex.spice (with wiring and',
+    '# junction capacitance, for post-layout simulation) and '+p.cell+'.gds.'];
   if(!p.supported) return [...head,'puts stderr "This layout generator supports SKY130 only; the design uses '+s.node+'."','quit -noprompt',''].join('\n');
   return [...head,
     'snap internal',
@@ -1681,10 +1682,11 @@ function icMagicExport(s,pattern='ABBA'){
     'set x1 [expr {[lindex $bb 2] + 200}]',
     'set yb [lindex $bb 1]',
     'set yt [lindex $bb 3]',
-    '# Internal units (5 nm): 0.4 um metal, 0.26 um vias, buses on a 0.6 um pitch.',
+    '# Internal units (5 nm): 0.4 um metal, 0.26 um vias, pair buses on a 0.6 um pitch. The dummy-gate and source buses sit',
+    '# 1.8 um out, so GB and DB, the outer pair buses, couple to them about as little as GA and DA do.',
     'set h 80',
     'set v 52',
-    'array set bus [list GA [expr {$yt + 130}] GB [expr {$yt + 250}] DUM [expr {$yt + 370}] DA [expr {$yb - 130}] DB [expr {$yb - 250}] S [expr {$yb - 370}]]',
+    'array set bus [list GA [expr {$yt + 130}] GB [expr {$yt + 250}] DUM [expr {$yt + 610}] DA [expr {$yb - 130}] DB [expr {$yb - 250}] S [expr {$yb - 610}]]',
     'proc hbar {x0 x1 y h} { box $x0 [expr {$y - $h/2}] $x1 [expr {$y + $h/2}]; paint metal2 }',
     '# A strap runs from a terminal point (ya) to a bus centre (yb) and covers the via there.',
     'proc strap {x ya yb h} {',
@@ -1694,15 +1696,18 @@ function icMagicExport(s,pattern='ABBA'){
     'proc via {x y v} { box [expr {$x - $v/2}] [expr {$y - $v/2}] [expr {$x + $v/2}] [expr {$y + $v/2}]; paint via1 }',
     'foreach n {GA GB DUM DA DB S} { hbar $x0 $x1 $bus($n) $h }',
     'set i 0',
+    '# Every A and B strap runs to the far bus (GB, DB) and crosses the other device\'s bus, so both devices see the same',
+    '# strap length and crossings; the via picks the bus. Shorter A straps would give A less gate and drain capacitance.',
     'foreach tag $seq {',
     '  incr i',
-    '  if {$tag eq "D"} {set to [dict create G DUM D S S S]} else {set to [dict create G G$tag D D$tag S S]}',
+    '  if {$tag eq "D"} {set to [dict create G DUM D S S S]; set reach $to} else {',
+    '    set to [dict create G G$tag D D$tag S S]; set reach [dict create G GB D DB S S]',
+    '  }',
     '  foreach pin {G D S} {',
     '    findlabel U$i/$pin',
     '    lassign [box values] px py',
-    '    set y $bus([dict get $to $pin])',
-    '    strap $px $py $y $h',
-    '    via $px $y $v',
+    '    strap $px $py $bus([dict get $reach $pin]) $h',
+    '    via $px $bus([dict get $to $pin]) $v',
     '  }',
     '}',
     '# Dummy gates join the source bus outside the row.',
@@ -1748,10 +1753,24 @@ function icMagicExport(s,pattern='ABBA'){
     'extract all',
     'ext2spice lvs',
     'ext2spice -o ${cell}_extracted.spice',
+    'ext2spice cthresh 0',
+    'ext2spice -o ${cell}_pex.spice',
     'gds write $cell.gds',
     'writeall force $cell',
     'if {$errors > 0} { exit 1 }',
     'quit -noprompt',''].join('\n');
+}
+// Post-layout testbench: a foundry-model OTA deck with the input pair M1/M2 replaced by a netlist of the pair layout,
+// the Magic extraction with capacitance by default. Every OTA topology has M1 on inp and M2 on inn, sharing ntail.
+function icPostLayoutDeck(deck,s,pattern='ABBA',netlist){
+  const p=icPairPlan(s,pattern), file=netlist||p.cell+'_pex.spice';
+  let found=0;
+  const out=deck.replace(/^XM1 (\S+) inp ntail 0 \S+ .*\nXM2 (\S+) inn ntail 0 \S+ .*$/m,(_,d1,d2)=>{
+    found++;
+    return '* M1 and M2 are the '+pattern+' pair layout: '+p.nf+' fingers of '+p.w+' x '+p.l+' um each\n.include "'+file+'"\nXpair 0 inp inn '+d1+' '+d2+' ntail '+p.cell;
+  });
+  if(!found) throw Error('No foundry-model input pair XM1/XM2 on inp/inn and ntail in this deck');
+  return out;
 }
 // The schematic the layout must match: every unit and dummy, as drawn.
 function icPairSchematic(s,pattern='ABBA'){
@@ -1776,26 +1795,60 @@ function icLvsScript(s,pattern='ABBA'){
     '  echo "LVS: mismatch, see '+p.cell+'_lvs.out" >&2; exit 1',
     'fi',''].join('\n');
 }
+// Bridge results by design and pattern, so changing the pattern or the design never shows another layout's numbers.
+const icLayoutRuns=new Map();
+function icLayoutResultHtml(r){
+  const st=id=>r.stages.find(x=>x.id===id), mark=x=>({pass:'Pass',fail:'Fail',skipped:'Skipped'})[x?.status]||'-';
+  const fmt=(x,d=1)=>Number.isFinite(x)?x.toFixed(d):'-';
+  const drc=st('drc'), lvs=st('lvs'), par=st('parasitics'), post=st('post');
+  const rows=[['Magic DRC',mark(drc),drc?(drc.detail.errors!=null?drc.detail.errors+' errors'+drc.detail.rules.map(x=>' · '+x.rule+' ×'+x.count).join(''):drc.detail.error):'-'],
+    ['Netgen LVS',mark(lvs),lvs?(lvs.detail.detail||lvs.detail.error)+(lvs.detail.devices?' ('+lvs.detail.devices+' devices)':''):'-']];
+  if(par) rows.push(['Extracted capacitance',mark(par),'Gates A/B '+fmt(par.detail.gateFf[0])+' / '+fmt(par.detail.gateFf[1])+' fF ('+fmt(par.detail.gateMismatchPct)+'% apart) · drains A/B '+
+    fmt(par.detail.drainFf[0])+' / '+fmt(par.detail.drainFf[1])+' fF ('+fmt(par.detail.drainMismatchPct)+'% apart)']);
+  rows.push(['Post-layout simulation',mark(post),post?.detail.sims?'SKY130 tt, 25 °C':post?.detail.error||'-']);
+  const sims=post?.detail.sims?icTable(['Case','Gain','GBW','Phase margin','Power'],Object.values(post.detail.sims).map(x=>x.error?[x.label,x.error,'','','']:
+    [x.label,fmt(x.gainDb)+' dB',fmt(x.gbwMhz)+' MHz',fmt(x.pmDeg)+'°',fmt(x.powerUw,0)+' µW'])):'';
+  return icTable(['Stage','Status','Result'],rows)+sims+'<p class="u-mut">'+esc(r.evidence.says)+'</p>';
+}
 function icFloorplanPanel(box,s){
   // The same plan the Magic export draws: nf fingers of each device between two dummies.
-  const pat=box.dataset.pat||'ABBA', p=icPairPlan(s,pat), seq=p.seq;
+  const pat=box.dataset.pat||'ABBA', p=icPairPlan(s,pat), seq=p.seq, runKey=icDesignKey(s)+'|'+pat, last=icLayoutRuns.get(runKey);
   const W=Math.max(520,40+seq.length*38), x0=(W-seq.length*38)/2+5;
   const rects=seq.map((tag,i)=>{
     const x=x0+i*38, col=tag==='D'?'var(--muted)':tag==='A'?'var(--cyan)':'var(--orange)';
     return '<rect x="'+x+'" y="22" width="28" height="72" rx="3" fill="'+col+'" opacity="'+(tag==='D'?.25:.75)+'" stroke="'+col+'"/><text x="'+(x+14)+'" y="63" text-anchor="middle" fill="var(--bg)" font-weight="700" font-size="13">'+tag+'</text>';
   }).join('');
-  const buttons=[['icMagicDl','Magic layout + DRC (.tcl) ↓'],['icPairDl','Schematic (.spice) ↓'],['icLvsDl','Netgen LVS (.sh) ↓']];
-  box.insertAdjacentHTML('beforeend','<section class="ic-box" style="margin-top:12px"><div class="ic-title"><h3>Matched-pair layout floorplan · '+pat+' ('+p.nf+' fingers × '+icFmt(p.w)+' µm per device + dummies)</h3>'+
+  const buttons=[['icMagicDl','Magic layout + DRC (.tcl) ↓'],['icPairDl','Schematic (.spice) ↓'],['icLvsDl','Netgen LVS (.sh) ↓'],['icPostDl','Post-layout testbench (.cir) ↓']];
+  box.insertAdjacentHTML('beforeend','<section class="ic-box" style="margin-top:12px"><div class="ic-title"><h3>Input pair layout · '+pat+' ('+p.nf+' fingers × '+icFmt(p.w)+' µm per device + dummies)</h3>'+
     '<div class="ic-actions"><select id="icPat" aria-label="Matching pattern">'+icOption('ABBA','Common-centroid (ABBA)',pat)+icOption('ABAB','Interdigitated (ABAB)',pat)+'</select>'+
     (p.supported?'':'<small class="ic-unsupported">Layout export needs SKY130</small>')+
     buttons.map(([id,label])=>'<button id="'+id+'"'+(p.supported?'':' disabled')+'>'+label+'</button>').join('')+'</div></div>'+
-    '<svg viewBox="0 0 '+W+' 120" role="img" aria-label="Matched transistor finger array" style="width:100%;max-height:140px"><rect x="6" y="8" width="'+(W-12)+'" height="104" rx="8" fill="none" stroke="var(--border)" stroke-dasharray="6 4"/>'+rects+
-    '<text x="'+(W/2)+'" y="108" text-anchor="middle" fill="var(--muted)" font-size="11">Substrate tap ring · D = dummy tied to S · A/B = M1/M2 fingers · L = '+icFmt(p.l)+' µm</text></svg></section>');
+    '<div style="overflow-x:auto"><svg viewBox="0 0 '+W+' 120" role="img" aria-label="Matched transistor finger array" style="width:100%;min-width:'+Math.round(W*0.7)+'px;max-height:140px"><rect x="6" y="8" width="'+(W-12)+'" height="104" rx="8" fill="none" stroke="var(--border)" stroke-dasharray="6 4"/>'+rects+
+    '<text x="'+(W/2)+'" y="108" text-anchor="middle" fill="var(--muted)" font-size="11">Substrate tap ring · D = dummy tied to S · A/B = M1/M2 fingers · L = '+icFmt(p.l)+' µm</text></svg></div>'+
+    '<div class="ic-actions"><button id="icLayoutRun"'+(p.supported?'':' disabled')+'>Run DRC, LVS and post-layout simulation</button>'+
+    '<span id="icLayoutStatus" class="u-mut" role="status">'+(p.supported?'Runs Magic, Netgen and ngspice through the local bridge':'')+'</span></div>'+
+    '<div id="icLayoutResult">'+(last?icLayoutResultHtml(last):'')+'</div></section>');
   ui('icPat').onchange=e=>{box.dataset.pat=e.target.value;icPhysicsPanel(box,s);};
-  ui('icMagicDl').onclick=()=>downloadText(icPairPlan(s,pat).cell+'.tcl',icMagicExport(s,pat),'text/plain');
-  const cell=icPairPlan(s,pat).cell;
+  const cell=p.cell;
+  ui('icMagicDl').onclick=()=>downloadText(cell+'.tcl',icMagicExport(s,pat),'text/plain');
   ui('icPairDl').onclick=()=>downloadText(cell+'_schematic.spice',icPairSchematic(s,pat),'text/plain');
   ui('icLvsDl').onclick=()=>downloadText('lvs-'+pat.toLowerCase()+'.sh',icLvsScript(s,pat),'text/plain');
+  ui('icPostDl').onclick=()=>downloadText(cell+'_post.cir',icPostLayoutDeck(icPdkSpiceTb(s,'stb'),s,pat),'text/plain');
+  const btn=ui('icLayoutRun'), status=ui('icLayoutStatus');
+  btn.onclick=async()=>{
+    btn.disabled=true; status.textContent='Running Magic, Netgen and ngspice…';
+    try{
+      const res=await fetch('http://127.0.0.1:8765/layout-run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({state:s,pattern:pat})});
+      const r=await res.json();
+      if(!res.ok) throw Error(r.error||'Bridge error');
+      icLayoutRuns.set(runKey,r);
+      if(!btn.isConnected||s!==icState||runKey!==icDesignKey(s)+'|'+pat) return;
+      ui('icLayoutResult').innerHTML=icLayoutResultHtml(r);
+      status.textContent=r.ok?'DRC clean, LVS match, post-layout simulated':r.stages.some(x=>x.status==='fail')?'Failed: see the stages below':'Some stages skipped: see below';
+    }catch(err){
+      status.textContent=err instanceof TypeError?'Local bridge offline · start: node scripts/wb-bridge.cjs --port 8765':err.message;
+    }finally{ if(btn.isConnected) btn.disabled=false; }
+  };
 }
 // Each study exposes an editable first-order metric and a matching SPICE experiment.
 // The transfer sketches describe the model boundary, not a physical implementation.

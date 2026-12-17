@@ -11204,8 +11204,8 @@ function renderIcNoise(box,s){
       '</div>'+svg+
     '</section></div>'+
     (function(){
-      const lay=icLayoutPlan(s);
-      return '<section class="ic-box" style="margin-top:10px"><h3>Finger / Multiplier &amp; Common-Centroid Layout Planner</h3>'+
+      const lay=icLayoutPlan(s,s.ota.w1,s.ota.l1), pair=icPairPlan(s);
+      return '<section class="ic-box" style="margin-top:10px"><h3>Input pair M1/M2 fingers &amp; common-centroid layout</h3>'+
         '<div class="ic-fields">'+
           '<label>Target finger Wf<span class="ic-input"><input type="number" step="0.5" min="0.2" max="50" data-lay="wf" value="'+lay.wfTgt+'"><small>µm</small></span></label>'+
           '<label>Poly Rsh<span class="ic-input"><input type="number" step="1" min="1" max="200" data-lay="rsh" value="'+lay.rsh+'"><small>Ω/□</small></span></label>'+
@@ -11214,7 +11214,7 @@ function renderIcNoise(box,s){
           '<div class="pb-kpi"><small>Gate Resistance Rg</small><strong>'+icFmt(lay.rgOhm)+' Ω</strong></div>'+
           '<div class="pb-kpi"><small>AD / AS (per device)</small><strong>'+icFmt(lay.adUm2)+' µm²</strong></div>'+
           '<div class="pb-kpi"><small>PD / PS (per device)</small><strong>'+icFmt(lay.pdUm)+' µm</strong></div>'+
-          '<div class="pb-kpi"><small>Common-Centroid Grid</small><strong style="font-size:12px">'+lay.pattern+'</strong></div>'+
+          '<div class="pb-kpi"><small>Common-centroid order</small><strong>'+icPairOrder(pair)+'</strong></div>'+
         '</div><small style="display:block;margin-top:4px;color:var(--muted)">SPICE instance params: <code>nf='+lay.nf+' ad='+lay.adUm2.toFixed(2)+'p as='+lay.adUm2.toFixed(2)+'p pd='+lay.pdUm.toFixed(2)+'u ps='+lay.pdUm.toFixed(2)+'u</code></small></section>'+
         (function(){
           const pa=icPassiveArea(s);
@@ -11249,13 +11249,18 @@ function icPassiveArea(s){
   const indD=85*Math.pow(Math.max(0.2,p.lNh),0.45), indQ=Math.max(4,14-0.35*p.lNh);
   return {mimFf:dens,lNh:p.lNh,ccPf,csPf,ccSide,csSide,botPf,indD,indQ};
 }
-function icLayoutPlan(s){
-  const lay=s.lay||(s.lay={wf:2,rsh:10}), W=s.values.w, L=Math.max(0.05,s.values.l);
+// The pair order in short form, e.g. D · ABBA × 6 · D.
+function icPairOrder(pair){
+  const core=pair.seq.slice(1,-1).join(''), unit=core.slice(0,4), n=core.length/4;
+  return 'D · '+(Number.isInteger(n)&&n>1&&unit.repeat(n)===core?unit+' × '+n:core)+' · D';
+}
+// Finger plan for one device, the shared device by default. The matched pair passes the OTA input pair's W and L.
+function icLayoutPlan(s,W=s.values.w,L0=s.values.l){
+  const lay=s.lay||(s.lay={wf:2,rsh:10}), L=Math.max(0.05,L0);
   const nf=Math.max(1,Math.round(W/Math.max(0.2,lay.wf))), wf=W/nf;
   const rgOhm=lay.rsh*wf/(12*nf*L);
   const diffLen=0.45, adUm2=wf*diffLen*Math.ceil(nf/2), pdUm=(2*wf+2*diffLen)*Math.ceil(nf/2);
-  const pattern=nf>=4?'D A B B A D / D B A A B D':'D A B B A D';
-  return {wfTgt:lay.wf,rsh:lay.rsh,nf,wf,rgOhm,adUm2,pdUm,pattern};
+  return {wfTgt:lay.wf,rsh:lay.rsh,nf,wf,rgOhm,adUm2,pdUm};
 }
 
 // ─── CMOS Transistor-Level IC Schematic Engine & xschem (.sch) Exporter ───
