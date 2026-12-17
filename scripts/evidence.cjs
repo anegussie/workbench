@@ -36,7 +36,16 @@ const EVIDENCE = {
   rf_patch_antenna: () => label('formula', 0, 'Closed-form patch antenna formula. Not an EM simulation.'),
   diagnose_hardware_log: () => label('pattern match', 0, 'Matched against known error patterns. A likely cause, not a certainty.'),
   synthesize_circuit: () => label('simplified simulation', 1, 'Solved with the Schematic Studio circuit solver using ideal parts at one operating point. Not a foundry-model simulation.'),
-  codesign_system: () => label('estimate', 45, `Estimated with formulas, the amplifier over ${PVT45}. Nothing was simulated.`)
+  codesign_system: () => label('estimate', 45, `Estimated with formulas, the amplifier over ${PVT45}. Nothing was simulated.`),
+  // The dashboard's own line for this core: synthesized before placement at the typical corner, or an estimate.
+  evaluate_cpu: a => {
+    const { cpu } = require('./cpu-cli.cjs'), proof = cpu.cpuEvidence(require('./cpu-tools.cjs').cpuState(a));
+    return label(proof.source === 'synthesized' ? 'synthesis before placement' : 'estimate', 1, proof.says);
+  },
+  simulate_cpu_program: () => label('cycle simulation', 0, 'Counted cycle by cycle on the workbench pipeline simulator, the same pipeline as the generated RTL (checked against it in Icarus by the test suite), with cache waits from the cache model and no overlap between misses. Not a timing simulation and not a benchmark run.'),
+  synthesize_cpu: (a, r) => r.synthesized
+    ? label('synthesis before placement', 1, `Yosys + OpenSTA on ${r.library}, at one target clock, before placement. Placement and wiring slow a real layout further. Not signed off.`)
+    : label('not run', 0, 'Nothing was synthesized: ' + r.error)
 };
 
 // The label goes first, so it survives when a long result is shortened. A list result is kept whole under "result".

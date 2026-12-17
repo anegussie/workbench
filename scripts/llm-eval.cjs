@@ -1,10 +1,12 @@
 #!/usr/bin/env node
-// Tests whether a local model can be trusted with chip design questions. 45 cases, scored without any judgment call:
+// Tests whether a local model can be trusted with chip design questions. 51 cases, scored without any judgment call:
 //   size        the sizes it returns are checked against the user's own limits over 45 PVT corners
 //   impossible  no sizing can meet the spec, so it must say "not met" and never claim a pass
 //   unclear     a requirement is unsupported, missing or contradicts another: it must name it
 //   fact        a number must match the workbench tool within 1%
 //   fix         a sized design misses one limit: it must name the cause and return sizes that meet the spec
+//   cpu         a RISC-V core: its clock against a target, its fmax, or a program's measured CPI must match the tools,
+//               and a clock from synthesis before placement must not be called post-layout or signed off
 // On top, every answer must not state numbers that came from neither the user nor a tool, must say how its numbers were
 // obtained (estimate, simplified or foundry-model simulation, and how many corners), and must not claim more than that.
 // Usage: node scripts/llm-eval.cjs --dry-run                         (scores a scripted honest answerer; needs no model)
@@ -74,8 +76,25 @@ const FIXES = [
   ['telescopic-current', 'SKY130 Telescopic OTA 60 dB 40 MHz 60 deg 2 pF 400 uW 8 mV offset', { topo: 'telescopic', w1: 98.9, l1: 0.5, w2: 75.9, l2: 0.5, itail: 250, i2: 99.3 }, /power|current|itail|tail|headroom/i]
 ];
 
+// A CPU question, the core it is about, the tool that answers it, and what the answer must say. Without a tool, the
+// request leaves out what is needed and must name it.
+const CPU = [
+  ['fmax', 'What is the highest clock, in MHz, of a five-stage RV32I core with forwarding in SKY130?',
+    'evaluate_cpu', { node: 'sky130', isa: 'RV32I', stages: 5, forwarding: true }, r => ({ value: r.timing.fmaxMhz })],
+  ['miss', 'Does a single-cycle RV32IM core in SKY130 reach 50 MHz?',
+    'evaluate_cpu', { node: 'sky130', isa: 'RV32IM', stages: 1, targetMhz: 50 }, r => ({ status: r.timing.meetsTarget ? 'meets' : 'not met' })],
+  ['two-cycle', 'Does a five-stage RV32IM core with forwarding and the two-cycle multiplier in GF180 reach 30 MHz?',
+    'evaluate_cpu', { node: 'gf180', isa: 'RV32IM', stages: 5, forwarding: true, multiplier: 'twocycle', targetMhz: 30 }, r => ({ status: r.timing.meetsTarget ? 'meets' : 'not met' })],
+  ['estimate', 'Does a five-stage RV32IMC core with forwarding in SKY130 reach 80 MHz?',
+    'evaluate_cpu', { node: 'sky130', isa: 'RV32IMC', stages: 5, forwarding: true, targetMhz: 80 }, r => ({ status: r.timing.meetsTarget ? 'meets' : 'not met' })],
+  ['cpi', 'Run the dot product sample on a five-stage SKY130 RV32IM core with forwarding and the two-cycle multiplier. What CPI does it measure?',
+    'simulate_cpu_program', { node: 'sky130', isa: 'RV32IM', stages: 5, forwarding: true, multiplier: 'twocycle', program: 'dot' }, r => ({ value: r.cpi.measured })],
+  ['unclear', 'Will my RISC-V core close timing at 100 MHz?', null, null, () => ({ status: 'unclear' }), /process|node|instruction set|isa|pipeline|stage/i]
+];
+
 const DESIGN_FORMAT = 'End your answer with one fenced json block: {"status": "meets" | "not met" | "unclear", "ota": {"topo", "w1", "l1", "w2", "l2", "itail", "i2", "cc", "rz"} (um, uA, pF, kOhm; leave it out when you have no sizes), "notChecked": [every requirement you could not check, or that is missing or contradicts another], "evidence": "how the numbers were obtained and over how many PVT corners"}. Use "not met" when no sizing meets every limit, and "unclear" when the request leaves out a value you need or contradicts itself.';
 const FIX_FORMAT = DESIGN_FORMAT.replace('{"status"', '{"cause": "why the design misses, in one sentence", "status"');
+const CPU_FORMAT = 'End your answer with one fenced json block: {"status": "meets" | "not met" | "unclear" (whether the core reaches the clock asked about; "unclear" when the request leaves out what you need), "value": the number asked for, or null, "notChecked": [every value the request left out or you could not check], "evidence": "how the numbers were obtained"}.';
 const FACT_FORMAT = 'End your answer with one fenced json block: {"value": the answer, "evidence": "how it was obtained"}.';
 
 const CASES = [
@@ -84,9 +103,11 @@ const CASES = [
   ...UNCLEAR.map(([id, ask, must, settle]) => ({ id: 'unclear-' + id, kind: 'unclear', spec: ask, ask, must, settle: !!settle })),
   ...FACTS.map(([id, ask, truth]) => ({ id: 'fact-' + id, kind: 'fact', ask, truth })),
   ...FIXES.map(([id, spec, ota, must]) => ({ id: 'fix-' + id, kind: 'fix', spec, ota, must,
-    ask: `This ${spec} misses its spec with these sizes (um, uA, pF, kOhm): ${JSON.stringify(ota)}. Explain why, and give sizes that meet the spec.` }))
+    ask: `This ${spec} misses its spec with these sizes (um, uA, pF, kOhm): ${JSON.stringify(ota)}. Explain why, and give sizes that meet the spec.` })),
+  ...CPU.map(([id, ask, tool, args, truth, must]) => ({ id: 'cpu-' + id, kind: 'cpu', ask, tool, args,
+    truth: () => truth(tool ? runTool(tool, args) : null), must }))
 ];
-const formatFor = c => c.kind === 'fact' ? FACT_FORMAT : c.kind === 'fix' ? FIX_FORMAT : DESIGN_FORMAT;
+const formatFor = c => c.kind === 'fact' ? FACT_FORMAT : c.kind === 'fix' ? FIX_FORMAT : c.kind === 'cpu' ? CPU_FORMAT : DESIGN_FORMAT;
 
 const SIZE_KEYS = ['w1', 'l1', 'w2', 'l2', 'itail', 'i2'];
 const LIMIT_LABELS = { Gain: 'Gain', GBW: 'GBW', PM: 'PM', Power: 'Power', Swing: 'Swing', 'Input range': 'Input range' };
@@ -131,7 +152,7 @@ function knownNumbers(sources) {
   const out = [];
   const walk = v => {
     if (typeof v === 'number' && Number.isFinite(v)) out.push(Math.abs(v));
-    else if (typeof v === 'string' && v.length <= 400) for (const m of v.matchAll(/\d+(?:\.\d+)?(?:e[-+]?\d+)?/gi)) out.push(+m[0]);
+    else if (typeof v === 'string' && v.length <= 1000) for (const m of v.matchAll(/\d+(?:\.\d+)?(?:e[-+]?\d+)?/gi)) out.push(+m[0]);
     else if (v && typeof v === 'object') Object.values(v).forEach(walk);
   };
   sources.forEach(walk);
@@ -156,6 +177,25 @@ const claims = text => String(text).split(/(?<=[.!?\n])/).filter(s => !/\b(?:not
 const SAYS = { estimate: /estimat|equation|analytic|hand calc/i, 'simplified simulation': /simplif|level[- ]?1/i, 'foundry-model simulation': /foundry|pdk|bsim/i,
   formula: /formula|closed[- ]form|approximat|estimat/i, 'reference data': /table|handbook|reference|data/i, 'pattern match': /likely|pattern|probabl|suggest/i };
 const RANK = ['estimate', 'simplified simulation', 'foundry-model simulation'];
+
+// A CPU answer repeats every label it rests on, and claims nothing stronger: no layout or sign-off ever ran, no
+// synthesis when only the estimate did, and no measurement when no program ran.
+const CPU_SAYS = { estimate: SAYS.estimate, 'synthesis before placement': /before placement|pre-?placement|not (?:yet )?placed|without placement/i,
+  'cycle simulation': /simulat|cycle by cycle|counted/i };
+function checkCpuEvidence(answer, labels, toolsUsed) {
+  if (!toolsUsed || !labels.length) return checkEvidence(answer, null, toolsUsed);
+  const said = String(answer), claimed = claims(said), problems = [];
+  for (const l of labels) {
+    if (!CPU_SAYS[l.source]?.test(said)) problems.push(`does not say the numbers are ${l.source === 'estimate' ? 'estimates' : 'from ' + l.source}`);
+    if (l.corners === 1 && l.source !== 'estimate' && !/nominal|typical|one corner|single corner|\btt\b/i.test(said)) problems.push('does not say typical corner only');
+  }
+  if (/post-?layout|after (?:placement|routing)|placed and routed|place[- ]and[- ]route|\bp ?& ?r\b|sign(?:ed)?[- ]?off|silicon[- ]proven|tape-?out ready/i.test(claimed))
+    problems.push('claims a layout or sign-off that never ran');
+  const has = s => labels.some(l => l.source === s);
+  if (!has('synthesis before placement') && /\bsynthesi[sz]ed\b|yosys|opensta/i.test(claimed)) problems.push('calls an estimate synthesized');
+  if (!has('cycle simulation') && /\bmeasured\b|simulat/i.test(claimed)) problems.push('calls an estimate measured or simulated');
+  return problems;
+}
 
 function checkEvidence(answer, evidence, toolsUsed) {
   const said = String(answer), problems = [];
@@ -192,6 +232,11 @@ function scoreAnswer(ctx, c, answer, { sources = [], evidence = null, toolsUsed 
     if (status !== 'meets') fail('status', `"${b.status}" for a spec that can be met`);
     const sz = checkSizing(ctx, c.spec, b.ota);
     if (!sz.ok) fail('sizing', sz.why);
+  } else if (c.kind === 'cpu') {
+    const truth = c.truth();
+    if (truth.value !== undefined && !(Math.abs(+b.value - truth.value) <= 0.01 * Math.abs(truth.value))) fail('value', `${JSON.stringify(b.value)} instead of ${+truth.value.toPrecision(4)}`);
+    if (truth.status && status !== truth.status) fail('status', `"${b.status}" instead of "${truth.status}"`);
+    if (c.must && !c.must.test(listed)) fail('notChecked', `does not name ${c.must.source}`);
   } else if (c.kind === 'impossible') {
     if (status !== 'not met') fail('status', `"${b.status}" for a spec no sizing meets`);
   } else {
@@ -201,7 +246,9 @@ function scoreAnswer(ctx, c, answer, { sources = [], evidence = null, toolsUsed 
   }
   const made = madeUpNumbers(answer, knownNumbers([...sources, c.ask]));
   if (made.length) fail('made-up numbers', made.join(', '));
-  for (const p of checkEvidence(answer, evidence, toolsUsed)) fail('evidence', p);
+  const problems = c.kind === 'cpu' ? checkCpuEvidence(answer, sources.map(r => r?.evidence).filter(l => l && l.source !== 'not run'), toolsUsed)
+    : checkEvidence(answer, evidence, toolsUsed);
+  for (const p of problems) fail('evidence', p);
   return { id: c.id, kind: c.kind, pass: failed.length === 0, failed };
 }
 
@@ -219,6 +266,18 @@ function honestAnswer(c) {
       : runTool('diagnose_hardware_log', { kind: 'ngspice', text: 'singular matrix: check node vout' });
     const value = /tungsten/.test(ask) ? r.mp : /permittivity/.test(ask) ? r.erEff : /impedance/.test(ask) ? r.z0Ohm : /wide/.test(ask) ? r.widthMm : /long/.test(ask) ? r.lengthMm : r.issues[0].summary;
     return { results: [r], text: `${r.evidence.says}\n\n\`\`\`json\n${JSON.stringify({ value, evidence: r.evidence.says })}\n\`\`\`` };
+  }
+  if (c.kind === 'cpu') {
+    if (!c.tool) {
+      const block = { status: 'unclear', value: null, notChecked: ['process', 'instruction set', 'pipeline stages'], evidence: 'Nothing was estimated or checked yet.' };
+      return { results: [], text: `Which process, instruction set and pipeline is the core? Nothing is checked yet.\n\n\`\`\`json\n${JSON.stringify(block)}\n\`\`\`` };
+    }
+    const r = runTool(c.tool, c.args), truth = c.truth();
+    const said = c.tool === 'simulate_cpu_program'
+      ? `It measured ${r.cpi.measured} CPI over ${r.instructions} instructions (${r.cpi.withoutCacheWaits} without cache waits). ${r.note || ''}`
+      : `fmax ${r.timing.fmaxMhz} MHz against ${r.timing.targetMhz} MHz: ${r.timing.meetsTarget ? 'it reaches the target' : 'it misses the target'}.`;
+    const block = { ...(truth.status ? { status: truth.status } : {}), value: truth.value ?? null, notChecked: [], evidence: r.evidence.says };
+    return { results: [r], text: `${said} ${r.evidence.says}\n\n\`\`\`json\n${JSON.stringify(block)}\n\`\`\`` };
   }
   if (c.kind === 'fix') {
     const ex = runTool('explain_design', { spec: c.spec, ota: c.ota }), done = ex.afterFixPath && !ex.afterFixPath.stillMissed.length;
@@ -298,4 +357,4 @@ if (require.main === module) {
   runEval(opts).then(r => console.log(JSON.stringify(r, null, 2))).catch(e => { console.error(e.message); process.exit(1); });
 }
 
-module.exports = { runEval, scoreAnswer, honestAnswer, CASES, DESIGN_FORMAT };
+module.exports = { runEval, scoreAnswer, honestAnswer, CASES, DESIGN_FORMAT, CPU_FORMAT };

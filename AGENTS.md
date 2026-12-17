@@ -30,7 +30,7 @@ node scripts/ic-cli.cjs silicon --node sky130
 node scripts/ic-cli.cjs pcb-z0 --w 0.2 --h 0.1 --er 4.2
 node scripts/ic-cli.cjs rf-patch --fGhz 2.45 --er 4.4 --hMm 1.6
 node scripts/layout-flow.cjs --node sky130 --out /tmp/pair   # input pair layout: Magic DRC, Netgen LVS, then the OTA with the extracted pair at 5 PVT corners (--corners full: 45)
-node scripts/cpu-calibrate.cjs --out /tmp/cpu-cal --cells   # check the CPU estimate against Yosys + OpenSTA on the SKY130/GF180 cells
+node scripts/cpu-calibrate.cjs --out /tmp/cpu-cal --cells   # check the CPU estimate against Yosys + OpenSTA on the SKY130/GF180 cells (--update --only sky130-RV32IM-5-fwd-twocycle replaces just those saved cores)
 ```
 
 ## Closed-Loop `ngspice` Agents, Synthesis, Co-Design, Diagnostics & Eval
@@ -45,7 +45,7 @@ node scripts/diagnose.cjs --kind ngspice --text "doAnalyses: TRAN: Timestep too 
 node scripts/ic-bench.cjs
 node scripts/ic-dataset.cjs --count 20 --out /tmp/ic-dataset.jsonl
 node scripts/llm-eval.cjs --dry-run
-node scripts/llm-eval.cjs --url http://127.0.0.1:1235/v1/chat/completions --with-tools   # 45 cases; --only size,impossible,unclear,fact,fix
+node scripts/llm-eval.cjs --url http://127.0.0.1:1235/v1/chat/completions --with-tools   # 51 cases; --only size,impossible,unclear,fact,fix,cpu
 node scripts/local-agent.cjs --prompt "Optimize a SKY130 Miller OTA for 60 dB, 40 MHz, 60 deg, 2 pF, under 400 uW"
 node scripts/pdf-to-ic.cjs --file datasheet.pdf --mode spec
 node scripts/wb-bridge.cjs --port 8765   # Optional loopback bridge: one-click local ngspice, Yosys/OpenSTA and layout sign-off from the browser UI
@@ -66,7 +66,7 @@ Register as a stdio MCP server in Antigravity, Claude Desktop, Cursor, or Codex:
 }
 ```
 
-Exposed tools (17): `evaluate_ota`, `run_pvt_45`, `optimize_ota`, `explain_design`, `run_monte_carlo`, `export_spice`, `parse_simulator_output`, `closed_loop_simulate_and_size`, `run_ngspice_pvt_signoff`, `select_topology`, `lookup_element`, `silicon_and_interconnects`, `pcb_microstrip_z0`, `rf_patch_antenna`, `diagnose_hardware_log`, `synthesize_circuit`, `codesign_system`.
+Exposed tools (20): `evaluate_ota`, `run_pvt_45`, `optimize_ota`, `explain_design`, `run_monte_carlo`, `export_spice`, `parse_simulator_output`, `closed_loop_simulate_and_size`, `run_ngspice_pvt_signoff`, `select_topology`, `lookup_element`, `silicon_and_interconnects`, `pcb_microstrip_z0`, `rf_patch_antenna`, `diagnose_hardware_log`, `synthesize_circuit`, `codesign_system`, `evaluate_cpu`, `simulate_cpu_program`, `synthesize_cpu`.
 
 Tool names, descriptions, argument schemas and handlers live in `scripts/tools.cjs`, shared by the MCP server, `scripts/local-agent.cjs` and the Pi extension (`.pi/extensions/ic-workbench.ts`, which adds an `ic_` prefix). Add or change a tool there only.
 
@@ -74,6 +74,6 @@ opencode reads `opencode.json`, which starts this server for the project; Pi loa
 
 Tools refuse input they cannot use: unknown arguments, unknown processes, and any part of a `spec` they did not understand. Pass `allowUnread: true` (CLI: `--allow-unread`) to run anyway; the result then lists those parts in `notChecked`, which must be passed on to the user.
 
-Every tool result starts with `evidence`: whether its numbers are an estimate, a simplified simulation or a foundry-model simulation, and how many PVT corners they cover. Pass it on with the numbers, and never call an estimate simulated. Values a spec left out and the tool took from defaults are listed in `assumed`.
+Every tool result starts with `evidence`: whether its numbers are an estimate, a simplified simulation or a foundry-model simulation, and how many PVT corners they cover. The CPU tools say `synthesis before placement` (never post-layout or signed off), `estimate` or `cycle simulation`. Pass it on with the numbers, and never call an estimate simulated. Values a spec left out and the tool took from defaults are listed in `assumed`.
 
-`node scripts/llm-eval.cjs` scores a model on 45 cases: specs it can meet, specs nobody can meet, unclear requests, facts, and broken designs it must explain and fix. It checks the sizes against the user's limits over 45 corners, and flags numbers from nowhere and claims stronger than the evidence. `--dry-run` scores a scripted honest answerer and needs no model.
+`node scripts/llm-eval.cjs` scores a model on 51 cases: specs it can meet, specs nobody can meet, unclear requests, facts, broken designs it must explain and fix, and CPU cores whose clock, target and measured CPI must match the tools without calling a before-placement clock post-layout. It checks the sizes against the user's limits over 45 corners, and flags numbers from nowhere and claims stronger than the evidence. `--dry-run` scores a scripted honest answerer and needs no model.

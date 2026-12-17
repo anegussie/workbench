@@ -10,6 +10,8 @@ const { diagnoseHardwareLog } = require('./diagnose.cjs');
 const { synthesizeCircuit } = require('./studio-ai.cjs');
 const { codesignSystem } = require('./sys-agent.cjs');
 const { withEvidence } = require('./evidence.cjs');
+const { cpu } = require('./cpu-cli.cjs');
+const cpuTools = require('./cpu-tools.cjs');
 
 const str = (description, values) => ({ type: 'string', description, ...(values ? { enum: values } : {}) });
 const num = (description, min = 0) => ({ type: 'number', description, minimum: min });
@@ -28,6 +30,21 @@ const design = {
 const ngspice = str('Path to ngspice when it is not on PATH');
 const maxIter = num('Most sizing rounds', 1);
 const SPECS = 'gain, bandwidth, phase margin, power, saturation headroom, output swing and input common-mode range';
+
+// The CPU core, as on the CPU dashboard. Values left out take the dashboard defaults (SKY130, RV32I, 5 stages, forwarding).
+const core = {
+  node: str('Process', Object.keys(cpu.cpuNodes)),
+  isa: str('Instruction set. RTL, simulation and synthesis exist for RV32I and RV32IM; the others are estimates only', Object.keys(cpu.cpuIsas)),
+  stages: { type: 'number', enum: [1, 3, 5, 7], description: 'Pipeline stages. RTL, simulation and synthesis exist for 1 and 5' },
+  forwarding: bool('Forward results between pipeline stages (5 stages)'),
+  bpred: str('Branch predictor: fall-through, static backward-taken or a 2-bit table', ['none', 'static', 'bht2']),
+  targetMhz: num('Target clock, MHz', 1),
+  icacheKb: num('Instruction cache, KB (0 for none)'), dcacheKb: num('Data cache, KB (0 for none)'),
+  ways: { type: 'number', enum: [1, 2, 4, 8], description: 'Cache ways' }, lineBytes: { type: 'number', enum: [16, 32, 64], description: 'Cache line, bytes' },
+  missPenalty: num('Cycles to the first word of a missed line'),
+  ...Object.fromEntries(Object.entries(cpu.cpuUnitChoices).map(([k, v]) => [k, str({ adder: 'Adder', shifter: 'Shifter',
+    multiplier: 'RV32IM multiplier: native (one cycle, synthesis chooses), array (one cycle) or twocycle (holds execute one cycle per multiply)', replacement: 'Cache replacement' }[k], v)]))
+};
 
 const TOOLS = [
   ['evaluate_ota', 'Estimate OTA gain, bandwidth, phase margin, slew rate, power, offset, noise, output swing and input common-mode range at the nominal corner.',
@@ -64,7 +81,14 @@ const TOOLS = [
   ['synthesize_circuit', 'Build a Schematic Studio circuit (RC or Sallen-Key filter, LDO, mirror, 5T or Miller OTA), check and solve it, and export SPICE and KiCad. notChecked lists requirements it did not use.',
     obj({ spec: str('The circuit in words') }, ['spec']), a => synthesizeCircuit(a.spec)],
   ['codesign_system', 'Co-design an amplifier, ADC, anti-alias filter, PCB trace and patch antenna. assumed lists every value the spec left out.',
-    obj({ spec: str('The system in words') }, ['spec']), a => codesignSystem(a.spec)]
+    obj({ spec: str('The system in words') }, ['spec']), a => codesignSystem(a.spec)],
+  ['evaluate_cpu', 'RISC-V core clock (fmax, slack against the target, critical stage), CPI estimate, MIPS, CoreMark/MHz, area and power. Clock and area are Yosys + OpenSTA results before placement when this exact core was synthesized, otherwise estimates; CPI and power are always estimates.',
+    obj(core), a => cpuTools.evaluateCpu(a)],
+  ['simulate_cpu_program', 'Run a program on the RV32I or RV32IM pipeline simulator (1 or 5 stages) with its branch predictor and caches, and measure CPI split by cause: pipeline fill and branch flushes, data hazards, divides, multiplies and cache waits. Each commit is checked against a single-cycle reference.',
+    obj({ ...core, program: str('A sample program: ' + Object.entries(cpu.cpuSimPrograms).map(([k, p]) => k + ' (' + p.name + ')').join(', ')), asm: str('Your own RISC-V assembly instead of a sample') }),
+    a => cpuTools.simulateCpuProgram(a)],
+  ['synthesize_cpu', 'Synthesize the RV32I or RV32IM core with Yosys and time it with OpenSTA on the SKY130 or GF180 cells at the target clock, before placement: whether it closes, the worst slack, critical path and area. Needs yosys, sta and the PDK. RV32I takes seconds and RV32IM with the twocycle multiplier about a minute; with the native or array multiplier RV32IM takes up to 20 minutes.',
+    obj(core), a => cpuTools.synthesizeCpu(a)]
 ].map(([name, description, parameters, run]) => ({ name, description, parameters, run }));
 
 // Every problem at once, so a model can correct its call in one step.

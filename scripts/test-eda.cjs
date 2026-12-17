@@ -523,6 +523,15 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(log)},'utf8'));`);
       check('installed Yosys maps the demo library', r.ok && r.generic.flops >= 8 && r.inferred.multipliers >= 1 && r.mapped.areaUm2 > 0, r.error);
       if (realS) check('installed OpenSTA reports a constrained critical path', r.timing && r.timing.setup.length > 0 && r.timing.setup[0].points.length > 2, r.timingError);
     } else console.log('  skip real Yosys/OpenSTA (not on PATH)');
+    // The AI synthesis tool on the real cells: it closes the five-stage RV32I near its saved period and fails well below it.
+    if (realY && realS && eda.findCellLibrary('sky130')) {
+      const {runTool} = require('./tools.cjs');
+      const loose = runTool('synthesize_cpu', {node: 'sky130', isa: 'RV32I', stages: 5, targetMhz: 85});
+      const tight = runTool('synthesize_cpu', {node: 'sky130', isa: 'RV32I', stages: 5, targetMhz: 200});
+      check('synthesize_cpu closes RV32I at 85 MHz, misses 200 MHz, and labels both before placement',
+        loose.closes && !tight.closes && tight.worstSlackNs < 0 && loose.evidence.source === 'synthesis before placement' && /before placement/.test(loose.evidence.says) &&
+        /^[a-z_]+\[\d+\]$|^[a-z_]+$/.test(loose.criticalPath.from) && loose.logicKge > 15 && loose.logicKge < 30, JSON.stringify([loose, tight.worstSlackNs]));
+    } else console.log('  skip synthesize_cpu on real cells (needs yosys, sta and the SKY130 PDK)');
   } finally { fs.rmSync(dir, {recursive: true, force: true}); }
 
   console.log('------------------------------------------------------------');

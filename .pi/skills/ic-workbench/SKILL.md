@@ -1,6 +1,6 @@
 ---
 name: ic-workbench
-description: Checked chip design, analog, PCB, RF and materials numbers from this repository's workbench - OTA sizing and explanation over 45 PVT corners, ngspice sign-off, SPICE export, circuit synthesis, system co-design, element and interconnect data, and simulator log diagnosis.
+description: Checked chip design, analog, PCB, RF and materials numbers from this repository's workbench - OTA sizing and explanation over 45 PVT corners, ngspice sign-off, SPICE export, circuit synthesis, system co-design, RISC-V core clock, CPI and synthesis, element and interconnect data, and simulator log diagnosis.
 ---
 
 # IC & Hardware Engineering Workbench
@@ -23,11 +23,15 @@ Amplifier (OTA) tools take `spec` (requirements in words, e.g. `SKY130 Miller OT
 - `ic_synthesize_circuit` - build and check a Schematic Studio circuit (filters, LDO, mirror, OTA).
 - `ic_codesign_system` - OTA + ADC + anti-alias filter + 50 ohm microstrip + patch antenna chain.
 - `ic_lookup_element`, `ic_silicon_and_interconnects`, `ic_pcb_microstrip_z0`, `ic_rf_patch_antenna` - reference data and formulas.
+- `ic_evaluate_cpu` - RISC-V core fmax against a target clock, CPI estimate, area and power. The clock is from Yosys + OpenSTA before placement when that exact core was synthesized, otherwise an estimate.
+- `ic_simulate_cpu_program` - run a sample or your assembly on the RV32I/RV32IM pipeline simulator and measure CPI by cause (flushes, hazards, divides, multiplies, cache waits).
+- `ic_synthesize_cpu` - one Yosys + OpenSTA run of the generated core at the target clock on SKY130 or GF180 cells (RV32IM with the native multiplier takes up to 20 minutes).
 - `ic_extract_document` - specs or process parameters from a datasheet PDF or image via the local vision server (127.0.0.1:1235).
 
 ## Rules for answers
 
 - Every result starts with `evidence`: an estimate, a simplified simulation or a foundry-model simulation, and how many PVT corners. Say which with the numbers, and never call an estimate simulated.
+- A CPU clock is at most `synthesis before placement`: never call it post-layout, routed or signed off. A CPI is measured only when `ic_simulate_cpu_program` ran; otherwise it is an estimate.
 - Pass on every value listed in `assumed` (taken from defaults because the request left it out) and in `notChecked`.
 - Tools refuse arguments they do not know, unknown processes, and any part of a spec they did not understand. Tell the user what was not read. Pass `allowUnread: true` only when the user agrees, and then list those parts as not checked.
 - Only state numbers that a tool returned or the user gave.
