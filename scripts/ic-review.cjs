@@ -8,7 +8,7 @@ const { optimizeContinuous } = require('./ic-opt.cjs');
 
 function selectTopology(opts = {}) {
   const ctx = loadIcRuntime();
-  let { state: base, notChecked } = startState(ctx, opts);
+  let { state: base, notChecked, assumed } = startState(ctx, opts);
   base = ctx.icValidate(base);
 
   const vMin = base.values.vdd * (1 - base.corners.vddTol / 100);
@@ -39,7 +39,7 @@ function selectTopology(opts = {}) {
 
   candidates.sort((a, b) => (a.worstGapPct - b.worstGapPct) || (a.nominalPowerUw - b.nominalPowerUw));
   return {
-    ...(notChecked.length ? { notChecked } : {}),
+    ...(notChecked.length ? { notChecked } : {}), ...(assumed.length ? { assumed } : {}),
     node: base.node || 'custom',
     vddNomV: base.values.vdd,
     vddMinV: +vMin.toPrecision(4),
@@ -54,7 +54,7 @@ if (require.main === module) {
   for (let i = 0; i < args.length; i++) {
     if (args[i].startsWith('--')) { const k = args[i].slice(2); opts[k] = args[i + 1] && !args[i + 1].startsWith('--') ? args[++i] : true; }
   }
-  console.log(JSON.stringify(selectTopology(opts), null, 2));
+  console.log(JSON.stringify(require('./evidence.cjs').withEvidence('select_topology', opts, selectTopology(opts)), null, 2));
 }
 
 module.exports = { selectTopology };

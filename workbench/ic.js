@@ -248,9 +248,9 @@ function icParseSpecPrompt(text,s){
   for(let m;(m=rest.match(/\b(?:sky130\w*|gf180\w*|(?:130|180|65|28)\s*nm|folded(?:[- ]cascode)?|telescop\w*|miller|two[- ]?stage)\b/));) miss(m);
   take(/\b45[- ]?(?:pvt[- ]?)?corners?\b/);
   // Specs this model has no estimate for. A number after the name belongs to it, otherwise the one before does.
-  const other='(?:psrr|cmrr|supply rejection|common[- ]mode rejection|slew(?:[- ]rate)?|settling(?:[- ]time)?|thd|distortion|gain[- ]margin|area|iip3|output impedance|input capacitance|rail[- ]to[- ]rail|fully[- ]differential)';
+  const other='(?:psrr|cmrr|supply rejection|common[- ]mode rejection|slew(?:[- ]rate)?|settl\\w*(?:[- ]time)?|thd|distortion|gain[- ]margin|area|iip3|output impedance|input capacitance|rail[- ]to[- ]rail|fully[- ]differential)';
   const unit='\\s*(?:%|[a-zµμ°][a-zµμ°/²0-9]*)?';
-  for(let m;(m=rest.match(RegExp('\\b'+other+'\\b(?:\\s*(?:of|at least|under|below|above|over|>=?|<=?|≥|≤|=|:))*\\s*'+N+unit+'(?!\\s*(?:dc |open-loop )?gain)'))||rest.match(RegExp('(?:'+N+unit+'\\s+)?\\b'+other+'\\b')));) miss(m);
+  for(let m;(m=rest.match(RegExp('\\b'+other+'\\b(?:\\s*(?:of|at least|under|below|above|over|to|in|>=?|<=?|≥|≤|=|:))*\\s*-?'+N+unit+'(?:\\s+in\\s+'+N+unit+')?(?!\\s*(?:dc |open-loop )?gain)'))||rest.match(RegExp('(?:'+N+unit+'\\s+)?\\b'+other+'\\b')));) miss(m);
   const tr=take(/(-?\d+)\s*(?:°\s*c|deg\s*c|c)?\s*(?:to|–|-)\s*(-?\d+)\s*(?:°\s*c|deg\s*c|c)\b/);
   if(tr&&+tr[1]<+tr[2]){next.corners.tMin=+tr[1];next.corners.tMax=+tr[2];}
   const volts=m=>+(m[1]*(m[2]?1e-3:1)).toPrecision(6);
@@ -258,6 +258,8 @@ function icParseSpecPrompt(text,s){
   const read=new Set();
   const g=take(RegExp('\\bgain\\D{0,12}?'+N+'\\s*db\\b'),RegExp(N+'\\s*db\\b(?:\\s*(?:dc |open[- ]loop )?gain\\b)?'));
   if(g&&limit('targetGain','Gain','≥',' dB',+g[1])) read.add('gain');
+  // A second gain contradicts the first. It is listed whole, so nobody reads it as a different spec.
+  for(let m;(m=rest.match(RegExp('(?:\\b(?:at least|above|over|min(?:imum)?)\\s+)?'+N+'\\s*db\\s*(?:dc |open[- ]loop )?gain\\b|\\bgain\\D{0,12}?'+N+'\\s*db\\b')));) miss(m);
   const bw=take(RegExp(N+'\\s*mhz\\b'));
   if(bw&&limit('targetGbw','GBW','≥',' MHz',+bw[1])) read.add('bandwidth');
   const pm=take(RegExp(N+'\\s*(?:deg(?:rees?)?|°)(?!\\s*c\\b)'),RegExp('\\b(?:pm|phase(?:\\s+margin)?)\\D{0,12}?'+N+'(?![\\d.])(?!\\s*(?:pf|db|mhz|ghz|[munµμ]?[vwa]\\b))'));

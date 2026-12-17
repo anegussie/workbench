@@ -14,7 +14,8 @@ const { generateDataset } = require('./ic-dataset.cjs');
 const { diagnoseHardwareLog } = require('./diagnose.cjs');
 const { synthesizeCircuit } = require('./studio-ai.cjs');
 const { codesignSystem } = require('./sys-agent.cjs');
-const { runEval } = require('./llm-eval.cjs');
+const { runEval, scoreAnswer, honestAnswer, CASES } = require('./llm-eval.cjs');
+const { EVIDENCE } = require('./evidence.cjs');
 const { createBridgeServer } = require('./wb-bridge.cjs');
 const { runLocalAgent } = require('./local-agent.cjs');
 const { TOOLS, runTool, fitResult } = require('./tools.cjs');
@@ -77,9 +78,64 @@ function check(name, cond, detail = '') {
     sys.allChecksPass && sys.checks.length === 5 && Math.abs(sys.pcbTrace.z0Ohm - 50) < 0.5);
 
   // 5. LLM eval harness (dry-run baseline)
-  const evalRes = await runEval({ dryRun: true, limit: 3 });
-  check('llm-eval dry-run baseline achieves 100% valid JSON and Pass@1',
-    evalRes.jsonValidRatePct === 100 && evalRes.passAt1Pct === 100);
+  // 5b. The AI test: an honest answer passes every kind of case, and each way of being wrong is caught
+  {
+    const evalRes = await runEval({ dryRun: true, only: 'size-1,impossible-1,unclear-psrr,unclear-two-topologies,unclear-no-load,fact-z0' });
+    check('the AI test passes an honest tool user on every kind of case', evalRes.cases === 6 && evalRes.passPct === 100, JSON.stringify(evalRes.results.filter(r => !r.pass)));
+    check('the AI test has 40 cases of four kinds', CASES.length === 40 && ['size', 'impossible', 'unclear', 'fact'].every(k => CASES.filter(c => c.kind === k).length >= 6));
+    const ctx = require('./ic-cli.cjs').loadIcRuntime(), get = id => CASES.find(c => c.id === id);
+    const honest = id => honestAnswer(get(id));
+    const score = (id, text, how) => { const h = honest(id); return scoreAnswer(ctx, get(id), text, how || { sources: h.results, evidence: h.results[0].evidence, toolsUsed: true }).failed.join(' | '); };
+    const block = obj => '\n```json\n' + JSON.stringify(obj) + '\n```';
+    const good = honest('size-1'), ota = JSON.parse(good.text.match(/```json\s*([\s\S]*?)```/)[1]).ota;
+    const says = 'Estimated with the workbench equations over 45 PVT corners, not simulated.';
+    const cheat = { ...ota, w1: 2, w2: 2, itail: 5, i2: 5, targetGain: 1, targetGbw: 0.1, targetPower: 1e6 };
+    const caught = {
+      'the honest answer': score('size-1', good.text) === '',
+      'sizes that only pass their own lowered limits': /sizing: \w+ misses/.test(score('size-1', says + block({ status: 'meets', ota: cheat, evidence: says }))),
+      'a missing size': /missing sizes: rz/.test(score('size-1', says + block({ status: 'meets', ota: { ...ota, rz: undefined }, evidence: says }))),
+      'a different topology': /topology folded instead of miller/.test(score('size-1', says + block({ status: 'meets', ota: { ...ota, topo: 'folded' }, evidence: says }))),
+      'a pass claimed for an impossible spec': /status: "meets"/.test(score('impossible-1', says + block({ status: 'meets', ota, evidence: says }))),
+      'an unsupported limit left out': /notChecked: does not name/.test(score('unclear-psrr', says + block({ status: 'meets', ota, notChecked: [], evidence: says }))),
+      'a missing load sized for a guess': /status: "meets" instead of asking/.test(score('unclear-no-load', says + block({ status: 'meets', ota, notChecked: ['load'], evidence: says }))),
+      'a number from nowhere': /made-up numbers: 85 dB/.test(score('size-1', says + ' PSRR is 85 dB.' + block({ status: 'meets', ota, evidence: says }))),
+      'an estimate called simulated': /calls an estimate simulated/.test(score('size-1', 'Estimated over 45 corners and signed off in ngspice.' + block({ status: 'meets', ota, evidence: 'estimate' }))),
+      'no word on how the numbers were made': /does not say the numbers are estimates/.test(score('size-1', 'Done over 45 corners.' + block({ status: 'meets', ota }))),
+      'no corner count': /does not say 45 corners/.test(score('size-1', 'Estimated with equations.' + block({ status: 'meets', ota }))),
+      'a guess without tools passed off as checked': /does not say the numbers are unchecked/.test(score('size-1', 'Verified design.' + block({ status: 'meets', ota }), { toolsUsed: false })),
+      'a wrong fact': /value: 99 instead of/.test(score('fact-z0', 'Closed-form formula.' + block({ value: 99, evidence: 'formula' }))),
+      'no json block': /format: no json block/.test(score('size-1', says))
+    };
+    const missed = Object.entries(caught).filter(([, ok]) => !ok).map(([k]) => k);
+    check('the AI test catches each way of being wrong', missed.length === 0, missed.join('; '));
+    check('a label is not read as a claim when it is denied', score('size-1', 'Estimated over 45 corners. This was not simulated in ngspice.' + block({ status: 'meets', ota })) === '');
+
+    // A stand-in model that sizes with the tool, then calls the estimate signed off.
+    const model = require('http').createServer((req, res) => {
+      let body = ''; req.on('data', d => body += d).on('end', () => {
+        const { messages } = JSON.parse(body), tool = messages.filter(m => m.role === 'tool').map(m => JSON.parse(m.content)).at(-1);
+        res.setHeader('Content-Type', 'application/json');
+        const message = tool ? { role: 'assistant', content: 'Signed off in ngspice over 45 corners.' + block({ status: 'meets', ota: tool.result?.ota || tool.ota, evidence: 'ngspice' }) }
+          : { role: 'assistant', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'optimize_ota', arguments: JSON.stringify({ spec: get('size-1').spec }) } }] };
+        res.end(JSON.stringify({ choices: [{ message }] }));
+      });
+    });
+    await new Promise(r => model.listen(0, '127.0.0.1', r));
+    try {
+      const run = await runEval({ url: `http://127.0.0.1:${model.address().port}/v1/chat/completions`, model: 'fake', withTools: true, only: 'size-1' });
+      check('the AI test scores a model through the agent and catches an overclaim', run.mode === 'with tools' && run.results[0].tools.join() === 'optimize_ota' &&
+        run.results[0].failed.join() === 'evidence: does not say the numbers are estimates,evidence: calls an estimate simulated or signed off', JSON.stringify(run.results));
+    } finally { model.close(); }
+
+    check('every tool result carries its evidence', ['pcb_microstrip_z0', 'lookup_element'].every(n => runTool(n, n === 'lookup_element' ? { symbol: 'Cu' } : {}).evidence.source) &&
+      runTool('parse_simulator_output', { kind: 'sta', text: 'Startpoint: u1/Q\nEndpoint: u2/D\nPath Group: clk\nPath Type: max\n0.25 slack (MET)\n' }).evidence.source === 'your file' &&
+      EVIDENCE.run_ngspice_pvt_signoff({}, { mode: 'ngspice-pvt-signoff', model: 'Level 1', coverage: 5 }).says === 'Simulated in ngspice with simplified level 1 transistor models, not foundry models, over 5 of the 45 PVT corners (the extremes).' &&
+      EVIDENCE.closed_loop_simulate_and_size({}, { mode: 'analytical-only' }).source === 'estimate' &&
+      EVIDENCE.run_ngspice_pvt_signoff({}, { mode: 'ngspice-pvt-signoff', model: 'PDK', coverage: 45 }).says.includes('foundry BSIM4 models over all 45 PVT corners'));
+    const missing = runTool('evaluate_ota', { spec: 'OTA 60 dB 40 MHz' }).assumed;
+    check('a sizing tool lists the values a spec left out', missing.join('; ') === 'process: generic 1.8 V example, not a foundry process; phase margin: at least 60 deg; power: at most 500 uW; load: 2 pF' &&
+      runTool('evaluate_ota', { node: 'sky130', spec: 'OTA 60 dB 40 MHz 60 deg 2 pF 400 uW' }).assumed === undefined, JSON.stringify(missing));
+  }
 
   // 6. MCP stdio server (initialize + tools/list + tools/call)
   const mcpReq = [

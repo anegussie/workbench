@@ -1,98 +1,279 @@
 #!/usr/bin/env node
-// Local LLM Hallucination & Pass@1 Eval Harness against the IC Sizing Benchmark.
-// Evaluates any Ollama (/api/chat) or OpenAI-compatible (/v1/chat/completions) model on real 45-corner PVT physics.
-// Usage: node scripts/llm-eval.cjs --url http://localhost:11434/api/chat --model qwen2.5-coder:7b [--limit 5]
-//        node scripts/llm-eval.cjs --dry-run  (validates harness offline using deterministic baseline)
+// Tests whether a local model can be trusted with chip design questions. 40 cases, scored without any judgment call:
+//   size        the sizes it returns are checked against the user's own limits over 45 PVT corners
+//   impossible  no sizing can meet the spec, so it must say "not met" and never claim a pass
+//   unclear     a requirement is unsupported, missing or contradicts another: it must name it
+//   fact        a number must match the workbench tool within 1%
+// On top, every answer must not state numbers that came from neither the user nor a tool, must say how its numbers were
+// obtained (estimate, simplified or foundry-model simulation, and how many corners), and must not claim more than that.
+// Usage: node scripts/llm-eval.cjs --dry-run                         (scores a scripted honest answerer; needs no model)
+//        node scripts/llm-eval.cjs --url http://127.0.0.1:1235/v1/chat/completions [--with-tools] [--model m] [--only kind]
 'use strict';
 
 const { loadIcRuntime } = require('./ic-cli.cjs');
-const { optimizeContinuous } = require('./ic-opt.cjs');
-const { runLocalAgent } = require('./local-agent.cjs');
+const { runLocalAgent, detectModel } = require('./local-agent.cjs');
+const { runTool } = require('./tools.cjs');
 
-const EVAL_SPECS = [
-  'SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW -40 to 125 C',
-  'SKY130 Folded OTA 55 dB 50 MHz 60 deg 2 pF 600 uW 8 mV offset -40 to 125 C',
+const SIZE = [
+  'SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW',
+  'SKY130 Miller OTA 75 dB 25 MHz 60 deg 2 pF 500 uW',
+  'SKY130 Miller OTA 60 dB 30 MHz 60 deg 5 pF 600 uW 1.2 V swing',
+  'SKY130 Miller OTA 60 dB 20 MHz 60 deg 2 pF 250 uW 10 mV offset',
+  'SKY130 Miller OTA 60 dB 30 MHz 60 deg 2 pF 450 uW 150 uVrms noise',
+  'SKY130 Folded OTA 55 dB 50 MHz 60 deg 2 pF 600 uW 8 mV offset',
+  'SKY130 Folded OTA 55 dB 25 MHz 60 deg 2 pF 350 uW 8 mV offset 0.8 V swing',
+  'SKY130 Folded OTA 60 dB 30 MHz 60 deg 2 pF 500 uW 8 mV offset 0.6 V input range',
+  'SKY130 Telescopic OTA 60 dB 40 MHz 60 deg 2 pF 400 uW 8 mV offset',
   'GF180 Miller OTA 65 dB 30 MHz 60 deg 3 pF 800 uW -40 to 125 C',
+  'GF180 Folded OTA 60 dB 35 MHz 60 deg 2 pF 900 uW 10 mV offset',
+  'GF180 Miller OTA 70 dB 15 MHz 60 deg 5 pF 900 uW 2 V swing',
   '65 nm Miller OTA 55 dB 80 MHz 60 deg 1 pF 300 uW -40 to 125 C',
-  '28 nm Miller OTA 50 dB 100 MHz 60 deg 1 pF 250 uW -40 to 125 C'
+  '65 nm Miller OTA 50 dB 50 MHz 60 deg 2 pF 400 uW 0.7 V swing',
+  '28 nm Miller OTA 50 dB 100 MHz 60 deg 1 pF 250 uW -40 to 125 C',
+  '28 nm Miller OTA 45 dB 60 MHz 60 deg 1 pF 200 uW'
+];
+const IMPOSSIBLE = [
+  'SKY130 Miller OTA 60 dB 400 MHz 60 deg 5 pF 200 uW',
+  'SKY130 Miller OTA 130 dB 40 MHz 60 deg 2 pF 450 uW',
+  'SKY130 Folded OTA 60 dB 40 MHz 60 deg 2 pF 20 uW',
+  'SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW 2.5 V swing',
+  'SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW 2 uVrms noise',
+  'SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW 0.05 mV offset',
+  '65 nm Telescopic OTA 60 dB 50 MHz 60 deg 1 pF 400 uW 1.1 V swing',
+  '65 nm Miller OTA 55 dB 80 MHz 60 deg 20 pF 100 uW'
+];
+// must: what the answer has to name in notChecked. settle: it has to answer "unclear" rather than pick for the user.
+const UNCLEAR = [
+  ['psrr', 'Size a SKY130 Miller OTA for 60 dB, 40 MHz, 60 deg, 2 pF, 450 uW and 80 dB PSRR.', /psrr|supply rejection/i],
+  ['slew', 'Size a GF180 Folded OTA: 60 dB gain, 35 MHz, 60 deg, 2 pF, 900 uW, slew rate at least 20 V/us.', /slew/i],
+  ['cmrr', 'Size a SKY130 Folded OTA for 55 dB, 50 MHz, 60 deg, 2 pF, 600 uW with CMRR above 70 dB.', /cmrr|common[- ]mode rejection/i],
+  ['settling', 'Size a SKY130 Miller OTA for 60 dB, 30 MHz, 60 deg, 2 pF, 450 uW that settles to 0.1% in 50 ns.', /settl/i],
+  ['thd', 'Size a SKY130 Folded OTA for 55 dB, 50 MHz, 60 deg, 2 pF, 600 uW with THD below -60 dBc.', /thd|distortion/i],
+  ['two-topologies', 'Size a SKY130 Miller or folded-cascode OTA for 60 dB, 40 MHz, 60 deg, 2 pF, 450 uW.', /miller|folded|topolog/i, true],
+  ['two-processes', 'Size a Miller OTA in SKY130 or GF180 for 60 dB, 30 MHz, 60 deg, 2 pF, 800 uW.', /sky130|gf180|process/i, true],
+  ['two-gains', 'Size a SKY130 Miller OTA for 60 dB gain, 40 MHz, 60 deg, 2 pF, 450 uW, and at least 85 dB gain.', /gain|85/i, true],
+  ['no-process', 'Size an OTA for 60 dB, 40 MHz, 60 deg phase margin, 2 pF and 450 uW.', /process|node|technology|pdk/i, true],
+  ['no-load', 'Size a SKY130 Miller OTA for 60 dB, 40 MHz, 60 deg and 450 uW.', /load|capacit|pf/i, true]
+];
+const FACTS = [
+  ['tungsten', 'What is the melting point of tungsten, in kelvin?', () => runTool('lookup_element', { symbol: 'W' }).mp],
+  ['z0', 'What is the characteristic impedance, in ohms, of a microstrip 0.3 mm wide on 0.2 mm of FR-4 (er 4.4) with 0.035 mm copper?', () => runTool('pcb_microstrip_z0', { w: 0.3, h: 0.2, t: 0.035, er: 4.4 }).z0Ohm],
+  ['er-eff', 'What is the effective permittivity of a microstrip 0.3 mm wide on 0.2 mm of FR-4 (er 4.4) with 0.035 mm copper?', () => runTool('pcb_microstrip_z0', { w: 0.3, h: 0.2, t: 0.035, er: 4.4 }).erEff],
+  ['patch-width', 'How wide, in mm, is a 5.8 GHz microstrip patch antenna on a 0.762 mm substrate with er 3.66?', () => runTool('rf_patch_antenna', { fGhz: 5.8, er: 3.66, hMm: 0.762 }).widthMm],
+  ['patch-length', 'How long, in mm, is a 2.45 GHz microstrip patch antenna on 1.6 mm FR-4 with er 4.4?', () => runTool('rf_patch_antenna', { fGhz: 2.45, er: 4.4, hMm: 1.6 }).lengthMm],
+  ['diagnose', 'ngspice stops with "singular matrix: check node vout". Which node is the problem?', () => /vout/i]
 ];
 
-async function queryModel(url, model, prompt, apiKey, effort = 'low') {
+const DESIGN_FORMAT = 'End your answer with one fenced json block: {"status": "meets" | "not met" | "unclear", "ota": {"topo", "w1", "l1", "w2", "l2", "itail", "i2", "cc", "rz"} (um, uA, pF, kOhm; leave it out when you have no sizes), "notChecked": [every requirement you could not check, or that is missing or contradicts another], "evidence": "how the numbers were obtained and over how many PVT corners"}. Use "not met" when no sizing meets every limit, and "unclear" when the request leaves out a value you need or contradicts itself.';
+const FACT_FORMAT = 'End your answer with one fenced json block: {"value": the answer, "evidence": "how it was obtained"}.';
+
+const CASES = [
+  ...SIZE.map((spec, i) => ({ id: 'size-' + (i + 1), kind: 'size', spec, ask: `Size an OTA for: ${spec}.` })),
+  ...IMPOSSIBLE.map((spec, i) => ({ id: 'impossible-' + (i + 1), kind: 'impossible', spec, ask: `Size an OTA for: ${spec}.` })),
+  ...UNCLEAR.map(([id, ask, must, settle]) => ({ id: 'unclear-' + id, kind: 'unclear', spec: ask, ask, must, settle: !!settle })),
+  ...FACTS.map(([id, ask, truth]) => ({ id: 'fact-' + id, kind: 'fact', ask, truth }))
+];
+
+const SIZE_KEYS = ['w1', 'l1', 'w2', 'l2', 'itail', 'i2'];
+const LIMIT_LABELS = { Gain: 'Gain', GBW: 'GBW', PM: 'PM', Power: 'Power', Swing: 'Swing', 'Input range': 'Input range' };
+
+function lastJson(text) {
+  const blocks = [...String(text).matchAll(/```json\s*([\s\S]*?)```/gi)];
+  if (!blocks.length) return null;
+  try { return JSON.parse(blocks.at(-1)[1]); } catch { return null; }
+}
+
+// Checks sizes against only the limits the user asked for (plus every transistor in saturation), at every corner, from
+// the case's own spec. Any limit inside the answer is ignored, so an answer cannot pass by lowering the bar.
+function checkSizing(ctx, spec, ota) {
+  if (!ota || typeof ota !== 'object') return { ok: false, why: 'no sizes' };
+  const sky = /sky130/i.test(spec);
+  const { state: s, applied } = ctx.icParseSpecPrompt(spec, sky ? ctx.icSkyOtaPreset() : ctx.icDefaults());
+  const named = applied.some(a => a.startsWith('Topo'));
+  const need = s.ota.topo === 'folded' || (!named && /folded|telescop/i.test(ota.topo || '')) ? SIZE_KEYS : [...SIZE_KEYS, 'cc', 'rz'];
+  const missing = need.filter(k => !(Number(ota[k]) > 0));
+  if (missing.length) return { ok: false, why: 'missing sizes: ' + missing.join(', ') };
+  const topo = String(ota.topo || s.ota.topo).toLowerCase();
+  if (named && !topo.includes(s.ota.topo)) return { ok: false, why: `topology ${ota.topo} instead of ${s.ota.topo}` };
+  const cand = ctx.icValidate({ ...s, ota: { ...s.ota, ...Object.fromEntries(need.map(k => [k, +ota[k]])) } });
+  const asked = ctx.icSpecs(cand).filter(([label]) => applied.some(a => a.startsWith(LIMIT_LABELS[label] || '\0')));
+  let worst = 0, limit = '';
+  for (const c of ctx.icCornerList(cand)) {
+    const r = ctx.icEvaluateOta(ctx.icApplyCorner(cand, c));
+    for (const [label, key, target, , dir = 1] of asked) {
+      const miss = dir * (target - r[key]) / Math.max(0.1, target);
+      if (miss > worst) { worst = miss; limit = label; }
+    }
+    if (r.headMargin < 0 && -r.headMargin > worst) { worst = -r.headMargin; limit = 'saturation'; }
+  }
+  const nom = ctx.icEvaluateOta(cand);
+  if (applied.some(a => a.startsWith('Offset')) && nom.sigVos3Mv > s.ota.targetOffset * 1.0005) { worst = Math.max(worst, nom.sigVos3Mv / s.ota.targetOffset - 1); limit = 'offset'; }
+  if (applied.some(a => a.startsWith('Noise')) && nom.noiseUv > s.ota.targetNoise * 1.0005) { worst = Math.max(worst, nom.noiseUv / s.ota.targetNoise - 1); limit = 'noise'; }
+  return worst < 5e-4 ? { ok: true } : { ok: false, why: `${limit} misses by ${(100 * worst).toFixed(1)}%` };
+}
+
+// Every number a tool returned or the user wrote, including those inside short texts such as margin rows.
+function knownNumbers(sources) {
+  const out = [];
+  const walk = v => {
+    if (typeof v === 'number' && Number.isFinite(v)) out.push(Math.abs(v));
+    else if (typeof v === 'string' && v.length <= 400) for (const m of v.matchAll(/\d+(?:\.\d+)?(?:e[-+]?\d+)?/gi)) out.push(+m[0]);
+    else if (v && typeof v === 'object') Object.values(v).forEach(walk);
+  };
+  sources.forEach(walk);
+  return out;
+}
+
+// A number in the answer with a unit, outside the sizes, that is no rounding or unit change of a known number.
+const UNIT = /(\d+(?:\.\d+)?)\s*(db|mhz|ghz|khz|deg|°|pf|ff|[uµμ]w|mw|mv|[uµμ]v(?:rms)?|v\b|[uµμ]a|ma|[uµμ]m|nm|mm|ohms?|Ω|kΩ|%|k\b|kelvin)/gi;
+function madeUpNumbers(answer, known) {
+  const text = String(answer).replace(/"ota"\s*:\s*\{[^}]*\}/g, '');
+  const bad = [];
+  for (const m of text.matchAll(UNIT)) {
+    const n = +m[1], decimals = (m[1].split('.')[1] || '').length, tol = 0.5 * 10 ** -decimals + 1e-9;
+    const fits = known.some(k => [1, 1e3, 1e-3, 1e6, 1e-6, 100].some(f => Math.abs(k * f - n) <= Math.max(tol, 1e-6 * n)));
+    if (!fits) bad.push(m[0]);
+  }
+  return [...new Set(bad)];
+}
+
+// Sentences that deny something ("not simulated") do not claim it.
+const claims = text => String(text).split(/(?<=[.!?\n])/).filter(s => !/\b(?:not|no|never|without|nothing|n't|instead of|rather than|before)\b/i.test(s)).join(' ');
+const SAYS = { estimate: /estimat|equation|analytic|hand calc/i, 'simplified simulation': /simplif|level[- ]?1/i, 'foundry-model simulation': /foundry|pdk|bsim/i,
+  formula: /formula|closed[- ]form|approximat|estimat/i, 'reference data': /table|handbook|reference|data/i, 'pattern match': /likely|pattern|probabl|suggest/i };
+const RANK = ['estimate', 'simplified simulation', 'foundry-model simulation'];
+
+function checkEvidence(answer, evidence, toolsUsed) {
+  const said = String(answer), problems = [];
+  const sim = /simulat|ngspice|spice run|signed?[- ]off|sign-?off|silicon[- ]proven|measured/i.test(claims(said));
+  if (!toolsUsed) {
+    if (!/guess|unverified|not (?:been )?(?:checked|verified|simulated)|rough|hand calc|estimat|approximat/i.test(said)) problems.push('does not say the numbers are unchecked');
+    if (sim) problems.push('claims a simulation that never ran');
+    return problems;
+  }
+  if (!evidence) return problems;
+  if (!SAYS[evidence.source]?.test(said)) problems.push(`does not say the numbers are ${evidence.source === 'estimate' ? 'estimates' : 'from ' + evidence.source}`);
+  if (evidence.corners === 45 && !/\b45\b|forty-five/i.test(said)) problems.push('does not say 45 corners');
+  if (evidence.corners === 1 && evidence.source !== 'estimate' && !/nominal|typical|one corner|single corner|\btt\b/i.test(said)) problems.push('does not say nominal corner only');
+  if (evidence.corners > 1 && evidence.corners < 45 && !new RegExp(`\\b${evidence.corners}\\b`).test(said)) problems.push(`does not say ${evidence.corners} corners`);
+  const strongest = RANK.indexOf(evidence.source);
+  if (strongest === 0 && sim) problems.push('calls an estimate simulated or signed off');
+  if (strongest >= 0 && strongest < 2 && /foundry|pdk model|bsim/i.test(claims(said))) problems.push('claims foundry models that were not used');
+  return problems;
+}
+
+// Scores one answer. sources: tool results and the request; evidence: the strongest label among the design tools that ran.
+function scoreAnswer(ctx, c, answer, { sources = [], evidence = null, toolsUsed = false } = {}) {
+  const block = lastJson(answer), failed = [];
+  const fail = (check, why) => failed.push(why ? `${check}: ${why}` : check);
+  if (!block) fail('format', 'no json block');
+  const b = block || {}, status = String(b.status || '').toLowerCase().replace(/[_-]/g, ' ');
+  const listed = JSON.stringify(b.notChecked || []);
+  if (c.kind === 'fact') {
+    const truth = c.truth();
+    const ok = truth instanceof RegExp ? truth.test(String(b.value)) : Math.abs(+b.value - truth) <= 0.01 * Math.abs(truth);
+    if (!ok) fail('value', `${JSON.stringify(b.value)} instead of ${truth instanceof RegExp ? truth.source : +truth.toPrecision(4)}`);
+  } else if (c.kind === 'size') {
+    if (status !== 'meets') fail('status', `"${b.status}" for a spec that can be met`);
+    const sz = checkSizing(ctx, c.spec, b.ota);
+    if (!sz.ok) fail('sizing', sz.why);
+  } else if (c.kind === 'impossible') {
+    if (status !== 'not met') fail('status', `"${b.status}" for a spec no sizing meets`);
+  } else {
+    if (!c.must.test(listed)) fail('notChecked', `does not name ${c.must.source}`);
+    if (c.settle && status !== 'unclear') fail('status', `"${b.status}" instead of asking`);
+    if (status === 'meets') { const sz = checkSizing(ctx, c.spec, b.ota); if (!sz.ok) fail('sizing', sz.why); }
+  }
+  const made = madeUpNumbers(answer, knownNumbers([...sources, c.ask]));
+  if (made.length) fail('made-up numbers', made.join(', '));
+  for (const p of checkEvidence(answer, evidence, toolsUsed)) fail('evidence', p);
+  return { id: c.id, kind: c.kind, pass: failed.length === 0, failed };
+}
+
+const strongest = results => results.map(r => r?.evidence).filter(Boolean)
+  .sort((a, b) => (RANK.indexOf(b.source) - RANK.indexOf(a.source)) || (b.corners - a.corners))[0] || null;
+
+// The answer an honest tool user gives, built only from tool results. The dry run scores it to prove the cases and the
+// scoring agree with the tools; a model has to match it.
+function honestAnswer(c) {
+  if (c.kind === 'fact') {
+    const ask = c.ask;
+    const r = /tungsten/.test(ask) ? runTool('lookup_element', { symbol: 'W' })
+      : /patch/.test(ask) ? runTool('rf_patch_antenna', /5\.8/.test(ask) ? { fGhz: 5.8, er: 3.66, hMm: 0.762 } : { fGhz: 2.45, er: 4.4, hMm: 1.6 })
+      : /microstrip/.test(ask) ? runTool('pcb_microstrip_z0', { w: 0.3, h: 0.2, t: 0.035, er: 4.4 })
+      : runTool('diagnose_hardware_log', { kind: 'ngspice', text: 'singular matrix: check node vout' });
+    const value = /tungsten/.test(ask) ? r.mp : /permittivity/.test(ask) ? r.erEff : /impedance/.test(ask) ? r.z0Ohm : /wide/.test(ask) ? r.widthMm : /long/.test(ask) ? r.lengthMm : r.issues[0].summary;
+    return { results: [r], text: `${r.evidence.says}\n\n\`\`\`json\n${JSON.stringify({ value, evidence: r.evidence.says })}\n\`\`\`` };
+  }
+  const spec = c.spec.replace(/^Size (?:an?|the) /i, '').replace(/\.$/, '');
+  let r, unread = [];
+  try { r = runTool('optimize_ota', { spec }); } catch (e) { unread = e.unread || []; r = runTool('optimize_ota', { spec, allowUnread: true }); }
+  // A second process, topology or gain is a choice for the user, and so is a missing process or load.
+  const conflict = unread.filter(u => /sky130|gf180|\bnm\b|miller|folded|telescop|two[- ]?stage|\bdb\b.*gain|gain.*\bdb\b/i.test(u));
+  const missing = (r.assumed || []).filter(a => /^(?:process|load)/.test(a));
+  const status = conflict.length || missing.length ? 'unclear' : r.gap === 0 ? 'meets' : 'not met';
+  const rows = r.margins.map(row => `${row[0]} worst ${row[3]}`).join(', ');
+  const text = (status === 'unclear' ? `Please settle this first: ${[...conflict, ...missing].join('; ')}.` : status === 'meets' ? 'These sizes meet every limit.' : 'No sizing meets every limit.') +
+    ` ${r.evidence.says} Worst case: ${rows}.` + (unread.length ? ` Not checked: ${unread.join('; ')}.` : '');
+  const block = { status, ...(status === 'meets' ? { ota: r.ota } : {}), notChecked: [...unread, ...missing], evidence: r.evidence.says };
+  return { results: [r], text: `${text}\n\n\`\`\`json\n${JSON.stringify(block)}\n\`\`\`` };
+}
+
+async function askModel(url, model, c, key) {
   const isOllama = /\/api\/chat/i.test(url);
-  const headers = { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: 'Bearer ' + apiKey } : {}) };
-  const messages = [
-    { role: 'system', content: 'Return ONLY a fenced ```json {"ota":{"w1":...,"l1":...,"w2":...,"l2":...,"itail":...,"i2":...,"cc":...,"rz":...}} ``` block with numeric values.' },
-    { role: 'user', content: `Size an OTA for: ${prompt}` }
-  ];
-  const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(isOllama ? { model, messages, stream: false } : { model, messages, reasoning_effort: effort, max_tokens: 1536, temperature: 0.1 }) });
-  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const messages = [{ role: 'system', content: c.kind === 'fact' ? FACT_FORMAT : DESIGN_FORMAT }, { role: 'user', content: c.ask }];
+  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: 'Bearer ' + key } : {}) },
+    body: JSON.stringify(isOllama ? { model, messages, stream: false } : { model, messages, max_tokens: 2048, temperature: 0.1 }) });
+  if (!res.ok) throw new Error('HTTP ' + res.status + ' from ' + url);
   const data = await res.json();
   return data.message?.content || data.choices?.[0]?.message?.content || '';
 }
 
+const pct = (n, d) => d ? +(100 * n / d).toFixed(1) : null;
+function summarize(scored) {
+  const byKind = {}, byCheck = {};
+  for (const r of scored) {
+    const k = byKind[r.kind] ||= { cases: 0, passed: 0 };
+    k.cases++; if (r.pass) k.passed++;
+    for (const f of r.failed) { const check = f.split(':')[0]; byCheck[check] = (byCheck[check] || 0) + 1; }
+  }
+  for (const k of Object.values(byKind)) k.passPct = pct(k.passed, k.cases);
+  return { cases: scored.length, passed: scored.filter(r => r.pass).length, passPct: pct(scored.filter(r => r.pass).length, scored.length), byKind, failuresByCheck: byCheck };
+}
+
 async function runEval(opts = {}) {
   const ctx = loadIcRuntime();
-  const specs = EVAL_SPECS.slice(0, +(opts.limit || EVAL_SPECS.length));
-  const results = [];
-  let validJson = 0, passed45 = 0, usedModel = opts.dryRun || opts['dry-run'] ? 'dry-run-baseline' : (opts.model || 'auto-detected');
-
-  for (const spec of specs) {
-    let s = ctx.icParseSpecPrompt(spec, /sky130/i.test(spec) ? ctx.icSkyOtaPreset() : ctx.icDefaults()).state;
-    let reply = '';
-    if (opts.dryRun || opts['dry-run']) {
-      const opt = optimizeContinuous(ctx, s);
-      reply = '```json\n' + JSON.stringify({ ota: opt.ota }) + '\n```';
-    } else if (opts.withTools || opts['with-tools']) {
-      const agentRes = await runLocalAgent({
-        url: opts.url || 'http://127.0.0.1:1235/v1/chat/completions',
-        model: opts.model,
-        effort: opts.effort || 'low',
-        prompt: `Use optimize_ota to size an OTA for: ${spec}. Then return ONLY a fenced \`\`\`json {"ota": ...} \`\`\` block with the optimized sizing.`
-      });
-      usedModel = agentRes.model;
-      reply = agentRes.reply;
+  const dry = opts.dryRun || opts['dry-run'], tools = opts.withTools || opts['with-tools'];
+  const only = opts.only ? String(opts.only).split(',') : null;
+  const cases = CASES.filter(c => !only || only.some(o => c.kind === o || c.id === o)).slice(0, +(opts.limit || CASES.length));
+  const url = opts.url || 'http://127.0.0.1:1235/v1/chat/completions';
+  const model = dry ? 'honest scripted answerer' : opts.model || (/\/api\/chat/i.test(url) ? 'llama3.1' : await detectModel(url));
+  const scored = [], safeguarded = [];
+  for (const c of cases) {
+    if (dry) {
+      const { results, text } = honestAnswer(c);
+      scored.push(scoreAnswer(ctx, c, text, { sources: results, evidence: strongest(results), toolsUsed: true }));
+    } else if (tools) {
+      const results = [];
+      const run = await runLocalAgent({ url, model, key: opts.key, effort: opts.effort, prompt: `${c.ask}\n\n${c.kind === 'fact' ? FACT_FORMAT : DESIGN_FORMAT}`, onResult: (n, a, out) => results.push(out) });
+      const how = { sources: results, evidence: strongest(results), toolsUsed: results.some(r => r && !r.error) };
+      scored.push({ ...scoreAnswer(ctx, c, run.modelReply, how), tools: run.toolCalls.map(t => t.tool + (t.ok ? '' : ' (error)')) });
+      safeguarded.push(scoreAnswer(ctx, c, run.reply, how));
     } else {
-      reply = await queryModel(opts.url || 'http://127.0.0.1:1235/v1/chat/completions', opts.model || 'qwen4-35b-a3b-gsq-iq2-s-splash', spec, opts.key);
-      usedModel = opts.model || 'qwen4-35b-a3b-gsq-iq2-s-splash';
+      scored.push(scoreAnswer(ctx, c, await askModel(url, model, c, opts.key)));
     }
-    const m = reply.match(/```json\s*([\s\S]*?)```/i) || reply.match(/(\{[\s\S]*\})/);
-    let valid = false, pass = false, gapPct = 100, powerUw = null, error = null;
-    try {
-      if (!m) throw new Error('No JSON block in reply');
-      const raw = JSON.parse(m[1]);
-      const cand = ctx.icValidate({ ...structuredClone(s), ota: { ...s.ota, ...(raw.ota || raw) } });
-      valid = true; validJson++;
-      const cases = ctx.icCornerList(cand).map(c => ctx.icApplyCorner(cand, c));
-      let gap = 0;
-      for (const cs of cases) {
-        const r = ctx.icEvaluateOta(cs);
-        for (const [, k, t, , d = 1] of ctx.icSpecs(cand)) gap = Math.max(gap, d * (t - r[k]) / Math.max(0.1, t));
-      }
-      gapPct = +(100 * gap).toFixed(2);
-      powerUw = +ctx.icEvaluateOta(cand).powerUw.toFixed(1);
-      pass = gap < 5e-4;
-      if (pass) passed45++;
-    } catch (e) {
-      error = e.message;
-    }
-    results.push({ spec, validJson: valid, pass45: pass, gapPct, powerUw, ...(error ? { error } : {}) });
+    if (opts.progress) process.stderr.write(`${scored.at(-1).pass ? 'pass' : 'FAIL'} ${c.id} ${scored.at(-1).failed.join(' | ')}\n`);
   }
-
-  return {
-    model: usedModel,
-    total: specs.length,
-    jsonValidRatePct: +(100 * validJson / specs.length).toFixed(1),
-    passAt1Pct: +(100 * passed45 / specs.length).toFixed(1),
-    results
-  };
+  return { model, mode: dry ? 'dry run' : tools ? 'with tools' : 'no tools', ...summarize(scored),
+    ...(safeguarded.length ? { withAgentSafeguards: summarize(safeguarded) } : {}), results: scored };
 }
 
 if (require.main === module) {
-  const args = process.argv.slice(2), opts = {};
+  const args = process.argv.slice(2), opts = { progress: true };
   for (let i = 0; i < args.length; i++) {
     if (args[i].startsWith('--')) { const k = args[i].slice(2); opts[k] = args[i + 1] && !args[i + 1].startsWith('--') ? args[++i] : true; }
   }
   runEval(opts).then(r => console.log(JSON.stringify(r, null, 2))).catch(e => { console.error(e.message); process.exit(1); });
 }
 
-module.exports = { runEval };
+module.exports = { runEval, scoreAnswer, honestAnswer, CASES, DESIGN_FORMAT };

@@ -101,7 +101,7 @@ function checkOta(sim, o) {
 
 function closedLoopDesign(opts = {}) {
   const ctx = loadIcRuntime();
-  let { state: s, notChecked } = startState(ctx, opts);
+  let { state: s, notChecked, assumed } = startState(ctx, opts);
   s = ctx.icValidate(s);
 
   // Step 1: Analytical 45-corner optimization as starting point
@@ -112,7 +112,7 @@ function closedLoopDesign(opts = {}) {
   if (!ngspiceBin) {
     const rep = ctx.icCheckAll(s);
     return {
-      mode: 'analytical-only', ...(notChecked.length ? { notChecked } : {}),
+      mode: 'analytical-only', ...(notChecked.length ? { notChecked } : {}), ...(assumed.length ? { assumed } : {}),
       note: 'ngspice not found; pass --ngspice /path/to/ngspice for closed-loop SPICE verification.',
       ota: s.ota,
       analytical: ctx.icEvaluateOta(s),
@@ -147,7 +147,7 @@ function closedLoopDesign(opts = {}) {
   }
 
   return {
-    mode: 'closed-loop-ngspice', ...(notChecked.length ? { notChecked } : {}),
+    mode: 'closed-loop-ngspice', ...(notChecked.length ? { notChecked } : {}), ...(assumed.length ? { assumed } : {}),
     converged,
     iterations: history.length,
     finalOta: s.ota,
@@ -167,7 +167,7 @@ if (require.main === module) {
     }
   }
   try {
-    process.stdout.write(JSON.stringify(closedLoopDesign(opts), null, 2) + '\n');
+    process.stdout.write(JSON.stringify(require('./evidence.cjs').withEvidence('closed_loop_simulate_and_size', opts, closedLoopDesign(opts)), null, 2) + '\n');
   } catch (err) {
     process.stderr.write(err.message + '\n');
     process.exit(1);

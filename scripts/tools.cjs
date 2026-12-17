@@ -9,6 +9,7 @@ const { selectTopology } = require('./ic-review.cjs');
 const { diagnoseHardwareLog } = require('./diagnose.cjs');
 const { synthesizeCircuit } = require('./studio-ai.cjs');
 const { codesignSystem } = require('./sys-agent.cjs');
+const { withEvidence } = require('./evidence.cjs');
 
 const str = (description, values) => ({ type: 'string', description, ...(values ? { enum: values } : {}) });
 const num = (description, min = 0) => ({ type: 'number', description, minimum: min });
@@ -85,7 +86,7 @@ function runTool(name, args = {}) {
   if (!tool) throw new Error(`Unknown tool: ${name}. Available: ${TOOLS.map(t => t.name).join(', ')}`);
   const problems = checkArgs(tool.parameters, args);
   if (problems.length) throw new Error(`${name} did not run: ${problems.join('; ')}`);
-  return tool.run(args);
+  return withEvidence(name, args, tool.run(args));
 }
 
 // A result too long for the model is shortened inside its longest texts and lists, so it stays valid JSON and says what is missing.

@@ -70,7 +70,7 @@ function codesignSystem(spec = '12-bit 48 kS/s sensor node, 6 kHz AAF, 50 ohm FR
 if (require.main === module) {
   const i = process.argv.indexOf('--spec');
   const spec = i >= 0 ? process.argv[i + 1] : '12-bit 48 kS/s sensor node, 6 kHz AAF, 50 ohm FR-4, 2.45 GHz patch';
-  console.log(JSON.stringify(codesignSystem(spec), null, 2));
+  console.log(JSON.stringify(require('./evidence.cjs').withEvidence('codesign_system', {}, codesignSystem(spec)), null, 2));
 }
 
 module.exports = { codesignSystem };

@@ -41,7 +41,7 @@ node scripts/diagnose.cjs --kind ngspice --text "doAnalyses: TRAN: Timestep too 
 node scripts/ic-bench.cjs
 node scripts/ic-dataset.cjs --count 20 --out /tmp/ic-dataset.jsonl
 node scripts/llm-eval.cjs --dry-run
-node scripts/llm-eval.cjs --url http://127.0.0.1:1235/v1/chat/completions --with-tools
+node scripts/llm-eval.cjs --url http://127.0.0.1:1235/v1/chat/completions --with-tools   # 40 cases; --only size,impossible,unclear,fact
 node scripts/local-agent.cjs --prompt "Optimize a SKY130 Miller OTA for 60 dB, 40 MHz, 60 deg, 2 pF, under 400 uW"
 node scripts/pdf-to-ic.cjs --file datasheet.pdf --mode spec
 node scripts/wb-bridge.cjs --port 8765   # Optional loopback bridge for one-click local ngspice from browser UI
@@ -67,3 +67,7 @@ Exposed tools (16): `evaluate_ota`, `run_pvt_45`, `optimize_ota`, `run_monte_car
 Tool names, descriptions, argument schemas and handlers live in `scripts/tools.cjs`, shared by the MCP server and `scripts/local-agent.cjs`. Add or change a tool there only.
 
 Tools refuse input they cannot use: unknown arguments, unknown processes, and any part of a `spec` they did not understand. Pass `allowUnread: true` (CLI: `--allow-unread`) to run anyway; the result then lists those parts in `notChecked`, which must be passed on to the user.
+
+Every tool result starts with `evidence`: whether its numbers are an estimate, a simplified simulation or a foundry-model simulation, and how many PVT corners they cover. Pass it on with the numbers, and never call an estimate simulated. Values a spec left out and the tool took from defaults are listed in `assumed`.
+
+`node scripts/llm-eval.cjs` scores a model on 40 cases: specs it can meet, specs nobody can meet, unclear requests and facts. It checks the sizes against the user's limits over 45 corners, and flags numbers from nowhere and claims stronger than the evidence. `--dry-run` scores a scripted honest answerer and needs no model.

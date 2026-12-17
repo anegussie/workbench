@@ -55,14 +55,18 @@ function normalizeNode(raw) {
 function startState(ctx, opts = {}) {
   const node = normalizeNode(opts.node);
   if (node && !ctx.icNodePresets[node]) throw new Error(`Unknown process "${opts.node}". Use ${Object.keys(ctx.icNodePresets).join(', ')}.`);
-  let s = node === 'sky130' ? ctx.icSkyOtaPreset() : ctx.icDefaults(), notChecked = [];
+  let s = node === 'sky130' ? ctx.icSkyOtaPreset() : ctx.icDefaults(), notChecked = [], assumed = [];
   if (node && node !== 'sky130') ctx.icApplyNode(s, node);
   if (opts.spec) {
-    const { state, unread } = ctx.icParseSpecPrompt(opts.spec, s);
+    const { state, unread, applied } = ctx.icParseSpecPrompt(opts.spec, s);
     if (unread.length && !(opts.allowUnread || opts['allow-unread'])) {
-      throw new Error(`Not understood in the spec: ${unread.join('; ')}. Nothing was run. Rewrite or remove it, or run with allowUnread (--allow-unread) and say that it was not checked.`);
+      throw Object.assign(new Error(`Not understood in the spec: ${unread.join('; ')}. Nothing was run. Rewrite or remove it, or run with allowUnread (--allow-unread) and say that it was not checked.`), { unread });
     }
     s = state; notChecked = unread;
+    // A requirement the spec left out is sized on a default. Say which, so nobody mistakes a default for their own number.
+    const o = s.ota, given = label => applied.some(a => a.startsWith(label));
+    for (const [label, says] of [['Node', node ? null : 'process: generic 1.8 V example, not a foundry process'], ['Gain', `gain: at least ${o.targetGain} dB`], ['GBW', `bandwidth: at least ${o.targetGbw} MHz`],
+      ['PM', `phase margin: at least ${o.targetPm} deg`], ['Power', `power: at most ${o.targetPower} uW`], ['CL', `load: ${o.cl} pF`]]) if (says && !given(label)) assumed.push(says);
   }
   if (opts.ota !== undefined) {
     const { topology, ...given } = opts.ota || {};
@@ -76,16 +80,16 @@ function startState(ctx, opts = {}) {
     }
     Object.assign(s.ota, given);
   }
-  return { state: s, notChecked };
+  return { state: s, notChecked, assumed };
 }
 
 function buildState(ctx, opts = {}) {
-  const { state: s, notChecked } = startState(ctx, opts);
+  const { state: s, notChecked, assumed } = startState(ctx, opts);
   if (opts.corners && typeof opts.corners === 'object') {
     const allowed = ctx.icDefaultCorners();
     for (const k of Object.keys(allowed)) if (opts.corners[k] !== undefined) s.corners[k] = opts.corners[k];
   }
-  return { s: ctx.icValidate(s), notChecked };
+  return { s: ctx.icValidate(s), notChecked, assumed };
 }
 
 function runCommand(cmd, opts = {}) {
@@ -97,8 +101,8 @@ function runCommand(cmd, opts = {}) {
   if (cmd === 'parse-parasitics') return ctx.icParseParasitics(opts.text ?? fs.readFileSync(opts.file, 'utf8'));
   if (cmd === 'parse-model') return ctx.icParseSpiceModel(opts.text ?? fs.readFileSync(opts.file, 'utf8'));
 
-  const { s, notChecked } = buildState(ctx, opts), result = runDesignCommand(ctx, cmd, opts, s);
-  return notChecked.length ? { notChecked, ...result } : result;
+  const { s, notChecked, assumed } = buildState(ctx, opts), result = runDesignCommand(ctx, cmd, opts, s);
+  return { ...(notChecked.length ? { notChecked } : {}), ...(assumed.length ? { assumed } : {}), ...result };
 }
 
 function runDesignCommand(ctx, cmd, opts, s) {
@@ -207,7 +211,7 @@ if (require.main === module) {
     try {
       const res = BRIDGE_CMDS.includes(cmd)
         ? await runBridgeCommand(cmd, opts).catch(e => { throw new Error(e.message + ' · start the bridge with: node scripts/wb-bridge.cjs'); })
-        : runCommand(cmd, opts);
+        : require('./evidence.cjs').withEvidence(require('./evidence.cjs').CLI_TOOLS[cmd], opts, runCommand(cmd, opts));
       process.stdout.write(typeof res.deck === 'string' && opts.raw ? res.deck : JSON.stringify(res, null, 2) + '\n');
     } catch (err) {
       process.stderr.write(err.message + '\n');

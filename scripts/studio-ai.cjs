@@ -107,7 +107,7 @@ function synthesizeCircuit(spec = 'RC low-pass filter at 10 kHz') {
 if (require.main === module) {
   const i = process.argv.indexOf('--spec');
   const spec = i >= 0 ? process.argv[i + 1] : '2nd-order Sallen-Key low-pass filter at 10 kHz';
-  console.log(JSON.stringify(synthesizeCircuit(spec), null, 2));
+  console.log(JSON.stringify(require('./evidence.cjs').withEvidence('synthesize_circuit', {}, synthesizeCircuit(spec)), null, 2));
 }
 
 module.exports = { synthesizeCircuit, unusedNumbers };
