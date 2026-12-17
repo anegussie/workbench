@@ -356,11 +356,22 @@ function cpuMeasuredRow(s) {
   if (!['RV32I','RV32IM'].includes(s.isa) || ![1,5].includes(s.stages)) return [];
   const name=s.asm==null?cpuSimPrograms[s.simProg].name:'your program';
   let m;
-  try { m=cpuMeasure(s); } catch (e) { return [['Measured CPI · '+name,'-',e.message]]; }
+  try { m=cpuMeasure(s); } catch (e) { return [['Measured CPI · '+name,'-',cpuBasis('Measured',e.message)]]; }
   const b=m.breakdown, parts=[['fill/flush',b.fillAndFlush],['hazards',b.hazard],['divide',b.divide],['multiply',b.multiply],['I$',b.icache],['D$',b.dcache]]
     .filter(([,x])=>x>0.005).map(([k,x])=>k+' +'+x.toFixed(2));
-  return [['Measured CPI · '+name, m.cpi.toFixed(2)+' CPI · '+m.coreCpi.toFixed(2)+' without cache waits',
-    m.retired+' instructions simulated'+(m.trap?', stopped by '+m.trap:'')+(parts.length?' · '+parts.join(', '):'')+(m.retired<200?' · cold misses dominate a short program':'')]];
+  return [['Measured CPI · '+name, m.cpi.toFixed(2)+' CPI · '+m.coreCpi.toFixed(2)+' without cache waits', cpuBasis('Measured',
+    m.retired+' instructions simulated'+(m.trap?', stopped by '+m.trap:'')+(parts.length?' · '+parts.join(', '):'')+(m.retired<200?' · cold misses dominate a short program':''))]];
+}
+// What a number rests on, as a tag in front of its notes: Synthesized (Yosys + OpenSTA, before placement), Measured
+// (the cycle simulator) or Estimate.
+function cpuBasis(kind,notes) {
+  return {html:'<span class="cpu-basis" data-basis="'+kind.toLowerCase()+'">'+kind+'</span> '+esc(notes)};
+}
+// The answer first: does the core reach the clock it was asked for, and on what evidence.
+function cpuVerdict(s,ev) {
+  return '<div class="cpu-verdict" data-pass="'+ev.timingPass+'"><strong>'+ev.fmaxMhz.toFixed(0)+' MHz</strong> fmax for a '+s.targetMhz+' MHz target '+
+    boardBadge(ev.timingPass?'pass':'fail',ev.timingPass?'Meets target':'Misses target')+' '+cpuBasis(ev.synthesis?'Synthesized':'Estimate','').html+
+    (ev.timingPass?'':'<span class="u-mut">Slowest stage: '+esc(ev.critStage.name)+'</span>')+'</div>';
 }
 
 // ---------- Browser UI ----------
@@ -440,16 +451,17 @@ function renderCpu() {
       '</div><label style="display:inline-flex;align-items:center;gap:6px;margin-top:10px"><input id="cpuFwd" type="checkbox"' + (s.forwarding ? ' checked' : '') + (s.stages===1?' disabled':'') + '>Data Forwarding / Bypass Network</label>' +
       '<h4 style="margin-top:14px">Pipeline Stage Critical-Path Breakdown</h4>' + cpuStageSvg(ev) + '</section>' +
       '<section class="ic-box"><h3>Preliminary PPA</h3>' +
+        cpuVerdict(s, ev) +
         '<p class="cpu-evidence'+(cpuEvidence(s).checked?'':' cpu-unchecked')+'">'+esc(cpuEvidence(s).says)+'</p>' +
-        icTable(['Metric', 'Value', 'Status / Notes'], [
-          ['Critical Path / fmax', ev.critNs.toFixed(2)+' ns · '+ev.fmaxMhz.toFixed(0)+' MHz', (ev.synthesis?'Synthesized':'Estimated')+(ev.timingPass ? ' margin (+'+ev.slackNs.toFixed(2)+' ns slack)' : ' shortfall ('+ev.slackNs.toFixed(2)+' ns slack) in '+ev.critStage.name)],
-          ['Effective CPI / IPC', ev.cpi.toFixed(2)+' CPI · '+ev.ipc.toFixed(2)+' IPC', 'Estimate · Load-use +'+ev.loadUseStall.toFixed(2)+', Br +'+ev.branchStall.toFixed(2)+', Mem +'+ev.memStall.toFixed(2)],
+        icTable(['Metric', 'Value', 'Basis · notes'], [
+          ['Critical Path / fmax', ev.critNs.toFixed(2)+' ns · '+ev.fmaxMhz.toFixed(0)+' MHz', cpuBasis(ev.synthesis?'Synthesized':'Estimate', ev.timingPass ? '+'+ev.slackNs.toFixed(2)+' ns slack' : ev.slackNs.toFixed(2)+' ns slack in '+ev.critStage.name)],
+          ['Effective CPI / IPC', ev.cpi.toFixed(2)+' CPI · '+ev.ipc.toFixed(2)+' IPC', cpuBasis('Estimate', 'Load-use +'+ev.loadUseStall.toFixed(2)+', Br +'+ev.branchStall.toFixed(2)+', Mem +'+ev.memStall.toFixed(2))],
           ...cpuMeasuredRow(s),
-          ['Throughput & CoreMark projection', ev.mips.toFixed(1)+' MIPS · '+ev.coremark.toFixed(0)+' CM', ev.coremarkPerMhz.toFixed(2)+' CoreMark/MHz'],
-          ['Core Logic Area', ev.logicKge.toFixed(1)+' kGE · '+ev.logicAreaMm2.toFixed(3)+' mm²', '68% util @ '+ev.nd.kgePerMm2+' kGE/mm²'],
-          ['L1 SRAM + Total Die', ev.sramAreaMm2.toFixed(3)+' mm² SRAM · '+ev.totalAreaMm2.toFixed(3)+' mm²', (ev.ic.totalKb + ev.dc.totalKb).toFixed(1)+' KB total SRAM'],
-          ['Total Power', ev.totalMw.toFixed(2)+' mW', 'Dyn '+ev.dynLogicMw.toFixed(2)+' + Clk '+ev.clkMw.toFixed(2)+' + SRAM '+ev.sramDynMw.toFixed(2)+' + Leak '+ev.leakMw.toFixed(3)+' mW'],
-          ['Energy Efficiency', ev.mipsPerMw.toFixed(1)+' MIPS/mW', ev.pjPerInstr.toFixed(1)+' pJ / instruction']
+          ['Throughput & CoreMark projection', ev.mips.toFixed(1)+' MIPS · '+ev.coremark.toFixed(0)+' CM', cpuBasis('Estimate', ev.coremarkPerMhz.toFixed(2)+' CoreMark/MHz')],
+          ['Core Logic Area', ev.logicKge.toFixed(1)+' kGE · '+ev.logicAreaMm2.toFixed(3)+' mm²', cpuBasis(ev.synthesis?'Synthesized':'Estimate', '68% util @ '+ev.nd.kgePerMm2+' kGE/mm²')],
+          ['L1 SRAM + Total Die', ev.sramAreaMm2.toFixed(3)+' mm² SRAM · '+ev.totalAreaMm2.toFixed(3)+' mm²', cpuBasis('Estimate', (ev.ic.totalKb + ev.dc.totalKb).toFixed(1)+' KB total SRAM')],
+          ['Total Power', ev.totalMw.toFixed(2)+' mW', cpuBasis('Estimate', 'Dyn '+ev.dynLogicMw.toFixed(2)+' + Clk '+ev.clkMw.toFixed(2)+' + SRAM '+ev.sramDynMw.toFixed(2)+' + Leak '+ev.leakMw.toFixed(3)+' mW')],
+          ['Energy Efficiency', ev.mipsPerMw.toFixed(1)+' MIPS/mW', cpuBasis('Estimate', ev.pjPerInstr.toFixed(1)+' pJ / instruction')]
         ]) +
         '<p class="wb-note">Transfer estimate · '+icFmt(ev.nd.vdd)+' V · '+icFmt(+(ev.totalMw/ev.nd.vdd).toPrecision(3))+' mA. The buck action updates the Analog SMPS configuration.</p>'+
         '<div class="ic-actions" style="margin-top:8px"><button id="cpuToPwr">Size buck converter →</button><button id="cpuToPcb">Create PCB load rail →</button><button id="cpuUndoTransfer">Undo last transfer</button><button id="cpuLogSheet">Log to Design Sheet</button><span id="cpuTransferStatus" role="status"></span></div><div id="cpuTransferPreview"></div>' +
@@ -523,7 +535,7 @@ function cpuEditor(body,s) {
     '<textarea id="cpuAsm" aria-label="RISC-V program" spellcheck="false" rows="11">'+esc(cpuSource(s))+'</textarea>'+
     '<div class="ic-actions"><button id="cpuReset">Assemble &amp; reset</button><button id="cpuStep">Step cycle</button><button id="cpuRetire">Step instruction</button><button id="cpuRun">Run</button>'+
     '<label><input type="checkbox" id="cpuSimFwd" '+(s.forwarding?'checked ':'')+(s.stages===1?'disabled':'')+'> Forwarding</label></div>'+
-    '<div class="cpu-controls"><label>Break at PC or event<input id="cpuBreak" placeholder="0x0c, stall, branch, trap" value="'+esc(s.breakPc||'')+'"></label><label>Watch access'+CpuDraw.watchSelect(s)+'</label><label>Watch byte<input id="cpuWatch" placeholder="e.g. 512" value="'+esc(s.watch||'')+'"></label></div>'+
+    '<div class="cpu-controls"><label>Break at PC or event<input id="cpuBreak" placeholder="0x0c or stall" title="A PC such as 0x0c, or an event: stall, branch or trap" value="'+esc(s.breakPc||'')+'"></label><label>Watch access'+CpuDraw.watchSelect(s)+'</label><label>Watch byte<input id="cpuWatch" placeholder="e.g. 512" value="'+esc(s.watch||'')+'"></label></div>'+
     '<div class="ic-actions"><button id="cpuSeeWaves">Waveforms</button><button id="cpuSeeCompare">Compare designs</button></div>'+
     '<p id="cpuNotice" role="alert"></p><p>Use x0–x31, labels, decimal, 0x, 0b or eight-digit machine words. Branch offsets are in bytes. Data RAM is 4 KiB, little endian. EBREAK and ECALL stop on a trap.</p>'+
     '<details><summary>Machine code &amp; disassembly</summary><div id="cpuWords"></div></details></section>'+

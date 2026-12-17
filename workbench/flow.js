@@ -61,12 +61,13 @@ function icRefreshFrame(){
     icFmt(v.vdd)+' V · '+icFmt(v.temp)+' °C',{sq:'Square-law',ekv:'EKV',lut:'gm/ID table'}[s.deviceModel]].join(' · ');
   const strip=ui('icStrip'),stage=icStageOf(icTask).group;
   // Specs lists the same rows in full, and the schematic draws larger cards of its own.
+  // Each chip shows the worst value, then its margin to the limit, so a margin is never read as the value.
   if(stage==='Specs'||stage==='Reference'||icTask==='schematics') strip.replaceChildren();
   else{
     const rows=icWithEvidence(s,icCheckAll(s).checks).filter(c=>c.key);
     strip.innerHTML='<div class="ic-strip" role="group" aria-label="Spec margins">'+rows.map((c,i)=>
       '<button type="button" data-ic-spec="'+i+'" data-status="'+(schSimulated(c)?c.sim.margin<0?'fail':'pass':c.status)+'" title="'+esc((schSimulated(c)?'Simulated '+icFmt(c.sim.value)+' '+c.unit+', estimated ':'Estimated ')+c.calc+' vs '+c.target+' at '+c.corner)+'"><small>'+esc(c.name.replace(/^OTA (.)/,(_,a)=>a.toUpperCase()))+
-      '</small><b>'+schMargin(schSimulated(c)?{...c,margin:c.sim.margin}:c)+'</b>'+schBadge(c)+'</button>').join('')+'</div>'+
+      '</small><b>'+esc(schSimulated(c)?icFmt(c.sim.value)+(c.unit==='°'?'':' ')+c.unit:c.calc)+'</b><small>'+schMargin(schSimulated(c)?{...c,margin:c.sim.margin}:c)+' margin</small>'+schBadge(c)+'</button>').join('')+'</div>'+
       (icBlockKind(s)!=='ota'&&['corners','noise','ota','spice'].includes(icTask)?'<p class="sch-limit-note">This page works on the OTA model. The '+esc(icBlocks[icBlockKind(s)].label)+' limits above are already judged across every corner.</p>':'');
     strip.querySelectorAll('[data-ic-spec]').forEach(b=>b.onclick=()=>{
       icSpecPick=rows[+b.dataset.icSpec].key; icSelDev=''; icGoto('schematics');
@@ -301,7 +302,7 @@ function renderIcSpecs(box,s){
       '<label>Process<select id="icSpecNode">'+icOption('','Custom / current',s.node||'')+Object.entries(icNodePresets).map(([k,n])=>icOption(k,n.name,s.node||'')).join('')+'</select></label>'+
       cond('icSpecVdd','Supply','V',v.vdd,icFields.vdd[3],icFields.vdd[4])+cond('icSpecTol','Supply tolerance','±%',c.vddTol,0,30)+
       cond('icSpecTmin','Coldest','°C',c.tMin,-55,25)+cond('icSpecTmax','Hottest','°C',c.tMax,25,175)+'</div>'+
-    '<div class="scroll-x"><table class="pb-table"><thead><tr><th>Spec</th><th>Limit</th><th class="num">Worst estimate</th><th class="num">Margin</th><th>Limiting condition</th><th class="num">Simulated</th><th>Status</th></tr></thead><tbody>'+
+    '<div class="scroll-x"><table class="pb-table ic-spec-table"><thead><tr><th>Spec</th><th>Limit</th><th class="num">Worst estimate</th><th class="num">Margin</th><th>Limiting condition</th><th class="num">Simulated</th><th>Status</th></tr></thead><tbody>'+
     checks.map((r,i)=>'<tr><td><b>'+esc(r.name)+'</b></td><td>'+(r.key?'<span class="ic-limit">'+(r.dir>0?'≥':'≤')+'<input type="number" step="any" min="0" data-limit="'+r.key+'" aria-label="'+esc(r.name)+' limit in '+esc(r.unit)+'" value="'+icLimitOf(s,r.key)+'"><small>'+esc(r.unit)+'</small></span>':esc(r.target))+'</td>'+
       '<td class="num">'+esc(r.calc)+'</td><td class="num">'+(r.margin==null?'-':schMargin(r))+'</td><td class="u-mut">'+esc(r.corner)+'</td>'+
       '<td class="num">'+(r.sim?icFmt(r.sim.value)+(r.unit==='°'?'':' ')+esc(r.unit)+' · '+r.sim.scope:'-')+'</td><td>'+schBadge(r)+'</td></tr>').join('')+

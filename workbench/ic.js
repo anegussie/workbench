@@ -399,7 +399,9 @@ function icParetoOta(s){
 }
 function icMarginPanel(box,s,rep){
   const tr=icCurrentResults(s)?.stb||icCurrentResults(s)?.trace, hasSim=!!(tr&&tr.log&&tr.head.includes('gain_db')), fixes=icFixAdvisor(s,rep);
-  const head=['Spec','Target','Nominal','Worst','Margin','Limiting case','Pinned worst',...(hasSim?['Simulation · '+tr.stage]:[])];
+  // Pinned worst is only a column when a baseline is pinned.
+  const keep=(_,i)=>i!==6||!!icPinned;
+  const head=['Spec','Target','Nominal','Worst','Margin','Limiting case','Pinned worst',...(hasSim?['Simulation · '+tr.stage]:[])].filter(keep);
   const base=icOtaMargins(s,rep.otaCorners);
   const current=icMarginRows(s,rep);
   const undo=icCandidateUndo.get(s);
@@ -417,7 +419,11 @@ function icMarginPanel(box,s,rep){
     '<span>Worst '+esc(row[3])+' · '+esc(row[1])+' target</span><span>Margin '+esc(row[4])+' · '+esc(row[5])+'</span></div>').join('');
   box.insertAdjacentHTML('afterbegin','<section class="ic-box" style="margin-bottom:12px"><div class="ic-title"><h3>OTA margins · '+rep.otaCorners.length+' estimated cases'+(s.corners.ageVth||s.corners.ageMu?' (incl. aging)':'')+'</h3><div class="ic-actions"><button id="icCopyBrief">Copy AI brief</button><button id="icReview">Simulation results →</button></div></div>'+
     '<div class="ic-margin-cards">'+cards+'</div><details class="ic-margin-details" '+(innerWidth>680?'open':'')+'><summary>OTA results and baseline</summary>'+
-    icTable(head.concat('Status'),current.map((row,i)=>row.concat(badges[i])))+(icPinned?'<p>Pinned revision '+esc(icPinned.meta.rev)+' uses its saved operating conditions.</p>':'')+'</details>'+
+    // The one table of OTA results: each row opens the page that fixes it.
+    '<div class="scroll-x"><table class="pb-table ic-spec-table"><thead><tr>'+head.concat('Status','Fix').map((h,i)=>'<th'+(i>=2&&i<=4?' class="num"':'')+'>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+
+    current.map((row,i)=>'<tr class="pb-click" data-ic-jump="'+statuses[i].task+'" tabindex="0">'+row.filter(keep).map((x,j)=>'<td'+(j>=2&&j<=4?' class="num"':j===5?' class="u-mut"':j===1?' class="ic-nowrap"':'')+'>'+
+        (j===0?'<b>'+esc(x)+'</b>':j===4?schMargin({margin:base[i].margin,unit:base[i].unit}):esc(x))+'</td>').join('')+
+      '<td>'+schBadge(statuses[i])+'</td><td class="u-mut">'+esc(statuses[i].hint)+' →</td></tr>').join('')+'</tbody></table></div>'+(icPinned?'<p>Pinned revision '+esc(icPinned.meta.rev)+' uses its saved operating conditions.</p>':'')+'</details>'+
     (canUndo?'<button id="icUndoCandidate">Undo applied candidate</button>':'')+fixHtml+
     '<details style="margin-top:10px"><summary>AI Spec-to-Design &amp; Optional Local LLM Copilot</summary>'+
     '<div style="margin-top:8px"><label>Natural-language design specification (runs offline)<input id="icNlSpec" aria-label="Natural-language design specification" type="text" placeholder="e.g. SKY130 Miller OTA 65 dB 40 MHz 60 deg 3 pF 350 uW -40 to 125 C" style="width:100%"></label>'+

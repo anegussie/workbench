@@ -417,6 +417,11 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 #cpu-view [role=alert]{color:#f59e0b}
 #cpu-view .cpu-evidence{margin:0 0 10px;font-size:13px;line-height:1.45;color:var(--muted)}
 #cpu-view .cpu-unchecked{color:#f59e0b}
+#cpu-view .cpu-verdict{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:2px 0 10px;font-size:14px}
+#cpu-view .cpu-verdict strong{font-size:20px;font-variant-numeric:tabular-nums}
+.cpu-basis{display:inline-block;padding:1px 6px;border:1px solid var(--border);border-radius:4px;font-size:11px;color:var(--muted);white-space:nowrap}
+.cpu-basis[data-basis=synthesized]{color:var(--cyan);border-color:currentColor}
+.cpu-basis[data-basis=measured]{color:#a78bfa;border-color:currentColor}
 #cpu-view .dg-tools{margin-bottom:10px}
 #cpu-view .dg-layout{display:flex;gap:10px;align-items:stretch}
 #cpu-view .dg-layout aside,.dg-grid{background:var(--bg2);border:var(--edge);border-radius:10px;padding:12px;min-width:0}
@@ -886,11 +891,14 @@ body:has(#cpu-view:not([style*="display: none"]) .dg-studio){overflow:hidden}
 .ic-dock-tabs [aria-selected=true]{color:var(--text);border-bottom-color:var(--cyan)}
 .ic-dock .sch-problems{margin:0;padding:0;border:0;background:none}.ic-dock .sch-problems h4{display:none}
 .ic-dock p{margin:6px 0}
-.ic-specs-head{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:10px;margin:12px 0 16px}
+.ic-specs-head{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin:12px 0 16px}
 .ic-specs-head label{display:grid;gap:5px;font-size:12px;color:var(--muted)}
 .ic-specs-head :is(input,select){width:100%;min-width:0}
 .ic-limit{display:inline-flex;align-items:center;gap:6px}
-.ic-limit input{width:84px;flex:none;text-align:right;padding:5px 8px}
+/* The page header keeps its buttons on one line: the context line gives way first (Page info repeats it). */
+.ic-title:has(> h2) > span{flex:1 1 120px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
+.ic-spec-table :is(td.num,td.ic-nowrap){white-space:nowrap}
+#ic-view .ic-limit input{width:84px;flex:none;text-align:right;padding:5px 8px;margin-top:0}
 .ic-dock form{flex-wrap:nowrap}.ic-dock form input{flex:0 1 340px;min-width:0}.ic-dock form button{flex:none}
 .ic-dock h4{margin:16px 0 8px}
 .ic-limit small{min-width:44px;text-align:left;color:var(--muted)}
@@ -10970,10 +10978,11 @@ function icImport(raw){
   icSaveStorage();
   icGoto(task);
 }
+// Four significant figures: enough to compare with a limit, few enough to read.
 function icFmt(x){
   if(x == null) return '—';
   if(x === 0) return '0';
-  return Math.abs(x)<0.001 || Math.abs(x)>=1e6 ? x.toExponential(3) : String(+x.toPrecision(5));
+  return Math.abs(x)<0.001 || Math.abs(x)>=1e6 ? x.toExponential(3) : String(+x.toPrecision(4));
 }
 function icField(k){
   const [label,unit,,min,max,step] = icFields[k];
@@ -11071,8 +11080,11 @@ function renderIcDashboard(box,s){
       '<div class="pb-kpi"><small>PVT Window</small><strong>±'+s.corners.vddTol+'% · '+s.corners.tMin+'…'+s.corners.tMax+'°C</strong></div>'+
       '<div class="pb-kpi"><small>Routing Stack</small><strong style="font-size:14px">'+esc(icProfile(s).name)+'</strong></div>'+
     '</div>'+
+    // An OTA's gain, bandwidth, phase, power, headroom, swing and input range are in the margins table above, so
+    // this table lists only the checks it does not hold.
+    (isOta?'<h4>Other checks</h4>':'')+
     '<div class="scroll-x"><table class="pb-table"><thead><tr><th>Verification check</th><th>Worst corner</th><th class="num">Calculated</th><th class="num">Target</th><th>Status</th><th>Corrective action</th></tr></thead><tbody>'+
-    checks.map(c=>'<tr class="pb-click" data-ic-jump="'+c.task+'" tabindex="0">'+
+    checks.filter(c=>!isOta||!icOtaMargins(s,otaCorners).some(m=>m.key===c.key)).map(c=>'<tr class="pb-click" data-ic-jump="'+c.task+'" tabindex="0">'+
       '<td><b>'+esc(c.name)+'</b></td><td class="u-mut">'+esc(c.corner)+'</td><td class="num">'+esc(c.calc)+'</td>'+
       '<td class="num">'+esc(c.target)+'</td><td>'+schBadge(c)+'</td><td class="u-mut">'+esc(c.hint)+' →</td></tr>').join('')+
     '</tbody></table></div>'+
@@ -11418,7 +11430,9 @@ function renderIcOta(box,s){
       icTargetInputs(o)+
       '</div>'+
     '</section>'+
-    '<section class="ic-box"><h3>Analytical estimates · small-signal, stability &amp; noise</h3>'+
+    // Nominal values: the worst case over the corners is in the spec chips above the page, so say which this is.
+    '<section class="ic-box"><h3>Analytical estimates · nominal corner</h3>'+
+      '<p class="sch-limit-note">TT · '+icFmt(s.values.vdd)+' V · '+icFmt(s.values.temp)+' °C. The chips above give the worst case over every corner.</p>'+
       '<div class="pb-kpi-grid">'+
         '<div class="pb-kpi"><small>DC Open-Loop Gain</small><strong>'+icFmt(ev.gainDb)+' dB</strong></div>'+
         '<div class="pb-kpi"><small>Unity-Gain BW</small><strong>'+icFmt(ev.gbwMhz)+' MHz</strong></div>'+

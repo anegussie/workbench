@@ -412,7 +412,7 @@ const WorkbenchHub=(()=>{
         const fails=ps.filter(p=>p.status==='fail'||p.status==='invalid').length;
         const warns=ps.filter(p=>p.status==='warn').length;
         const other=ps.length-fails-warns;
-        counts=!['ic','cpu','ana','pcb','dsp','ant'].some(designStarted)?'<span>No design started</span>':'<button type="button" id="wbStatusProblems" title="Open shared problems panel">'+
+        counts=!['ic','cpu','ana','pcb','dsp','ant'].some(designStarted)?'<span title="The workspaces hold example values. Change, create or open a design to track its problems.">Example values · not your design yet</span>':'<button type="button" id="wbStatusProblems" title="Open shared problems panel">'+
           (fails?'<span class="wb-bad">🔴 '+fails+' failed</span> ':warns?'<span class="wb-warn">🟡 '+warns+' marginal</span> ':'<span class="wb-ok">🟢 No failures</span> ')+
           (other?'<span class="wb-warn">'+other+' unverified/stale</span>':'')+'</button>';
         statusCache={at:now,text:counts};
@@ -424,8 +424,9 @@ const WorkbenchHub=(()=>{
   }
   function refreshProblemCount(){
     const btn=ui('openProblems'); if(!btn)return;
-    let n=0,f=0; try{const ps=collectProblems(); n=ps.length; f=ps.filter(p=>p.status==='fail'||p.status==='invalid').length;}catch{}
-    btn.textContent='Problems ('+n+(f?' · '+f+' failed':'')+')';
+    // Counted like the status bar: example values are not the engineer's problems until a design is started.
+    let n=0,f=0; try{const ps=collectProblems().filter(p=>designStarted(p.tab)); n=ps.length; f=ps.filter(p=>p.status==='fail'||p.status==='invalid').length;}catch{}
+    btn.textContent=n?'Problems ('+n+(f?' · '+f+' failed':'')+')':'Problems';
     btn.title='Shared problems panel across all disciplines';
   }
   return {statusChanged,cpuToPower,cpuToPowerAlternative,openAnaAlternative,proposedSmps,cpuToPcb,previewTransfer,undoTransfer,elementToTool,runLocalSpice,traceHandoff,handoffNotes,destinationWarnings,handoffDependents,acceptHandoff,collectProblems,renderProblems,openProblems,refreshProblemCount,gotoProblem,problemFocusFor,focusProblemControl,refreshStatusBar,statusContext};

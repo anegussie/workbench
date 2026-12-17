@@ -1173,7 +1173,7 @@ suite('Circuit lab analysis and schematic probes', async () => {
     check('pointer selects correct symbol and branch current',await lab('part').inputValue()==='R2'&&await lab('quantity').inputValue()==='i');
     await lab('dc').click();
     await lab('value').fill('2');
-    check('live edits recalculate divider', (await lab('readings').textContent()).includes('3.3333 V'));
+    check('live edits recalculate divider', (await lab('readings').textContent()).includes('3.333 V'));
     await lab('maxA').fill('0.0001');
     check('overcurrent selects failing part',(await lab('issues').textContent()).includes('R2 overcurrent'));
     await lab('undo').click();
@@ -1681,7 +1681,7 @@ suite('IC design models and workspace', async () => {
     await task('sizing');
     await page.fill('#ic-efficiency','15');
     await page.click('#icApply');
-    check('sizing transfers dimensions and bias to operating point',/83.776 µA/.test(await read('#icOverview')));
+    check('sizing transfers dimensions and bias to operating point',/83.78 µA/.test(await read('#icOverview')));
     await task('wire');
     await page.selectOption('#icProcess','sky');
     await page.click('#icVia');
@@ -1972,7 +1972,8 @@ suite('CPU & Digital Processor workspace', async () => {
         Math.abs(gf.critNs / 36.196 - 1) < 0.07 && Math.abs(gf.logicKge / 17.7 - 1) < 0.07 &&
         cpuState.targetMhz === 50 && ev.timingPass && line && !line.classList.contains('cpu-unchecked') &&
         /Clock period and logic area are Yosys \+ OpenSTA results for this RTL on sky130_fd_sc_hd.*The branch predictor is not in the RTL/.test(line.textContent) &&
-        /Synthesized margin/.test(document.querySelector('#cpu-view').textContent) &&
+        /94 MHz fmax for a 50 MHz target.*Meets target.*Synthesized/.test(document.querySelector('#cpu-view .cpu-verdict').textContent) &&
+        /Synthesized \+\d+\.\d+ ns slack/.test(document.querySelector('#cpu-view').textContent) &&
         /fitted to Yosys \+ OpenSTA runs/.test(cpuEvidence({...cpuState, adder: 'ripple'}).says) && line.checkVisibility() || [ev.critNs, ev.logicKge, gf.critNs, line?.textContent];
     }));
     const keptCpu = await page.evaluate(() => { const keep = JSON.stringify(cpuState); cpuPreset('n28'); return keep; });
@@ -9700,7 +9701,7 @@ suite('branch review regressions: restore, process import, Pareto, status bar, e
       const before = await page.evaluate(() => { WorkbenchHub.refreshStatusBar(true); return ui('wbStatus').innerText; });
       await page.evaluate(fail);
       const after = await page.evaluate(() => { WorkbenchHub.refreshStatusBar(true); return ui('wbStatus').innerText; });
-      check('a failing ' + tab + ' design shows in the status bar', /No design started/.test(before) && /\d+ failed/.test(after), before + ' -> ' + after);
+      check('a failing ' + tab + ' design shows in the status bar', /Example values · not your design yet/.test(before) && /\d+ failed/.test(after), before + ' -> ' + after);
       await page.evaluate(() => { dspState = dspDefaults(); antState = antDefaults(); });
     }
     await run('"Open the example OTA" leaves an edited single project alone', () => {
