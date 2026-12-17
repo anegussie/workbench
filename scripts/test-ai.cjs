@@ -159,6 +159,22 @@ function check(name, cond, detail = '') {
   check('ic-mcp serves initialize, all 17 tools, and codesign_system call',
     mcpOut.length === 3 && mcpOut[1].result.tools.length === TOOLS.length && TOOLS.length === 17 && mcpOut[1].result.tools.every((t, i) => t.name === TOOLS[i].name && t.inputSchema.additionalProperties === false) && JSON.parse(mcpOut[2].result.content[0].text).allChecksPass === true);
 
+  // The Pi extension registers the shared tools under an ic_ prefix and passes refusals back as errors.
+  const piOut = JSON.parse(execFileSync(process.execPath, ['--no-warnings', '--input-type=module', '-e', `
+    const mod = await import(${JSON.stringify('file://' + path.join(ROOT, '.pi', 'extensions', 'ic-workbench.ts'))});
+    const tools = []; mod.default({ registerTool: t => tools.push(t) });
+    const get = n => tools.find(t => t.name === n);
+    const ok = await get('ic_explain_design').execute('1', { spec: 'SKY130 Miller OTA 75 dB 25 MHz 60 deg 2 pF 500 uW', ota: { topo: 'miller', w1: 210, l1: 1.44, w2: 291, l2: 0.15, itail: 93.6, i2: 129, cc: 4.01, rz: 1.61 } });
+    const bad = await get('ic_evaluate_ota').execute('2', { spec: 'SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 400 uW 80 dB PSRR' });
+    console.log(JSON.stringify({ names: tools.map(t => t.name), schemas: tools.map(t => t.parameters.type), guidelines: tools.flatMap(t => t.promptGuidelines || []).length,
+      ok: { isError: !!ok.isError, body: JSON.parse(ok.content[0].text) }, bad: { isError: bad.isError, body: JSON.parse(bad.content[0].text) } }));`], { cwd: ROOT, encoding: 'utf8' }));
+  check('the Pi extension registers every shared tool plus document extraction, with JSON Schema parameters',
+    piOut.names.length === TOOLS.length + 1 && TOOLS.every(t => piOut.names.includes('ic_' + t.name)) && piOut.names.includes('ic_extract_document') &&
+    piOut.schemas.every(s => s === 'object') && piOut.guidelines === 5, piOut.names.join());
+  check('a Pi tool call returns the labelled tool result, and a refusal comes back as an error with what was not read',
+    !piOut.ok.isError && piOut.ok.body.evidence.source === 'estimate' && piOut.ok.body.limits[0].limit === 'Gain' &&
+    piOut.bad.isError === true && /Not understood/.test(piOut.bad.body.error) && piOut.bad.body.unread[0] === '80 dB PSRR', JSON.stringify(piOut.bad));
+
   // 7. Loopback local-EDA bridge (/health and /codesign)
   const srv = createBridgeServer({});
   await new Promise(r => srv.listen(0, '127.0.0.1', r));

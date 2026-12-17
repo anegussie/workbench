@@ -4,13 +4,14 @@
     "AGENTS.md"
   ],
   "mcp": {
-    "ic-design-workbench": {
-      "type": "local",
-      "command": [
-        "node",
-        "scripts/ic-mcp.cjs"
-      ],
-      "enabled": true
+    "servers": {
+      "ic-design-workbench": {
+        "type": "local",
+        "command": [
+          "node",
+          "scripts/ic-mcp.cjs"
+        ]
+      }
     }
   }
 }
