@@ -823,8 +823,9 @@ body:has(#cpu-view:not([style*="display: none"]) .dg-studio){overflow:hidden}
 .sch-spec :is(small,span){color:var(--muted);font-size:11.5px;line-height:1.35}
 .sch-spec small{min-height:2.7em}
 .sch-spec strong{color:var(--text);font-size:15px}
-@media(min-width:1331px) and (max-width:1420px){.sch-spec strong{font-size:13px}}
+@media(min-width:1331px) and (max-width:1560px){.sch-spec strong{font-size:13.5px}.sch-spec{padding-inline:6px}}
 .sch-spec .pb-badge{margin:auto -4px 0;padding:2px 5px;gap:3px;font-size:10.5px}
+@media(min-width:1331px) and (max-width:1420px){.sch-spec .pb-badge{font-size:9.5px;padding-inline:3px;gap:2px}}
 .sch-spec .pb-badge.pass{color:#56d364}.sch-spec .pb-badge.warn{color:#e3b341}.sch-spec .pb-badge:is(.fail,.invalid){color:#ff7b72}
 .sch-spec:is([data-status=fail],[data-status=invalid]){border-color:#da3633!important}
 .sch-spec[data-status=warn]{border-color:#9e6a03!important}
@@ -10332,7 +10333,7 @@ function icDefaultEkv(){ return {n:1.35,ecrit:6.0,avt:4.0,abeta:1.5,gamma:0.67,k
 function icDefaultCorners(){ return {active:'TT',vddTol:10,tMin:-40,tMax:125,dvth:0.06,muScale:0.15,trials:200,seed:4242,goal:95,variation:'both',ageVth:0,ageMu:0}; }
 // Designs saved before the noise limit was stored were judged against 100 µVrms, so they keep it.
 function icSavedOta(s){ return {...icDefaultOta(),targetNoise:100,...s.ota}; }
-function icDefaultOta(){ return {topo:'miller',itail:100,i2:120,w1:20,l1:0.5,w2:40,l2:0.5,cl:2.0,cc:0.8,rz:1.2,targetGbw:50,targetPm:60,targetGain:60,targetPower:500,targetOffset:5,targetNoise:150,targetHead:0.05,targetSwing:0.5,parasitics:false}; }
+function icDefaultOta(){ return {topo:'miller',itail:100,i2:120,w1:20,l1:0.5,w2:40,l2:0.5,cl:2.0,cc:0.8,rz:1.2,targetGbw:50,targetPm:60,targetGain:60,targetPower:500,targetOffset:5,targetNoise:150,targetHead:0.05,targetSwing:0.5,targetCm:0.2,parasitics:false}; }
 function icDefaultEm(){ return {jmax:[1.0,1.0,1.5,1.5,3.0],ccFactor:0.15,miller:1.5,repR:250,repCin:8,ocvPct:5}; }
 function icDefaultLdo(){ return {vin:1.8,vout:1.2,iload:50,iq:40,cout:2.2,esr:150,rpass:2.0,eaGainDb:55,eaPoleKhz:200,vbe0:680,vbeTc:-2.0,nRatio:8,r2r1:11.1,eaVosMv:1.5}; }
 function icDefaultPll(){ return {fref:25,ndiv:80,icp:100,kvco:120,fbw:500,pmTgt:55,vcoPn:-115,bits:12,csamp:2.0,ron:150,tsampNs:15,capMatchPct:0.1}; }
@@ -10361,7 +10362,8 @@ const icBlocks = {
 const icOtaLimits = {
   gainDb:['OTA open-loop gain','dB',1,'targetGain'], gbwMhz:['OTA unity-gain BW','MHz',1,'targetGbw'], pmDeg:['OTA phase margin','°',1,'targetPm'],
   sigVos3Mv:['Input-referred offset (3σ)','mV',-1,'targetOffset'], noiseUv:['Integrated noise (RMS)','µVrms',-1,'targetNoise'],
-  powerUw:['Quiescent power','µW',-1,'targetPower'], headMargin:['Saturation headroom','V',1,'targetHead'], swingV:['Output swing','V',1,'targetSwing']
+  powerUw:['Quiescent power','µW',-1,'targetPower'], headMargin:['Saturation headroom','V',1,'targetHead'], swingV:['Output swing','V',1,'targetSwing'],
+  cmV:['Input common-mode range','V',1,'targetCm']
 };
 function icBlockKind(s){ return Object.hasOwn(icBlocks,s.block) ? s.block : 'ota'; }
 function icLimits(s,kind=icBlockKind(s)){
@@ -10582,6 +10584,14 @@ function icOtaSwing(s){
   const tail = (vdd/2-input.gs)/(1+(icNodePresets[s.node]?.body||0));
   return [tail+icOtaLift(s,'n',half,1)+input.sat,vdd-icOtaLift(s,'p',half,2)-icOtaBias(s,'p',half,2).sat];
 }
+// Input voltages at which the tail, the input pair and any cascode stacked on it stay saturated, with the output at
+// mid-supply. The folded input can often reach the supply, which is where the range is cut off.
+function icOtaInputRange(s){
+  const o = s.ota, vdd = s.values.vdd, half = o.itail/2, body = 1+(icNodePresets[s.node]?.body||0), input = icOtaBias(s,'n',half,1);
+  const drain = o.topo==='miller' ? vdd-Math.max(icOtaBias(s,'p',half,1).gs,icOtaBias(s,'p',o.i2,2).gs) :
+    o.topo==='folded' ? vdd-icOtaLift(s,'p',o.i2+half,2) : Math.min(vdd-icOtaBias(s,'p',half,2).gs,vdd/2)-icOtaLift(s,'n',half,1);
+  return [input.gs+body*input.sat,Math.min(vdd,input.gs+body*(drain-input.sat))];
+}
 function icOtaHeadroom(s){
   const o = s.ota, vdd = s.values.vdd, half = o.itail/2, mid = vdd/2, fold = o.topo==='folded', body = icNodePresets[s.node]?.body||0;
   const dev = (type,id,g) => icOtaBias(s,type,id,g);
@@ -10722,8 +10732,8 @@ function icEvaluateOta(s){
   }));
   // The channel charge terms hold up to crossover only; far above it they would add bandwidth that is not there.
   const noise = () => icOtaNoise(s,gbp,{...poles,fq1Mhz:Infinity,fq2Mhz:Infinity,fqmMhz:Infinity},pairs,stage2);
-  const [headMargin,headAt] = icOtaHeadroom(s), [swingLo,swingHi] = icOtaSwing(s);
-  return {av0,gainDb,gbwMhz,fp1Khz,...poles,pmDeg,srVus,powerUw,gm1,ro1,routK,sigVos3Mv:3*sigVosMv,get noiseUv(){ return noise(); },headMargin,headAt,swingLo,swingHi,swingV:swingHi-swingLo}; // noise is integrated only when read
+  const [headMargin,headAt] = icOtaHeadroom(s), [swingLo,swingHi] = icOtaSwing(s), [cmLo,cmHi] = icOtaInputRange(s);
+  return {av0,gainDb,gbwMhz,fp1Khz,...poles,pmDeg,srVus,powerUw,gm1,ro1,routK,sigVos3Mv:3*sigVosMv,get noiseUv(){ return noise(); },headMargin,headAt,swingLo,swingHi,swingV:swingHi-swingLo,cmLo,cmHi,cmV:Math.max(0,cmHi-cmLo)}; // noise is integrated only when read
 }
 function icEvaluateNoiseMismatch(s){
   const p = s.values, ek = s.ekv;
@@ -10776,6 +10786,7 @@ function icCheckAll(s){
   const worstPwr = otaCorners.reduce((a,b)=>b.r.powerUw>a.r.powerUw?b:a);
   const worstHead = otaCorners.reduce((a,b)=>b.r.headMargin<a.r.headMargin?b:a);
   const worstSwing = otaCorners.reduce((a,b)=>b.r.swingV<a.r.swingV?b:a);
+  const worstCm = otaCorners.reduce((a,b)=>b.r.cmV<a.r.cmV?b:a);
   const nomOta = otaCorners[0].r;
   const emEv = icEvaluateEm(s);
   const checks = [];
@@ -10810,6 +10821,10 @@ function icCheckAll(s){
   mk('Output swing',icCondition(worstSwing.c),icFmt(worstSwing.r.swingV)+' V','≥ '+o.targetSwing+' V',
     worstSwing.r.swingV<o.targetSwing?'fail':worstSwing.r.swingV<o.targetSwing*1.1?'warn':'pass','corners',
     'Output can move from '+icFmt(worstSwing.r.swingLo)+' to '+icFmt(worstSwing.r.swingHi)+' V. '+(o.topo==='miller'?'Widen devices or lower currents':'Widen devices, lower currents or switch to Miller'),spec('swingV',worstSwing,o.targetSwing,'V'));
+  mk('Input common-mode range',icCondition(worstCm.c),icFmt(worstCm.r.cmV)+' V','≥ '+o.targetCm+' V',
+    worstCm.r.cmV<o.targetCm?'fail':worstCm.r.cmV<o.targetCm*1.1?'warn':'pass','corners',
+    (worstCm.r.cmV>0?'Inputs can sit from '+icFmt(worstCm.r.cmLo)+' to '+icFmt(worstCm.r.cmHi)+' V. ':'No input voltage keeps every device saturated. ')+
+      (o.topo==='folded'?'Widen devices or lower currents':'Widen devices, lower currents or switch to folded cascode'),spec('cmV',worstCm,o.targetCm,'V'));
   }
   mk('Interconnect EM (M'+s.layer+')',s.values.temp+'°C',icFmt(emEv.jDc)+' mA/µm','≤ '+icFmt(emEv.jLim)+' mA/µm',
     emEv.jDc>emEv.jLim?'fail':emEv.jDc>emEv.jLim*0.85?'warn':'pass','em','Widen M'+s.layer+' to ≥ '+icFmt(emEv.minWidthEm)+' µm or move up a metal layer');
@@ -12546,11 +12561,12 @@ function schLab(box,modelKey,back){
 
 // Spec strip above a schematic. Selecting a card shows where that spec lives in the circuit.
 function schSpecStrip(specs){
-  // Eight cards fit one row; longer lists split into two even rows.
-  const cols=specs.length>8?Math.ceil(specs.length/2):Math.max(4,specs.length);
+  // Nine cards fit one row; longer lists split into two even rows. Three digits are enough to read at a glance.
+  const short=text=>text.replace(/^-?\d+\.\d+(?![\d.e])/,n=>icFmt(+(+n).toPrecision(3)));
+  const cols=specs.length>9?Math.ceil(specs.length/2):Math.max(4,specs.length);
   return '<div class="sch-specs" style="--cols:'+cols+'" role="group" aria-label="Spec margins">'+specs.map((c,i)=>
     '<button type="button" class="sch-spec" data-sch-spec="'+i+'" data-status="'+c.status+'" aria-pressed="false">'+
-    '<small>'+esc(c.name)+'</small><strong>'+esc(c.calc)+'</strong><span>'+esc(c.target)+'</span>'+
+    '<small>'+esc(c.name)+'</small><strong title="'+esc(c.calc)+'">'+esc(short(c.calc))+'</strong><span>'+esc(c.target)+'</span>'+
     (c.margin==null?'':'<span title="Margin to the limit">Δ '+schMargin(c)+'</span>')+(c.sim?'<span>Sim '+c.sim.scope+' '+icFmt(c.sim.value)+(c.unit==='°'?'':' ')+esc(c.unit)+'</span>':'')+schBadge(c)+'</button>').join('')+
     '</div><p class="sch-limit-note" data-sch-note role="status"></p>';
 }

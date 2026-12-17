@@ -59,6 +59,11 @@ function runNgspiceDeck(ngspiceBin, dir, name, deck, extraEnv = {}) {
       const hits = paths.filter(m=>m[2].toLowerCase()==='x'+id.toLowerCase());
       return hits.length===1 ? line.replaceAll('@'+id,'@'+hits[0][1]) : '* Missing unique operating point for '+id;
     });
+    // The input range probe reads the same devices. An unmapped one fails its measurement, so the range stays unknown.
+    deck = deck.replace(/^(?:save|let) .*@m\d+\[.*$/gm,line=>line.replace(/@(m\d+)(?=\[)/g,(at,id)=>{
+      const hits = paths.filter(m=>m[2].toLowerCase()==='x'+id);
+      return hits.length===1 ? '@'+hits[0][1] : at;
+    }));
   }
   const output = deck.match(/^wrdata (ic-(?:ac|wave|stb|step)\.txt) /m)?.[1];
   const read = f => f && fs.existsSync(path.join(dir,f)) ? fs.readFileSync(path.join(dir,f),'utf8') : null;
@@ -83,12 +88,12 @@ function measureOta(ctx, run, state) {
   });
   const missingDevices=margins.filter(d=>d.mv==null).map(d=>d.name);
   return {gainDb:stb?.rows[0][1]??null,gbwMhz:stb?.unity?stb.unity/1e6:null,pmDeg:stb?.pm??null,
-    powerUw:ctx.icMeasuredPower(run.log),swingV:ctx.icMeasuredSwing(run.log),minSatMv:missingDevices.length?null:Math.min(...margins.map(d=>d.mv)),
+    powerUw:ctx.icMeasuredPower(run.log),swingV:ctx.icMeasuredSwing(run.log),cmV:ctx.icMeasuredCm(run.log),minSatMv:missingDevices.length?null:Math.min(...margins.map(d=>d.mv)),
     triodeDevices:margins.filter(d=>d.mv!=null&&d.mv<0).map(d=>d.name),missingDevices,devices,provenance:run.provenance};
 }
 
 function checkOta(sim, o) {
-  const checks=[['gainDb',o.targetGain],['gbwMhz',o.targetGbw],['pmDeg',o.targetPm],['powerUw',o.targetPower],['swingV',o.targetSwing],['minSatMv',0]];
+  const checks=[['gainDb',o.targetGain],['gbwMhz',o.targetGbw],['pmDeg',o.targetPm],['powerUw',o.targetPower],['swingV',o.targetSwing],['cmV',o.targetCm],['minSatMv',0]];
   const missing=checks.filter(([k])=>!Number.isFinite(sim[k])).map(([k])=>k);
   const failed=checks.filter(([k,v])=>Number.isFinite(sim[k])&&(k==='powerUw'?sim[k]>v:sim[k]<v)).map(([k])=>k);
   return {pass:!missing.length&&!failed.length,missing,failed};
@@ -134,7 +139,7 @@ function closedLoopDesign(opts = {}) {
         slewVus:step?.stepMetrics?.slewVus??null,overshootPct:step?.stepMetrics?.overshootPct??null,
         settleNs:step?.stepMetrics?.settleNs??null};
       const {pass,missing,failed} = checkOta(sim,s.ota);
-      history.push({ iter, ota: { ...s.ota }, analytical: { gainDb: an.gainDb, gbwMhz: an.gbwMhz, pmDeg: an.pmDeg, powerUw: an.powerUw, swingV: an.swingV }, simulated: sim, pass, missing, failed });
+      history.push({ iter, ota: { ...s.ota }, analytical: { gainDb: an.gainDb, gbwMhz: an.gbwMhz, pmDeg: an.pmDeg, powerUw: an.powerUw, swingV: an.swingV, cmV: an.cmV }, simulated: sim, pass, missing, failed });
       if (pass) { converged = true; break; }
       if (iter===maxIter || missing.length) break;
 

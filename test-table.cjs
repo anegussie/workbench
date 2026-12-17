@@ -1864,7 +1864,7 @@ suite('IC design models and workspace', async () => {
       const modParsed=icParseSpiceModel('.model nfet_01v8 nmos (vth0=0.42 u0=350 toxe=4.1n)\n.model pfet_01v8 pmos (vth0=-0.46 kp=110u lambda=0.07)\n');
       return fDeck.includes('Folded-cascode OTA') && icOtaStepDeck(sf).includes('wrdata ic-noise.txt unity_noise') && fDeck.includes('OP_BEGIN') &&
         pvtDeck.includes('45-Corner PVT Sweep') && pvtDeck.includes('altermod nch') &&
-        stb.includes('Lfb fb inp 1e9') && stp.includes('Vfb inp out 0') &&
+        stb.includes('Lfb fbx inp 1e9') && stp.includes('Vfb inp out 0') &&
         trStep.stepMetrics && trStep.stepMetrics.overshootPct>5 && trStep.stepMetrics.slewVus>0 &&
         trBgr.bgrMetrics && trBgr.bgrMetrics.tcPpm>10 && trBgr.bgrMetrics.tcPpm<100 &&
         trSram.snmMetrics && trSram.snmMetrics.snmMv>400 && trSram.snmMetrics.mirror.length===5 &&
@@ -1888,7 +1888,7 @@ suite('IC design models and workspace', async () => {
       icLoadCurves(sLut,'type,l,vds,vsb,temp,gmid,idw,gmgds,ft\nn,0.18,0.9,0,25,10,30,30,30\nn,0.18,0.9,0,25,16,5,55,10\nn,0.5,0.9,0,25,10,12,70,12\nn,0.5,0.9,0,25,16,2,110,4\n','multi.csv');
       const surMid=icLutDevice(sLut,'n',50,10,0.34), surLo=icLutDevice(sLut,'n',50,10,0.18), surHi=icLutDevice(sLut,'n',50,10,0.5);
       return parsed.state.node==='sky130' && parsed.state.ota.targetGain===65 && parsed.state.ota.cl===3 &&
-        fixes.length>=1 && fixes.every(f=>f.gain>0 && f.margins.length===6) &&
+        fixes.length>=1 && fixes.every(f=>f.gain>0 && f.margins.length===7) &&
         brief.includes('IC Engineering Design Brief') && brief.includes('45-Corner PVT Margins') &&
         pareto.front.length>=2 && surMid.ro>surLo.ro && surMid.ro<surHi.ro;
     }));
@@ -3367,7 +3367,7 @@ suite('engineering correctness and project round trip',async()=>{
     await page.evaluate(()=>icGoto('results'));
     const partialFp=await page.evaluate(()=>icFingerprint(icState));
     await page.locator('#icPvtFile').setInputFiles({name:'partial-pvt.log',mimeType:'text/plain',
-      buffer:Buffer.from('ngspice-47\ndc_gain = 71\nugf = 54000000\nphase_ugf = -115\npower_uw = 390\nswing_low = 0.2\nswing_high = 1.4\nPVT SS VDD=1.62 TEMP=125 DESIGN='+partialFp+'\n')});
+      buffer:Buffer.from('ngspice-47\ndc_gain = 71\nugf = 54000000\nphase_ugf = -115\npower_uw = 390\nswing_low = 0.2\nswing_high = 1.4\ncm_mid = 0.1\ncm_low = 0.6\ncm_high = 1.2\nPVT SS VDD=1.62 TEMP=125 DESIGN='+partialFp+'\n')});
     await page.locator('#icPvtBox h4').waitFor();
     check('PVT import reports incomplete corner coverage',await page.locator('#icPvtBox h4').innerText().then(t=>t.includes('1/45')));
     check('project archive preserves imported PVT evidence and its fingerprint',await page.evaluate(fp=>{
@@ -3434,7 +3434,7 @@ suite('scoped requirements, review reports and revision history',async()=>{
       !(await verification.innerText()).includes('SMPS efficiency'));
 
     const pvt=await page.evaluate(()=>icCornerList(icState).map((c,i)=>
-      'dc_gain = '+(i===2?59:71)+'\nugf = 54000000\nphase_ugf = -115\npower_uw = 390\nswing_low = 0.2\nswing_high = 1.4\nPVT '+c.name+' VDD='+c.vdd+' TEMP='+c.temp+' DESIGN='+icFingerprint(icState)));
+      'dc_gain = '+(i===2?59:71)+'\nugf = 54000000\nphase_ugf = -115\npower_uw = 390\nswing_low = 0.2\nswing_high = 1.4\ncm_mid = 0.1\ncm_low = 0.6\ncm_high = 1.2\nPVT '+c.name+' VDD='+c.vdd+' TEMP='+c.temp+' DESIGN='+icFingerprint(icState)));
     await importLog(pvt.slice(0,1));
     await verification.locator('summary').click();
     check('incomplete PVT cannot pass a requirement',/1\/45.*Unverified.*Incomplete/.test(
@@ -3464,7 +3464,7 @@ suite('scoped requirements, review reports and revision history',async()=>{
       (await verification.innerText()).includes('1 duplicate record'));
     check('zero supply tolerance yields distinct corners without false duplicates',await page.evaluate(()=>{
       const copy=structuredClone(icState);copy.corners.vddTol=0;
-      const rows=icCornerList(copy).flatMap(c=>[0,1,2].map(()=>({corner:c.name,vdd:c.vdd,temp:c.temp,gain:60,ugf:40,pm:65,power:390,swing:1.2})));
+      const rows=icCornerList(copy).flatMap(c=>[0,1,2].map(()=>({corner:c.name,vdd:c.vdd,temp:c.temp,gain:60,ugf:40,pm:65,power:390,swing:1.2,cm:0.6})));
       const cov=icPvtCoverage(copy,rows);
       return cov.expected===15&&cov.completed===15&&cov.duplicates===0&&cov.unexpected===0;
     }));
@@ -9057,7 +9057,7 @@ suite('workspace first view: schematic with margins, remembered task, Fix routin
       const cards = [...ui('icCustom').querySelectorAll('[data-sch-spec]')];
       const part = icLimitingPart(icState, worst);
       return { task: icTask, cards: cards.length, rows: rows.length, worst: worst.name, part: part.parts,
-        text: cards.map(c => c.innerText).join('|'), calc: rows.every(r => cards.some(c => c.innerText.includes(r.calc))),
+        text: cards.map(c => c.innerText).join('|'), calc: rows.every(r => cards.some(c => { const v = c.querySelector('strong'); return v.title === r.calc && Math.abs(parseFloat(v.innerText) / parseFloat(r.calc) - 1) < 0.006; })),
         pressed: ui('icCustom').querySelector('[data-sch-spec][aria-pressed=true]').innerText, note: ui('icCustom').querySelector('[data-sch-note]').innerText,
         outlined: [...ui('icCustom').querySelectorAll('.sch-limit')].map(r => r.parentNode.dataset.part) };
     });
@@ -9180,7 +9180,7 @@ suite('IC schematic inspector: shared selection, honest estimates, live sizing',
     await page.press('#icInspector [data-linked="w2"]', 'Enter');
     check('sizing in the inspector updates the design, drawing and strip, and keeps its place', await page.evaluate(() =>
       icState.ota.w2 === 80 && ui('icSvgOta').querySelector('[data-part="M5"]').textContent.includes('80/') && ui('icInspector').textContent.startsWith('M5') &&
-      document.activeElement.dataset.linked === 'w2' && ui('icCustom').querySelector('.sch-specs').innerText.includes(icCheckAll(icState).checks[2].calc)));
+      document.activeElement.dataset.linked === 'w2' && ui('icCustom').querySelectorAll('.sch-spec strong')[2].title === icCheckAll(icState).checks[2].calc));
     await page.fill('#icInspector [data-linked="l2"]', '0');
     await page.press('#icInspector [data-linked="l2"]', 'Enter');
     check('an impossible size is refused', await page.evaluate(() => icState.ota.l2 > 0));
@@ -9272,7 +9272,7 @@ suite('chip design flow: start screen, stages, specs, evidence, history', async 
     await page.evaluate(() => icGoto('schematics'));
     await page.locator('#icCustom [data-sch-row]').nth(1).press('Enter');
     await page.click('[data-ic-stage="Verify"]');
-    check('every working stage shows the spec strip and the panel', await page.locator('[data-ic-spec]').count() === 8 && await page.isVisible('#icDock [data-ic-dock="history"]'));
+    check('every working stage shows the spec strip and the panel', await page.locator('[data-ic-spec]').count() === 9 && await page.isVisible('#icDock [data-ic-dock="history"]'));
     await page.click('[data-ic-stage="Design"]');
     check('the selected device survives a stage change', (await page.innerText('#icInspector')).startsWith('M2'));
     await page.evaluate(() => icGoto('ota'));
@@ -9289,7 +9289,7 @@ suite('chip design flow: start screen, stages, specs, evidence, history', async 
     check('a failing simulation overrides a passing estimate', (await badge()).startsWith('■ Simulated fail|'), await badge());
     await page.evaluate(() => {
       const fp = icFingerprint(icState);
-      icStoreRun(icState, { design: icDesignKey(icState), pvtDesign: icPvtDesignKey(icState), sources: {}, pvt: icCornerList(icState).map(c => ({ corner: c.name, vdd: c.vdd, temp: c.temp, gain: 75, ugf: 80, pm: 65, power: 390, swing: 1.2, fp })) });
+      icStoreRun(icState, { design: icDesignKey(icState), pvtDesign: icPvtDesignKey(icState), sources: {}, pvt: icCornerList(icState).map(c => ({ corner: c.name, vdd: c.vdd, temp: c.temp, gain: 75, ugf: 80, pm: 65, power: 390, swing: 1.2, cm: 0.6, fp })) });
     });
     check('only a complete corner sweep earns a simulated pass', await badge() === '● Simulated pass|● Simulated pass', await badge());
 
@@ -9370,7 +9370,7 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
     check('changing the design expires the acceptance and says so', /noiseUv/.test((await open()).Design) && /acceptance expired/.test(await page.innerText('#icDock')));
 
     const run = data => page.evaluate(data => {
-      if (data.pvt) data.pvt = icCornerList(icState).slice(0, data.pvt).map(c => ({ corner: c.name, vdd: c.vdd, temp: c.temp, gain: 75, ugf: data.ugf, pm: 65, power: 390, swing: 1.2, fp: icFingerprint(icState) }));
+      if (data.pvt) data.pvt = icCornerList(icState).slice(0, data.pvt).map(c => ({ corner: c.name, vdd: c.vdd, temp: c.temp, gain: 75, ugf: data.ugf, pm: 65, power: 390, swing: 1.2, cm: 0.6, fp: icFingerprint(icState) }));
       icStoreRun(icState, { design: icDesignKey(icState), pvtDesign: icPvtDesignKey(icState), sources: {}, ...data });
     }, data);
     await run({ stb: { log: true, head: ['frequency', 'gain_db'], rows: [[10, 80]], unity: 9e7, pm: 70 } });
@@ -9476,9 +9476,20 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
       const keep = [icState, icTask], s = icSkyOtaPreset();
       icState = s; icGoto('dashboard');
       const { checks, otaCorners } = icCheckAll(s), margins = icOtaMargins(s, otaCorners), cards = [...document.querySelectorAll('.ic-margin-cards>div')];
-      const ok = cards.length === 6 && cards.every((c, i) => c.querySelector('.pb-status').classList.contains(checks.find(x => x.key === margins[i].key).status));
+      const ok = cards.length === 7 && cards.every((c, i) => c.querySelector('.pb-status').classList.contains(checks.find(x => x.key === margins[i].key).status));
       icState = keep[0]; icGoto(keep[1]);
       return ok;
+    }));
+    check('input range is estimated, measured outward from mid-supply, and can be asked for in the spec line', await page.evaluate(() => {
+      const s = icSkyOtaPreset(), ev = topo => icEvaluateOta({ ...s, ota: { ...s.ota, topo } }), e = ev('miller'), f = ev('folded'), vdd = s.values.vdd;
+      const log = 'cm_mid = 1.0e-01\ncm_bottom           =  1.0e-15 at=  1.0e-15\ncm_low              =  6.0e-01\ncm_top              =  1.8e+00 at=  1.8e+00\n';
+      const rows = icParsePvt(log + 'cm_high = 1.2e+00\nPVT TT VDD=1.8 TEMP=25\ncm_mid = -2e-2\nPVT SS VDD=1.62 TEMP=125\nPVT FF VDD=1.98 TEMP=-40\n');
+      const tele = icOtaStbDeck({ ...s, ota: { ...s.ota, topo: 'telescopic' } });
+      return e.cmLo < vdd / 2 && e.cmHi > vdd / 2 && f.cmHi === vdd && f.cmV > e.cmV && ev('telescopic').cmV < f.cmV &&
+        Math.abs(icMeasuredCm(log) - 1.2) < 1e-9 && Math.abs(rows[0].cm - 0.6) < 1e-9 && rows[1].cm === 0 && rows[2].cm === null &&
+        icParseSpecPrompt('SKY130 Folded OTA 60 dB 0.7 V input range', s).state.ota.targetCm === 0.7 &&
+        icParseSpecPrompt('SKY130 Folded OTA 60 dB ICMR 600 mV, 1 V swing', s).state.ota.targetCm === 0.6 &&
+        /^save all .*@m4\[vdsat\]$/m.test(tele) && (icPvtSpiceTb(s).match(/^save all /gm) || []).length === 1 && /Inputs can sit from/.test(icCheckAll(s).checks.find(c => c.key === 'cmV').hint);
     }));
     check('output swing is estimated, read from the simulator log and the corner sweep, and can be asked for in the spec line', await page.evaluate(() => {
       const s = icSkyOtaPreset(), swing = topo => icEvaluateOta({ ...s, ota: { ...s.ota, topo } }).swingV;
@@ -9517,7 +9528,7 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
     }));
     await page.evaluate(() => {
       const fp = icFingerprint(icState);
-      icStoreRun(icState, { design: icDesignKey(icState), pvtDesign: icPvtDesignKey(icState), sources: {}, pvt: icCornerList(icState).map((c, i) => ({ corner: c.name, vdd: c.vdd, temp: c.temp, gain: 75, ugf: 80, pm: i === 7 ? 40 : 65, power: i === 9 ? 9000 : 390, swing: 1.2, fp })) });
+      icStoreRun(icState, { design: icDesignKey(icState), pvtDesign: icPvtDesignKey(icState), sources: {}, pvt: icCornerList(icState).map((c, i) => ({ corner: c.name, vdd: c.vdd, temp: c.temp, gain: 75, ugf: 80, pm: i === 7 ? 40 : 65, power: i === 9 ? 9000 : 390, swing: 1.2, cm: 0.6, fp })) });
     });
     check('a simulated badge sits beside the simulated margin, not the estimate', await page.evaluate(() => {
       icDockTab = 'problems'; icGoto('corners');
@@ -9529,7 +9540,7 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
     check('table headers keep the case of their units', await page.evaluate(() => {
       icGoto('results');
       const th = [...document.querySelectorAll('#icPvtBox th')].at(-1);
-      return [...document.querySelectorAll('#icPvtBox th')].some(x => x.innerText === 'Power (µW)') && th.innerText === 'Output swing (V)' && getComputedStyle(th).textTransform === 'none';
+      return [...document.querySelectorAll('#icPvtBox th')].some(x => x.innerText === 'Power (µW)') && th.innerText === 'Input range (V)' && getComputedStyle(th).textTransform === 'none';
     }));
     check('one bad corner of phase margin or power keeps Verify open', (await open()).Verify === 'pvt-pmDeg,pvt-powerUw', (await open()).Verify);
     await run({ pvt: 45, ugf: 20 });

@@ -188,7 +188,7 @@ if command -v ngspice >/dev/null 2>&1; then
       list.forEach((corner, i) => {
         const log = run(ctx.icOtaStbDeck(ctx.icApplyCorner(s, corner)));
         const tr = ctx.icParseTrace(fs.readFileSync(path.join(dir, "ic-stb.txt"), "utf8")), r = rows[i];
-        const off = [r.gain - tr.rows[0][1], (r.ugf * 1e6 / tr.unity - 1) * 10, r.pm - tr.pm, (r.power / ctx.icMeasuredPower(log) - 1) * 100, r.swing - ctx.icMeasuredSwing(log)];
+        const off = [r.gain - tr.rows[0][1], (r.ugf * 1e6 / tr.unity - 1) * 10, r.pm - tr.pm, (r.power / ctx.icMeasuredPower(log) - 1) * 100, r.swing - ctx.icMeasuredSwing(log), r.cm - ctx.icMeasuredCm(log)];
         if (!off.every(x => Math.abs(x) < 0.05)) throw new Error(topo + " " + JSON.stringify(corner) + " sweep differs from a single run: " + off);
       });
       console.log("  ok  " + topo + " PVT sweep matches 45 single-corner runs");
@@ -202,10 +202,10 @@ if command -v ngspice >/dev/null 2>&1; then
       const s = ctx.icSkyOtaPreset();
       ctx.icApplyNode(s, node); Object.assign(s.ota, {topo, l1: l, l2, rz}); s.deviceModel = deviceModel;
       const log = run(ctx.icOtaStbDeck(s)), tr = ctx.icParseTrace(fs.readFileSync(path.join(dir, "ic-stb.txt"), "utf8")), e = ctx.icEvaluateOta(s);
-      const off = {gainDb: tr.rows[0][1] - e.gainDb, gbwPct: 100 * (tr.unity / 1e6 / e.gbwMhz - 1), pmDeg: tr.pm - e.pmDeg, powerPct: 100 * (ctx.icMeasuredPower(log) / e.powerUw - 1), swingV: ctx.icMeasuredSwing(log) - e.swingV};
+      const off = {gainDb: tr.rows[0][1] - e.gainDb, gbwPct: 100 * (tr.unity / 1e6 / e.gbwMhz - 1), pmDeg: tr.pm - e.pmDeg, powerPct: 100 * (ctx.icMeasuredPower(log) / e.powerUw - 1), swingV: ctx.icMeasuredSwing(log) - e.swingV, cmV: ctx.icMeasuredCm(log) - e.cmV};
       const triode = ctx.icParseOp(log).filter(d => Math.abs(d.vds) < Math.abs(d.vdsat)).map(d => d.name);
       if (deviceModel === "ekv" && e.headMargin < 0) { squeezed++; continue; } // already reported as a headroom failure
-      if (!(Math.abs(off.gainDb) < 6 && Math.abs(off.gbwPct) < 15 && off.pmDeg > -6 && off.pmDeg < (deviceModel === "ekv" ? 15 : 6) && Math.abs(off.powerPct) < 6) || (deviceModel === "ekv" && !(off.swingV > -0.35 && off.swingV < 0.35)) || triode.length)
+      if (!(Math.abs(off.gainDb) < 6 && Math.abs(off.gbwPct) < 15 && off.pmDeg > -6 && off.pmDeg < (deviceModel === "ekv" ? 15 : 6) && Math.abs(off.powerPct) < 6) || (deviceModel === "ekv" && !(off.swingV > -0.35 && off.swingV < 0.35 && off.cmV < 0.35 && off.cmV > -0.35 * e.cmV - 0.1)) || triode.length)
         throw new Error([topo, node, deviceModel, l, l2, rz, JSON.stringify(off), "triode: " + triode].join(" "));
     }
     if (squeezed > 12) throw new Error("too few designs left to compare: " + squeezed + " lack headroom");
