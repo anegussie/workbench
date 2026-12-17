@@ -776,13 +776,21 @@ function icOpCommands(deck){
   return ['echo OP_BEGIN','let power_uw = -v(vdd)*i(vdd)*1e6','print power_uw',
     ...names.map(d=>'print @'+d+'[id] @'+d+'[gm] @'+d+'[gds] @'+d+'[vdsat] @'+d+'[vds]'),'echo OP_END'];
 }
+// ngspice prints "Reference value : 9.00000e-01" progress during a sweep, rewritten with carriage returns and with
+// no newline, so the next result can land on the same line ("...e-01cm_mid = 6.9e-02"). How often it prints depends
+// on timing, so without this a result is lost only now and then. Every reader of ngspice output goes through here.
+function icSpiceLog(text){
+  return String(text).replace(/Reference value\s*:\s*[-+]?[\d.]+(?:e[-+]?\d+)?\s*/gi,'\n').replace(/\r(?!\n)/g,'\n');
+}
 function icMeasuredPower(log){
+  log=icSpiceLog(log);
   const val=Number(log.match(/^power_uw\s*=\s*(\S+)/mi)?.[1]);
   return Number.isFinite(val)&&val>=0?val:null;
 }
 // Output range between the points where the DC gain is 20 dB below its value at mid-supply.
 // The log holds both edges; a missing edge leaves the result unknown.
 function icMeasuredSwing(log){
+  log=icSpiceLog(log);
   const [lo,hi]=['low','high'].map(k=>parseFloat(log.match(RegExp('^swing_'+k+'\\s*=\\s*(\\S+)','mi'))?.[1]));
   return Number.isFinite(hi-lo)&&hi>=lo?hi-lo:null;
 }
@@ -796,6 +804,7 @@ function icSwingProbe(s){
 // Width of the input range. A device out of saturation at mid-supply means no usable range; a side that never
 // closes ends where its sweep does, at the rail.
 function icMeasuredCm(log){
+  log=icSpiceLog(log);
   const [mid,lo,hi,bottom,top]=['mid','low','high','bottom','top'].map(k=>parseFloat(log.match(RegExp('^cm_'+k+'\\s*=\\s*(\\S+)','mi'))?.[1]));
   if(mid<0) return 0;
   const range=(Number.isFinite(hi)?hi:top)-(Number.isFinite(lo)?lo:bottom);
@@ -1131,7 +1140,7 @@ function icSignoffBundleSh(s){
 }
 function icParsePvt(text){
   const rows=[]; let cur={},low=NaN,high=NaN,block='';
-  for(const line of text.split(/\r?\n/)){
+  for(const line of icSpiceLog(text).split(/\r?\n/)){
     if(/^cm_/i.test(line)) block+=line+'\n';
     const m=line.match(/^\s*(dc_gain|ugf|phase_ugf|power_uw|swing_low|swing_high)\s*=\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)/i);
     if(m){

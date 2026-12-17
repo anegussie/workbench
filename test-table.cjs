@@ -9592,6 +9592,14 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
         icParseSpecPrompt('SKY130 Folded OTA 60 dB ICMR 600 mV, 1 V swing', s).state.ota.targetCm === 0.6 &&
         /^save all .*@m4\[vdsat\]$/m.test(tele) && (icPvtSpiceTb(s).match(/^save all /gm) || []).length === 1 && /Inputs can sit from/.test(icCheckAll(s).checks.find(c => c.key === 'cmV').hint);
     }));
+    // ngspice's progress line has no newline and prints on a timer, so a result can share its line. This lost one
+    // folded-cascode corner in about one sweep in thirteen.
+    check('a result printed on the same line as ngspice progress is still read', await page.evaluate(() => {
+      const glued = ' Reference value :  9.00000e-01cm_mid = 6.942822e-02\ncm_bottom = 6.57e-01 at= 6.57e-01\ncm_low = 8.31e-01\n' +
+        'cm_top = 1.8e+00 at= 1.8e+00\r Reference value :  1.20000e+00\rcm_high = 1.2e+00\nReference value :  3.0e-01power_uw = 647.1\nPVT SS VDD=1.8 TEMP=-40\n';
+      const row = icParsePvt(glued)[0];
+      return Math.abs(row.cm - (1.2 - 0.831)) < 1e-9 && row.power === 647.1 && Math.abs(icMeasuredCm(glued) - 0.369) < 1e-9 && icMeasuredPower(glued) === 647.1 || JSON.stringify(row);
+    }));
     check('output swing is estimated, read from the simulator log and the corner sweep, and can be asked for in the spec line', await page.evaluate(() => {
       const s = icSkyOtaPreset(), swing = topo => icEvaluateOta({ ...s, ota: { ...s.ota, topo } }).swingV;
       const e = icEvaluateOta(s), c = icCheckAll(s).checks.find(c => c.key === 'swingV');
