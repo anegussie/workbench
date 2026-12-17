@@ -1910,15 +1910,17 @@ suite('CPU & Digital Processor workspace', async () => {
         ev.fmaxMhz > 50 && ev.cpi > 1 && ev.totalAreaMm2 > 0 && ev.totalMw > 0;
     }));
     await page.evaluate(() => cpuGo('dashboard'));
-    // Yosys + OpenSTA on sky130_fd_sc_hd (TT, buffered, before placement) gave 10.56 ns and 21.9 kGE for this core,
-    // and 44.3 ns and 17.6 kGE for the GF180 single-cycle core (scripts/cpu-calibrate.cjs).
-    check('the default SKY130 core matches synthesis of its RTL and says what that rests on', await page.evaluate(() => {
+    // Yosys + OpenSTA on sky130_fd_sc_hd (TT, buffered, before placement) closes this core at 10.656 ns in 21.8 kGE,
+    // and the GF180 single-cycle core at 36.196 ns in 17.7 kGE (scripts/cpu-calibration.json; test-cpu checks all 12).
+    check('the default SKY130 core shows the synthesis result for its RTL and says what that rests on', await page.evaluate(() => {
       const ev = cpuEvaluate({...cpuState, bpred: 'none'}), line = document.querySelector('#cpu-view .cpu-evidence');
       const gf = cpuEvaluate({...cpuDefaults(), bpred: 'none', node: 'gf180', stages: 1});
-      return Math.abs(ev.critNs / 10.56 - 1) < 0.06 && Math.abs(ev.logicKge / 21.9 - 1) < 0.05 &&
-        Math.abs(gf.critNs / 44.3 - 1) < 0.06 && Math.abs(gf.logicKge / 17.6 - 1) < 0.05 &&
+      return Math.abs(ev.critNs / 10.656 - 1) < 0.07 && Math.abs(ev.logicKge / 21.8 - 1) < 0.07 &&
+        Math.abs(gf.critNs / 36.196 - 1) < 0.07 && Math.abs(gf.logicKge / 17.7 - 1) < 0.07 &&
         cpuState.targetMhz === 50 && ev.timingPass && line && !line.classList.contains('cpu-unchecked') &&
-        /fitted to Yosys \+ OpenSTA runs of this RTL on sky130_fd_sc_hd/.test(line.textContent) && line.checkVisibility() || [ev.critNs, ev.logicKge, gf.critNs, line?.textContent];
+        /Clock period and logic area are Yosys \+ OpenSTA results for this RTL on sky130_fd_sc_hd.*The branch predictor is not in the RTL/.test(line.textContent) &&
+        /Synthesized margin/.test(document.querySelector('#cpu-view').textContent) &&
+        /fitted to Yosys \+ OpenSTA runs/.test(cpuEvidence({...cpuState, adder: 'ripple'}).says) && line.checkVisibility() || [ev.critNs, ev.logicKge, gf.critNs, line?.textContent];
     }));
     const keptCpu = await page.evaluate(() => { const keep = JSON.stringify(cpuState); cpuPreset('n28'); return keep; });
     await page.waitForSelector('#cpu-view .cpu-evidence.cpu-unchecked');

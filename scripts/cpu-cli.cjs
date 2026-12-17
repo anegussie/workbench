@@ -11,7 +11,7 @@ const assert = require('node:assert/strict');
 function loadCpu() {
   const code = ['cpuisa','cpurtl','cpulab','digital','cpu'].map(name =>
     fs.readFileSync(path.join(__dirname,'..','workbench',name+'.js'),'utf8')).join('\n');
-  return vm.runInNewContext(code + '\n({Digital,cpuRtl,cpuEvaluate,cpuIsas,cpuCompare,cpuElf,cpuSnapshot,cpuVcd,cpuExecutable,cpuCacheTrace,cpuDefaults,cpuNodes,cpuOps,cpuSimPrograms,cpuCreateSim,cpuStepSim,cpuHex,cpuExportCode,cpuAssemble,cpuDecode,cpuRunConfig,cpuPinConfig,cpuApplyPinConfig})');
+  return vm.runInNewContext(code + '\n({Digital,cpuRtl,cpuEvaluate,cpuEvidence,cpuSynthesized,cpuIsas,cpuCompare,cpuElf,cpuSnapshot,cpuVcd,cpuExecutable,cpuCacheTrace,cpuDefaults,cpuNodes,cpuOps,cpuSimPrograms,cpuCreateSim,cpuStepSim,cpuHex,cpuExportCode,cpuAssemble,cpuDecode,cpuRunConfig,cpuPinConfig,cpuApplyPinConfig})');
 }
 const cpu = loadCpu();
 
@@ -29,7 +29,7 @@ function simulate(s,waves=[],pcs=[]) {
     waves.push(cpu.cpuSnapshot(model));
     if (!model.commit) continue;
     pcs.push(model.commit.pc);
-    cpu.cpuStepSim(reference);
+    do cpu.cpuStepSim(reference); while (!reference.commit && !reference.done); // a divide holds for cycles
     const c = model.commit, r = reference.commit;
     for (const key of ['pc','word','rd','val','trap'])
       assert.equal(c[key],r[key],key+' mismatch on cycle '+model.cycle);

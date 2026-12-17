@@ -41,7 +41,7 @@ wire [31:0] rhs=v^{32{sub}};
 wire signbit=(op==OP_SRA || op==OP_SRAI) && a[31];
 ${add}
 ${shift}`;
-  if (s.isa!=='RV32IM') return base;
+  if (s.isa!=='RV32IM') return base+'\nwire hold=0;';
   return base+'\n'+(s.multiplier==='array'?`
 wire [63:0] partial[0:32];
 assign partial[0]=0;
@@ -53,9 +53,28 @@ wire [31:0] hi=product[63:32]-(a[31]?b:0);
 wire signed_op=op==OP_DIV || op==OP_REM;
 wire [31:0] mag1=signed_op && a[31]?-a:a;
 wire [31:0] mag2=signed_op && b[31]?-b:b;
-wire [31:0] quot=mag1/mag2,remn=mag1%mag2;
-wire [31:0] quotient=b==0?32'hffffffff:((signed_op && (a[31]^b[31]))?-quot:quot);
-wire [31:0] remainder=b==0?a:((signed_op && a[31])?-remn:remn);`;
+// Restoring divider, one quotient bit per cycle (cpuDivideHold): load, 32 steps, then the result leaves execute.
+wire div_op=xv && (op==OP_DIV || op==OP_DIVU || op==OP_REM || op==OP_REMU);
+reg div_busy,div_done,div_negq,div_negr,div_zero;
+reg [4:0] div_n;
+reg [31:0] div_q,div_r,div_d,div_a;
+wire [32:0] div_t={div_r,div_q[31]}-{1'b0,div_d};
+wire hold=div_op && !div_done;
+always @(posedge clk) begin
+if (!rst_n) begin div_busy<=0; div_done<=0; end
+else if (div_busy) begin
+div_r<=div_t[32]?{div_r[30:0],div_q[31]}:div_t[31:0];
+div_q<={div_q[30:0],!div_t[32]};
+div_n<=div_n+1;
+if (div_n==31) begin div_busy<=0; div_done<=1; end
+end else if (div_done) div_done<=0;
+else if (div_op) begin
+div_busy<=1; div_n<=0; div_q<=mag1; div_r<=0; div_d<=mag2; div_a<=a;
+div_negq<=signed_op && (a[31]^b[31]); div_negr<=signed_op && a[31]; div_zero<=b==0;
+end
+end
+wire [31:0] quotient=div_zero?32'hffffffff:div_negq?-div_q:div_q;
+wire [31:0] remainder=div_zero?div_a:div_negr?-div_r:div_r;`;
 }
 
 // Forwarding from MEM uses the ALU result, never load data: the hazard unit stalls a load's user until the load
@@ -189,7 +208,7 @@ assign commit_pc=wp;
 assign commit_rd=wr;
 assign commit_data=wy;`:`wire stall=0;
 assign trap=xv?fault:0;
-assign commit_valid=xv && fault==0;
+assign commit_valid=xv && fault==0 && !hold;
 assign commit_pc=xp;
 assign commit_rd=xr;
 assign commit_data=mdata;`}
@@ -204,10 +223,10 @@ if (commit_valid && commit_rd!=0) rf[commit_rd]<=commit_data;
 if (kill) begin
 if (|fault) stopped<=1;
 else pc<=target;
-end else if (!stall && fv) pc<=pc+4;
-${pipe?`if (!stall) begin dv<=fv && !kill; di<=imem_rdata; dp<=pc; end
-xv<=dv && !stall && !kill; xi<=di; xp<=dp;
-mv<=xv; mp<=xp; mr<=xr; ma<=addr; ms<=b; my<=y; mo<=op; mt<=fault;
+end else if (!stall && !hold && fv) pc<=pc+4;
+${pipe?`if (!stall && !hold) begin dv<=fv && !kill; di<=imem_rdata; dp<=pc; end
+if (!hold) begin xv<=dv && !stall && !kill; xi<=di; xp<=dp; end
+mv<=xv && !hold; mp<=xp; mr<=xr; ma<=addr; ms<=b; my<=y; mo<=op; mt<=fault;
 wv<=mv; wp<=mp; wr<=mr; wy<=mdata; wt<=mt;`:''}
 end
 end
