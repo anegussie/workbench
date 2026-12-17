@@ -12,7 +12,7 @@ function icSimValues(s){
     if(tr.pm!=null) out.pmDeg=[tr.pm,'TT'];
   }
   if(run.power!=null) out.powerUw=[run.power,'TT'];
-  if(run.noise?.noiseVrms!=null) out.noiseUv=[run.noise.noiseVrms*1e6,'TT'];
+  // run.noise is left out: the Level 1 models it comes from have no flicker noise, so it would flatter the design.
   if(Array.isArray(run.pvt)&&(run.pvtFp??icPvtFingerprint(run.pvt))===icFingerprint(s)){
     const {completed,expected,unexpected,duplicates}=icPvtCoverage(s,run.pvt);
     if(completed===expected&&!unexpected&&!duplicates){
@@ -22,7 +22,7 @@ function icSimValues(s){
   return out;
 }
 function icLimitOf(s,key){
-  return icOtaLimits[key]?{...icDefaultOta(),...s.ota}[icOtaLimits[key][3]]:icLimits(s)[key];
+  return icOtaLimits[key]?icSavedOta(s)[icOtaLimits[key][3]]:icLimits(s)[key];
 }
 function icWithEvidence(s,checks){
   const sim=icSimValues(s);
@@ -81,7 +81,7 @@ function icGateKey(s){
   return icHash([icBlockKind(s),s.node,s.deviceModel,s.ekv,s.lut,s.curves,s.kit,s.profile,s.custom,s.layer,s.ota,s.ldo,s.pll,icLimits(s),s.values,s.corners,s.em]);
 }
 function icLimitsKey(s){
-  const c=s.corners,o={...icDefaultOta(),...s.ota};
+  const c=s.corners,o=icSavedOta(s);
   return icHash([icBlockKind(s),Object.values(icOtaLimits).map(d=>o[d[3]]),icLimits(s),s.node||'',s.values.vdd,c.vddTol,c.tMin,c.tMax]);
 }
 function icGates(s){

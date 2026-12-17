@@ -247,6 +247,10 @@ function icParseSpecPrompt(text,s){
   if(pmMatch){next.ota.targetPm=+pmMatch[1];applied.push('PM ≥ '+pmMatch[1]+'°');}
   if(pwU||pwM){next.ota.targetPower=pwU||pwM;applied.push('Power ≤ '+(pwU||pwM)+' µW');}
   if(cl){next.ota.cl=cl;applied.push('CL = '+cl+' pF');}
+  for(const [key,label,unit,word] of [['targetOffset','Offset','mV','offset'],['targetNoise','Noise','µVrms','noise']]){
+    const u=word==='offset'?'mv':'[uµμ]v(?:rms)?', m=t.match(RegExp('(\\d+(?:\\.\\d+)?)\\s*'+u+'\\s*'+word))||t.match(RegExp(word+'\\D{0,12}(\\d+(?:\\.\\d+)?)\\s*'+u));
+    if(m&&+m[1]>0){next.ota[key]=+m[1];applied.push(label+' ≤ '+m[1]+' '+unit);}
+  }
   const tr=t.match(/(-?\d+)\s*(?:°c|c)?\s*(?:to|–|-)\s*(\d+)\s*(?:°c|c)/);
   if(tr&&+tr[1]<+tr[2]){next.corners.tMin=+tr[1];next.corners.tMax=+tr[2];applied.push('Temp '+tr[1]+'..'+tr[2]+' °C');}
   if(!applied.length) throw Error('No recognized IC specs found. Include values like "SKY130 Miller OTA 65 dB 40 MHz 60 deg 3 pF 300 uW".');
@@ -438,23 +442,26 @@ function icRunMonteCarlo(s){
 function icOptimize(s){
   const o=s.ota, specs=icSpecs(s), cases=icCornerList(s).map(c=>icApplyCorner(s,c)), minW=0.4;
   // gap is the largest miss, miss the sum over specs: progress on one spec counts even while another is worse.
-  const evalCand=ota=>{
-    const nom=icEvaluateOta({...s,ota}), worst=specs.map(()=>0);
-    for(const cs of cases){
-      const r=icEvaluateOta({...cs,ota});
-      specs.forEach(([,k,t,,d=1],i)=>{ worst[i]=Math.max(worst[i],d*(t-r[k])/Math.max(.1,t)); });
+  // A candidate already worse than limit is dropped, and the corner that showed it is tried first on the next one.
+  const evalCand=(ota,limit=Infinity)=>{
+    const nom=icEvaluateOta({...s,ota}), worst=specs.map(()=>0), sum=a=>a.reduce((x,y)=>x+y,0);
+    const tail=[Math.max(0,nom.noiseUv/(o.targetNoise||100)-1),Math.max(0,nom.sigVos3Mv/(o.targetOffset||5)-1)];
+    for(let i=0;i<cases.length;i++){
+      const r=icEvaluateOta({...cases[i],ota});
+      specs.forEach(([,k,t,,d=1],n)=>{ worst[n]=Math.max(worst[n],d*(t-r[k])/Math.max(.1,t)); });
+      if(sum(worst)+sum(tail)>limit){ cases.unshift(...cases.splice(i,1)); return null; }
     }
-    worst.push(Math.max(0,nom.noiseUv/(o.targetNoise||100)-1),Math.max(0,nom.sigVos3Mv/(o.targetOffset||5)-1));
-    return {ota,gap:Math.max(...worst),miss:worst.reduce((a,b)=>a+b),power:nom.powerUw};
+    worst.push(...tail);
+    return {ota,gap:Math.max(...worst),miss:sum(worst),power:nom.powerUw};
   };
-  const better=(a,b)=>!b||a.miss<b.miss||(a.miss===b.miss&&a.power<b.power);
+  const better=(a,b)=>a&&(!b||a.miss<b.miss||(a.miss===b.miss&&a.power<b.power));
   let best=null;
   const search=(base,fW,fI,fC)=>{
     for(const w of fW) for(const b of fW) for(const i of fI) for(const j of fI)
       for(const cc of (o.topo==='folded'?[1]:fC)) for(const rz of (o.topo==='folded'?[1]:fC)){
         const ota={...base,w1:Math.max(minW,base.w1*w),w2:Math.max(minW,base.w2*b),itail:Math.max(1,base.itail*i),i2:Math.max(1,base.i2*j),cc:Math.max(0.05,base.cc*cc),rz:Math.max(0,base.rz*rz)};
         for(const k of ['w1','w2','itail','i2','cc','rz']) ota[k]=+ota[k].toPrecision(4);
-        const cand=evalCand(ota);
+        const cand=evalCand(ota,best?.miss);
         if(better(cand,best)) best=cand;
       }
   };
@@ -465,11 +472,26 @@ function icOptimize(s){
   const keys=Object.keys(range).slice(0,o.topo==='miller'?8:o.topo==='folded'?6:5), steps=1500;
   let seed=20261216;
   const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)+.5)/4294967296;
-  for(let i=0;i<steps&&best.miss>0;i++){
-    const ota={...best.ota};
-    for(const k of keys) if(rand()<.4) ota[k]=+Math.max(range[k][0],Math.min(range[k][1],ota[k]*Math.exp((rand()-.5)*.8*(1-i/steps)))).toPrecision(4);
-    const cand=evalCand(ota);
-    if(better(cand,best)) best=cand;
+  const walk=from=>{
+    for(let i=0;i<steps&&from.miss>0;i++){
+      const ota={...from.ota};
+      for(const k of keys) if(rand()<.4) ota[k]=+Math.max(range[k][0],Math.min(range[k][1],ota[k]*Math.exp((rand()-.5)*.8*(1-i/steps)))).toPrecision(4);
+      const cand=evalCand(ota,from.miss);
+      if(better(cand,from)) from=cand;
+    }
+    return from;
+  };
+  best=walk(best);
+  for(let n=0;n<4&&best.miss>0;n++){ // stuck: walk again from the best of a wide sample
+    let wide=null;
+    for(let i=0;i<300;i++){
+      const ota={...o};
+      for(const k of keys){ const lo=Math.max(range[k][0],range[k][1]/30); ota[k]=+(lo*(range[k][1]/lo)**rand()).toPrecision(4); }
+      const cand=evalCand(ota,wide?.miss);
+      if(better(cand,wide)) wide=cand;
+    }
+    wide=walk(wide);
+    if(better(wide,best)) best=wide;
   }
   return best;
 }
@@ -517,7 +539,7 @@ function icValidateLab(s){
       ![kit.section,kit.n,kit.p].every(x=>typeof x==='string'&&/^[a-zA-Z0-9_.-]{1,100}$/.test(x))||
       !['um','m'].includes(kit.units)||!['M','X'].includes(kit.prefix)||!Number.isFinite(kit.maxV)||kit.maxV<=0) throw Error('Invalid model library, model name, units or process limit.');
   }
-  const corners={...icDefaultCorners(),...s.corners},ota={...icDefaultOta(),...s.ota};
+  const corners={...icDefaultCorners(),...s.corners},ota=icSavedOta(s);
   const limits={trials:[10,10000],seed:[0,4294967295],goal:[0,100],vddTol:[0,30],tMin:[-55,25],tMax:[25,175],muScale:[0,.5],dvth:[0,.3],ageVth:[0,300],ageMu:[0,50]};
   if(!['both','process','local'].includes(corners.variation)||![corners.trials,corners.seed].every(Number.isInteger)||
     Object.entries(limits).some(([k,[a,b]])=>!Number.isFinite(corners[k])||corners[k]<a||corners[k]>b)) throw Error('Invalid PVT or trial settings.');
@@ -650,8 +672,7 @@ function icSpiceNetlist(s,circuit){
   const traces=ac?['let gain_db = db('+output+')','let phase_deg = 180/pi*ph('+output+')',circuit==='ota'?'wrdata ic-ac.txt gain_db phase_deg':'wrdata ic-wave.txt gain_db phase_deg']:
     ['let response = '+output,'wrdata ic-wave.txt response'];
   const sweep=ac?'ac dec 20 10 1g':circuit==='wire'?'tran 1p 1n':'dc Vd 0 '+s.values.vdd+' '+s.values.vdd/100;
-  const noiseCmd=circuit==='ota'?['noise v(out) Vin dec 20 10 100meg','setplot noise1','wrdata ic-noise.txt inoise_spectrum onoise_spectrum']:[];
-  return deck.replace(/\.end\s*$/,['.control','set wr_singlescale','set wr_vecnames','op',...opCmd,sweep,...traces,...noiseCmd,'quit','.endc','.end',''].join('\n'));
+  return deck.replace(/\.end\s*$/,['.control','set wr_singlescale','set wr_vecnames','op',...opCmd,sweep,...traces,'quit','.endc','.end',''].join('\n'));
 }
 // Loop gain with the feedback closed at DC, so every corner keeps a valid operating point.
 function icLoopProbe(s){ return ['folded','telescopic','telescope'].includes(s.ota.topo)?'-v(out)/v(inn)':'-v(out)/v(inp)'; }
@@ -662,11 +683,12 @@ function icOtaStbDeck(s){
   return '* Closed-loop DC-feedback AC stability (STB) testbench\n'+
     base.replace(/^Vin .*\nVref .*$/m,fb).replace(/\.end\s*$/,'.control\nset wr_singlescale\nset wr_vecnames\nop\n'+icOpCommands(base).join('\n')+'\nac dec 20 10 1g\nlet loop_t = '+icLoopProbe(s)+'\nlet gain_db = db(loop_t)\nlet phase_deg = 180/pi*ph(loop_t)\nwrdata ic-stb.txt gain_db phase_deg\nquit\n.endc\n.end\n');
 }
+// The same unity-gain loop gives the output noise that the estimate and the noise target refer to.
 function icOtaStepDeck(s){
   const base=icReferenceDeck(s,'ota'), v0=(s.values.vdd/2-0.05).toFixed(3), v1=(s.values.vdd/2+0.05).toFixed(3), s1=['folded','telescopic','telescope'].includes(s.ota.topo);
-  const stim=s1?'Vin inp 0 pulse('+v0+' '+v1+' 10n 50p 50p 1u 2u)\nVfb inn out 0':'Vin inn 0 pulse('+v0+' '+v1+' 10n 50p 50p 1u 2u)\nVfb inp out 0';
+  const stim=s1?'Vin inp 0 ac 1 pulse('+v0+' '+v1+' 10n 50p 50p 1u 2u)\nVfb inn out 0':'Vin inn 0 ac 1 pulse('+v0+' '+v1+' 10n 50p 50p 1u 2u)\nVfb inp out 0';
   return '* Unity-gain OTA large-signal step settling testbench\n'+
-    base.replace(/^Vcm .*\nVin .*\nVref .*$/m,stim).replace(/\.end\s*$/,'.control\nset wr_singlescale\nset wr_vecnames\ntran 100p 200n\nlet v_in = v('+(s1?'inp':'inn')+')\nlet v_out = v(out)\nwrdata ic-step.txt v_in v_out\nquit\n.endc\n.end\n');
+    base.replace(/^Vcm .*\nVin .*\nVref .*$/m,stim).replace(/\.end\s*$/,'.control\nset wr_singlescale\nset wr_vecnames\ntran 100p 200n\nlet v_in = v('+(s1?'inp':'inn')+')\nlet v_out = v(out)\nwrdata ic-step.txt v_in v_out\nnoise v(out) Vin dec 20 '+Math.max(1,s.ekv?.fmin||10)+' 10g\nsetplot noise1\nlet unity_noise = onoise_spectrum\nwrdata ic-noise.txt unity_noise\nquit\n.endc\n.end\n');
 }
 // What a corner sweep measures: row field -> [spec key, label, unit, sign of a better value].
 const icPvtMetrics={gain:['gainDb','DC gain','dB',1],ugf:['gbwMhz','UGF','MHz',1],pm:['pmDeg','Phase margin','°',1],power:['powerUw','Power','µW',-1]};
@@ -849,9 +871,9 @@ function icBindRun(s,btn,status,done){
         const stage='Simulated';
         sources[kind]={name:file,stage,version:(result.version||'ngspice')+' · Level 1',time:new Date().toISOString(),sha256:result.sha256,deck};
         data[kind]={...icParseTrace(result.wave),name:file,stage};
-        if(kind==='trace'){
+        if(kind==='step'){
           if(!result.noise)throw Error('Missing ic-noise.txt');
-          data.noise={...icParseTrace(result.noise),name:'ic-noise.txt',stage};
+          data.noise={...icParseTrace(result.noise),name:'ic-noise.txt (Level 1, no flicker noise)',stage};
         }
         if(kind==='stb'){
           data.op=icParseOp(result.log);
@@ -876,7 +898,7 @@ function icParseTrace(text){
     const a=rows[i];
     if(a.length!==head.length||!a.every(Number.isFinite)||(i&&a[0]<=rows[i-1][0])||(log&&a[0]<=0)) throw Error('Check numeric samples and increasing scale on line '+(i+2)+'.');
   }
-  const g=head.indexOf('gain_db'),p=head.indexOf('phase_deg'),ni=head.indexOf('inoise_spectrum');
+  const g=head.indexOf('gain_db'),p=head.indexOf('phase_deg'),ni=head.indexOf('unity_noise');
   let unity=null,pm=null,noiseVrms=null;
   if(log&&g>0){
     for(let i=1;i<rows.length;i++){
@@ -1291,7 +1313,7 @@ function icResultPanel(box,s){
         cmpRows.push(['Unity-Gain BW',icFmt(ev.gbwMhz)+' MHz',t.unity?icFmt(t.unity/1e6)+' MHz':'No crossing',t.unity?icFmt(t.unity/1e6-ev.gbwMhz)+' MHz':'—']);
         cmpRows.push(['Phase Margin',icFmt(ev.pmDeg)+'°',t.pm===null?'—':icFmt(t.pm)+'°',t.pm===null?'—':icFmt(t.pm-ev.pmDeg)+'°']);
       }
-      if(t.noiseVrms!=null) cmpRows.push(['Integrated Input Noise',icFmt(ev.noiseUv)+' µVrms',icFmt(t.noiseVrms*1e6)+' µVrms',icFmt(t.noiseVrms*1e6-ev.noiseUv)+' µVrms']);
+      if(t.noiseVrms!=null) cmpRows.push(['Integrated noise (unity gain)',icFmt(ev.noiseUv)+' µVrms',icFmt(t.noiseVrms*1e6)+' µVrms',icFmt(t.noiseVrms*1e6-ev.noiseUv)+' µVrms']);
       if(t.stepMetrics){
         cmpRows.push(['Slew Rate',icFmt(ev.srVus)+' V/µs',icFmt(t.stepMetrics.slewVus)+' V/µs',icFmt(t.stepMetrics.slewVus-ev.srVus)+' V/µs']);
         cmpRows.push(['Step Overshoot','—',icFmt(t.stepMetrics.overshootPct)+'%','—']);

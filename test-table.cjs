@@ -1598,7 +1598,7 @@ suite('IC design OTA measurement workflow',async()=>{
       return route.fulfill({json:{ok:true,file,version:'fixture',
         sha256:require('node:crypto').createHash('sha256').update(deck).digest('hex'),
         wave:file==='ic-step.txt'?'time v_in v_out\n0 0 0\n1 1 .9\n2 1 1':'frequency gain_db phase_deg\n10 60 -80\n1e8 -10 -120',
-        noise:'frequency inoise_spectrum onoise_spectrum\n10 1e-8 1e-7\n1e5 1e-9 1e-8',
+        noise:'frequency unity_noise\n10 1e-8\n1e5 1e-9',
         log:'power_uw = 350\n'+log}});
     });
     await page.click('#icSimOta');
@@ -1850,7 +1850,7 @@ suite('IC design models and workspace', async () => {
       const fDeck=icSpiceNetlist(sf,'ota'), pvtDeck=icPvtSpiceTb(s,'ota'), pdkSch=icXschemExport(s,'ota',true);
       const otaSq=icEvaluateOta({...s,deviceModel:'sq'}), otaLut=icEvaluateOta({...s,deviceModel:'lut'});
       const otaL1=icEvaluateOta({...s,ota:{...s.ota,l1:1.0}}), otaPar=icEvaluateOta({...s,ota:{...s.ota,parasitics:true}});
-      const noise=icParseTrace('frequency inoise_spectrum onoise_spectrum\n10 1e-7 1e-4\n1e6 1e-8 1e-5\n');
+      const noise=icParseTrace('frequency unity_noise\n10 1e-7\n1e6 1e-8\n');
       const op=icParseOp('@m1[id] = 4.0e-5\n@m1[gm] = 2.5e-4\n@m1[gds] = 1.0e-6\n@m1[vdsat] = 0.15\n@m1[vds] = 0.65\n');
       const aged=icApplyCorner({...s,corners:{...s.corners,ageVth:40,ageMu:10}},icLegacyCorners(s)[0]);
       const mosOk=['folded','telescope','mirror','cmos','ldo','sram','comparator','bandgap','flop','lc'].every(k=>icStudyDeck(k,icStudies[k][4],icStudies[k][7],s,'mos').includes('.model nch'));
@@ -1862,7 +1862,7 @@ suite('IC design models and workspace', async () => {
       const mil=StudioExport.buildFromIc(s,'ota_miller_mos'), milConn=StudioParts.connect(mil), milSol=StudioMath.calculate(mil,milConn);
       const pvtParsed=icParsePvt('dc_gain = 104.2\nugf = 1.4e8\nPVT TT VDD=1.8 TEMP=25\ndc_gain = 99.1\nugf = 1.1e8\nPVT SS VDD=1.62 TEMP=125\n');
       const modParsed=icParseSpiceModel('.model nfet_01v8 nmos (vth0=0.42 u0=350 toxe=4.1n)\n.model pfet_01v8 pmos (vth0=-0.46 kp=110u lambda=0.07)\n');
-      return fDeck.includes('Folded-cascode OTA') && fDeck.includes('ic-noise.txt') && fDeck.includes('OP_BEGIN') &&
+      return fDeck.includes('Folded-cascode OTA') && icOtaStepDeck(sf).includes('wrdata ic-noise.txt unity_noise') && fDeck.includes('OP_BEGIN') &&
         pvtDeck.includes('45-Corner PVT Sweep') && pvtDeck.includes('altermod nch') &&
         stb.includes('Lfb out inp 1e9') && stp.includes('Vfb inp out 0') &&
         trStep.stepMetrics && trStep.stepMetrics.overshootPct>5 && trStep.stepMetrics.slewVus>0 &&
@@ -9417,7 +9417,30 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
       const deck = icPdkSpiceTb(s, 'ota'), gf = [s.ekv.cox, s.ekv.avt, s.corners.dvth].join();
       const inc = deck.indexOf('.include "$PDK_ROOT/gf180mcuD/libs.tech/ngspice/design.ngspice"'), lib = deck.indexOf('.lib "$PDK_ROOT/gf180mcuD');
       icApplyNode(s, 'sky130');
-      return inc >= 0 && inc < lib && gf === '4.3,7.1,0.12' && s.ekv.cox === 8.5 && !icPdkSpiceTb(s, 'ota').includes('design.ngspice');
+      return inc >= 0 && inc < lib && gf === '4.3,8.6,0.12' && s.ekv.cox === 8.5 && !icPdkSpiceTb(s, 'ota').includes('design.ngspice');
+    }));
+    // Offset (3 sigma, mV): 150 foundry mismatch runs each. Noise (uVrms): foundry unity-gain noise simulation.
+    check('offset and noise estimates match the foundry simulations of the same designs', await page.evaluate(() =>
+      Object.entries({ sky130: { miller: [5.96, 139.1], folded: [11.87, 180.6], telescopic: [5.29, 105.6] },
+        gf180: { miller: [4.95, 113.9], folded: [10.07, 122.1], telescopic: [5.32, 79] } }).every(([node, rows]) =>
+        Object.entries(rows).every(([topo, [mv, uv]]) => {
+          const s = icSkyOtaPreset(); icApplyNode(s, node);
+          Object.assign(s.ota, { topo, w1: 60, l1: .6, w2: 60, l2: .6, itail: 60, i2: 60, cc: 1.5, rz: 2 });
+          const e = icEvaluateOta(s);
+          return Math.abs(e.sigVos3Mv / mv - 1) < 0.15 && Math.abs(e.noiseUv / uv - 1) < 0.1;
+        }))));
+    check('a folded OTA with a mirror slower than its crossover is not credited with the phase recovery', await page.evaluate(() => {
+      const s = icSkyOtaPreset(); s.ota.topo = 'folded';
+      Object.assign(s.ota, { itail: 175.1, i2: 22.48, w1: 300, l1: 1.036, w2: 53.7, l2: 0.5209, cl: 2 }); // foundry simulation: 33 deg
+      return icEvaluateOta(s).pmDeg < 50;
+    }));
+    check('a single PMOS uses the fitted PMOS flicker noise and mismatch', await page.evaluate(() => {
+      const s = icSkyOtaPreset(), n = icEvaluateNoiseMismatch({ ...s, polarity: 'n' }), p = icEvaluateNoiseMismatch({ ...s, polarity: 'p' });
+      return Math.abs(p.sv1fAt1 / n.sv1fAt1 - 0.55) < 1e-6 && Math.abs(p.sigVthMv / n.sigVthMv - 1.1) < 1e-6;
+    }));
+    check('a spec line sets the offset and noise limits', await page.evaluate(() => {
+      const o = t => icParseSpecPrompt(t, icDefaults()).state.ota, a = o('SKY130 Folded OTA 60 dB 8 mV offset 120 uVrms noise'), b = o('OTA 50 dB offset under 7 mV, noise <= 90 µV'), d = o('OTA 50 dB');
+      return [a.targetOffset, a.targetNoise, b.targetOffset, b.targetNoise, d.targetOffset, d.targetNoise, icSkyOtaPreset().ota.targetNoise].join() === '8,120,7,90,5,150,150';
     }));
     check('cascode bias leaves the device behind it 0.1 V past saturation, and corners keep the nominal bias', await page.evaluate(() => {
       const s = icSkyOtaPreset(); s.ota.topo = 'folded';

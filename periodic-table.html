@@ -10329,7 +10329,9 @@ const icDefaultLut = [
 ];
 function icDefaultEkv(){ return {n:1.35,ecrit:6.0,avt:4.0,abeta:1.5,gamma:0.67,kf:10,cox:8.5,fmin:10,fmax:1e7}; }
 function icDefaultCorners(){ return {active:'TT',vddTol:10,tMin:-40,tMax:125,dvth:0.06,muScale:0.15,trials:200,seed:4242,goal:95,variation:'both',ageVth:0,ageMu:0}; }
-function icDefaultOta(){ return {topo:'miller',itail:100,i2:120,w1:20,l1:0.5,w2:40,l2:0.5,cl:2.0,cc:0.8,rz:1.2,targetGbw:50,targetPm:60,targetGain:60,targetPower:500,targetOffset:5,targetNoise:100,targetHead:0.05,parasitics:false}; }
+// Designs saved before the noise limit was stored were judged against 100 µVrms, so they keep it.
+function icSavedOta(s){ return {...icDefaultOta(),targetNoise:100,...s.ota}; }
+function icDefaultOta(){ return {topo:'miller',itail:100,i2:120,w1:20,l1:0.5,w2:40,l2:0.5,cl:2.0,cc:0.8,rz:1.2,targetGbw:50,targetPm:60,targetGain:60,targetPower:500,targetOffset:5,targetNoise:150,targetHead:0.05,parasitics:false}; }
 function icDefaultEm(){ return {jmax:[1.0,1.0,1.5,1.5,3.0],ccFactor:0.15,miller:1.5,repR:250,repCin:8,ocvPct:5}; }
 function icDefaultLdo(){ return {vin:1.8,vout:1.2,iload:50,iq:40,cout:2.2,esr:150,rpass:2.0,eaGainDb:55,eaPoleKhz:200,vbe0:680,vbeTc:-2.0,nRatio:8,r2r1:11.1,eaVosMv:1.5}; }
 function icDefaultPll(){ return {fref:25,ndiv:80,icp:100,kvco:120,fbw:500,pmTgt:55,vcoPn:-115,bits:12,csamp:2.0,ron:150,tsampNs:15,capMatchPct:0.1}; }
@@ -10373,17 +10375,18 @@ function icDefaults(){
     corners:icDefaultCorners(),ota:icDefaultOta(),em:icDefaultEm(),ldo:icDefaultLdo(),pll:icDefaultPll()};
 }
 // SKY130 (01v8) and GF180 (03v3) are fitted to the foundry BSIM4 models for L = 0.5 to 1 µm, -40 to 125 °C. The others are typical textbook values.
-// Optional: n slope factor, exponent mobility, dvth corner shift, tcv threshold drop per °C (NMOS, PMOS), body threshold rise per volt of source-bulk bias, cox fF/µm², avt mV·µm, abeta %·µm.
+// Optional: n slope factor, exponent mobility, dvth corner shift, tcv threshold drop per °C (NMOS, PMOS), body threshold rise per volt of source-bulk bias, cox fF/µm², avt mV·µm, abeta %·µm,
+// gamma and kf NMOS thermal and flicker noise, ef flicker slope (NMOS, PMOS), pNoise PMOS gamma and kf relative to NMOS, pAvt the same for avt.
 const icNodePresets = {
-  sky130:{name:'SKY130 (130 nm · 1.8 V)',vdd:1.8,vtn:0.59,vtp:0.94,kn:324,kp:62,lambda:0.2,l:0.5,ecrit:4.5,jmax:1.0,n:1.65,exponent:0.9,dvth:0.035,tcv:[0.0005,0.0017],body:0.2},
-  gf180:{name:'GF180MCU (180 nm · 3.3 V)',vdd:3.3,vtn:0.63,vtp:0.70,kn:134,kp:32,lambda:0.085,l:0.5,ecrit:5.0,jmax:1.2,n:1.65,exponent:1.2,dvth:0.12,tcv:[0.001,0.0013],body:0.35,cox:4.3,avt:7.1,abeta:0.7},
+  sky130:{name:'SKY130 (130 nm · 1.8 V)',vdd:1.8,vtn:0.59,vtp:0.94,kn:324,kp:62,lambda:0.2,l:0.5,ecrit:4.5,jmax:1.0,n:1.65,exponent:0.9,dvth:0.035,tcv:[0.0005,0.0017],body:0.2,gamma:1.9,kf:2,ef:[0.84,1],pNoise:[0.5,0.55],avt:8.8,abeta:0.1,pAvt:1.1},
+  gf180:{name:'GF180MCU (180 nm · 3.3 V)',vdd:3.3,vtn:0.63,vtp:0.70,kn:134,kp:32,lambda:0.085,l:0.5,ecrit:5.0,jmax:1.2,n:1.65,exponent:1.2,dvth:0.12,tcv:[0.001,0.0013],body:0.35,cox:4.3,avt:8.6,abeta:0.7,gamma:0.76,kf:1.1,ef:[0.95,1.12],pNoise:[1,1.1],pAvt:0.93},
   n65:{name:'65 nm LP (1.2 V)',vdd:1.2,vtn:0.35,vtp:0.38,kn:450,kp:180,lambda:0.18,l:0.12,ecrit:3.2,jmax:0.8},
   n28:{name:'28 nm Bulk (0.9 V)',vdd:0.9,vtn:0.28,vtp:0.30,kn:680,kp:290,lambda:0.30,l:0.06,ecrit:2.5,jmax:0.6}
 };
 function icApplyNode(s,k){
   const n=icNodePresets[k]; if(!n) return;
   Object.assign(s.values,{vdd:n.vdd,vtn:n.vtn,vtp:n.vtp,kn:n.kn,kp:n.kp,lambda:n.lambda,l:n.l});
-  s.values.exponent=n.exponent??icFields.exponent[2]; const ekv=icDefaultEkv(); for(const k of ['n','cox','avt','abeta']) s.ekv[k]=n[k]??ekv[k]; s.corners.dvth=n.dvth??icDefaultCorners().dvth;
+  s.values.exponent=n.exponent??icFields.exponent[2]; const ekv=icDefaultEkv(); for(const k of ['n','cox','avt','abeta','gamma','kf']) s.ekv[k]=n[k]??ekv[k]; s.corners.dvth=n.dvth??icDefaultCorners().dvth;
   if(n.n) s.deviceModel='ekv'; // the fit needs weak inversion
   s.ekv.ecrit=n.ecrit; if(Array.isArray(s.em.jmax))s.em.jmax[0]=n.jmax; s.node=k; s.kit=null; s.curves=[]; s.lut=icDefaultLut.map(r=>r.slice()); s.lutSource='';
 }
@@ -10428,7 +10431,7 @@ function icSkyOtaPreset(){
   icApplyNode(s,'sky130'); s.profile = 'sky'; s.deviceModel = 'ekv';
   s.values.vdd = 1.8; s.values.temp = 25; s.values.w = 20; s.values.l = 0.5;
   s.values.current = 1.15; s.values.width = 1.0; s.values.length = 120;
-  s.ota = {topo:'miller',itail:80,i2:140,w1:24,l1:0.5,w2:48,l2:0.5,cl:2.0,cc:0.75,rz:1.1,targetGbw:50,targetPm:60,targetGain:60,targetPower:500};
+  s.ota = {...icDefaultOta(),topo:'miller',itail:80,i2:140,w1:24,l1:0.5,w2:48,l2:0.5,cl:2.0,cc:0.75,rz:1.1,targetGbw:50,targetPm:60,targetGain:60,targetPower:500};
   return icValidate(s);
 }
 function icProfile(s){ return s.profile === 'custom' ? s.custom : icProfiles[s.profile]; }
@@ -10584,6 +10587,26 @@ function icOtaHeadroom(s){
   const worst = rows.reduce((a,b)=>b[1]<a[1]?b:a);
   return [worst[1],worst[0]];
 }
+// Output noise in unity gain, µVrms. Pairs: [type, gm, w, l, ...], input pair first; each is referred to the input by (gm/gm1)².
+// The second stage and Rz of a Miller OTA matter only near crossover, where the first stage has little gain left.
+// Their noise enters after the compensation branch, so its zero does not boost them.
+function icOtaNoise(s,gbp,poles,pairs,gm2){
+  const ek = s.ekv, kt4 = 4*KB*(273.15+s.values.temp), pre = icNodePresets[s.node], [gp,kfp] = pre?.pNoise||[1,1], ef = pre?.ef||[1,1];
+  const fLo = Math.max(1,ek.fmin)/1e6, n = 120, step = Math.log(Math.max(10,100*gbp/fLo))/n;
+  let white = 0, late = 0; const slow = [0,0]; // MHz, MHz, MHz^(1-ef)
+  for(let i=0;i<n;i++){
+    const f = fLo*Math.exp((i+0.5)*step), [m,ph] = icOtaShape(poles,f), t = gbp/f*m, a = (ph-90)*Math.PI/180;
+    const df = f*step*t*t/(1+2*t*Math.cos(a)+t*t);
+    white += df; late += df*(f/gbp)**2/(1+(f/poles.fzMhz)**2); slow[0] += df/f**ef[0]; slow[1] += df/f**ef[1];
+  }
+  let v2 = gm2 ? kt4*(ek.gamma*gp/(gm2*1e-6)+s.ota.rz*1e3)*late*1e6 : 0;
+  for(const [type,gm,w,l] of pairs){
+    const p = type==='p'?1:0;
+    const th = kt4*ek.gamma*(p?gp:1)/(gm*1e-6), fl = ek.kf*1e-24*(p?kfp:1)/(ek.cox*1e-15*w*l); // V²/Hz, V² at 1 Hz
+    v2 += 2*(gm/pairs[0][1])**2*(th*white*1e6+fl*slow[p]*1e6**(1-ef[p]));
+  }
+  return Math.sqrt(v2)*1e6;
+}
 function icEvaluateOta(s){
   const o = s.ota, p = s.values, ek = s.ekv;
   const K = 273.15 + p.temp, vt = KB*K/QE;
@@ -10603,7 +10626,7 @@ function icEvaluateOta(s){
   // Charge that follows the gate: about 0.27 of the gate capacitance in the SKY130 models. Level 1 has none.
   const fq = (gm,w,l) => s.deviceModel==='sq' ? Infinity : gm / (2*Math.PI * 0.27e-3*2/3*ek.cox*w*l);
   const body = 1+(icNodePresets[s.node]?.body||0); // a source is also driven through the bulk
-  let noiseLoad = 1, av0, gbp, fp1Khz, fp2Mhz, fzMhz, fp3Mhz = Infinity, fmMhz = Infinity, fcMhz = Infinity, fq1Mhz = Infinity, fq2Mhz = Infinity, fqmMhz = Infinity, srVus, powerUw, routK;
+  let loads, stage2 = 0, av0, gbp, fp1Khz, fp2Mhz, fzMhz, fp3Mhz = Infinity, fmMhz = Infinity, fcMhz = Infinity, fq1Mhz = Infinity, fq2Mhz = Infinity, fqmMhz = Infinity, srVus, powerUw, routK;
   if(o.topo === 'folded'||o.topo==='telescopic'){
     const fold = o.topo==='folded', dev = (type,id) => {
       const w = type==='n'?o.w1:o.w2, l = type==='n'?o.l1:o.l2, beta = (type==='n'?kn:kp)*w/l;
@@ -10614,8 +10637,7 @@ function icEvaluateOta(s){
     const nIn = dev('n',id1), casc = dev('p',fold?o.i2:id1), src = dev('p',fold?o.i2+id1:id1), load = fold?dev('n',o.i2):nIn;
     const up = casc.gm*casc.ro/1000*(fold?src.ro*nIn.ro/(src.ro+nIn.ro):src.ro), down = load.gm*load.ro/1000*load.ro;
     const roCasc = up*down/(up+down); // kΩ
-    // The folded branches carry more current than the input pair, so their noise dominates.
-    if(fold) noiseLoad += (src.gm+load.gm)/gm1;
+    loads = fold ? [['p',src.gm,o.w2,o.l2,o.i2+id1],['n',load.gm,o.w1,o.l1,o.i2]] : [['p',src.gm,o.w2,o.l2,id1]];
     av0 = (gm1 * roCasc) / 1000;
     gbp = gm1 / (2*Math.PI * clEff); // MHz
     fp1Khz = (gbp * 1000) / Math.max(1, av0);
@@ -10650,6 +10672,7 @@ function icEvaluateOta(s){
     fp3Mhz = 1000*(1/c1 + 1/o.cc + 1/clEff) / (2*Math.PI * o.rz);
     const betaM = kp*o.w1/o.l1, gmM = s.deviceModel==='ekv' ? id1/Math.hypot(ek.n*vt,Math.sqrt(2*id1/betaM)/2) : Math.sqrt(2*betaM*id1);
     fmMhz = gmM / (2*Math.PI * 1e-3*(4/3*ek.cox*o.w1*o.l1 + 0.2*4*o.w1)); // two mirror gates and four overlaps
+    loads = [['p',gmM,o.w1,o.l1,id1]]; stage2 = gm2/(1+c1/o.cc)**2; // the capacitance on its gate raises its noise gain
     fq1Mhz = fq(gm1,o.w1,o.l1); fq2Mhz = fq(gm2,o.w2,o.l2); fqmMhz = fq(gmM,o.w1,o.l1);
     const rzEff = o.rz - 1000/gm2; // kΩ (rz > 1/gm2 -> LHP zero, +MHz)
     fzMhz = Math.abs(rzEff) < 1e-6 ? Infinity : 1000 / (2*Math.PI * o.cc * rzEff); // +MHz = LHP, -MHz = RHP
@@ -10663,17 +10686,21 @@ function icEvaluateOta(s){
   const poles = {fp2Mhz,fp3Mhz,fzMhz,fmMhz,fcMhz,fq1Mhz,fq2Mhz,fqmMhz};
   let lo = gbp*1e-3, hi = gbp*1e3;
   for(let i=0;i<40;i++){ const f = Math.sqrt(lo*hi); if(gbp*icOtaShape(poles,f)[0] > f) lo = f; else hi = f; }
-  const gbwMhz = Math.sqrt(lo*hi), pmDeg = 180 - Math.atan(gbwMhz*1000/fp1Khz)*180/Math.PI + icOtaShape(poles,gbwMhz)[1];
-  // 3-sigma input offset (Pelgrom) + integrated thermal/flicker noise
-  const sigVth = ek.avt / Math.sqrt(o.w1 * o.l1); // mV
-  const sigBeta = (ek.abeta / 100) / Math.sqrt(o.w1 * o.l1);
-  const sigVosMv = Math.hypot(sigVth, sigBeta * (id1 / gm1) * 1000);
-  const svTh = noiseLoad * 2 * 4 * KB * K * ek.gamma / (gm1 * 1e-6); // V²/Hz (diff pair = 2x)
-  const sv1fAt1 = 2 * (ek.kf * 1e-24) / ((ek.cox * 1e-15) * o.w1 * o.l1); // V²
-  const fMax = Math.max(1e3, gbp * 1e6 * (Math.PI/2)); // a second pole peaks the response but leaves this unchanged
-  const noiseVrms = Math.sqrt(svTh * fMax + sv1fAt1 * Math.log(Math.max(2, fMax / Math.max(1, ek.fmin))));
+  const gbwMhz = Math.sqrt(lo*hi), pmAt = f => 180 - Math.atan(f*1000/fp1Khz)*180/Math.PI + icOtaShape(poles,f)[1];
+  let pmDeg = pmAt(gbwMhz);
+  // A cascode OTA whose mirror pole falls below crossover dips in phase first. Simulation does not show
+  // the recovery this model predicts after the dip, so the margin there is the lowest phase on the way.
+  if(fcMhz<Infinity&&fmMhz<gbwMhz) for(let f=gbwMhz;f>fmMhz/2;f/=1.1) pmDeg = Math.min(pmDeg,pmAt(f));
+  // 3-sigma input offset (Pelgrom) of the input pair and its loads, each referred to the input like the noise.
+  const pairs = [['n',gm1,o.w1,o.l1,id1],...loads], pAvt = icNodePresets[s.node]?.pAvt||1;
+  const sigVosMv = Math.hypot(...pairs.flatMap(([type,gm,w,l,id]) => {
+    const k = 1/Math.sqrt(w*l);
+    return [gm/gm1*ek.avt*(type==='p'?pAvt:1)*k, ek.abeta/100*k*id/gm1*1000];
+  }));
+  // The channel charge terms hold up to crossover only; far above it they would add bandwidth that is not there.
+  const noise = () => icOtaNoise(s,gbp,{...poles,fq1Mhz:Infinity,fq2Mhz:Infinity,fqmMhz:Infinity},pairs,stage2);
   const [headMargin,headAt] = icOtaHeadroom(s);
-  return {av0,gainDb,gbwMhz,fp1Khz,...poles,pmDeg,srVus,powerUw,gm1,ro1,routK,sigVos3Mv:3*sigVosMv,noiseUv:noiseVrms*1e6,headMargin,headAt};
+  return {av0,gainDb,gbwMhz,fp1Khz,...poles,pmDeg,srVus,powerUw,gm1,ro1,routK,sigVos3Mv:3*sigVosMv,get noiseUv(){ return noise(); },headMargin,headAt}; // noise is integrated only when read
 }
 function icEvaluateNoiseMismatch(s){
   const p = s.values, ek = s.ekv;
@@ -10682,12 +10709,13 @@ function icEvaluateNoiseMismatch(s){
   const id = Math.max(1e-6, mos.results[0].value || 100);
   const gm = Math.max(1e-6, mos.results[1].value || 500); // µS
   const area = p.w * p.l;
-  const sigVthMv = ek.avt / Math.sqrt(area);
+  const pre = s.polarity==='p' ? icNodePresets[s.node] : null, [gp,kfp] = pre?.pNoise||[1,1]; // the fields hold NMOS values
+  const sigVthMv = ek.avt * (pre?.pAvt||1) / Math.sqrt(area);
   const sigBetaPct = ek.abeta / Math.sqrt(area);
   const sigVosMv = Math.hypot(sigVthMv, (sigBetaPct/100) * (id/gm) * 1000);
   const sigMirrorPct = Math.hypot(sigBetaPct, (gm/id) * (sigVthMv/1000) * 100);
-  const svTh = 4 * KB * K * ek.gamma / (gm * 1e-6); // V²/Hz
-  const sv1fAt1 = (ek.kf * 1e-24) / ((ek.cox * 1e-15) * area); // V²
+  const svTh = 4 * KB * K * ek.gamma * gp / (gm * 1e-6); // V²/Hz
+  const sv1fAt1 = (ek.kf * kfp * 1e-24) / ((ek.cox * 1e-15) * area); // V²
   const fcHz = sv1fAt1 / Math.max(1e-30, svTh);
   const fLo = Math.max(0.1, ek.fmin), fHi = Math.max(fLo*10, ek.fmax);
   const vrmsTh = Math.sqrt(svTh * (fHi - fLo));
@@ -10730,7 +10758,7 @@ function icCheckAll(s){
   const mk = (name,corner,calc,target,status,task,hint,spec)=>checks.push({name,corner,calc,target,status,task,hint,...spec});
   // Numeric form of an OTA spec: signed margin at the case that limits it.
   const spec = (key,hit,limit,unit,dir=1)=>({key,unit,dir,at:hit.c,margin:dir*(hit.r[key]-limit)});
-  const o = {...icDefaultOta(),...s.ota}, kind = icBlockKind(s);
+  const o = icSavedOta(s), kind = icBlockKind(s);
   if(kind!=='ota'){
     const block = icBlocks[kind], limits = icLimits(s,kind);
     const cases = corners.map(c=>({c,r:block.evaluate(icApplyCorner(s,c))}));
@@ -11349,7 +11377,7 @@ function renderIcNoise(box,s){
         '<label>Thermal γ<span class="ic-input"><input type="number" step="0.05" min="0.5" max="3" aria-label="Thermal noise gamma" data-ek="gamma" value="'+ek.gamma+'"><small></small></span></label>'+
         '<label>Flicker Kf<span class="ic-input"><input type="number" step="1" min="0" aria-label="Flicker noise Kf 1e-24" data-ek="kf" value="'+ek.kf+'"><small>×10⁻²⁴</small></span></label>'+
         '<label>Oxide Cox<span class="ic-input"><input type="number" step="0.5" min="0.5" aria-label="Gate oxide capacitance fF per um2" data-ek="cox" value="'+ek.cox+'"><small>fF/µm²</small></span></label>'+
-        '<label>Band fmin / fmax<span class="ic-input"><input type="number" step="10" min="0.1" aria-label="Noise fmin Hz" data-ek="fmin" value="'+ek.fmin+'" style="width:48%"><input type="number" step="100000" min="100" aria-label="Noise fmax Hz" data-ek="fmax" value="'+ek.fmax+'" style="width:48%"></span></label>'+
+        '<label>Band fmin / fmax<span class="ic-input"><input type="number" step="10" min="0.1" aria-label="Noise fmin Hz" data-ek="fmin" value="'+ek.fmin+'" style="width:48%"><input type="number" step="100000" min="100" aria-label="Noise fmax Hz" data-ek="fmax" value="'+(ek.fmax<1e5?ek.fmax:ek.fmax.toExponential())+'" style="width:48%"></span></label>'+
       '</div>'+
     '</section>'+
     '<section class="ic-box"><h3>Mismatch &amp; integrated noise results</h3>'+

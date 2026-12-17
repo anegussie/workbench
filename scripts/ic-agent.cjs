@@ -40,12 +40,15 @@ function applyPdkToDeck(deck, node, pdkRoot, corner = 'TT') {
   return result.replace(/^\* Level 1.*$/m,'* PDK '+node+' · '+section);
 }
 
+const ngspiceTimeoutMs = 60000;
 function runNgspiceDeck(ngspiceBin, dir, name, deck, extraEnv = {}) {
   const file = path.join(dir, name);
   const env = { ...process.env, ...extraEnv };
   const invoke = text => {
     fs.writeFileSync(file, trimPdkLib(text), 'utf8');
-    return execFileSync(ngspiceBin, ['-b', file], {cwd:dir,env,encoding:'utf8',stdio:['ignore','pipe','pipe'],maxBuffer:16*1024*1024,timeout:60000});
+    const run = () => execFileSync(ngspiceBin, ['-b', file], {cwd:dir,env,encoding:'utf8',stdio:['ignore','pipe','pipe'],maxBuffer:16*1024*1024,timeout:ngspiceTimeoutMs});
+    // A computer that sleeps mid-run wakes to an expired timeout, so one timeout is not yet a hang.
+    try { return run(); } catch (e) { if (e.code !== 'ETIMEDOUT') throw e; return run(); }
   };
   // Subcircuit instance names vary across libraries. Inspect the expanded
   // topology before probing; ambiguous wrappers leave the check incomplete.
