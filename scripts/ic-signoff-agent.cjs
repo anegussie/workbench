@@ -8,7 +8,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { loadIcRuntime } = require('./ic-cli.cjs');
+const { loadIcRuntime, startState } = require('./ic-cli.cjs');
 const { optimizeContinuous, resizeFromSimulation } = require('./ic-opt.cjs');
 const { findPdkRoot, applyPdkToDeck, runNgspiceDeck, measureOta, checkOta } = require('./ic-agent.cjs');
 
@@ -20,16 +20,14 @@ function findNgspice(explicit) {
 
 function runPvtSignoffAgent(opts = {}) {
   const ctx = loadIcRuntime();
-  let s = opts.node === 'sky130' ? ctx.icSkyOtaPreset() : ctx.icDefaults();
-  if (opts.node && opts.node !== 'sky130' && ctx.icNodePresets[opts.node]) ctx.icApplyNode(s, opts.node);
-  if (opts.spec) s = ctx.icParseSpecPrompt(opts.spec, s).state;
+  let { state: s, notChecked, assumed } = startState(ctx, opts);
   s = ctx.icValidate(s);
   s.ota = optimizeContinuous(ctx, s).ota;
 
   const ngspiceBin = findNgspice(opts.ngspice);
   if (!ngspiceBin) {
     const rep = ctx.icCheckAll(s);
-    return { mode: 'analytical-only', ota: s.ota, margins: ctx.icMarginRows(s, rep) };
+    return { mode: 'analytical-only', ...(notChecked.length ? { notChecked } : {}), ...(assumed.length ? { assumed } : {}), ota: s.ota, margins: ctx.icMarginRows(s, rep) };
   }
 
   const pdkRoot = findPdkRoot(opts.pdkRoot || opts['pdk-root'], s.node);
@@ -56,7 +54,7 @@ function runPvtSignoffAgent(opts = {}) {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 
-  return { mode: 'ngspice-pvt-signoff', allPass, iterations:history.length, ota:history.at(-1).ota, corners:finalCorners, history,
+  return { mode: 'ngspice-pvt-signoff', ...(notChecked.length ? { notChecked } : {}), ...(assumed.length ? { assumed } : {}), allPass, iterations:history.length, ota:history.at(-1).ota, corners:finalCorners, history,
     node:s.node, model:pdkRoot?'PDK':'Level 1', coverage:corners.length, simulator:ngspiceBin };
 }
 
@@ -65,7 +63,7 @@ if (require.main === module) {
   for (let i = 0; i < args.length; i++) {
     if (args[i].startsWith('--')) { const k = args[i].slice(2); opts[k] = args[i + 1] && !args[i + 1].startsWith('--') ? args[++i] : true; }
   }
-  console.log(JSON.stringify(runPvtSignoffAgent(opts), null, 2));
+  console.log(JSON.stringify(require('./evidence.cjs').withEvidence('run_ngspice_pvt_signoff', opts, runPvtSignoffAgent(opts)), null, 2));
 }
 
 module.exports = { runPvtSignoffAgent };

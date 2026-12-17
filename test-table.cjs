@@ -66,7 +66,10 @@ function suite(name, fn) {
 
 const results = { pass: 0, fail: 0, failures: [] };
 
+// A check passes on a truthy value. Checks that run in the page return `condition || [values]` so a failure shows
+// what was seen: an array is that failure report, never a pass.
 function check(label, ok, detail) {
+  if (Array.isArray(ok)) { detail = (detail ? detail + ' ' : '') + JSON.stringify(ok); ok = false; }
   if (ok) {
     results.pass++;
     console.log('  ok   ' + label);
@@ -1557,7 +1560,7 @@ suite('IC analog circuits and comparison', async () => {
       const sr=icEvaluateSram(icState), es=icEvaluateEsd(icState), ck=icEvaluateClockTree(icState);
       const cdc=icEvaluateCdc(icState), ir=icEvaluateIrGrid(icState), md=icSignoffReportMd(icState);
       const le=icEvaluateLogEffort(icState), tw=icEvaluateThermalWafer(icState);
-      return icState.values.vdd===0.9 && icState.values.vtn===0.28 &&
+      return icState.values.vdd===0.9 && icState.values.vtn===0.31 && icState.ekv.cox===30 && icState.ekv.n===1.66 && icState.values.exponent===1.05 &&
         document.querySelector('#ic-view').textContent.includes('Multi-L gm/ID Trade-Off') &&
         mir.parts.filter(p=>p.t==='M').length===2 && !m1.faults.length && !!StudioMath.calculate(mir,m1)?.bias &&
         cmos.parts.some(p=>p.t==='F') && !m2.faults.length && !!StudioMath.calculate(cmos,m2)?.bias &&
@@ -1872,8 +1875,11 @@ suite('IC design models and workspace', async () => {
         !milConn.faults.length && !!milSol?.bias && mil.parts.filter(p=>p.t==='M'||p.t==='F').length===7 &&
         pvtParsed.length===2 && pvtParsed[1].corner==='SS' && pvtParsed[1].ugf===110 &&
         modParsed.n.vth===0.42 && modParsed.n.k>200 && modParsed.p.vth===0.46 && Math.abs(modParsed.p.k-110)<1e-6 &&
-        mag.includes('magic::gencell sky130_fd_pr__nfet_01v8') && mag.includes('ext2spice lvs') &&
-        lvs.includes('netgen -batch lvs') && sh.includes('ngspice -b ota-stb.cir') &&
+        mag.includes('magic::gencell sky130::sky130_fd_pr__nfet_01v8 U$i w 2 l 0.5 nf 1') && mag.includes('set seq {D '+'A B B A '.repeat(6)+'D}') &&
+        mag.includes('ext2spice -o ${cell}_extracted.spice') && mag.includes('ext2spice cthresh 0') && mag.includes('ext2spice -o ${cell}_pex.spice') &&
+        (()=>{ const post=icPostLayoutDeck(icPdkSpiceTb(s,'stb'),s,'ABBA');
+          return !/^XM[12] /m.test(post) && post.includes('.include "matched_pair_abba_pex.spice"') && /^Xpair 0 inp inn d1 d2 ntail matched_pair_abba$/m.test(post) && /^XM3 /m.test(post); })() && lvs.includes('netgen -batch lvs') && lvs.includes('property errors') &&
+        (icPairSchematic(s,'ABBA').match(/^X[AB]\d+ /gm)||[]).length === 2*Math.round(s.ota.w1/2) && sh.includes('ngspice -b ota-stb.cir') &&
         pdkSch.includes('sky130_fd_pr/nfet_01v8.sym') && pdkSch.includes('nf=') &&
         otaLut.gm1!==otaSq.gm1 && otaL1.ro1>otaSq.ro1 && otaPar.pmDeg<icEvaluateOta(s).pmDeg &&
         noise.noiseVrms>0 && op.length===1 && op[0].name==='M1' && op[0].id>0 &&
@@ -1892,6 +1898,56 @@ suite('IC design models and workspace', async () => {
         brief.includes('IC Engineering Design Brief') && brief.includes('45-Corner PVT Margins') &&
         pareto.front.length>=2 && surMid.ro>surLo.ro && surMid.ro<surHi.ro;
     }));
+    // The input pair layout panel: exports follow the OTA pair, and a bridge layout run renders once per design and pattern.
+    await page.evaluate(()=>{icState=icSkyOtaPreset();icGoto('physics');renderIC();});
+    await page.waitForSelector('#icLayoutRun');
+    check('the layout panel draws the OTA input pair and offers the post-layout testbench',await page.evaluate(()=>
+      document.querySelector('#icLayoutRun').closest('section').querySelector('h3').textContent.includes('12 fingers × 2 µm')&&
+      document.querySelectorAll('svg[aria-label="Matched transistor finger array"] rect').length===1+2*12+2&&
+      !ui('icPostDl').disabled&&!ui('icLayoutRun').disabled));
+    const sims={schematic:{label:'Schematic',gainDb:67.9,gbwMhz:99.8,pmDeg:37.3,powerUw:394},
+      fingers:{label:'Layout fingers, no wiring',gainDb:69.2,gbwMhz:94,pmDeg:38.9,powerUw:392},
+      extracted:{label:'Extracted layout',gainDb:69.2,gbwMhz:92.4,pmDeg:36.4,powerUw:392}};
+    let layoutBody=null;
+    await page.route('http://127.0.0.1:8765/layout-run',route=>{
+      layoutBody=route.request().postDataJSON();
+      return route.fulfill({json:{ok:false,pattern:layoutBody.pattern,cell:'matched_pair_abba',stages:[
+        {id:'drc',status:'pass',detail:{errors:0,rules:[]}},{id:'lvs',status:'pass',detail:{match:true,detail:'Circuits match uniquely',devices:26}},
+        {id:'parasitics',status:'pass',detail:{gateFf:[14.3,14.7],drainFf:[18.9,19.4],gateMismatchPct:2.9,drainMismatchPct:2.5}},
+        {id:'post',status:'fail',detail:{sims,targets:{gainDb:60,gbwMhz:50,pmDeg:36.9,powerUw:500},layoutMisses:[{corner:'TT',vdd:1.8,temp:25,metric:'pmDeg'}],designMisses:['pmDeg'],
+          worst:{corner:'SS',vdd:1.62,temp:125,pmDeg:33.8,pmDropDeg:1.5,gbwDropPct:8.5},corners:[
+          {corner:'TT',vdd:1.8,temp:25,schematic:sims.schematic,extracted:sims.extracted,layoutMisses:['pmDeg'],misses:['pmDeg']},
+          {corner:'SS',vdd:1.62,temp:125,schematic:{gainDb:65.2,gbwMhz:77.7,pmDeg:35.1,powerUw:355},extracted:{gainDb:67.3,gbwMhz:72.3,pmDeg:33.8,powerUw:348},layoutMisses:[],misses:['pmDeg']}]}}],
+        evidence:{source:'foundry-model simulation',corners:2,says:'Simulated in ngspice with the SKY130 BSIM4 models at 2 PVT corners.'}}});
+    });
+    await page.click('#icLayoutRun');
+    await page.waitForFunction(()=>/Extracted layout/.test(ui('icLayoutResult').textContent));
+    check('a layout run sends the design, pattern and corners and shows every stage',layoutBody?.pattern==='ABBA'&&layoutBody.corners==='pvt5'&&layoutBody.state?.ota?.w1===24&&
+      await page.evaluate(()=>{const x=ui('icLayoutResult').textContent;
+        return /Magic DRCPass0 errors/.test(x)&&/Circuits match uniquely \(26 devices\)/.test(x)&&/2\.9% apart/.test(x)&&/92\.4 MHz/.test(x)&&
+          ui('icLayoutStatus').textContent==='Failed: see the stages below';}));
+    check('corners show schematic and layout side by side and mark only the target the layout breaks',await page.evaluate(()=>{
+      const rows=[...ui('icLayoutResult').querySelectorAll('table')].at(-1).querySelectorAll('tbody tr'), miss=ui('icLayoutResult').querySelectorAll('.ic-layout-miss');
+      const x=ui('icLayoutResult').textContent;
+      return rows.length===2&&rows[0].cells[0].textContent==='TT · 1.80 V · 25 °C'&&rows[1].cells[0].textContent==='SS · 1.62 V · 125 °C'&&
+        rows[1].cells[2].textContent==='77.7 → 72.3 MHz'&&miss.length===1&&miss[0].textContent==='36.4° ✗'&&
+        /Worst phase margin 33\.8° at SS \(1\.62 V, 125 °C\)/.test(x)&&/The layout misses 1 target the schematic meets/.test(x)&&/Phase margin ≥ 36\.9°/.test(x);}));
+    await page.selectOption('#icPat','ABAB');
+    check('another pattern does not show the ABBA result',await page.evaluate(()=>ui('icLayoutResult').textContent===''));
+    await page.selectOption('#icPat','ABBA');
+    check('the ABBA result comes back with its pattern',await page.evaluate(()=>/Extracted layout/.test(ui('icLayoutResult').textContent)));
+    await page.selectOption('#icLayoutCorners','full');
+    check('a 45-corner choice does not show the 5-corner result',await page.evaluate(()=>ui('icLayoutResult').textContent===''&&ui('icLayoutCorners').value==='full'));
+    await page.selectOption('#icLayoutCorners','pvt5');
+    await page.unroute('http://127.0.0.1:8765/layout-run');
+    await page.route('http://127.0.0.1:8765/layout-run',route=>route.abort());
+    await page.selectOption('#icPat','ABAB');
+    await page.click('#icLayoutRun');
+    await page.waitForFunction(()=>/Local bridge offline/.test(ui('icLayoutStatus').textContent));
+    check('an unreachable bridge says how to start it and leaves the button usable',await page.evaluate(()=>!ui('icLayoutRun').disabled&&ui('icLayoutResult').textContent===''));
+    await page.evaluate(()=>{icApplyNode(icState,'gf180');renderIC();});
+    check('other processes disable the layout run and say why',await page.evaluate(()=>ui('icLayoutRun').disabled&&ui('icLayoutCorners').disabled&&
+      document.querySelector('.ic-unsupported')?.textContent==='Layout export needs SKY130'));
     check('IC workspace ran without exceptions',!errs.length,errs.join('; '));
   }finally{await browser.close();}
 });
@@ -1904,8 +1960,29 @@ suite('CPU & Digital Processor workspace', async () => {
     check('CPU dashboard renders FO4 timing SVG and PPA metrics', await page.evaluate(() => {
       const ev = cpuEvaluate(cpuState);
       return !!document.querySelector('#cpu-view svg') &&
-        ev.fmaxMhz > 100 && ev.cpi > 1 && ev.totalAreaMm2 > 0 && ev.totalMw > 0;
+        ev.fmaxMhz > 50 && ev.cpi > 1 && ev.totalAreaMm2 > 0 && ev.totalMw > 0;
     }));
+    await page.evaluate(() => cpuGo('dashboard'));
+    // Yosys + OpenSTA on sky130_fd_sc_hd (TT, buffered, before placement) closes this core at 10.656 ns in 21.8 kGE,
+    // and the GF180 single-cycle core at 36.196 ns in 17.7 kGE (scripts/cpu-calibration.json; test-cpu checks all 12).
+    check('the default SKY130 core shows the synthesis result for its RTL and says what that rests on', await page.evaluate(() => {
+      const ev = cpuEvaluate({...cpuState, bpred: 'none'}), line = document.querySelector('#cpu-view .cpu-evidence');
+      const gf = cpuEvaluate({...cpuDefaults(), bpred: 'none', node: 'gf180', stages: 1});
+      return Math.abs(ev.critNs / 10.656 - 1) < 0.07 && Math.abs(ev.logicKge / 21.8 - 1) < 0.07 &&
+        Math.abs(gf.critNs / 36.196 - 1) < 0.07 && Math.abs(gf.logicKge / 17.7 - 1) < 0.07 &&
+        cpuState.targetMhz === 50 && ev.timingPass && line && !line.classList.contains('cpu-unchecked') &&
+        /Clock period and logic area are Yosys \+ OpenSTA results for this RTL on sky130_fd_sc_hd.*The branch predictor is not in the RTL/.test(line.textContent) &&
+        /Synthesized margin/.test(document.querySelector('#cpu-view').textContent) &&
+        /fitted to Yosys \+ OpenSTA runs/.test(cpuEvidence({...cpuState, adder: 'ripple'}).says) && line.checkVisibility() || [ev.critNs, ev.logicKge, gf.critNs, line?.textContent];
+    }));
+    const keptCpu = await page.evaluate(() => { const keep = JSON.stringify(cpuState); cpuPreset('n28'); return keep; });
+    await page.waitForSelector('#cpu-view .cpu-evidence.cpu-unchecked');
+    check('a generic process or a core without RTL is marked as not checked against synthesis', await page.evaluate(() => {
+      const line = document.querySelector('#cpu-view .cpu-evidence');
+      return line.classList.contains('cpu-unchecked') && /not checked against synthesis: 28 nm HPC \(generic\) is a generic process/.test(line.textContent) &&
+        cpuEvaluate(cpuState).timingPass && /there is no RTL for RV32IMC with 5 stages/.test(cpuEvidence({...cpuDefaults(), isa: 'RV32IMC'}).says) || [line.textContent];
+    }));
+    await page.evaluate(keep => { cpuState = cpuValidateState(JSON.parse(keep)); cpuSaveState(); renderCpu(); }, keptCpu);
     check('Cache & SRAM view computes Tag/Index/Offset and AMAT', await page.evaluate(() => {
       cpuGo('cache');
       const ev = cpuEvaluate(cpuState);
@@ -3360,7 +3437,7 @@ suite('engineering correctness and project round trip',async()=>{
     await page.waitForSelector('.project-verify',{state:'attached'});
     check('project creation and archive round trip restore the full CPU configuration',await page.evaluate(()=>{
       const restored=projectFiles.parse(JSON.stringify(projectFiles.capture())).data[cpuStateKey];
-      return projectFiles.active()&&cpuState.targetMhz===900&&cpuState.isa==='RV64GC'&&
+      return projectFiles.active()&&cpuState.targetMhz===600&&cpuState.isa==='RV64GC'&&
         restored.node==='n28'&&restored.stages===7&&restored.icacheKb===32&&restored.asm==='addi x1, x0, 7';
     }));
     await visitTab(page,'ic');
@@ -3506,7 +3583,7 @@ suite('scoped requirements, review reports and revision history',async()=>{
     await page.selectOption('[data-cmp]','pt.project.v2.phase2');
     const comparison=page.locator('[data-cmpout]');
     check('CPU revision comparison recalculates estimates from each saved configuration',
-      (await comparison.locator('tr').filter({hasText:'CPU Target clock'}).innerText()).includes('900 MHz\t900 MHz\t0 MHz')&&
+      (await comparison.locator('tr').filter({hasText:'CPU Target clock'}).innerText()).includes('600 MHz\t600 MHz\t0 MHz')&&
       (await comparison.innerText()).includes('Parameter changes · 0'));
     await page.evaluate(()=>{
       const key='pt.cpu.rtl.1.synth', baseline=JSON.parse(projectFiles.getItem(key))[0];
@@ -9444,6 +9521,30 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
         const gmId = e.gm1 / (best.ota.itail / 2); // 1/V; weak inversion allows at most about 28
         return s.deviceModel === 'ekv' && best.gap === 0 && gmId > 5 && gmId < 28;
       })));
+    check('65 nm and 28 nm gain levels off with length as in the PTM models, so 90 dB is out of reach in 28 nm', await page.evaluate(() => {
+      // PTM intrinsic gain (gm/gds at 1 uA/um) stops growing above a few Lmin: 32 nm NMOS gives about 520 at 0.3 um and 680 at 1 um.
+      const n28 = icParseSpecPrompt('28 nm Miller OTA 50 dB', icDefaults()).state, gain = L => icEvaluateOta({ ...n28, ota: { ...n28.ota, l1: L, l2: L } }).gainDb;
+      const lam = L => icLambdaAt(n28, L), sky = icSkyOtaPreset(), gf = icParseSpecPrompt('GF180 OTA 60 dB', icDefaults()).state;
+      const levels = lam(0.3) / lam(1) < 1.5 && lam(0.06) / lam(0.3) > 8 && gain(2.5) - gain(0.3) < 6;
+      // The processes fitted to foundry models keep the plain 1/L rule and the old overlap.
+      const unchanged = Math.abs(icLambdaAt(sky, 1) - sky.values.lambda * sky.values.l) < 1e-12 && Math.abs(icLambdaAt(gf, 2) - gf.values.lambda * gf.values.l / 2) < 1e-12 && icOverlap(sky) === 0.2 && icOverlap(gf) === 0.2;
+      const best = icOptimize(icParseSpecPrompt('28 nm Miller OTA 90 dB 100 MHz 60 deg 1 pF 250 uW', icDefaults()).state);
+      return levels && unchanged && best.gap > 0.05 || [lam(0.06), lam(0.3), lam(1), gain(0.3), gain(2.5), unchanged, best.gap];
+    }));
+    check('a folded cascode in 65 nm loses output resistance behind its cascodes, as PTM shows', await page.evaluate(() => {
+      const s = icParseSpecPrompt('65 nm Folded OTA 50 dB', icDefaults()).state, edge = icNodePresets.n65.edge;
+      const with_ = icEvaluateOta(s).gainDb; icNodePresets.n65.edge = 0; const without = icEvaluateOta(s).gainDb; icNodePresets.n65.edge = edge;
+      const miller = icParseSpecPrompt('65 nm Miller OTA 50 dB', icDefaults()).state, m1 = icEvaluateOta(miller).gainDb;
+      icNodePresets.n65.edge = 0; const m2 = icEvaluateOta(miller).gainDb; icNodePresets.n65.edge = edge;
+      return without - with_ > 3 && m1 === m2 || [with_, without, m1, m2];
+    }));
+    check('the margin panel says why each limit misses before it offers changes', await page.evaluate(() => {
+      icNewBlock('ota'); icGoto('dashboard');
+      Object.assign(icState.ota, { topo: 'miller', cc: 0.35, rz: 0.2 }); renderIcDashboard(document.querySelector('#ic-view'), icState);
+      const list = document.querySelector('#ic-view .ic-why'), items = [...(list?.querySelectorAll('li') || [])].map(li => li.innerText);
+      const head = list?.previousElementSibling?.textContent, next = list?.nextElementSibling?.textContent;
+      return head === 'Why it misses' && next === 'OTA change candidates' && items.some(t => /^PM at .*: At the .* MHz crossover the phase goes mostly to the output pole/.test(t)) && list.checkVisibility() || [head, next, items];
+    }));
     check('Level 1 decks carry the all-region bias of each device, and square-law decks the raw parameters', await page.evaluate(() => {
       const s = icSkyOtaPreset(); s.ota.topo = 'folded';
       const read = (x, m) => icReferenceDeck(x, 'ota').match(RegExp('^\\.model ' + m + ' \\w+ \\(level=1 vto=(\\S+) kp=(\\S+)', 'm')).slice(1).map(Number);
@@ -9635,6 +9736,28 @@ suite('branch review regressions: restore, process import, Pareto, status bar, e
         for (const p of icParetoOta(t).all) if (p.pass !== icCheckAll({ ...t, ota: p.ota }).checks.every(c => !icOtaLimits[c.key] || c.status !== 'fail')) bad.push(targets);
       }
       return bad.length === 0 || bad.length;
+    });
+    await run('every requirement in a spec line is either applied or listed as not understood', () => {
+      const read = text => { const { state: { ota, corners }, unread } = icParseSpecPrompt(text, icDefaults()); return [ota.targetGain, ota.targetGbw, ota.targetPm, ota.targetPower, ota.cl, corners.tMin, corners.tMax, unread.join(';')].join(); };
+      const d = icDefaults(), o = d.ota, rest = (g, f, p, w, c, u, t = d.corners.tMin + ',' + d.corners.tMax) => [g, f, p, w, c, t, u].join();
+      const cases = [
+        ['SKY130 Miller OTA 65 dB 40 MHz 60 deg 3 pF 350 uW -40 to 125 C', rest(65, 40, 60, 350, 3, '', '-40,125')],
+        ['OTA 61 dB \u221220 to 85\u00b0C', rest(61, o.targetGbw, o.targetPm, o.targetPower, o.cl, '', '-20,85')],
+        ['OTA 61 dB, 70 deg phase margin and 3 pF', rest(61, o.targetGbw, 70, o.targetPower, 3, '')],
+        ['80 dB PSRR, 61 dB gain', rest(61, o.targetGbw, o.targetPm, o.targetPower, o.cl, '80 dB PSRR')],
+        ['OTA 61 dB PSRR 80 dB 45 MHz', rest(61, 45, o.targetPm, o.targetPower, o.cl, 'PSRR 80 dB')],
+        ['OTA 61 dB, slew rate 20 V/us, less than half a milliwatt', rest(61, o.targetGbw, o.targetPm, o.targetPower, o.cl, 'slew rate 20 V/us;than half a mW')],
+        ['low-noise OTA 61 dB 1 GHz', rest(61, o.targetGbw, o.targetPm, o.targetPower, o.cl, '1 GHz;low-noise')],
+        ['Miller or folded OTA 61 dB', rest(61, o.targetGbw, o.targetPm, o.targetPower, o.cl, 'Miller')],
+        ['SKY130 1.8 V OTA 61 dB 0.4 milliwatts', rest(61, o.targetGbw, o.targetPm, 400, o.cl, '')]];
+      const bad = cases.filter(([text, want]) => read(text) !== want).map(([text, want]) => [text, read(text), want]);
+      return bad.length === 0 || bad;
+    });
+    await run('the spec box says what it did not understand', () => {
+      icNewBlock('ota'); icGoto('dashboard');
+      ui('icNlSpec').value = 'SKY130 Miller OTA 60 dB 40 MHz 80 dB PSRR'; ui('icNlApply').click();
+      const box = ui('icNlStatus');
+      return /Not understood, so not checked: 80 dB PSRR\./.test(box.innerText) && /Applied: Node: SKY130/.test(box.innerText) && box.checkVisibility() && icState.ota.targetGain === 60 || [box.innerHTML, icState.ota.targetGain];
     });
     await run('a power limit is read in any case, and M still means mega', () => {
       const got = ['400 UW', '400 uW', '0.4 mW', '400000 NW', '1 MW'].map(icSpecPowerUw);

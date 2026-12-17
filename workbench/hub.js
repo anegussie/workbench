@@ -1,6 +1,8 @@
 // Cross-domain hardware handoffs (CPU -> Power/PCB, Elements -> PCB/RF) and opt-in local ngspice bridge.
 const WorkbenchHub=(()=>{
   const transferKey='pt.handoffs.v1';
+  // Currents below 1 A read in mA (a small core draws well under 1 mA).
+  const amp=a=>Math.abs(a)>=1||!a?icFmt(+(+a).toPrecision(4))+' A':icFmt(+(a*1000).toPrecision(3))+' mA';
   let transferUndo=null;
   function readHandoffs(){
     try{return JSON.parse(projectFiles.getItem(transferKey))||{};}catch{return {};}
@@ -78,7 +80,7 @@ const WorkbenchHub=(()=>{
       if(result.status==='invalid') throw Error(result.message);
       const before=structuredClone(anaState), records=readHandoffs();
       const entry=handoffEntry('smps','CPU power estimate',input,
-        icFmt(vdd)+' V · '+icFmt(amps)+' A to Analog SMPS',{received:smpsInputs(smps)});
+        icFmt(vdd)+' V · '+amp(amps)+' to Analog SMPS',{received:smpsInputs(smps)});
       projectFiles.setItems({'pt.ana.v1':next,...entry});
       anaState=next;
       transferUndo={kind:'smps',before,after:JSON.stringify(next),records,applied:JSON.stringify(entry[transferKey]),project:sessionStorage.getItem('pt.active.v2')};
@@ -105,7 +107,7 @@ const WorkbenchHub=(()=>{
     try{
       board=boardValidate(next);
       const entry=handoffEntry('rail','CPU power estimate',input,
-        icFmt(clock)+' MHz · '+icFmt(vdd)+' V · '+icFmt(amps)+' A to PCB rail',
+        icFmt(clock)+' MHz · '+icFmt(vdd)+' V · '+amp(amps)+' to PCB rail',
         {destination:board.meta.id,location:rail.transferId,received:[vdd,amps]});
       if(alternative){
         boardProjects.push({id:board.meta.id,board:structuredClone(board),baseline:structuredClone(original)});
@@ -154,7 +156,7 @@ const WorkbenchHub=(()=>{
       ['Source revision',projectFiles.meta().rev,projectFiles.meta().rev+' (CPU estimate)'],
       ['Destination',kind==='smps'?'Analog SMPS':rail?'CPU estimate rail':'New PCB rail',kind==='smps'?'Analog SMPS':'CPU estimate rail'],
       ['Voltage',current?icFmt(kind==='smps'?current.voutV:current.volts)+' V':'-',icFmt(vdd)+' V'],
-      ['Current',current?icFmt(kind==='smps'?current.ioutA:current.amps)+' A':'-',icFmt(amps)+' A'],
+      ['Current',current?amp(kind==='smps'?current.ioutA:current.amps):'-',amp(amps)],
       ['Operating mode','Existing',proposedMode]
     ];
     if(kind==='smps'){

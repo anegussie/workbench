@@ -366,6 +366,9 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 #cpu-view:has(#rtStudio) .ic-title{display:none}
 #rtStudio{padding:12px;--editor-h:clamp(375px,100dvh - 340px,820px)}
 #rtStudio .ic-actions{margin:0;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.ic-unsupported{font-size:13px;color:var(--muted);align-self:center}
+.ic-box h4{font-size:14px;margin:14px 0 6px}
+.ic-layout-miss{color:var(--red)}
 #rtStudio :is(button,select){font-size:12px;margin:0;padding:6px 8px}
 #rtStudio button[hidden]{display:none}
 #rtStudio .rt-top{border-bottom:var(--edge);padding-bottom:10px}
@@ -373,7 +376,7 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 #rtStudio #rtVerify{background:var(--cyan);color:var(--bg);font-weight:700}
 .rt-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(340px,33%);gap:12px;margin:10px 0}
 .rt-split :is(aside,.rt-code){min-width:0;display:flex;flex-direction:column;gap:8px}
-#rtStudio .rt-tabs{height:37px;flex-wrap:nowrap;overflow:auto}
+#rtStudio .rt-tabs{flex-wrap:wrap;row-gap:6px}
 #rtStudio .rt-tabs button{white-space:nowrap;flex:none}
 .rt-editor{position:relative;height:var(--editor-h);border-radius:6px;border:var(--edge);background:var(--bg);overflow:hidden}
 .rt-editor:focus-within{border-color:var(--cyan)}
@@ -412,6 +415,8 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 #cpu-view .cpu-status{padding:10px 14px;background:var(--panel);border:var(--edge);border-radius:8px;margin-bottom:12px;font-size:13px}
 #cpu-view .cpu-status strong,#cpu-view output{color:var(--cyan)}
 #cpu-view [role=alert]{color:#f59e0b}
+#cpu-view .cpu-evidence{margin:0 0 10px;font-size:13px;line-height:1.45;color:var(--muted)}
+#cpu-view .cpu-unchecked{color:#f59e0b}
 #cpu-view .dg-tools{margin-bottom:10px}
 #cpu-view .dg-layout{display:flex;gap:10px;align-items:stretch}
 #cpu-view .dg-layout aside,.dg-grid{background:var(--bg2);border:var(--edge);border-radius:10px;padding:12px;min-width:0}
@@ -606,6 +611,8 @@ body:has(#cpu-view:not([style*="display: none"]) .dg-studio){overflow:hidden}
 .ic-bar label{flex:1 1 117px;min-width:0}
 .ic-bar label:first-child{flex:1.5 1 175px}
 :is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) label{display:block;color:var(--muted);font-size:12px}
+:is(#cpu-view,#rtStudio) .ic-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px 14px}
+:is(#cpu-view,#rtStudio) .ic-grid label :is(input,select){margin-top:5px}
 :is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) input:not([type=checkbox]),:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) select{width:100%;background:var(--bg);font-size:14px;padding:8px;margin-top:4px;font-variant-numeric:tabular-nums}
 :is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) select{height:36px}
 :is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) input[type=number]{min-width:0}
@@ -617,6 +624,7 @@ body:has(#cpu-view:not([style*="display: none"]) .dg-studio){overflow:hidden}
 :is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) button:hover:not(:disabled){border-color:var(--cyan)}
 .ic-layout{display:grid;grid-template-columns:minmax(315px,0.85fr) minmax(0,1.45fr);gap:12px}
 .ic-box{min-width:0}
+.ic-why{margin:6px 0 12px;padding-left:20px;display:grid;gap:5px;line-height:1.45}
 .ic-desk{container-type:inline-size;margin-bottom:14px;overflow-wrap:anywhere}
 .ic-desk summary{cursor:pointer;color:var(--muted);font-size:12px;margin:8px 0}
 .ic-desk-body{display:grid;grid-template-columns:88px minmax(0,1fr) 214px;gap:14px;align-items:start;margin:12px 0;border-block:var(--edge);padding:14px 0}
@@ -9629,49 +9637,9 @@ function renderTools(){
   v.querySelectorAll('[id$="Out"]').forEach(el => el.setAttribute('aria-live', 'polite'));
   renderSheet();
   const on = (id, handler) => document.getElementById(id).addEventListener('input', handler);
-  on('formulaIn', e => { tools.formula = e.target.value; formulaReport(); });
-  on('formulaGrams', e => { tools.grams = num(e.target.value); formulaReport(); });
   v.querySelectorAll('.chip[data-f]').forEach(c => c.addEventListener('click', () => {
     tools.formula = c.dataset.f; document.getElementById('formulaIn').value = c.dataset.f; formulaReport();
   }));
-  on('solFormula', e => { tools.solFormula = e.target.value; solutionReport(); });
-  on('solM', e => { tools.solM = num(e.target.value); solutionReport(); });
-  on('solV', e => { tools.solV = num(e.target.value); solutionReport(); });
-  document.getElementById('solVolUnit').addEventListener('change', e => { tools.solVolUnit = e.target.value; solutionReport(); });
-  on('dM1', e => { tools.dM1 = num(e.target.value); solutionReport(); });
-  on('dV1', e => { tools.dV1 = num(e.target.value); solutionReport(); });
-  on('dM2', e => { tools.dM2 = num(e.target.value); solutionReport(); });
-  on('gasFormula', e => { tools.gFormula = e.target.value; gasReport(); });
-  on('gasMass', e => { tools.gMass = num(e.target.value); gasReport(); });
-  on('gasT', e => { tools.gT = num(e.target.value); gasReport(); });
-  document.getElementById('gasTUnit').addEventListener('change', e => { tools.gTUnit = e.target.value; gasReport(); });
-  on('gasP', e => { tools.gP = num(e.target.value); gasReport(); });
-  document.getElementById('gasPUnit').addEventListener('change', e => { tools.gPUnit = e.target.value; gasReport(); });
-  document.getElementById('phaseEl').addEventListener('change', e => { tools.pEl = e.target.value; phaseReport(); });
-  on('phaseT', e => { tools.pT = num(e.target.value); phaseReport(); });
-  document.getElementById('phaseTUnit').addEventListener('change', e => { tools.pTUnit = e.target.value; phaseReport(); });
-  on('phaseP', e => { tools.pP = num(e.target.value); phaseReport(); });
-  document.getElementById('phasePUnit').addEventListener('change', e => { tools.pPUnit = e.target.value; phaseReport(); });
-  document.getElementById('heatEl').addEventListener('change', e => { tools.hEl = e.target.value; heatReport(); });
-  on('heatMass', e => { tools.hMass = num(e.target.value); heatReport(); });
-  on('heatT1', e => { tools.hT1 = num(e.target.value); heatReport(); });
-  on('heatT2', e => { tools.hT2 = num(e.target.value); heatReport(); });
-  on('heatPower', e => { tools.hPower = num(e.target.value); heatReport(); });
-  document.getElementById('heatT1Unit').addEventListener('change', e => { tools.hT1Unit = e.target.value; heatReport(); });
-  document.getElementById('heatT2Unit').addEventListener('change', e => { tools.hT2Unit = e.target.value; heatReport(); });
-  document.getElementById('actIso').addEventListener('change', e => { tools.aIso = e.target.value; activityReport(); });
-  on('actMass', e => { tools.aMass = num(e.target.value); activityReport(); });
-  on('actTime', e => { tools.aTime = num(e.target.value); activityReport(); });
-  document.getElementById('actTimeUnit').addEventListener('change', e => { tools.aTimeUnit = e.target.value; activityReport(); });
-  document.getElementById('htEl').addEventListener('change', e => { tools.htEl = e.target.value; htReport(); });
-  on('htT', e => { tools.htT = num(e.target.value); htReport(); });
-  document.getElementById('htTUnit').addEventListener('change', e => { tools.htTUnit = e.target.value; htReport(); });
-  document.getElementById('phSpecies').addEventListener('change', e => { tools.phSpecies = e.target.value; phReport(); });
-  on('phC', e => { tools.phC = num(e.target.value); phReport(); });
-  on('phBase', e => { tools.phBase = num(e.target.value); phReport(); });
-  on('pctIn', e => { tools.pct = e.target.value; percentReport(); });
-  on('cellT', e => { tools.cellT = num(e.target.value); cellReport(); });
-  on('cellQ', e => { tools.cellQ = num(e.target.value); cellReport(); });
   document.getElementById('cellCat').addEventListener('change', e => {
     const list = allHalfReactions().sort((a,b) => b.e-a.e);
     tools.cellCat = list[+e.target.value].eq; cellReport();
@@ -9688,102 +9656,18 @@ function renderTools(){
   v.querySelectorAll('.chip[data-p]').forEach(c => c.addEventListener('click', () => {
     tools.pct = c.dataset.p; document.getElementById('pctIn').value = c.dataset.p; percentReport();
   }));
-  on('alloyIn', e => { tools.alloy = e.target.value; alloyReport(); });
   v.querySelectorAll('.chip[data-a]').forEach(c => c.addEventListener('click', () => {
     tools.alloy = c.dataset.a; document.getElementById('alloyIn').value = c.dataset.a; alloyReport();
   }));
-  on('vpEl', e => { tools.vpEl = e.target.value; vpReport(); });
-  on('vpT', e => { tools.vpT = num(e.target.value); vpReport(); });
-  document.getElementById('vpTUnit').addEventListener('change', e => { tools.vpTUnit = e.target.value; vpReport(); });
-  on('galA', e => { tools.galA = e.target.value; galReport(); });
-  on('galB', e => { tools.galB = e.target.value; galReport(); });
-  on('wfzEl', e => { tools.wfzEl = e.target.value; wfzReport(); });
   on('jnR', e => { tools.jnR = num(e.target.value); jnReport(); snReport(); });
-  on('jnB', e => { tools.jnB = num(e.target.value); jnReport(); });
   const refreshJunction = () => { jnReport(); adcReport(); opaReport(); bgReport(); ssReport(); niReport(); };
-  on('jnT', e => { tools.jnT = num(e.target.value); refreshJunction(); });
-  on('tvT', e => { tools.tvT = num(e.target.value); tvReport(); });
-  on('tvI', e => { tools.tvI = num(e.target.value); tvReport(); });
-  document.getElementById('jnTUnit').addEventListener('change', e => { tools.jnTUnit = e.target.value; refreshJunction(); });
-  document.getElementById('tvTUnit').addEventListener('change', e => { tools.tvTUnit = e.target.value; tvReport(); });
-  on('snI', e => { tools.snI = num(e.target.value); snReport(); });
-  on('snB', e => { tools.snB = num(e.target.value); snReport(); });
-  on('snC', e => { tools.snC = num(e.target.value); snReport(); });
-  on('snT', e => { tools.snT = num(e.target.value); snReport(); });
-  document.getElementById('snCUnit').addEventListener('change', e => { tools.snCUnit = e.target.value; snReport(); });
-  document.getElementById('snTUnit').addEventListener('change', e => { tools.snTUnit = e.target.value; snReport(); });
-  on('subEl', e => { tools.subEl = e.target.value; subReport(); });
-  document.getElementById('subProp').addEventListener('change', e => { tools.subProp = e.target.value; subReport(); });
-  on('partM', e => { tools.partM = e.target.value; partReport(); });
-  document.getElementById('partShape').addEventListener('change', e => { tools.partShape = e.target.value; partReport(); });
-  on('pL', e => { tools.partL = num(e.target.value); partReport(); });
-  on('pW', e => { tools.partW = num(e.target.value); partReport(); });
-  on('pT', e => { tools.partT = num(e.target.value); partReport(); });
-  on('wireM', e => { tools.wireM = e.target.value; wireReport(); });
   document.getElementById('wireAwg').addEventListener('change', e => { tools.wireAwg = +e.target.value; wireReport(); });
-  on('wireL', e => { tools.wireL = num(e.target.value); wireReport(); });
-  on('wireI', e => { tools.wireI = num(e.target.value); wireReport(); });
-  on('insM', e => { tools.insM = e.target.value; insReport(); });
-  on('insD', e => { tools.insD = num(e.target.value); insReport(); });
-  on('insA', e => { tools.insA = num(e.target.value); insReport(); });
-  on('insDT', e => { tools.insDT = num(e.target.value); insReport(); });
-  on('tsA', e => { tools.tsA = e.target.value; thermalStressReport(); });
-  on('tsB', e => { tools.tsB = e.target.value; thermalStressReport(); });
-  on('tsT1', e => { tools.tsT1 = num(e.target.value); thermalStressReport(); });
-  on('tsT2', e => { tools.tsT2 = num(e.target.value); thermalStressReport(); });
-  on('tsL', e => { tools.tsL = num(e.target.value); thermalStressReport(); });
-  document.getElementById('tsMode').addEventListener('change', e => { tools.tsMode = e.target.value; thermalStressReport(); });
-  on('trM', e => { tools.trM = e.target.value; transientReport(); });
-  document.getElementById('trShape').addEventListener('change', e => { tools.trShape = e.target.value; transientReport(); });
-  on('trL', e => { tools.trL = num(e.target.value); transientReport(); });
-  on('trH', e => { tools.trH = num(e.target.value); transientReport(); });
-  on('trT1', e => { tools.trT1 = num(e.target.value); transientReport(); });
-  on('trT2', e => { tools.trT2 = num(e.target.value); transientReport(); });
   document.getElementById('trF').addEventListener('change', e => { tools.trF = +e.target.value; transientReport(); });
-  on('beamM', e => { tools.beamM = e.target.value; beamReport(); });
-  document.getElementById('beamSup').addEventListener('change', e => { tools.beamSup = e.target.value; beamReport(); });
-  on('beamL', e => { tools.beamL = num(e.target.value); beamReport(); });
-  on('beamP', e => { tools.beamP = num(e.target.value); beamReport(); });
-  document.getElementById('beamShape').addEventListener('change', e => { tools.beamShape = e.target.value; beamReport(); });
-  on('beamB', e => { tools.beamB = num(e.target.value); beamReport(); });
-  on('beamH', e => { tools.beamH = num(e.target.value); beamReport(); });
-  on('beamSF', e => { tools.beamSF = num(e.target.value); beamReport(); });
-  on('buckM', e => { tools.buckM = e.target.value; buckReport(); });
-  document.getElementById('buckEnd').addEventListener('change', e => { tools.buckEnd = e.target.value; buckReport(); });
-  on('buckL', e => { tools.buckL = num(e.target.value); buckReport(); });
-  document.getElementById('buckShape').addEventListener('change', e => { tools.buckShape = e.target.value; buckReport(); });
-  on('buckB', e => { tools.buckB = num(e.target.value); buckReport(); });
-  on('buckH', e => { tools.buckH = num(e.target.value); buckReport(); });
-  on('torsM', e => { tools.torsM = e.target.value; torsReport(); });
-  on('torsD', e => { tools.torsD = num(e.target.value); torsReport(); });
-  on('torsL', e => { tools.torsL = num(e.target.value); torsReport(); });
-  on('torsT', e => { tools.torsT = num(e.target.value); torsReport(); });
   ui('pcbOpen').onclick = boardFromTrace;
-  on('pcbW', e => { tools.pcbW = num(e.target.value); pcbReport(); });
   document.getElementById('pcbOz').addEventListener('change', e => { tools.pcbOz = +e.target.value; pcbReport(); });
-  on('pcbDT', e => { tools.pcbDT = num(e.target.value); pcbReport(); });
-  on('pcbI', e => { tools.pcbI = num(e.target.value); pcbReport(); });
-  document.getElementById('pcbWhere').addEventListener('change', e => { tools.pcbWhere = e.target.value; pcbReport(); });
-  on('rebarD', e => { tools.rebarD = num(e.target.value); rebarReport(); });
-  on('rebarCover', e => { tools.rebarCover = num(e.target.value); rebarReport(); });
-  on('rebarW', e => { tools.rebarW = num(e.target.value); rebarReport(); });
   document.getElementById('rebarFy').addEventListener('change', e => { tools.rebarFy = +e.target.value; rebarReport(); });
-  on('rebarFck', e => { tools.rebarFck = num(e.target.value); rebarReport(); });
-  on('pvM', e => { tools.pvM = e.target.value; pvReport(); });
-  on('pvD', e => { tools.pvD = num(e.target.value); pvReport(); });
-  on('pvP', e => { tools.pvP = num(e.target.value); pvReport(); });
   document.getElementById('pvE').addEventListener('change', e => { tools.pvE = +e.target.value; pvReport(); });
-  on('pvSF', e => { tools.pvSF = num(e.target.value); pvReport(); });
   on('bdType', e => { tools.bdType = e.target.value; bdRowToggle(); bdReport(); });
-  on('bdRpm', e => { tools.bdRpm = num(e.target.value); bdReport(); });
-  on('bdKw', e => { tools.bdKw = num(e.target.value); bdReport(); });
-  on('bdD1', e => { tools.bdD1 = num(e.target.value); bdReport(); });
-  on('bdD2', e => { tools.bdD2 = num(e.target.value); bdReport(); });
-  on('bdPitch', e => { tools.bdPitch = num(e.target.value); bdReport(); });
-  on('bdZ1', e => { tools.bdZ1 = num(e.target.value); bdReport(); });
-  on('bdZ2', e => { tools.bdZ2 = num(e.target.value); bdReport(); });
-  on('bdC', e => { tools.bdC = num(e.target.value); bdReport(); });
-  on('bdSF', e => { tools.bdSF = num(e.target.value); bdReport(); });
   on('fitClass', e => {
     tools.fitClass = e.target.value;
     const cls = FIT_CLASSES.find(c => c[0] === tools.fitClass);
@@ -9795,163 +9679,6 @@ function renderTools(){
     }
     fitReport();
   });
-  on('fitShaft', e => { tools.fitShaft = e.target.value; fitReport(); });
-  on('fitHub', e => { tools.fitHub = e.target.value; fitReport(); });
-  on('fitD', e => { tools.fitD = num(e.target.value); fitReport(); });
-  on('fitHubOd', e => { tools.fitHubOd = num(e.target.value); fitReport(); });
-  on('fitLen', e => { tools.fitLen = num(e.target.value); fitReport(); });
-  on('fitDelta', e => { tools.fitDelta = num(e.target.value); fitReport(); });
-  on('fitMu', e => { tools.fitMu = num(e.target.value); fitReport(); });
-  on('toothZ', e => { tools.toothZ = num(e.target.value); toothReport(); });
-  on('toothM', e => { tools.toothM = num(e.target.value); toothReport(); });
-  on('toothB', e => { tools.toothB = num(e.target.value); toothReport(); });
-  on('toothVt', e => { tools.toothVt = num(e.target.value); toothReport(); });
-  on('toothMat', e => { tools.toothMat = e.target.value; toothReport(); });
-  on('psyT', e => { tools.psyT = num(e.target.value); psychReport(); });
-  on('psyRH', e => { tools.psyRH = num(e.target.value); psychReport(); });
-  on('psyP', e => { tools.psyP = num(e.target.value); psychReport(); });
-  on('valveQ', e => { tools.valveQ = num(e.target.value); valveReport(); });
-  on('valveDp', e => { tools.valveDp = num(e.target.value); valveReport(); });
-  on('valveSG', e => { tools.valveSG = num(e.target.value); valveReport(); });
-  on('critMat', e => { tools.critMat = e.target.value; critReport(); });
-  on('critD', e => { tools.critD = num(e.target.value); critReport(); });
-  on('critL', e => { tools.critL = num(e.target.value); critReport(); });
-  on('critM', e => { tools.critM = num(e.target.value); critReport(); });
-  on('critRpm', e => { tools.critRpm = num(e.target.value); critReport(); });
-  on('boltSize', e => { tools.boltSize = e.target.value; boltReport(); });
-  on('boltClass', e => { tools.boltClass = e.target.value; boltReport(); });
-  on('boltK', e => { tools.boltK = num(e.target.value); boltReport(); });
-  on('boltPct', e => { tools.boltPct = num(e.target.value); boltReport(); });
-  on('sprM', e => { tools.sprM = e.target.value; sprReport(); });
-  on('sprD', e => { tools.sprD = num(e.target.value); sprReport(); });
-  on('sprOD', e => { tools.sprOD = num(e.target.value); sprReport(); });
-  on('sprN', e => { tools.sprN = num(e.target.value); sprReport(); });
-  on('sprF', e => { tools.sprF = num(e.target.value); sprReport(); });
-  on('skinM', e => { tools.skinM = e.target.value; skinReport(); });
-  on('skinF', e => { tools.skinF = num(e.target.value); skinReport(); });
-  document.getElementById('skinFUnit').addEventListener('change', e => { tools.skinFUnit = e.target.value; skinReport(); });
-  on('skinD', e => { tools.skinD = num(e.target.value); skinReport(); });
-  on('xrdEl', e => { tools.xrdEl = e.target.value; xrdReport(); });
-  on('xrdLambda', e => { tools.xrdLambda = num(e.target.value); xrdReport(); });
-  on('xrdH', e => { tools.xrdH = num(e.target.value); xrdReport(); });
-  on('xrdK', e => { tools.xrdK = num(e.target.value); xrdReport(); });
-  on('xrdL', e => { tools.xrdL = num(e.target.value); xrdReport(); });
-  on('rtdType', e => { tools.rtdType = e.target.value; rtdReport(); });
-  on('rtdT', e => { tools.rtdT = num(e.target.value); rtdReport(); });
-  on('rtdT0', e => { tools.rtdT0 = num(e.target.value); rtdReport(); });
-  document.getElementById('rtdTUnit').addEventListener('change', e => { tools.rtdTUnit = e.target.value; rtdReport(); });
-  on('combFuel', e => { tools.combFuel = e.target.value; combReport(); });
-  on('combEA', e => { tools.combEA = num(e.target.value); combReport(); });
-  on('combMass', e => { tools.combMass = num(e.target.value); combReport(); });
-  on('pipeFluid', e => { tools.pipeFluid = e.target.value; pipeReport(); });
-  document.getElementById('pipeRough').addEventListener('change', e => { tools.pipeRough = e.target.value; pipeReport(); });
-  on('pipeID', e => { tools.pipeID = num(e.target.value); pipeReport(); });
-  on('pipeQ', e => { tools.pipeQ = num(e.target.value); pipeReport(); });
-  on('pipeL', e => { tools.pipeL = num(e.target.value); pipeReport(); });
-  on('cylBore', e => { tools.cylBore = num(e.target.value); cylReport(); });
-  on('cylRod', e => { tools.cylRod = num(e.target.value); cylReport(); });
-  on('cylP', e => { tools.cylP = num(e.target.value); cylReport(); });
-  on('cylQ', e => { tools.cylQ = num(e.target.value); cylReport(); });
-  on('acV', e => { tools.acV = num(e.target.value); acReport(); });
-  on('acI', e => { tools.acI = num(e.target.value); acReport(); });
-  on('acPF', e => { tools.acPF = num(e.target.value); acReport(); });
-  on('acEff', e => { tools.acEff = num(e.target.value); acReport(); });
-  on('fltKVA', e => { tools.fltKVA = num(e.target.value); fltReport(); });
-  on('fltV', e => { tools.fltV = num(e.target.value); fltReport(); });
-  on('fltZ', e => { tools.fltZ = num(e.target.value); fltReport(); });
-  on('fltAIR', e => { tools.fltAIR = num(e.target.value); fltReport(); });
-  document.getElementById('brgType').addEventListener('change', e => { tools.brgType = e.target.value; brgReport(); });
-  on('brgC', e => { tools.brgC = num(e.target.value); brgReport(); });
-  on('brgFr', e => { tools.brgFr = num(e.target.value); brgReport(); });
-  on('brgRpm', e => { tools.brgRpm = num(e.target.value); brgReport(); });
-  document.getElementById('brgRel').addEventListener('change', e => { tools.brgRel = e.target.value; brgReport(); });
-  on('brgLife', e => { tools.brgLife = num(e.target.value); brgReport(); });
-  document.getElementById('ledVf').addEventListener('change', e => { tools.ledVf = e.target.value; ledReport(); });
-  on('ledVs', e => { tools.ledVs = num(e.target.value); ledReport(); });
-  on('ledIf', e => { tools.ledIf = num(e.target.value); ledReport(); });
-  on('battV', e => { tools.battV = num(e.target.value); battReport(); });
-  on('battAh', e => { tools.battAh = num(e.target.value); battReport(); });
-  on('battLoad', e => { tools.battLoad = num(e.target.value); battReport(); });
-  document.getElementById('battUnit').addEventListener('change', e => { tools.battUnit = e.target.value; battReport(); });
-  on('gearN1', e => { tools.gearN1 = num(e.target.value); gearReport(); });
-  on('gearN2', e => { tools.gearN2 = num(e.target.value); gearReport(); });
-  document.getElementById('gearMod').addEventListener('change', e => { tools.gearMod = num(e.target.value); gearReport(); });
-  on('gearRpm', e => { tools.gearRpm = num(e.target.value); gearReport(); });
-  on('motPoles', e => { tools.motPoles = num(e.target.value); motReport(); });
-  document.getElementById('motHz').addEventListener('change', e => { tools.motHz = num(e.target.value); motReport(); });
-  on('motRpm', e => { tools.motRpm = num(e.target.value); motReport(); });
-  on('motP', e => { tools.motP = num(e.target.value); motReport(); });
-  on('motV', e => { tools.motV = num(e.target.value); motReport(); });
-  on('motZ', e => { tools.motZ = num(e.target.value); motReport(); });
-  document.getElementById('motStart').addEventListener('change', e => { tools.motStart = e.target.value; motReport(); });
-  document.getElementById('motUnit').addEventListener('change', e => { tools.motUnit = e.target.value; motReport(); });
-  on('pumpN1', e => { tools.pumpN1 = num(e.target.value); pumpReport(); });
-  on('pumpQ1', e => { tools.pumpQ1 = num(e.target.value); pumpReport(); });
-  on('pumpH1', e => { tools.pumpH1 = num(e.target.value); pumpReport(); });
-  on('pumpN2', e => { tools.pumpN2 = num(e.target.value); pumpReport(); });
-  on('hxThIn', e => { tools.hxThIn = num(e.target.value); hxReport(); });
-  on('hxThOut', e => { tools.hxThOut = num(e.target.value); hxReport(); });
-  on('hxTcIn', e => { tools.hxTcIn = num(e.target.value); hxReport(); });
-  on('hxTcOut', e => { tools.hxTcOut = num(e.target.value); hxReport(); });
-  on('hxQ', e => { tools.hxQ = num(e.target.value); hxReport(); });
-  on('hxU', e => { tools.hxU = num(e.target.value); hxReport(); });
-  document.getElementById('orifFluid').addEventListener('change', e => { tools.orifFluid = e.target.value; orifReport(); });
-  document.getElementById('orifCd').addEventListener('change', e => { tools.orifCd = e.target.value; orifReport(); });
-  on('orifD', e => { tools.orifD = num(e.target.value); orifReport(); });
-  on('orifDP', e => { tools.orifDP = num(e.target.value); orifReport(); });
-  on('loopLo', e => { tools.loopLo = num(e.target.value); loopReport(); });
-  on('loopHi', e => { tools.loopHi = num(e.target.value); loopReport(); });
-  on('loopMa', e => { tools.loopMa = num(e.target.value); loopReport(); });
-  document.getElementById('opaMode').addEventListener('change', e => { tools.opaMode = e.target.value; opaReport(); });
-  on('opaR1', e => { tools.opaR1 = num(e.target.value); opaReport(); });
-  on('opaR2', e => { tools.opaR2 = num(e.target.value); opaReport(); });
-  on('opaBw', e => { tools.opaBw = num(e.target.value); opaReport(); });
-  on('rcR', e => { tools.rcR = num(e.target.value); rcReport(); });
-  on('rcC', e => { tools.rcC = num(e.target.value); rcReport(); });
-  document.getElementById('rcCUnit').addEventListener('change', e => { tools.rcCUnit = e.target.value; rcReport(); });
-  document.getElementById('rcType').addEventListener('change', e => { tools.rcType = e.target.value; rcReport(); });
-  document.getElementById('rcCascade').addEventListener('change', e => { tools.rcCascade = e.target.value; rcReport(); });
-  on('rcAt', e => { tools.rcAt = num(e.target.value); rcReport(); });
-  on('rtTr', e => { tools.rtTr = num(e.target.value); rtReport(); });
-  document.getElementById('rtTrUnit').addEventListener('change', e => { tools.rtTrUnit = e.target.value; rtReport(); });
-  on('rtR', e => { tools.rtR = num(e.target.value); rtReport(); });
-  document.getElementById('bgEl').addEventListener('change', e => { tools.bgEl = e.target.value; bgReport(); });
-  on('bgN', e => { tools.bgN = num(e.target.value); bgReport(); });
-  document.getElementById('cpA').addEventListener('change', e => { tools.cpA = e.target.value; cpReport(); });
-  document.getElementById('cpB').addEventListener('change', e => { tools.cpB = e.target.value; cpReport(); });
-  on('subN', e => { tools.subN = num(e.target.value); ssReport(); });
-  document.getElementById('niEl').addEventListener('change', e => { tools.niEl = e.target.value; niReport(); });
-  on('weldLeg', e => { tools.weldLeg = num(e.target.value); weldReport(); });
-  on('weldLen', e => { tools.weldLen = num(e.target.value); weldReport(); });
-  on('weldF', e => { tools.weldF = num(e.target.value); weldReport(); });
-  document.getElementById('weldElec').addEventListener('change', e => { tools.weldElec = e.target.value; weldReport(); });
-  on('keyD', e => { tools.keyD = num(e.target.value); keyReport(); });
-  on('keyW', e => { tools.keyW = num(e.target.value); keyReport(); });
-  on('keyH', e => { tools.keyH = num(e.target.value); keyReport(); });
-  on('keyL', e => { tools.keyL = num(e.target.value); keyReport(); });
-  on('keyT', e => { tools.keyT = num(e.target.value); keyReport(); });
-  on('keyTau', e => { tools.keyTau = num(e.target.value); keyReport(); });
-  on('keySig', e => { tools.keySig = num(e.target.value); keyReport(); });
-  on('manB', e => { tools.manB = num(e.target.value); manningReport(); });
-  on('manY', e => { tools.manY = num(e.target.value); manningReport(); });
-  on('manZ', e => { tools.manZ = num(e.target.value); manningReport(); });
-  on('manS', e => { tools.manS = num(e.target.value); manningReport(); });
-  document.getElementById('manShape').addEventListener('change', e => { tools.manShape = e.target.value; manningReport(); });
-  document.getElementById('manN').addEventListener('change', e => { tools.manN = e.target.value; manningReport(); });
-  on('weirL', e => { tools.weirL = num(e.target.value); weirReport(); });
-  on('weirH', e => { tools.weirH = num(e.target.value); weirReport(); });
-  on('weirTheta', e => { tools.weirTheta = num(e.target.value); weirReport(); });
-  document.getElementById('weirType').addEventListener('change', e => { tools.weirType = e.target.value; weirReport(); });
-  on('whD', e => { tools.whD = num(e.target.value); whReport(); });
-  on('whE', e => { tools.whE = num(e.target.value); whReport(); });
-  on('whV', e => { tools.whV = num(e.target.value); whReport(); });
-  on('whDV', e => { tools.whDV = num(e.target.value); whReport(); });
-  document.getElementById('whFluid').addEventListener('change', e => { tools.whFluid = e.target.value; whReport(); });
-  document.getElementById('whPipe').addEventListener('change', e => { tools.whPipe = e.target.value; whReport(); });
-  on('hsP', e => { tools.hsP = num(e.target.value); hsReport(); });
-  on('hsTa', e => { tools.hsTa = num(e.target.value); hsReport(); });
-  on('hsTj', e => { tools.hsTj = num(e.target.value); hsReport(); });
-  on('hsRth', e => { tools.hsRth = num(e.target.value); hsReport(); });
   document.getElementById('hsMode').addEventListener('change', e => {
     tools.hsMode = e.target.value;
     const size = e.target.value !== 'check';
@@ -9959,117 +9686,23 @@ function renderTools(){
     document.getElementById('hsRowC').style.display = size ? 'none' : '';
     hsReport();
   });
-  on('t55R1', e => { tools.t55R1 = num(e.target.value); t55Report(); });
-  on('t55R2', e => { tools.t55R2 = num(e.target.value); t55Report(); });
-  on('t55C', e => { tools.t55C = num(e.target.value); t55Report(); });
-  document.getElementById('t55CUnit').addEventListener('change', e => { tools.t55CUnit = e.target.value; t55Report(); });
-  on('sgGF', e => { tools.sgGF = num(e.target.value); sgReport(); });
-  on('sgEps', e => { tools.sgEps = num(e.target.value); sgReport(); });
-  on('sgVex', e => { tools.sgVex = num(e.target.value); sgReport(); });
-  document.getElementById('sgBridge').addEventListener('change', e => { tools.sgBridge = e.target.value; sgReport(); });
   ['ceC','ceMn','ceCr','ceMo','ceV','ceNi','ceCu'].forEach(id => on(id, e => { tools[id] = num(e.target.value); ceReport(); }));
   ['vdVin','vdR1','vdR2','vdLoad'].forEach(id => on(id, e => { tools[id] = num(e.target.value); vdivReport(); }));
   ['znVin','znVz','znIl','znIz'].forEach(id => on(id, e => { tools[id] = num(e.target.value); znrReport(); }));
   ['i2cVcc','i2cCbus','i2cTr'].forEach(id => on(id, e => { tools[id] = num(e.target.value); i2cReport(); }));
   ['smIl','smVr','smC'].forEach(id => on(id, e => { tools[id] = num(e.target.value); smcapReport(); }));
-  document.getElementById('smMode').addEventListener('change', e => { tools.smMode = e.target.value; smcapReport(); });
-  document.getElementById('smF').addEventListener('change', e => { tools.smF = e.target.value; smcapReport(); });
-  document.getElementById('smWave').addEventListener('change', e => { tools.smWave = e.target.value; smcapReport(); });
   ['lcL','lcC','lcR'].forEach(id => on(id, e => { tools[id] = num(e.target.value); lcrestReport(); }));
-  document.getElementById('lcLUnit').addEventListener('change', e => { tools.lcLUnit = e.target.value; lcrestReport(); });
-  document.getElementById('lcCUnit').addEventListener('change', e => { tools.lcCUnit = e.target.value; lcrestReport(); });
   ['bcVin','bcVout','bcIout','bcFsw','bcL'].forEach(id => on(id, e => { tools[id] = num(e.target.value); buckcReport(); }));
   ['pfcP','pfcPf1','pfcPf2'].forEach(id => on(id, e => { tools[id] = num(e.target.value); pfcReport(); }));
   ['shImax','shVs'].forEach(id => on(id, e => { tools[id] = num(e.target.value); shuntReport(); }));
   ['adcVref','adcBits'].forEach(id => on(id, e => { tools[id] = num(e.target.value); adcReport(); }));
   ['adcRs','adcBw','adcFin','adcTj'].forEach(id => on(id, e => { tools[id] = num(e.target.value); adcReport(); }));
-  on('adcOsR', e => { tools.adcOsR = num(e.target.value); adcReport(); });
   ['cdI','cdL','cdVsys','cdPct'].forEach(id => on(id, e => { tools[id] = num(e.target.value); cdropReport(); }));
-  document.getElementById('cdLenUnit').addEventListener('change', e => { tools.cdLenUnit = e.target.value; cdropReport(); });
-  document.getElementById('cdMetal').addEventListener('change', e => { tools.cdMetal = e.target.value; cdropReport(); });
-  on('wslI', e => { tools.wslI = num(e.target.value); wslReport(); });
-  on('wslT', e => { tools.wslT = num(e.target.value); wslReport(); });
-  document.getElementById('wslMetal').addEventListener('change', e => { tools.wslMetal = e.target.value; wslReport(); });
-  document.getElementById('wslInsl').addEventListener('change', e => { tools.wslInsl = e.target.value; wslReport(); });
-  on('earU0', e => { tools.earU0 = num(e.target.value); earthReport(); });
-  on('earRating', e => { tools.earRating = num(e.target.value); earthReport(); });
-  document.getElementById('earType').addEventListener('change', e => { tools.earType = e.target.value; earthReport(); });
-  on('earZs', e => { tools.earZs = num(e.target.value); earthReport(); });
-  on('rodRho', e => { tools.rodRho = num(e.target.value); rodReport(); });
-  on('rodL', e => { tools.rodL = num(e.target.value); rodReport(); });
-  on('rodD', e => { tools.rodD = num(e.target.value); rodReport(); });
-  on('tfNp', e => { tools.tfNp = num(e.target.value); tfReport(); });
-  on('tfNs', e => { tools.tfNs = num(e.target.value); tfReport(); });
-  on('tfVp', e => { tools.tfVp = num(e.target.value); tfReport(); });
-  on('tfZs', e => { tools.tfZs = num(e.target.value); tfReport(); });
-  on('tfCore', e => { tools.tfCore = num(e.target.value); tfReport(); });
   document.getElementById('tfF').addEventListener('change', e => { tools.tfF = +e.target.value; tfReport(); });
-  on('cpeC', e => { tools.cpeC = num(e.target.value); cpeReport(); });
-  on('cpeV', e => { tools.cpeV = num(e.target.value); cpeReport(); });
-  on('cpeR', e => { tools.cpeR = num(e.target.value); cpeReport(); });
-  on('cpeT', e => { tools.cpeT = num(e.target.value); cpeReport(); });
-  on('mfV', e => { tools.mfV = num(e.target.value); mfReport(); });
-  on('mfI', e => { tools.mfI = num(e.target.value); mfReport(); });
-  on('mfTr', e => { tools.mfTr = num(e.target.value); mfReport(); });
-  on('mfTf', e => { tools.mfTf = num(e.target.value); mfReport(); });
-  on('mfF', e => { tools.mfF = num(e.target.value); mfReport(); });
-  on('mfQg', e => { tools.mfQg = num(e.target.value); mfReport(); });
-  on('mfVg', e => { tools.mfVg = num(e.target.value); mfReport(); });
-  on('mfRds', e => { tools.mfRds = num(e.target.value); mfReport(); });
-  document.getElementById('mfPkg').addEventListener('change', e => { tools.mfPkg = e.target.value; mfReport(); });
-  on('stVcc', e => { tools.stVcc = num(e.target.value); stReport(); });
-  on('stR1', e => { tools.stR1 = num(e.target.value); stReport(); });
-  on('stR2', e => { tools.stR2 = num(e.target.value); stReport(); });
-  on('stVoh', e => { tools.stVoh = num(e.target.value); stReport(); });
-  on('stVol', e => { tools.stVol = num(e.target.value); stReport(); });
-  document.getElementById('ntcMode').addEventListener('change', e => { tools.ntcMode = e.target.value; ntcReport(); });
-  on('ntcB', e => { tools.ntcB = num(e.target.value); ntcReport(); });
-  on('ntcR25', e => { tools.ntcR25 = num(e.target.value); ntcReport(); });
-  on('ntcV', e => { tools.ntcV = num(e.target.value); ntcReport(); });
-  on('ntcPu', e => { tools.ntcPu = num(e.target.value); ntcReport(); });
-  on('ntcT', e => { tools.ntcT = num(e.target.value); ntcReport(); });
-  on('ntcVout', e => { tools.ntcVout = num(e.target.value); ntcReport(); });
-  on('pkS', e => { tools.pkS = num(e.target.value); packReport(); });
-  on('pkP', e => { tools.pkP = num(e.target.value); packReport(); });
-  on('pkV', e => { tools.pkV = num(e.target.value); packReport(); });
-  on('pkAh', e => { tools.pkAh = num(e.target.value); packReport(); });
-  on('pkLoad', e => { tools.pkLoad = num(e.target.value); packReport(); });
   on('rbBands', e => { tools.rbBands = e.target.value; rbBuildBands(); rbReport(); });
   rbBuildBands();
-  on('fsI', e => { tools.fsI = num(e.target.value); fsReport(); });
-  on('fsV', e => { tools.fsV = num(e.target.value); fsReport(); });
-  on('fsAmb', e => { tools.fsAmb = num(e.target.value); fsReport(); });
-  document.getElementById('fsType').addEventListener('change', e => { tools.fsType = e.target.value; fsReport(); });
-  on('fsInrush', e => { tools.fsInrush = num(e.target.value); fsReport(); });
-  on('fsDur', e => { tools.fsDur = num(e.target.value); fsReport(); });
-  on('coordS', e => { tools.coordS = num(e.target.value); coordReport(); });
-  on('coordFuse', e => { tools.coordFuse = num(e.target.value); coordReport(); });
-  document.getElementById('coordMetal').addEventListener('change', e => { tools.coordMetal = e.target.value; coordReport(); });
-  document.getElementById('coordInsl').addEventListener('change', e => { tools.coordInsl = e.target.value; coordReport(); });
-  document.getElementById('coordType').addEventListener('change', e => { tools.coordType = e.target.value; coordReport(); });
-  on('tradeR', e => { tools.tradeR = num(e.target.value); tradeReport(); });
-  on('tradeL', e => { tools.tradeL = num(e.target.value); tradeReport(); });
-  document.getElementById('tradeLUnit').addEventListener('change', e => { tools.tradeLUnit = e.target.value; tradeReport(); });
-  document.getElementById('tradeRef').addEventListener('change', e => { tools.tradeRef = e.target.value; tradeReport(); });
-  on('lsVlo', e => { tools.lsVlo = num(e.target.value); lsReport(); });
-  on('lsVhi', e => { tools.lsVhi = num(e.target.value); lsReport(); });
-  on('lsCbus', e => { tools.lsCbus = num(e.target.value); lsReport(); });
-  on('lsF', e => { tools.lsF = num(e.target.value); lsReport(); });
-  on('boVin', e => { tools.boVin = num(e.target.value); boReport(); });
-  on('boVout', e => { tools.boVout = num(e.target.value); boReport(); });
-  on('boIout', e => { tools.boIout = num(e.target.value); boReport(); });
-  on('boFsw', e => { tools.boFsw = num(e.target.value); boReport(); });
-  on('boL', e => { tools.boL = num(e.target.value); boReport(); });
-  on('boEff', e => { tools.boEff = num(e.target.value); boReport(); });
-  on('awgG', e => { tools.awgG = num(e.target.value); awgReport(); });
-  on('awgLen', e => { tools.awgLen = num(e.target.value); awgReport(); });
-  document.getElementById('awgIns').addEventListener('change', e => { tools.awgIns = e.target.value; awgReport(); });
-  on('awgAmb', e => { tools.awgAmb = num(e.target.value); awgReport(); });
-  on('awgBund', e => { tools.awgBund = num(e.target.value); awgReport(); });
   document.querySelectorAll('#tools-view .chips .chip[data-l]').forEach(c => c.addEventListener('click', () => { tools.xrdLambda = parseFloat(c.dataset.l); const i = document.getElementById('xrdLambda'); if(i) i.value = c.dataset.l; xrdReport(); }));
   document.querySelectorAll('#tools-view .chips .chip[data-fuel]').forEach(c => c.addEventListener('click', () => { tools.combFuel = c.dataset.fuel; const i = document.getElementById('combFuel'); if(i) i.value = c.dataset.fuel; combReport(); }));
-  on('unitVal', e => { tools.uValue = num(e.target.value); unitReport(); });
-  document.getElementById('unitFrom').addEventListener('change', e => { tools.uFrom = e.target.value; unitReport(); });
   document.getElementById('unitGroup').addEventListener('change', e => {
     tools.uGroup = e.target.value;
     document.getElementById('unitFrom').innerHTML = Object.keys(UNITS[tools.uGroup].u).map(u => '<option value="'+u+'">'+u+'</option>').join('');
@@ -10082,6 +9715,109 @@ function renderTools(){
   on('selYoung', e => { tools.sel.minYoung = e.target.value; selectorReport(); });
   on('selTc', e => { tools.sel.minTc = e.target.value; selectorReport(); });
   document.getElementById('selSort').addEventListener('change', e => { tools.sel.sort = e.target.value; selectorReport(); });
+  // Inputs that store one value in tools and refresh one report: 'id' stores the number in tools[id] on input,
+  // 'id>field' stores it in tools[field], a leading $ stores the text instead of a number, and a leading @ listens
+  // for change (selects) instead of input.
+  const inputs = [
+    [formulaReport, '$formulaIn>formula', 'formulaGrams>grams'],
+    [solutionReport, '$solFormula', 'solM', 'solV', 'dM1', 'dV1', 'dM2', '@$solVolUnit'],
+    [gasReport, '$gasFormula>gFormula', 'gasMass>gMass', 'gasT>gT', 'gasP>gP', '@$gasTUnit>gTUnit',
+      '@$gasPUnit>gPUnit'],
+    [phaseReport, 'phaseT>pT', 'phaseP>pP', '@$phaseEl>pEl', '@$phaseTUnit>pTUnit', '@$phasePUnit>pPUnit'],
+    [heatReport, 'heatMass>hMass', 'heatT1>hT1', 'heatT2>hT2', 'heatPower>hPower', '@$heatEl>hEl',
+      '@$heatT1Unit>hT1Unit', '@$heatT2Unit>hT2Unit'],
+    [activityReport, 'actMass>aMass', 'actTime>aTime', '@$actIso>aIso', '@$actTimeUnit>aTimeUnit'],
+    [htReport, 'htT', '@$htEl', '@$htTUnit'],
+    [phReport, 'phC', 'phBase', '@$phSpecies'],
+    [percentReport, '$pctIn>pct'],
+    [cellReport, 'cellT', 'cellQ'],
+    [alloyReport, '$alloyIn>alloy'],
+    [vpReport, '$vpEl', 'vpT', '@$vpTUnit'],
+    [galReport, '$galA', '$galB'],
+    [wfzReport, '$wfzEl'],
+    [jnReport, 'jnB'],
+    [refreshJunction, 'jnT', '@$jnTUnit'],
+    [tvReport, 'tvT', 'tvI', '@$tvTUnit'],
+    [snReport, 'snI', 'snB', 'snC', 'snT', '@$snCUnit', '@$snTUnit'],
+    [subReport, '$subEl', '@$subProp'],
+    [partReport, '$partM', 'pL>partL', 'pW>partW', 'pT>partT', '@$partShape'],
+    [wireReport, '$wireM', 'wireL', 'wireI'],
+    [insReport, '$insM', 'insD', 'insA', 'insDT'],
+    [thermalStressReport, '$tsA', '$tsB', 'tsT1', 'tsT2', 'tsL', '@$tsMode'],
+    [transientReport, '$trM', 'trL', 'trH', 'trT1', 'trT2', '@$trShape'],
+    [beamReport, '$beamM', 'beamL', 'beamP', 'beamB', 'beamH', 'beamSF', '@$beamSup', '@$beamShape'],
+    [buckReport, '$buckM', 'buckL', 'buckB', 'buckH', '@$buckEnd', '@$buckShape'],
+    [torsReport, '$torsM', 'torsD', 'torsL', 'torsT'],
+    [pcbReport, 'pcbW', 'pcbDT', 'pcbI', '@$pcbWhere'],
+    [rebarReport, 'rebarD', 'rebarCover', 'rebarW', 'rebarFck'],
+    [pvReport, '$pvM', 'pvD', 'pvP', 'pvSF'],
+    [bdReport, 'bdRpm', 'bdKw', 'bdD1', 'bdD2', 'bdPitch', 'bdZ1', 'bdZ2', 'bdC', 'bdSF'],
+    [fitReport, '$fitShaft', '$fitHub', 'fitD', 'fitHubOd', 'fitLen', 'fitDelta', 'fitMu'],
+    [toothReport, 'toothZ', 'toothM', 'toothB', 'toothVt', '$toothMat'],
+    [psychReport, 'psyT', 'psyRH', 'psyP'],
+    [valveReport, 'valveQ', 'valveDp', 'valveSG'],
+    [critReport, '$critMat', 'critD', 'critL', 'critM', 'critRpm'],
+    [boltReport, '$boltSize', '$boltClass', 'boltK', 'boltPct'],
+    [sprReport, '$sprM', 'sprD', 'sprOD', 'sprN', 'sprF'],
+    [skinReport, '$skinM', 'skinF', 'skinD', '@$skinFUnit'],
+    [xrdReport, '$xrdEl', 'xrdLambda', 'xrdH', 'xrdK', 'xrdL'],
+    [rtdReport, '$rtdType', 'rtdT', 'rtdT0', '@$rtdTUnit'],
+    [combReport, '$combFuel', 'combEA', 'combMass'],
+    [pipeReport, '$pipeFluid', 'pipeID', 'pipeQ', 'pipeL', '@$pipeRough'],
+    [cylReport, 'cylBore', 'cylRod', 'cylP', 'cylQ'],
+    [acReport, 'acV', 'acI', 'acPF', 'acEff'],
+    [fltReport, 'fltKVA', 'fltV', 'fltZ', 'fltAIR'],
+    [brgReport, 'brgC', 'brgFr', 'brgRpm', 'brgLife', '@$brgType', '@$brgRel'],
+    [ledReport, 'ledVs', 'ledIf', '@$ledVf'],
+    [battReport, 'battV', 'battAh', 'battLoad', '@$battUnit'],
+    [gearReport, 'gearN1', 'gearN2', 'gearRpm', '@gearMod'],
+    [motReport, 'motPoles', 'motRpm', 'motP', 'motV', 'motZ', '@motHz', '@$motStart', '@$motUnit'],
+    [pumpReport, 'pumpN1', 'pumpQ1', 'pumpH1', 'pumpN2'],
+    [hxReport, 'hxThIn', 'hxThOut', 'hxTcIn', 'hxTcOut', 'hxQ', 'hxU'],
+    [orifReport, 'orifD', 'orifDP', '@$orifFluid', '@$orifCd'],
+    [loopReport, 'loopLo', 'loopHi', 'loopMa'],
+    [opaReport, 'opaR1', 'opaR2', 'opaBw', '@$opaMode'],
+    [rcReport, 'rcR', 'rcC', 'rcAt', '@$rcCUnit', '@$rcType', '@$rcCascade'],
+    [rtReport, 'rtTr', 'rtR', '@$rtTrUnit'],
+    [bgReport, 'bgN', '@$bgEl'],
+    [ssReport, 'subN'],
+    [weldReport, 'weldLeg', 'weldLen', 'weldF', '@$weldElec'],
+    [keyReport, 'keyD', 'keyW', 'keyH', 'keyL', 'keyT', 'keyTau', 'keySig'],
+    [manningReport, 'manB', 'manY', 'manZ', 'manS', '@$manShape', '@$manN'],
+    [weirReport, 'weirL', 'weirH', 'weirTheta', '@$weirType'],
+    [whReport, 'whD', 'whE', 'whV', 'whDV', '@$whFluid', '@$whPipe'],
+    [hsReport, 'hsP', 'hsTa', 'hsTj', 'hsRth'],
+    [t55Report, 't55R1', 't55R2', 't55C', '@$t55CUnit'],
+    [sgReport, 'sgGF', 'sgEps', 'sgVex', '@$sgBridge'],
+    [adcReport, 'adcOsR'],
+    [wslReport, 'wslI', 'wslT', '@$wslMetal', '@$wslInsl'],
+    [earthReport, 'earU0', 'earRating', 'earZs', '@$earType'],
+    [rodReport, 'rodRho', 'rodL', 'rodD'],
+    [tfReport, 'tfNp', 'tfNs', 'tfVp', 'tfZs', 'tfCore'],
+    [cpeReport, 'cpeC', 'cpeV', 'cpeR', 'cpeT'],
+    [mfReport, 'mfV', 'mfI', 'mfTr', 'mfTf', 'mfF', 'mfQg', 'mfVg', 'mfRds', '@$mfPkg'],
+    [stReport, 'stVcc', 'stR1', 'stR2', 'stVoh', 'stVol'],
+    [ntcReport, 'ntcB', 'ntcR25', 'ntcV', 'ntcPu', 'ntcT', 'ntcVout', '@$ntcMode'],
+    [packReport, 'pkS', 'pkP', 'pkV', 'pkAh', 'pkLoad'],
+    [fsReport, 'fsI', 'fsV', 'fsAmb', 'fsInrush', 'fsDur', '@$fsType'],
+    [coordReport, 'coordS', 'coordFuse', '@$coordMetal', '@$coordInsl', '@$coordType'],
+    [tradeReport, 'tradeR', 'tradeL', '@$tradeLUnit', '@$tradeRef'],
+    [lsReport, 'lsVlo', 'lsVhi', 'lsCbus', 'lsF'],
+    [boReport, 'boVin', 'boVout', 'boIout', 'boFsw', 'boL', 'boEff'],
+    [awgReport, 'awgG', 'awgLen', 'awgAmb', 'awgBund', '@$awgIns'],
+    [unitReport, 'unitVal>uValue', '@$unitFrom>uFrom'],
+    [cpReport, '@$cpA', '@$cpB'],
+    [niReport, '@$niEl'],
+    [smcapReport, '@$smMode', '@$smF', '@$smWave'],
+    [lcrestReport, '@$lcLUnit', '@$lcCUnit'],
+    [cdropReport, '@$cdLenUnit', '@$cdMetal']
+  ];
+  for (const [report, ...specs] of inputs) for (const spec of specs) {
+    const change = spec[0] === '@', text = spec[+change] === '$', [id, field = id] = spec.slice(change + text).split('>');
+    document.getElementById(id).addEventListener(change ? 'change' : 'input', e => {
+      tools[field] = text ? e.target.value : num(e.target.value); report();
+    });
+  }
   formulaReport(); solutionReport(); gasReport(); phaseReport(); selectorReport();
   heatReport(); activityReport(); htReport(); phReport(); percentReport(); alloyReport(); unitReport(); cellReport(
 );
@@ -10380,15 +10116,27 @@ function icDefaults(){
     deviceModel:'sq',ekv:icDefaultEkv(),lut:icDefaultLut.map(r=>r.slice()),
     corners:icDefaultCorners(),ota:icDefaultOta(),em:icDefaultEm(),ldo:icDefaultLdo(),pll:icDefaultPll()};
 }
-// SKY130 (01v8) and GF180 (03v3) are fitted to the foundry BSIM4 models for L = 0.5 to 1 µm, -40 to 125 °C. The others are typical textbook values.
-// Optional: n slope factor, exponent mobility, dvth corner shift, tcv threshold drop per °C (NMOS, PMOS), body threshold rise per volt of source-bulk bias, cox fF/µm², avt mV·µm, abeta %·µm,
-// gamma and kf NMOS thermal and flicker noise, ef flicker slope (NMOS, PMOS), pNoise PMOS gamma and kf relative to NMOS, pAvt the same for avt.
+// SKY130 (01v8) and GF180 (03v3) are fitted to the foundry BSIM4 models for L = 0.5 to 1 µm, -40 to 125 °C.
+// 65 nm and 28 nm are fitted to the PTM predictive BSIM4 models at 27 °C, not to a foundry: 65 nm to PTM 65 nm, and 28 nm to
+// PTM 32 nm HP with its threshold lowered 0.19 V, standing in for a low-threshold device, from -40 to 125 °C. PTM has no process
+// corners, mismatch or noise data, so those stay typical values.
+// Optional: n slope factor, exponent mobility, dvth corner shift, tcv threshold drop per °C (NMOS, PMOS; a fit may make it negative), body threshold rise per volt of source-bulk bias, cox fF/µm², avt mV·µm, abeta %·µm,
+// gamma and kf NMOS thermal and flicker noise, ef flicker slope (NMOS, PMOS), pNoise PMOS gamma and kf relative to NMOS, pAvt the same for avt,
+// lamExp and lamFloor how lambda falls with length (icLambdaAt), cov gate overlap fF/µm, edge the output-resistance loss near saturation (V).
 const icNodePresets = {
   sky130:{name:'SKY130 (130 nm · 1.8 V)',vdd:1.8,vtn:0.59,vtp:0.94,kn:324,kp:62,lambda:0.2,l:0.5,ecrit:4.5,jmax:1.0,n:1.65,exponent:0.9,dvth:0.035,tcv:[0.0005,0.0017],body:0.2,gamma:1.9,kf:2,ef:[0.84,1],pNoise:[0.5,0.55],avt:8.8,abeta:0.1,pAvt:1.1},
   gf180:{name:'GF180MCU (180 nm · 3.3 V)',vdd:3.3,vtn:0.63,vtp:0.70,kn:134,kp:32,lambda:0.085,l:0.5,ecrit:5.0,jmax:1.2,n:1.65,exponent:1.2,dvth:0.12,tcv:[0.001,0.0013],body:0.35,cox:4.3,avt:8.6,abeta:0.7,gamma:0.76,kf:1.1,ef:[0.95,1.12],pNoise:[1,1.1],pAvt:0.93},
-  n65:{name:'65 nm LP (1.2 V)',vdd:1.2,vtn:0.35,vtp:0.38,kn:450,kp:180,lambda:0.18,l:0.12,ecrit:3.2,jmax:0.8,n:1.4},
-  n28:{name:'28 nm Bulk (0.9 V)',vdd:0.9,vtn:0.28,vtp:0.30,kn:680,kp:290,lambda:0.30,l:0.06,ecrit:2.5,jmax:0.6,n:1.45}
+  n65:{name:'65 nm LP (1.2 V · PTM fit)',vdd:1.2,vtn:0.413,vtp:0.352,kn:526,kp:53,lambda:0.304,l:0.12,ecrit:3.2,jmax:0.8,n:1.7,exponent:2.15,tcv:[-0.0002,0],lamExp:2.1,lamFloor:0.029,cox:20,cov:0.4,edge:0.15},
+  n28:{name:'28 nm Bulk (0.9 V · low-Vt PTM fit)',vdd:0.9,vtn:0.31,vtp:0.302,kn:615,kp:142,lambda:0.502,l:0.06,ecrit:2.5,jmax:0.6,n:1.66,exponent:1.05,tcv:[-0.0005,-0.00035],lamExp:2.3,lamFloor:0.032,cox:30,cov:0.4,edge:0.15}
 };
+// Channel-length modulation at length L (1/V). It falls as 1/L by default; a process can set how fast it falls (lamExp)
+// and the floor it settles to (lamFloor), because in short-channel devices the gain stops growing above a few Lmin.
+function icLambdaAt(s,L){
+  const p=s.values, n=icNodePresets[s.node]||{}, floor=n.lamFloor||0, k=n.lamExp||1;
+  return (p.lambda-floor)*(p.l/Math.max(0.05,L))**k+floor;
+}
+// Gate overlap and fringe capacitance per µm of width at each edge (fF/µm).
+function icOverlap(s){ return icNodePresets[s.node]?.cov||0.2; }
 function icApplyNode(s,k){
   const n=icNodePresets[k]; if(!n) return;
   Object.assign(s.values,{vdd:n.vdd,vtn:n.vtn,vtp:n.vtp,kn:n.kn,kp:n.kp,lambda:n.lambda,l:n.l});
@@ -10401,7 +10149,7 @@ function icGmIdChartSvg(s){
   const nSl=s.ekv?.n||1.35, vt=0.02585*((v.temp+273.15)/298.15), kEff=(s.polarity==='p'?v.kp:v.kn)*1e-6;
   const cox=8.5e-3; // ~8.5 fF/um^2 illustrative Cox
   const curves=lens.map(L=>{
-    const lam=v.lambda*(0.5/Math.max(0.05,L));
+    const lam=icLambdaAt(s,L);
     const pts=gids.map(g=>{
       const vov=Math.max(0.02,2/Math.max(1,g)-nSl*vt*0.4);
       const gmRo=g/Math.max(0.005,lam);
@@ -10650,7 +10398,7 @@ function icEvaluateOta(s){
   const id1 = o.itail/2; // µA per input branch
   const beta1 = kn * o.w1 / o.l1;
   const ov1 = Math.sqrt(2*id1/beta1);
-  const lam1 = p.lambda * (p.l / Math.max(0.05, o.l1)), lam2 = p.lambda * (p.l / Math.max(0.05, o.l2));
+  const lam1 = icLambdaAt(s,o.l1), lam2 = icLambdaAt(s,o.l2);
   const lut1 = s.deviceModel==='lut' && typeof icLutDevice==='function' ? icLutDevice(s,'n',id1,o.w1,o.l1) : null;
   const gm1 = lut1 ? lut1.gm : s.deviceModel==='ekv'
     ? id1 / Math.sqrt((ek.n*vt)**2 + (ov1/2)**2)
@@ -10662,6 +10410,7 @@ function icEvaluateOta(s){
   // Charge that follows the gate: about 0.27 of the gate capacitance in the SKY130 models. Level 1 has none.
   const fq = (gm,w,l) => s.deviceModel==='sq' ? Infinity : gm / (2*Math.PI * 0.27e-3*2/3*ek.cox*w*l);
   const body = 1+(icNodePresets[s.node]?.body||0); // a source is also driven through the bulk
+  const cov = icOverlap(s); // fF per µm of width at each gate edge
   let loads, stage2, av0, gbp, fp1Khz, fp2Mhz, fzMhz, fp3Mhz = Infinity, fmMhz = Infinity, fcMhz = Infinity, fq1Mhz = Infinity, fq2Mhz = Infinity, fqmMhz = Infinity, srVus, powerUw, routK;
   if(o.topo === 'folded'||o.topo==='telescopic'){
     const fold = o.topo==='folded', dev = (type,id) => {
@@ -10671,7 +10420,11 @@ function icEvaluateOta(s){
     };
     // Looking up and down from the output: cascode gain times the resistance at its source.
     const nIn = dev('n',id1), casc = dev('p',fold?o.i2:id1), src = dev('p',fold?o.i2+id1:id1), load = fold?dev('n',o.i2):nIn;
-    const up = casc.gm*casc.ro/1000*(fold?src.ro*nIn.ro/(src.ro+nIn.ro):src.ro), down = load.gm*load.ro/1000*load.ro;
+    // A device behind a cascode sits just above saturation, where short-channel devices keep only part of their
+    // output resistance. A process with an edge voltage loses it as 1 - exp(-(VDS - VDSAT)/edge).
+    const edge = icNodePresets[s.node]?.edge, keep = (type,id) => edge ? Math.max(0.02,-Math.expm1(-Math.max(0,icOtaLift(s,type,id,type==='n'?1:2)-icOtaBias(s,type,id,type==='n'?1:2).sat)/edge)) : 1;
+    const srcRo = src.ro*keep('p',fold?o.i2+id1:id1), bottomRo = load.ro*keep('n',fold?o.i2:id1);
+    const up = casc.gm*casc.ro/1000*(fold?srcRo*nIn.ro/(srcRo+nIn.ro):srcRo), down = load.gm*load.ro/1000*bottomRo;
     const roCasc = up*down/(up+down); // kΩ
     loads = fold ? [['p',src.gm,o.w2,o.l2,o.i2+id1],['n',load.gm,o.w1,o.l1,o.i2]] : [['p',src.gm,o.w2,o.l2,id1]];
     av0 = (gm1 * roCasc) / 1000;
@@ -10679,12 +10432,12 @@ function icEvaluateOta(s){
     fp1Khz = (gbp * 1000) / Math.max(1, av0);
     // Second pole at the source of the signal cascode, and the pole of the cascoded mirror (pF, MHz).
     const gate = (w,l) => 2/3*ek.cox*w*l;
-    const cp = 1e-3*(fold ? gate(o.w2,o.l2)+0.2*(o.w1+2*o.w2) : gate(o.w1,o.l1)+0.2*2*o.w1) + (o.parasitics ? 0.003*(o.w1+o.w2) : 0);
+    const cp = 1e-3*(fold ? gate(o.w2,o.l2)+cov*(o.w1+2*o.w2) : gate(o.w1,o.l1)+cov*2*o.w1) + (o.parasitics ? 0.003*(o.w1+o.w2) : 0);
     fp2Mhz = (s.deviceModel==='sq'?1:body)*(fold?casc:nIn).gm / (2*Math.PI * cp);
     const mir = fold ? [load,o.w1,o.l1] : [src,o.w2,o.l2];
     fq1Mhz = fq(gm1,o.w1,o.l1); fqmMhz = fq(mir[0].gm,mir[1],mir[2]); // for cascodes this charge is already in the source-node poles
     const ft = c => mir[0].gm / (2*Math.PI * 1e-3*c);
-    fmMhz = ft(2*gate(mir[1],mir[2]) + 0.2*4*mir[1]); fcMhz = ft(gate(mir[1],mir[2]) + 0.2*3*mir[1]);
+    fmMhz = ft(2*gate(mir[1],mir[2]) + cov*4*mir[1]); fcMhz = ft(gate(mir[1],mir[2]) + cov*3*mir[1]);
     fzMhz = Infinity;
     srVus = o.itail / clEff;
     powerUw = p.vdd * (o.itail + (o.topo==='folded'?2*o.i2:0));
@@ -10703,11 +10456,11 @@ function icEvaluateOta(s){
     gbp = gm1 / (2*Math.PI * o.cc);
     fp1Khz = (gbp * 1000) / Math.max(1, av0);
     // Gate of M5 plus the overlaps on that node (pF). It slows the second pole and, with Rz, adds a third.
-    const c1 = 1e-3*(2/3*ek.cox*o.w2*o.l2 + 0.2*(2*o.w1+o.w2));
+    const c1 = 1e-3*(2/3*ek.cox*o.w2*o.l2 + cov*(2*o.w1+o.w2));
     fp2Mhz = gm2*o.cc / (2*Math.PI * (c1*o.cc + c1*clEff + o.cc*clEff));
     fp3Mhz = 1000*(1/c1 + 1/o.cc + 1/clEff) / (2*Math.PI * o.rz);
     const betaM = kp*o.w1/o.l1, gmM = s.deviceModel==='ekv' ? id1/Math.hypot(ek.n*vt,Math.sqrt(2*id1/betaM)/2) : Math.sqrt(2*betaM*id1);
-    fmMhz = gmM / (2*Math.PI * 1e-3*(4/3*ek.cox*o.w1*o.l1 + 0.2*4*o.w1)); // two mirror gates and four overlaps
+    fmMhz = gmM / (2*Math.PI * 1e-3*(4/3*ek.cox*o.w1*o.l1 + cov*4*o.w1)); // two mirror gates and four overlaps
     loads = [['p',gmM,o.w1,o.l1,id1]]; stage2 = {gm1,gm2,gm6:gm1*2*o.i2/o.itail,c1,cc:o.cc,cl:clEff,rz:o.rz};
     fq1Mhz = fq(gm1,o.w1,o.l1); fq2Mhz = fq(gm2,o.w2,o.l2); fqmMhz = fq(gmM,o.w1,o.l1);
     const rzEff = o.rz - 1000/gm2; // kΩ (rz > 1/gm2 -> LHP zero, +MHz)
@@ -10843,9 +10596,9 @@ function icCheckAll(s){
 function icReferenceDeck(s,circuit){
   const p = s.values, o = s.ota, st = icProfile(s), lay = s.layer-1;
   // Lambda follows each OTA length as in icEvaluateOta. The Miller mirror is PMOS at L1, so it needs its own model.
-  const lam = l => circuit==='ota' ? +(p.lambda*p.l/Math.max(0.05,l)).toPrecision(4) : p.lambda;
+  const lam = l => circuit==='ota' ? +icLambdaAt(s,l).toPrecision(4) : p.lambda;
   // Without tox, level 1 assumes a 100 nm oxide and all but loses the gate capacitance.
-  const caps = ' cgso=2e-10 cgdo=2e-10 tox='+(3.453e-8/s.ekv.cox).toPrecision(4)+')\n';
+  const cov = +(icOverlap(s)*1e-9).toPrecision(4), caps = ' cgso='+cov+' cgdo='+cov+' tox='+(3.453e-8/s.ekv.cox).toPrecision(4)+')\n';
   // Level 1 has no weak inversion, so its gm runs away at low current. With the EKV model each OTA device
   // gets the kp and vto that give Level 1 the EKV gm, VGS and saturation voltage at that device's bias current.
   const fit = circuit==='ota' && s.deviceModel==='ekv';
@@ -11453,8 +11206,8 @@ function renderIcNoise(box,s){
       '</div>'+svg+
     '</section></div>'+
     (function(){
-      const lay=icLayoutPlan(s);
-      return '<section class="ic-box" style="margin-top:10px"><h3>Finger / Multiplier &amp; Common-Centroid Layout Planner</h3>'+
+      const lay=icLayoutPlan(s,s.ota.w1,s.ota.l1), pair=icPairPlan(s);
+      return '<section class="ic-box" style="margin-top:10px"><h3>Input pair M1/M2 fingers &amp; common-centroid layout</h3>'+
         '<div class="ic-fields">'+
           '<label>Target finger Wf<span class="ic-input"><input type="number" step="0.5" min="0.2" max="50" data-lay="wf" value="'+lay.wfTgt+'"><small>µm</small></span></label>'+
           '<label>Poly Rsh<span class="ic-input"><input type="number" step="1" min="1" max="200" data-lay="rsh" value="'+lay.rsh+'"><small>Ω/□</small></span></label>'+
@@ -11463,7 +11216,7 @@ function renderIcNoise(box,s){
           '<div class="pb-kpi"><small>Gate Resistance Rg</small><strong>'+icFmt(lay.rgOhm)+' Ω</strong></div>'+
           '<div class="pb-kpi"><small>AD / AS (per device)</small><strong>'+icFmt(lay.adUm2)+' µm²</strong></div>'+
           '<div class="pb-kpi"><small>PD / PS (per device)</small><strong>'+icFmt(lay.pdUm)+' µm</strong></div>'+
-          '<div class="pb-kpi"><small>Common-Centroid Grid</small><strong style="font-size:12px">'+lay.pattern+'</strong></div>'+
+          '<div class="pb-kpi"><small>Common-centroid order</small><strong>'+icPairOrder(pair)+'</strong></div>'+
         '</div><small style="display:block;margin-top:4px;color:var(--muted)">SPICE instance params: <code>nf='+lay.nf+' ad='+lay.adUm2.toFixed(2)+'p as='+lay.adUm2.toFixed(2)+'p pd='+lay.pdUm.toFixed(2)+'u ps='+lay.pdUm.toFixed(2)+'u</code></small></section>'+
         (function(){
           const pa=icPassiveArea(s);
@@ -11498,13 +11251,18 @@ function icPassiveArea(s){
   const indD=85*Math.pow(Math.max(0.2,p.lNh),0.45), indQ=Math.max(4,14-0.35*p.lNh);
   return {mimFf:dens,lNh:p.lNh,ccPf,csPf,ccSide,csSide,botPf,indD,indQ};
 }
-function icLayoutPlan(s){
-  const lay=s.lay||(s.lay={wf:2,rsh:10}), W=s.values.w, L=Math.max(0.05,s.values.l);
+// The pair order in short form, e.g. D · ABBA × 6 · D.
+function icPairOrder(pair){
+  const core=pair.seq.slice(1,-1).join(''), unit=core.slice(0,4), n=core.length/4;
+  return 'D · '+(Number.isInteger(n)&&n>1&&unit.repeat(n)===core?unit+' × '+n:core)+' · D';
+}
+// Finger plan for one device, the shared device by default. The matched pair passes the OTA input pair's W and L.
+function icLayoutPlan(s,W=s.values.w,L0=s.values.l){
+  const lay=s.lay||(s.lay={wf:2,rsh:10}), L=Math.max(0.05,L0);
   const nf=Math.max(1,Math.round(W/Math.max(0.2,lay.wf))), wf=W/nf;
   const rgOhm=lay.rsh*wf/(12*nf*L);
   const diffLen=0.45, adUm2=wf*diffLen*Math.ceil(nf/2), pdUm=(2*wf+2*diffLen)*Math.ceil(nf/2);
-  const pattern=nf>=4?'D A B B A D / D B A A B D':'D A B B A D';
-  return {wfTgt:lay.wf,rsh:lay.rsh,nf,wf,rgOhm,adUm2,pdUm,pattern};
+  return {wfTgt:lay.wf,rsh:lay.rsh,nf,wf,rgOhm,adUm2,pdUm};
 }
 
 // ─── CMOS Transistor-Level IC Schematic Engine & xschem (.sch) Exporter ───
@@ -13490,7 +13248,7 @@ function drawSweep(metric,{prefix,task,fields,model,baseline,index,views,evaluat
    Field schema: label, unit, initial value, minimum, maximum, integer.
    Stack gaps and fabrication rules are stored in mm. User geometry displays in mm or mil. */
 const boardFields = {
-  volts:['Rail voltage','V',3.3,0.01,1000], amps:['Load current','A',2,0.001,1000],
+  volts:['Rail voltage','V',3.3,0.01,1000], amps:['Load current','A',2,1e-6,1000],
   eff:['Efficiency','%',90,1,100], inputV:['Input bus','V',12,0.01,1000],
   temp:['Copper temp.','°C',20,-100,250], rise:['Allowed rise','°C',10,2,100],
   width:['Trace width','mm',0.8,0.005,200], length:['Total path','mm',100,0.01,1e5],

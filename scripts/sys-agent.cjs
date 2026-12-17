@@ -4,17 +4,20 @@
 'use strict';
 
 const { runCommand } = require('./ic-cli.cjs');
-const { synthesizeCircuit } = require('./studio-ai.cjs');
+const { synthesizeCircuit, unusedNumbers } = require('./studio-ai.cjs');
 
 function codesignSystem(spec = '12-bit 48 kS/s sensor node, 6 kHz AAF, 50 ohm FR-4, 2.45 GHz patch') {
   const t = String(spec).toLowerCase();
-  const num = (re, scale = 1) => { const m = t.match(re); return m ? +m[1] * scale : null; };
+  const used = [], num = (re, scale = 1) => { const m = t.match(re); if (m) used.push(m[0]); return m ? +m[1] * scale : null; };
 
-  const bits = num(/(\d+)\s*-?\s*bit/) || 12;
-  const fsHz = num(/(\d+(?:\.\d+)?)\s*ms\/s/, 1e6) || num(/(\d+(?:\.\d+)?)\s*ks\/s/, 1e3) || 48000;
-  const fpHz = num(/(\d+(?:\.\d+)?)\s*khz\s*(?:aaf|lpf|filter)/, 1e3) || Math.round(fsHz / 8);
-  const rfGhz = num(/(\d+(?:\.\d+)?)\s*ghz/) || 2.45;
-  const zTarget = num(/(\d+(?:\.\d+)?)\s*(?:ohm|Ω)/) || 50;
+  const assumed = [], assume = (name, value) => { assumed.push(`${name}: ${value}`); return value; };
+  const bits = num(/(\d+)\s*-?\s*bit/) ?? assume('ADC resolution, bits', 12);
+  const fsHz = num(/(\d+(?:\.\d+)?)\s*ms\/s/, 1e6) ?? num(/(\d+(?:\.\d+)?)\s*ks\/s/, 1e3) ?? assume('sample rate, Hz', 48000);
+  const fpHz = num(/(\d+(?:\.\d+)?)\s*khz\s*(?:aaf|lpf|filter)/, 1e3) ?? assume('filter cutoff, Hz', Math.round(fsHz / 8));
+  const rfGhz = num(/(\d+(?:\.\d+)?)\s*ghz/) ?? assume('antenna frequency, GHz', 2.45);
+  const zTarget = num(/(\d+(?:\.\d+)?)\s*(?:ohm|Ω)/) ?? assume('trace impedance, ohm', 50);
+
+  const notChecked = unusedNumbers(t, [...used, /\bfr-?4\b/]);
 
   // 1. Analog / ADC budget
   const snrIdealDb = 6.02 * bits + 1.76;
@@ -53,7 +56,7 @@ function codesignSystem(spec = '12-bit 48 kS/s sensor node, 6 kHz AAF, 50 ohm FR
   ];
 
   return {
-    spec,
+    spec, ...(notChecked.length ? { notChecked } : {}), ...(assumed.length ? { assumed } : {}),
     allChecksPass: checks.every(c => c.pass),
     adc: { bits, fsHz, nyquistHz, snrIdealDb: +snrIdealDb.toFixed(1), lsbMv: +lsbMv.toFixed(3), quantizationNoiseUv: noiseBudgetUv },
     icAfe: { targetSpec: icSpec, pass45: ota.gap === 0, powerUw: +ota.powerUw.toFixed(1), ota: ota.ota },
@@ -67,7 +70,7 @@ function codesignSystem(spec = '12-bit 48 kS/s sensor node, 6 kHz AAF, 50 ohm FR
 if (require.main === module) {
   const i = process.argv.indexOf('--spec');
   const spec = i >= 0 ? process.argv[i + 1] : '12-bit 48 kS/s sensor node, 6 kHz AAF, 50 ohm FR-4, 2.45 GHz patch';
-  console.log(JSON.stringify(codesignSystem(spec), null, 2));
+  console.log(JSON.stringify(require('./evidence.cjs').withEvidence('codesign_system', {}, codesignSystem(spec)), null, 2));
 }
 
 module.exports = { codesignSystem };

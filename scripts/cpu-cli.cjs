@@ -11,7 +11,7 @@ const assert = require('node:assert/strict');
 function loadCpu() {
   const code = ['cpuisa','cpurtl','cpulab','digital','cpu'].map(name =>
     fs.readFileSync(path.join(__dirname,'..','workbench',name+'.js'),'utf8')).join('\n');
-  return vm.runInNewContext(code + '\n({Digital,cpuRtl,cpuCompare,cpuElf,cpuSnapshot,cpuVcd,cpuExecutable,cpuCacheTrace,cpuDefaults,cpuNodes,cpuOps,cpuSimPrograms,cpuCreateSim,cpuStepSim,cpuHex,cpuExportCode,cpuAssemble,cpuDecode,cpuRunConfig,cpuPinConfig,cpuApplyPinConfig})');
+  return vm.runInNewContext(code + '\n({Digital,cpuRtl,cpuEvaluate,cpuEvidence,cpuSynthesized,cpuIsas,cpuCompare,cpuElf,cpuSnapshot,cpuVcd,cpuExecutable,cpuCacheTrace,cpuDefaults,cpuNodes,cpuOps,cpuSimPrograms,cpuCreateSim,cpuStepSim,cpuHex,cpuExportCode,cpuAssemble,cpuDecode,cpuRunConfig,cpuPinConfig,cpuApplyPinConfig})');
 }
 const cpu = loadCpu();
 
@@ -29,7 +29,7 @@ function simulate(s,waves=[],pcs=[]) {
     waves.push(cpu.cpuSnapshot(model));
     if (!model.commit) continue;
     pcs.push(model.commit.pc);
-    cpu.cpuStepSim(reference);
+    do cpu.cpuStepSim(reference); while (!reference.commit && !reference.done); // a divide holds for cycles
     const c = model.commit, r = reference.commit;
     for (const key of ['pc','word','rd','val','trap'])
       assert.equal(c[key],r[key],key+' mismatch on cycle '+model.cycle);
@@ -166,7 +166,11 @@ function main() {
       const lib=path.join(cwd,'cells.lib');
       fs.copyFileSync(a.liberty,lib);
       try {
-        run('yosys',['-p','read_verilog -sv rv32i_core.sv; synth -top rv32i_core -flatten -noabc; dfflibmap -liberty cells.lib; abc -liberty cells.lib; clean; stat -liberty cells.lib; write_verilog -noattr mapped.v'],'mapping.log');
+        run('yosys',['-p','read_verilog -sv rv32i_core.sv; synth -top rv32i_core -flatten -noabc; dfflibmap -liberty cells.lib; abc -liberty cells.lib; clean; stat -liberty cells.lib; write_verilog -noattr -noexpr mapped.v'],'mapping.log');
+        // Buffer high-fanout nets as placement would, so timing is not dominated by single weak drivers.
+        const {libertyPins,bufferFanout}=require('./eda-flow.cjs');
+        const fo=bufferFanout(fs.readFileSync(path.join(cwd,'mapped.v'),'utf8'),libertyPins(fs.readFileSync(lib,'utf8')));
+        if (fo.buffers) { write('mapped.v',fo.netlist); report.fanoutBuffers={count:fo.buffers,nets:fo.nets,cell:fo.cell}; }
         write('timing.tcl',[
           'read_liberty cells.lib','read_verilog mapped.v','link_design rv32i_core','set_cmd_units -time ns',
           'read_sdc rv32i_core.sdc','check_setup','report_checks -path_delay min_max','report_worst_slack -max','exit'

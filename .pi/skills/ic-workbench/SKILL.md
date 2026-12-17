@@ -1,37 +1,53 @@
 ---
 name: ic-workbench
-description: Verified IC, Analog, PCB, RF, and Materials engineering calculations, 45-corner PVT sign-off, closed-loop ngspice optimization, Schematic Studio synthesis, and log diagnostics for this repository.
+description: Checked chip design, analog, PCB, RF and materials numbers from this repository's workbench - OTA sizing and explanation over 45 PVT corners, ngspice sign-off, SPICE export, circuit synthesis, system co-design, element and interconnect data, and simulator log diagnosis.
 ---
 
-# IC & Hardware Engineering Workbench Skill
+# IC & Hardware Engineering Workbench
 
-Use the repository's verified deterministic tools instead of hand-estimating circuit or physics equations.
+Use the workbench tools instead of working circuit or physics equations by hand. The tools are loaded by `.pi/extensions/ic-workbench.ts` from `scripts/tools.cjs`, the same list the MCP server (`scripts/ic-mcp.cjs`) and `scripts/local-agent.cjs` use. Each tool is the shared tool name with an `ic_` prefix.
 
-## Native Tools (loaded by `.pi/extensions/ic-workbench.ts`)
+## Tools
 
-- `ic_optimize_ota` — Optimize 8 continuous OTA variables across 45 PVT corners (`TT/FF/SS/FS/SF × 3 rails × 3 temps`) and return verified sizing + Power vs. GBW Pareto front.
-- `ic_run_pvt` — Evaluate 45 PVT corners and return worst-case margins + ranked Sensitivity Fix Advisor suggestions.
-- `ic_select_topology` — Compare Miller vs. Folded-Cascode (and check Telescopic headroom feasibility) across 45 PVT corners.
-- `ic_synthesize_circuit` — Synthesize and ERC/MNA-verify Schematic Studio circuits (RC/Sallen-Key filter, LDO, mirror, 5T/Miller OTA) with SPICE and KiCad export.
-- `ic_codesign_system` — Co-design coupled IC AFE OTA + ADC + Analog AAF + 50 Ω PCB microstrip + RF patch antenna chains.
-- `ic_diagnose_log` — Diagnose `ngspice` convergence errors, OpenSTA timing violations, or Touchstone S11 impedance mismatches.
-- `ic_physics_lookup` — Look up periodic-table element properties, temperature-dependent silicon/thin-film interconnects, PCB microstrip `Z0`, or RF patch dimensions.
-- `ic_extract_document` — Extract validated IC target specs or `process.json` parameters from a datasheet PDF or schematic image via your local vision server (`http://127.0.0.1:1235`).
+Amplifier (OTA) tools take `spec` (requirements in words, e.g. `SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 400 uW`), optional `node` (`sky130`, `gf180`, `n65`, `n28`), optional `ota` sizes, and `allowUnread`.
 
-## CLI Workflows
+- `ic_evaluate_ota` - performance of one sizing at the nominal corner.
+- `ic_run_pvt_45` - worst case over 45 PVT corners (TT/FF/SS/FS/SF x 3 supplies x 3 temperatures) and single changes that help.
+- `ic_optimize_ota` - size all values together to meet the spec over 45 corners.
+- `ic_explain_design` - why a sized design misses each limit (worst corner and cause), then a chain of checked single changes and what it still leaves missed.
+- `ic_select_topology` - compare Miller, folded cascode and telescopic for a spec.
+- `ic_run_monte_carlo` - mismatch and process spread yield.
+- `ic_export_spice` - SPICE deck, optionally with foundry models.
+- `ic_closed_loop_simulate_and_size`, `ic_run_ngspice_pvt_signoff` - check with ngspice and resize after a miss.
+- `ic_parse_simulator_output`, `ic_diagnose_hardware_log` - read ngspice, OpenSTA or Touchstone output.
+- `ic_synthesize_circuit` - build and check a Schematic Studio circuit (filters, LDO, mirror, OTA).
+- `ic_codesign_system` - OTA + ADC + anti-alias filter + 50 ohm microstrip + patch antenna chain.
+- `ic_lookup_element`, `ic_silicon_and_interconnects`, `ic_pcb_microstrip_z0`, `ic_rf_patch_antenna` - reference data and formulas.
+- `ic_extract_document` - specs or process parameters from a datasheet PDF or image via the local vision server (127.0.0.1:1235).
+
+## Rules for answers
+
+- Every result starts with `evidence`: an estimate, a simplified simulation or a foundry-model simulation, and how many PVT corners. Say which with the numbers, and never call an estimate simulated.
+- Pass on every value listed in `assumed` (taken from defaults because the request left it out) and in `notChecked`.
+- Tools refuse arguments they do not know, unknown processes, and any part of a spec they did not understand. Tell the user what was not read. Pass `allowUnread: true` only when the user agrees, and then list those parts as not checked.
+- Only state numbers that a tool returned or the user gave.
+- When a design misses a limit, call `ic_explain_design` and give its cause before proposing a change. If its single changes do not meet every limit, use `ic_optimize_ota`.
+
+## CLI
 
 ```sh
+node scripts/ic-cli.cjs explain --spec "SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW"
 node scripts/ic-agent.cjs --spec "SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 400 uW" --ngspice $(which ngspice)
 node scripts/ic-signoff-agent.cjs --spec "SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 400 uW" --ngspice $(which ngspice)
 node scripts/pdf-to-ic.cjs --file datasheet.pdf --mode spec
 node scripts/llm-eval.cjs --url http://127.0.0.1:1235/v1/chat/completions --with-tools
 ```
 
-## Repo Verification Invariants
+## Before committing
 
-Always run before committing edits to `periodic-table.html`, `workbench/`, `studio/`, or `scripts/`:
+Run both after editing `periodic-table.html`, `workbench/`, `studio/`, `scripts/` or `.pi/`:
 
 ```sh
-sh check.sh            # Standalone bundle (< 1.80 MB guard), test_gen_data.py, scripts/test-ai.cjs, full Chrome suite
-bash verify-exports.sh # Extracts and validates 33 external-tool artifacts
+sh check.sh            # standalone bundle (< 1.80 MB guard), test_gen_data.py, scripts/test-ai.cjs, full Chrome suite
+bash verify-exports.sh # extracts and checks 33 external-tool files
 ```

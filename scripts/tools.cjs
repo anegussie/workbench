@@ -1,0 +1,116 @@
+// The AI tool list shared by the MCP server and the local agent: one name, description, argument schema and handler each.
+// Arguments are checked before a tool runs, so a misspelled or missing one is an error and never a silent default.
+'use strict';
+
+const { runCommand } = require('./ic-cli.cjs');
+const { closedLoopDesign } = require('./ic-agent.cjs');
+const { runPvtSignoffAgent } = require('./ic-signoff-agent.cjs');
+const { selectTopology } = require('./ic-review.cjs');
+const { diagnoseHardwareLog } = require('./diagnose.cjs');
+const { synthesizeCircuit } = require('./studio-ai.cjs');
+const { codesignSystem } = require('./sys-agent.cjs');
+const { withEvidence } = require('./evidence.cjs');
+
+const str = (description, values) => ({ type: 'string', description, ...(values ? { enum: values } : {}) });
+const num = (description, min = 0) => ({ type: 'number', description, minimum: min });
+const bool = description => ({ type: 'boolean', description });
+const obj = (properties, required = []) => ({ type: 'object', properties, ...(required.length ? { required } : {}), additionalProperties: false });
+
+const OTA_UNITS = { itail: 'µA', i2: 'µA', w1: 'µm', l1: 'µm', w2: 'µm', l2: 'µm', cl: 'pF', cc: 'pF', rz: 'kΩ', targetGbw: 'MHz', targetPm: 'deg', targetGain: 'dB',
+  targetPower: 'µW', targetOffset: 'mV, 3 sigma', targetNoise: 'µVrms', targetHead: 'V, saturation headroom', targetSwing: 'V, output swing', targetCm: 'V, input common-mode range' };
+const ota = { ...obj({ topo: str('Topology', ['miller', 'folded', 'telescopic']),
+  ...Object.fromEntries(Object.entries(OTA_UNITS).map(([k, unit]) => [k, num(unit)])), parasitics: bool('Include estimated layout parasitics') }), description: 'Sizes and limits that override the spec' };
+const design = {
+  node: str('Process: sky130, gf180, n65 or n28'),
+  spec: str('Amplifier requirements in words: process, topology, gain dB, bandwidth MHz, phase margin deg, load pF, power uW, offset mV, noise uVrms, output swing V, input range V, temperature range. Example: "SKY130 Folded OTA 60 dB 40 MHz 60 deg 2 pF 500 uW 8 mV offset 1 V swing 0.7 V input range"'),
+  allowUnread: bool('Run even though part of the spec was not understood. Set it only after telling the user which requirements will not be checked.')
+};
+const ngspice = str('Path to ngspice when it is not on PATH');
+const maxIter = num('Most sizing rounds', 1);
+const SPECS = 'gain, bandwidth, phase margin, power, saturation headroom, output swing and input common-mode range';
+
+const TOOLS = [
+  ['evaluate_ota', 'Estimate OTA gain, bandwidth, phase margin, slew rate, power, offset, noise, output swing and input common-mode range at the nominal corner.',
+    obj({ ...design, ota }), a => runCommand('evaluate', a)],
+  ['run_pvt_45', `Estimate ${SPECS} over 45 PVT corners (5 processes x 3 supplies x 3 temperatures). Returns worst-case margins and suggested fixes.`,
+    obj({ ...design, ota }), a => runCommand('pvt', a)],
+  ['optimize_ota', `Size an OTA so the estimates meet ${SPECS} over 45 PVT corners, plus nominal offset and noise. Returns sizes, margins and a power against bandwidth front. gap is 0 only when every limit is met.`,
+    obj({ ...design, ota }), a => runCommand('optimize', a)],
+  ['explain_design', 'Explain why a sized OTA misses its limits: for each one, the worst corner and the cause (stage gains, the poles that cost phase margin, the transistor short of headroom, offset and noise sources). Then a chain of single changes, each checked over 45 corners, and what it still leaves missed. Pass the sizes in ota.',
+    obj({ ...design, ota }), a => runCommand('explain', a)],
+  ['run_monte_carlo', 'Estimate OTA yield with process spread and device mismatch.',
+    obj({ ...design, ota, trials: num('Number of trials', 10) }), a => runCommand('mc', a)],
+  ['export_spice', 'Export a runnable ngspice deck, an Xschem schematic or a Magic layout script.',
+    obj({ ...design, ota, circuit: str('What to export. ota is the open-loop deck, stb measures stability, swing and input range, pvt sweeps 45 corners. magic is the SKY130 matched-pair layout script (DRC, extraction), pair-schematic its schematic, lvs the Netgen script comparing them, and post-layout the foundry stability deck with the extracted pair', ['ota', 'stb', 'step', 'pvt', 'pdk', 'xschem', 'magic', 'pair-schematic', 'lvs', 'post-layout', 'pair', 'mos', 'mirror', 'wire']), pdk: bool('Use foundry device names in an Xschem export') }),
+    a => runCommand('spice', a)],
+  ['parse_simulator_output', 'Read an ngspice trace, .op log or 45-corner PVT log, an OpenSTA timing report, Magic parasitics or a SPICE .model card.',
+    obj({ kind: str('Kind of text', ['trace', 'op', 'pvt', 'sta', 'parasitics', 'model']), text: str('The full text') }, ['kind', 'text']), a => runCommand('parse-' + a.kind, a)],
+  ['closed_loop_simulate_and_size', 'Size an OTA and check it with ngspice stability and step runs at the nominal corner, resizing after a miss. Falls back to estimates when ngspice is missing.',
+    obj({ ...design, ota, ngspice, maxIter }), closedLoopDesign],
+  ['run_ngspice_pvt_signoff', `Size an OTA and check ${SPECS} with ngspice over PVT corners, resizing after a miss. Runs 5 corners unless sweep is full, which runs all 45.`,
+    obj({ ...design, ngspice, maxIter, sweep: str('full runs all 45 corners', ['fast', 'full']) }), runPvtSignoffAgent],
+  ['select_topology', 'Compare Miller and folded-cascode OTAs over 45 PVT corners for one spec, with a telescopic headroom check.',
+    obj({ node: design.node, spec: design.spec, allowUnread: design.allowUnread }), selectTopology],
+  ['lookup_element', 'Look up physical, thermal, electrical and mechanical properties of an element.',
+    obj({ symbol: str('Symbol, name or atomic number') }, ['symbol']), a => runCommand('element', a)],
+  ['silicon_and_interconnects', 'Compute silicon bandgap, mobility, junction and threshold values, and thin-film Cu, Al, Co and Ru interconnect resistance.',
+    obj({ node: design.node, fab: { type: 'object', description: 'Fabrication values such as film thickness and liner, by field name' } }), a => runCommand('silicon', a)],
+  ['pcb_microstrip_z0', 'Calculate microstrip characteristic impedance and effective permittivity.',
+    obj({ w: num('Trace width, mm'), h: num('Dielectric height, mm'), t: num('Copper thickness, mm'), er: num('Relative permittivity', 1) }), a => runCommand('pcb-z0', a)],
+  ['rf_patch_antenna', 'Calculate microstrip patch antenna width, length and effective permittivity.',
+    obj({ fGhz: num('Frequency, GHz'), er: num('Relative permittivity', 1), hMm: num('Substrate height, mm') }), a => runCommand('rf-patch', a)],
+  ['diagnose_hardware_log', 'Find the cause of an ngspice error, an OpenSTA timing violation or a Touchstone S11 mismatch, with fixes.',
+    obj({ kind: str('Kind of log', ['ngspice', 'sta', 'touchstone']), text: str('The full text') }, ['kind', 'text']), diagnoseHardwareLog],
+  ['synthesize_circuit', 'Build a Schematic Studio circuit (RC or Sallen-Key filter, LDO, mirror, 5T or Miller OTA), check and solve it, and export SPICE and KiCad. notChecked lists requirements it did not use.',
+    obj({ spec: str('The circuit in words') }, ['spec']), a => synthesizeCircuit(a.spec)],
+  ['codesign_system', 'Co-design an amplifier, ADC, anti-alias filter, PCB trace and patch antenna. assumed lists every value the spec left out.',
+    obj({ spec: str('The system in words') }, ['spec']), a => codesignSystem(a.spec)]
+].map(([name, description, parameters, run]) => ({ name, description, parameters, run }));
+
+// Every problem at once, so a model can correct its call in one step.
+function checkArgs(schema, value, at = '') {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return [(at || 'arguments') + ' must be an object'];
+  const out = [], name = k => (at ? at + '.' : '') + k;
+  for (const k of schema.required || []) if (value[k] === undefined) out.push(name(k) + ' is required');
+  for (const [k, v] of Object.entries(value)) {
+    const p = schema.properties && Object.hasOwn(schema.properties, k) ? schema.properties[k] : null;
+    if (!p) { if (schema.additionalProperties === false) out.push(`${name(k)} is not an argument (use ${Object.keys(schema.properties).join(', ')})`); continue; }
+    if (p.type === 'object') out.push(...checkArgs(p, v, name(k)));
+    else if (typeof v !== p.type || (p.type === 'number' && !Number.isFinite(v))) out.push(`${name(k)} must be a ${p.type}, not ${JSON.stringify(v)}`);
+    else if (p.enum && !p.enum.includes(v)) out.push(`${name(k)} must be one of ${p.enum.join(', ')}`);
+    else if (p.minimum !== undefined && v < p.minimum) out.push(`${name(k)} must be at least ${p.minimum}`);
+  }
+  return out;
+}
+
+function runTool(name, args = {}) {
+  const tool = TOOLS.find(t => t.name === name);
+  if (!tool) throw new Error(`Unknown tool: ${name}. Available: ${TOOLS.map(t => t.name).join(', ')}`);
+  const problems = checkArgs(tool.parameters, args);
+  if (problems.length) throw new Error(`${name} did not run: ${problems.join('; ')}`);
+  return withEvidence(name, args, tool.run(args));
+}
+
+// A result too long for the model is shortened inside its longest texts and lists, so it stays valid JSON and says what is missing.
+function fitResult(result, max = 12000) {
+  const whole = JSON.stringify(result);
+  if (whole.length <= max) return whole;
+  for (const [text, rows] of [[4000, 40], [1500, 15], [500, 6], [200, 3]]) {
+    const shortened = [];
+    const cut = (v, at) => {
+      if (typeof v === 'string' && v.length > text) { shortened.push(`${at}: first ${text} of ${v.length} characters`); return v.slice(0, text); }
+      if (Array.isArray(v)) {
+        if (v.length > rows) shortened.push(`${at}: first ${rows} of ${v.length} entries`);
+        return v.slice(0, rows).map((x, i) => cut(x, at + '[' + i + ']'));
+      }
+      if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cut(x, at ? at + '.' + k : k)]));
+      return v;
+    };
+    const body = cut(result, '');
+    const out = JSON.stringify({ shortened: shortened.slice(0, 20), result: body });
+    if (out.length <= max) return out;
+  }
+  return JSON.stringify({ error: `The result has ${whole.length} characters, too many to return. Ask for a narrower result.` });
+}
+
+module.exports = { TOOLS, runTool, fitResult };

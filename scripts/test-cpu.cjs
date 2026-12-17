@@ -5,6 +5,40 @@ const path = require('node:path');
 const {execFileSync} = require('node:child_process');
 const {cpu,simulate} = require('./cpu-cli.cjs');
 const rtlDir = process.argv[2];
+
+// The dashboard uses the Yosys + OpenSTA results saved by
+// `node scripts/cpu-calibrate.cjs --out NEW_DIR --cells --update` (sky130_fd_sc_hd and gf180mcu 7-track, typical corner)
+// for the designs that were synthesized, and the depth model fitted to them for everything else.
+{
+  const saved = JSON.parse(fs.readFileSync(path.join(__dirname, 'cpu-calibration.json'), 'utf8'));
+  assert.equal(saved.cores.length, 12, 'every node, ISA and pipeline with RTL is synthesized');
+  assert.equal(Object.keys(cpu.cpuSynthesized).length, 12, 'the dashboard table has every synthesized core');
+  for (const node of ['sky130', 'gf180']) {
+    const n = cpu.cpuNodes[node], c = saved.cells[node];
+    assert.equal(n.flopPs, c.flopPs, node + ' flop clock-to-Q plus setup is the measured one');
+    assert.equal(n.kgePerMm2, Math.round(1000 / c.nand2Um2), node + ' gate density is one NAND2 per measured area');
+  }
+  const worst = {RV32I: [0, 0], RV32IM: [0, 0]};
+  for (const c of saved.cores) {
+    const name = [c.node, c.isa, c.stages, c.forwarding ? 'fwd' : 'nofwd'].join('-');
+    assert.equal(JSON.stringify(cpu.cpuSynthesized[name]), JSON.stringify({periodNs: c.periodNs, kge: c.synthKge}), name + ' in the dashboard table is the saved result');
+    const s = {...cpu.cpuDefaults(), bpred: 'none', node: c.node, isa: c.isa, stages: c.stages, forwarding: c.forwarding};
+    const used = cpu.cpuEvaluate(s), model = cpu.cpuEvaluate({...s, estimateOnly: true});
+    assert.ok(Math.abs(used.critNs - c.periodNs) < 1e-9 && used.logicKge === c.synthKge, name + ' dashboard shows the synthesized result');
+    assert.equal(cpu.cpuEvidence(s).source, 'synthesized');
+    const w = worst[c.isa];
+    w[0] = Math.max(w[0], Math.abs(model.critNs / c.periodNs - 1));
+    w[1] = Math.max(w[1], Math.abs(model.logicKge / c.synthKge - 1));
+  }
+  // The depth model, used for designs that were not synthesized, as the code comments and evidence line state it.
+  assert.ok(worst.RV32I[0] < 0.02 && worst.RV32I[1] < 0.02, 'RV32I model within 2%: ' + worst.RV32I);
+  assert.ok(worst.RV32IM[0] < 0.11 && worst.RV32IM[1] < 0.04, 'RV32IM model within 11% timing, 4% area: ' + worst.RV32IM);
+  const ripple = {...cpu.cpuDefaults(), adder: 'ripple'};
+  assert.equal(cpu.cpuEvaluate(ripple).synthesis, null, 'a different adder was not synthesized');
+  assert.equal(cpu.cpuEvidence(ripple).source, 'estimate');
+  console.log('Synthesis · 12 cores shown as synthesized; model within ' + (100 * worst.RV32I[0]).toFixed(1) + '% (RV32I) and ' +
+    (100 * worst.RV32IM[0]).toFixed(1) + '% (RV32IM) on timing');
+}
 function checkRtl(s,index) {
   const cwd=path.resolve(rtlDir);
   fs.writeFileSync(path.join(cwd,'case.sv'),cpu.cpuExportCode(s,'sv_core')+cpu.cpuExportCode(s,'sv_tb'));

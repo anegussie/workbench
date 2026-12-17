@@ -2,19 +2,63 @@
 // 100% offline analytical PPA, FO4 timing, cycle-accurate RV32I pipeline stepper,
 // and synthesizable SystemVerilog + SDC + LibreLane exporters.
 
+// SKY130 and GF180 are fitted to Yosys + OpenSTA runs of the RTL this app generates, on the foundry standard cells at
+// the typical corner, before placement (scripts/cpu-calibrate.cjs): flopPs is the library's flop clock-to-Q plus
+// setup, kgePerMm2 its NAND2 area, and fo4Ps the delay per unit of logic depth that matches the synthesized pipeline
+// stages. singleFo4 is depth the single-cycle path adds in that library: it maps deeper on the GF180 7-track cells
+// than the pipeline stages predict. The 65 nm and 28 nm entries are generic and not checked against any library.
 const cpuNodes = {
-  sky130: { name: 'SKY130 (130 nm)', pdk: 'sky130A', vdd: 1.8, fo4Ps: 65, flopPs: 220, skewPs: 120, kgePerMm2: 140, sramMbPerMm2: 1.6, cGateFf: 1.8, leakNwPerGe: 0.12 },
-  gf180:  { name: 'GF180MCU (180 nm)', pdk: 'gf180mcuD', vdd: 3.3, fo4Ps: 110, flopPs: 340, skewPs: 160, kgePerMm2: 70, sramMbPerMm2: 0.75, cGateFf: 3.2, leakNwPerGe: 0.08 },
-  n65:    { name: '65 nm LP', pdk: 'generic65', vdd: 1.2, fo4Ps: 28, flopPs: 110, skewPs: 65, kgePerMm2: 520, sramMbPerMm2: 6.0, cGateFf: 0.75, leakNwPerGe: 0.65 },
-  n28:    { name: '28 nm HPC', pdk: 'generic28', vdd: 0.9, fo4Ps: 13, flopPs: 58, skewPs: 35, kgePerMm2: 2400, sramMbPerMm2: 26.0, cGateFf: 0.34, leakNwPerGe: 2.8 }
+  sky130: { name: 'SKY130 (130 nm)', pdk: 'sky130A', vdd: 1.8, fo4Ps: 73.5, singleFo4: 0, flopPs: 413, skewPs: 120, kgePerMm2: 266, sramMbPerMm2: 1.6, cGateFf: 1.8, leakNwPerGe: 0.12,
+    synthesized: 'sky130_fd_sc_hd, typical corner, 1.8 V, 25 °C' },
+  gf180:  { name: 'GF180MCU (180 nm)', pdk: 'gf180mcuD', vdd: 3.3, fo4Ps: 147.5, singleFo4: 27, flopPs: 1620, skewPs: 160, kgePerMm2: 91, sramMbPerMm2: 0.75, cGateFf: 3.2, leakNwPerGe: 0.08,
+    synthesized: 'gf180mcu_fd_sc_mcu7t5v0, typical corner, 3.3 V, 25 °C' },
+  n65:    { name: '65 nm LP (generic)', pdk: 'generic65', vdd: 1.2, fo4Ps: 28, flopPs: 110, skewPs: 65, kgePerMm2: 520, sramMbPerMm2: 6.0, cGateFf: 0.75, leakNwPerGe: 0.65 },
+  n28:    { name: '28 nm HPC (generic)', pdk: 'generic28', vdd: 0.9, fo4Ps: 13, flopPs: 58, skewPs: 35, kgePerMm2: 2400, sramMbPerMm2: 26.0, cGateFf: 0.34, leakNwPerGe: 2.8 }
+};
+// Logic depth the generated RTL adds to the execute stage beyond the ALU: register-file read, forwarding select,
+// branch decision, and the redirect and stall control that fans out to every pipeline register. And the depth of a
+// single-cycle core beyond decode and ALU (fetch-to-writeback through both memory interfaces).
+const cpuExecuteExtraFo4 = 119, cpuSingleExtraFo4 = 91;
+// A pipeline stage runs flop to flop. A single-cycle core runs from the instruction memory to the data memory and
+// register file, and the SDC gives each memory interface 20% of the period: its logic has 60% of the clock.
+function cpuStagePs(nd, fo4, single) {
+  return single ? (fo4 * nd.fo4Ps + nd.skewPs) / 0.6 : fo4 * nd.fo4Ps + nd.flopPs + nd.skewPs;
+}
+
+// Logic depth and area fitted to the synthesized cores, for designs that were not synthesized themselves. The fit is
+// within 2% for RV32I; the RV32IM multiplier maps differently in the two libraries, so its depth is a compromise
+// (within 11%). RV32IMC and RV64GC have no RTL and keep their old proportions to RV32I.
+// The generated RV32IM multiplies in one cycle and divides one bit per cycle.
+const cpuIsas = {
+  RV32I:   { bits: 32, baseKge: 10.7, mulKge: 0,  fpKge: 0,  aluFo4: 18, decFo4: 10, cmPerIpc: 2.35 },
+  RV32IM:  { bits: 32, baseKge: 11.5, mulKge: 12.7, fpKge: 0, aluFo4: 131, decFo4: 11, cmPerIpc: 2.95 },
+  RV32IMC: { bits: 32, baseKge: 13.0, mulKge: 7,  fpKge: 0,  aluFo4: 20, decFo4: 13, cmPerIpc: 3.05 },
+  RV64GC:  { bits: 64, baseKge: 32.1, mulKge: 16, fpKge: 38, aluFo4: 24, decFo4: 15, cmPerIpc: 3.45 }
 };
 
-const cpuIsas = {
-  RV32I:   { bits: 32, baseKge: 14, mulKge: 0,  fpKge: 0,  aluFo4: 18, decFo4: 10, cmPerIpc: 2.35 },
-  RV32IM:  { bits: 32, baseKge: 15, mulKge: 7,  fpKge: 0,  aluFo4: 20, decFo4: 11, cmPerIpc: 2.95 },
-  RV32IMC: { bits: 32, baseKge: 17, mulKge: 7,  fpKge: 0,  aluFo4: 20, decFo4: 13, cmPerIpc: 3.05 },
-  RV64GC:  { bits: 64, baseKge: 42, mulKge: 16, fpKge: 38, aluFo4: 24, decFo4: 15, cmPerIpc: 3.45 }
+// Yosys + OpenSTA results for the generated RTL with its default arithmetic: the shortest clock period that closes and
+// the logic area in NAND2 equivalents. Copied from scripts/cpu-calibration.json, which test-cpu checks this against.
+const cpuSynthesized = {
+  'sky130-RV32I-1-fwd': { periodNs: 14.775, kge: 17.5 },
+  'sky130-RV32I-5-fwd': { periodNs: 10.656, kge: 21.8 },
+  'sky130-RV32I-5-nofwd': { periodNs: 10.756, kge: 21.6 },
+  'sky130-RV32IM-1-fwd': { periodNs: 29.303, kge: 30 },
+  'sky130-RV32IM-5-fwd': { periodNs: 17.369, kge: 34.3 },
+  'sky130-RV32IM-5-nofwd': { periodNs: 17.349, kge: 34 },
+  'gf180-RV32I-1-fwd': { periodNs: 36.196, kge: 17.7 },
+  'gf180-RV32I-5-fwd': { periodNs: 22.259, kge: 21.8 },
+  'gf180-RV32I-5-nofwd': { periodNs: 22.144, kge: 21.5 },
+  'gf180-RV32IM-1-fwd': { periodNs: 68.583, kge: 32 },
+  'gf180-RV32IM-5-fwd': { periodNs: 43.175, kge: 35.9 },
+  'gf180-RV32IM-5-nofwd': { periodNs: 43.164, kge: 35.2 }
 };
+// The synthesized result for exactly this design, or null: same library, ISA, pipeline, forwarding and arithmetic
+// units, with no edited schematic sheets.
+function cpuSynthesisOf(s) {
+  if (s.adder !== 'native' || s.shifter !== 'native' || s.multiplier !== 'native' || s.sheetDeltaFo4 || s.sheetDeltaGe) return null;
+  const st = +s.stages;
+  return cpuSynthesized[[s.node, s.isa, st, st === 1 || s.forwarding ? 'fwd' : 'nofwd'].join('-')] || null;
+}
 
 function cpuDefaults() {
   return {
@@ -24,7 +68,7 @@ function cpuDefaults() {
     stages: 5,
     forwarding: true,
     bpred: 'bht2',      // none | static | bht2
-    targetMhz: 100,
+    targetMhz: 50,
     alpha: 0.18,
     icacheKb: 4,
     dcacheKb: 4,
@@ -39,8 +83,8 @@ function cpuDefaults() {
 const cpuPresets = {
   tiny: () => ({ ...cpuDefaults(), meta: { name: 'Single-cycle RV32I MCU', rev: 'Rev A' }, node: 'sky130', isa: 'RV32I', stages: 1, forwarding: true, bpred: 'static', targetMhz: 50, icacheKb: 0, dcacheKb: 0 }),
   bal:  () => cpuDefaults(),
-  n65:  () => ({ ...cpuDefaults(), meta: { name: '65 nm Embedded Core', rev: 'Rev A' }, node: 'n65', isa: 'RV32IMC', stages: 5, forwarding: true, bpred: 'bht2', targetMhz: 250, icacheKb: 16, dcacheKb: 16, ways: 4 }),
-  n28:  () => ({ ...cpuDefaults(), meta: { name: '28 nm App Core', rev: 'Rev A' }, node: 'n28', isa: 'RV64GC', stages: 7, forwarding: true, bpred: 'bht2', targetMhz: 900, icacheKb: 32, dcacheKb: 32, ways: 4, lineBytes: 64 })
+  n65:  () => ({ ...cpuDefaults(), meta: { name: '65 nm Embedded Core', rev: 'Rev A' }, node: 'n65', isa: 'RV32IMC', stages: 5, forwarding: true, bpred: 'bht2', targetMhz: 200, icacheKb: 16, dcacheKb: 16, ways: 4 }),
+  n28:  () => ({ ...cpuDefaults(), meta: { name: '28 nm App Core', rev: 'Rev A' }, node: 'n28', isa: 'RV64GC', stages: 7, forwarding: true, bpred: 'bht2', targetMhz: 600, icacheKb: 32, dcacheKb: 32, ways: 4, lineBytes: 64 })
 };
 
 const cpuStateKey = 'pt.cpu.state.v1';
@@ -104,6 +148,20 @@ function cpuEvaluateCache(kb, ways, lineBytes, missPenalty, bits, node) {
   return { kb, sets, offsetBits, indexBits, tagBits, dataKb: kb, tagKb, totalKb, missRatePct, amat, areaMm2, macros };
 }
 
+// What the dashboard numbers rest on, in the same terms as the IC tools' evidence labels.
+function cpuEvidence(s) {
+  const nd = cpuNodes[s.node] || cpuNodes.sky130, rtl = ['RV32I','RV32IM'].includes(s.isa) && [1,5].includes(+s.stages);
+  const divide = s.isa==='RV32IM'?' A divide holds the pipeline for '+cpuDivideHold+' extra cycles, which the CPI estimate leaves out.':'';
+  if (nd.synthesized && rtl && cpuSynthesisOf(s)) return { source: 'synthesized', checked: true,
+    says: 'Clock period and logic area are Yosys + OpenSTA results for this RTL on '+nd.synthesized+', before placement. Placement and wiring slow a real layout further.'+
+      (s.bpred==='bht2'?' The branch predictor is not in the RTL: its area is estimated.':'')+divide+' CPI, caches and power are estimates, not checked.' };
+  if (nd.synthesized && rtl) return { source: 'estimate', checked: true,
+    says: 'Timing and logic area are estimates fitted to Yosys + OpenSTA runs of this RTL on '+nd.synthesized+', before placement (within '+(s.isa==='RV32IM'?'11':'2')+
+      '% on the cores synthesized with default arithmetic and no edited sheets). Placement and wiring slow a real layout further.'+divide+' CPI, caches and power are estimates, not checked.' };
+  const why = !nd.synthesized ? nd.name+' is a generic process with no cell library' : 'there is no RTL for '+s.isa+' with '+s.stages+' stage'+(+s.stages===1?'':'s');
+  return { source: 'estimate', checked: false, says: 'Estimate only, not checked against synthesis: '+why+'. Its logic depth and area per stage come from the SKY130 and GF180 fit.' };
+}
+
 function cpuEvaluate(s) {
   const nd = cpuNodes[s.node] || cpuNodes.sky130;
   const isa = cpuIsas[s.isa] || cpuIsas.RV32IM;
@@ -112,19 +170,21 @@ function cpuEvaluate(s) {
   // Stage FO4 depths (scaled by pipeline depth)
   const aluFo4 = Math.max(8, isa.aluFo4 + (s.sheetDeltaFo4 || 0));
   const fwdFo4 = st>1 && s.forwarding ? 3 : 0;
+  // 3 and 7 stages have no RTL; their stages keep the same proportions to the 5-stage core.
+  const exFo4 = aluFo4 + fwdFo4 + cpuExecuteExtraFo4;
   const stageMap = st === 1
-    ? [{ name: 'Single-Cycle (IF+ID+EX+MEM+WB)', fo4: Math.round((isa.decFo4 + aluFo4 + 16) * 1.05) }]
+    ? [{ name: 'Single-Cycle (IF+ID+EX+MEM+WB)', fo4: isa.decFo4 + aluFo4 + cpuSingleExtraFo4 + (nd.singleFo4 || 0) }]
     : st === 3
       ? [
           { name: 'IF / ID', fo4: Math.round((12 + isa.decFo4) * 0.92) },
-          { name: 'EX / ALU', fo4: Math.round((aluFo4 + fwdFo4 + 4) * 1.05) },
+          { name: 'EX / ALU', fo4: Math.round((exFo4 + 4) * 1.05) },
           { name: 'MEM / WB', fo4: Math.round((16 + (s.dcacheKb > 0 ? 4 : 0)) * 0.95) }
         ]
       : st === 5
         ? [
             { name: 'IF (Fetch)', fo4: 14 + (s.icacheKb > 0 ? 4 : 0) },
             { name: 'ID (Decode/RF)', fo4: isa.decFo4 + 5 },
-            { name: 'EX (ALU/Fwd)', fo4: aluFo4 + fwdFo4 },
+            { name: 'EX (ALU/Fwd)', fo4: exFo4 },
             { name: 'MEM (D$/LSU)', fo4: 15 + (s.dcacheKb > 0 ? 5 : 0) },
             { name: 'WB (Commit)', fo4: 9 }
           ]
@@ -133,13 +193,17 @@ function cpuEvaluate(s) {
             { name: 'IF2 (I$ Tag)', fo4: 13 + (s.icacheKb > 16 ? 2 : 0) },
             { name: 'ID (Decode)', fo4: Math.round(isa.decFo4 * 0.85) },
             { name: 'RR (RegRead)', fo4: 11 },
-            { name: 'EX (ALU/Fwd)', fo4: Math.round((aluFo4 + fwdFo4) * 0.78) },
+            { name: 'EX (ALU/Fwd)', fo4: Math.round(exFo4 * 0.78) },
             { name: 'MEM (D$)', fo4: 14 + (s.dcacheKb > 16 ? 2 : 0) },
             { name: 'WB (Commit)', fo4: 8 }
           ];
 
   const critStage = stageMap.reduce((a, b) => b.fo4 > a.fo4 ? b : a, stageMap[0]);
-  const critPs = critStage.fo4 * nd.fo4Ps + nd.flopPs + nd.skewPs;
+  // A synthesized design takes its period from synthesis; the other stages keep their proportion to the critical one.
+  const synthesis = s.estimateOnly ? null : cpuSynthesisOf(s);
+  const modelPs = cpuStagePs(nd, critStage.fo4, st === 1);
+  const stageScale = synthesis ? synthesis.periodNs * 1000 / modelPs : 1;
+  const critPs = modelPs * stageScale;
   const fmaxMhz = 1e6 / critPs;
   const targetNs = 1000 / Math.max(1, s.targetMhz);
   const critNs = critPs / 1000;
@@ -162,9 +226,10 @@ function cpuEvaluate(s) {
   const coremark = coremarkPerMhz * s.targetMhz;
 
   // Area & Power
-  const pipeKge = st * (isa.bits === 64 ? 2.8 : 1.4) + (s.bpred === 'bht2' ? 2.5 : 0) + (st>1 && s.forwarding ? 1.8 : 0);
+  const pipeKge = st * (isa.bits === 64 ? 2.0 : 0.99) + (s.bpred === 'bht2' ? 2.5 : 0) + (st>1 && s.forwarding ? 0.4 : 0);
   const rfKge = isa.bits === 64 ? 11.5 : 5.8;
-  const logicKge = Math.max(1, isa.baseKge + isa.mulKge + isa.fpKge + pipeKge + rfKge + (s.sheetDeltaGe || 0) / 1000);
+  const logicKge = synthesis ? synthesis.kge + (s.bpred === 'bht2' ? 2.5 : 0)
+    : Math.max(1, isa.baseKge + isa.mulKge + isa.fpKge + pipeKge + rfKge + (s.sheetDeltaGe || 0) / 1000);
   const logicAreaMm2 = (logicKge / nd.kgePerMm2) / 0.68; // 68% target utilization
   const sramAreaMm2 = ic.areaMm2 + dc.areaMm2;
   const totalAreaMm2 = logicAreaMm2 + sramAreaMm2;
@@ -178,7 +243,7 @@ function cpuEvaluate(s) {
   const pjPerInstr = (totalMw * 1e-3) / Math.max(1, mips * 1e6) * 1e12;
 
   return {
-    nd, isa, stageMap, critStage, critNs, targetNs, slackNs, fmaxMhz,
+    nd, isa, stageMap, critStage, critNs, targetNs, slackNs, fmaxMhz, synthesis, stageScale,
     timingPass: slackNs >= 0,
     ic, dc, cpi, ipc, mips, coremarkPerMhz, coremark,
     loadUseStall, branchStall, memStall,
@@ -242,7 +307,7 @@ function cpuExportCode(s, fmt) {
   const periodNs = (1000 / Math.max(1, s.targetMhz)).toFixed(2);
   if (fmt === 'sdc') {
     const ioNs = (periodNs * 0.2).toFixed(2);
-    return '# OpenSTA / LibreLane SDC Timing Constraints — '+s.isa+' ('+nd.name+')\n' +
+    return '# OpenSTA / LibreLane SDC Timing Constraints - '+s.isa+' ('+nd.name+')\n' +
       'create_clock -name clk -period '+periodNs+' [get_ports clk]\n' +
       'set_clock_uncertainty '+(nd.skewPs / 1000).toFixed(3)+' [get_clocks clk]\n' +
       'set_input_delay  -clock clk -max '+ioNs+' [get_ports {rst_n imem_valid imem_rdata* dmem_rdata*}]\n' +
@@ -292,7 +357,7 @@ function cpuStageSvg(ev) {
   const maxNs = Math.max(ev.targetNs * 1.15, ev.critNs * 1.15, 1);
   const tx = 175 + 340 * (ev.targetNs / maxNs);
   const bars = ev.stageMap.map((st, i) => {
-    const ns = (st.fo4 * ev.nd.fo4Ps + ev.nd.flopPs + ev.nd.skewPs) / 1000;
+    const ns = cpuStagePs(ev.nd, st.fo4, ev.stageMap.length === 1) * ev.stageScale / 1000;
     const w = Math.max(4, 340 * (ns / maxNs));
     const y = 18 + i * 34;
     const col = ns > ev.targetNs ? '#ef4444' : ns > ev.targetNs * 0.85 ? '#f59e0b' : 'var(--cyan)';
@@ -343,9 +408,10 @@ function renderCpu() {
         '<label>L1 D-Cache (KB)<input id="cpuDkb" type="number" min="0" max="256" step="1" value="'+s.dcacheKb+'"></label>' +
       '</div><label style="display:inline-flex;align-items:center;gap:6px;margin-top:10px"><input id="cpuFwd" type="checkbox"' + (s.forwarding ? ' checked' : '') + (s.stages===1?' disabled':'') + '>Data Forwarding / Bypass Network</label>' +
       '<h4 style="margin-top:14px">Pipeline Stage Critical-Path Breakdown</h4>' + cpuStageSvg(ev) + '</section>' +
-      '<section class="ic-box"><h3>Preliminary PPA estimates</h3>' +
-        icTable(['Metric', 'Estimate', 'Status / Notes'], [
-          ['Critical Path / fmax', ev.critNs.toFixed(2)+' ns · '+ev.fmaxMhz.toFixed(0)+' MHz', ev.timingPass ? 'Estimated margin (+'+ev.slackNs.toFixed(2)+' ns slack)' : 'Estimated shortfall ('+ev.slackNs.toFixed(2)+' ns slack) — '+ev.critStage.name],
+      '<section class="ic-box"><h3>Preliminary PPA</h3>' +
+        '<p class="cpu-evidence'+(cpuEvidence(s).checked?'':' cpu-unchecked')+'">'+esc(cpuEvidence(s).says)+'</p>' +
+        icTable(['Metric', 'Value', 'Status / Notes'], [
+          ['Critical Path / fmax', ev.critNs.toFixed(2)+' ns · '+ev.fmaxMhz.toFixed(0)+' MHz', (ev.synthesis?'Synthesized':'Estimated')+(ev.timingPass ? ' margin (+'+ev.slackNs.toFixed(2)+' ns slack)' : ' shortfall ('+ev.slackNs.toFixed(2)+' ns slack) in '+ev.critStage.name)],
           ['Effective CPI / IPC', ev.cpi.toFixed(2)+' CPI · '+ev.ipc.toFixed(2)+' IPC', 'Load-use +'+ev.loadUseStall.toFixed(2)+', Br +'+ev.branchStall.toFixed(2)+', Mem +'+ev.memStall.toFixed(2)],
           ['Throughput & CoreMark projection', ev.mips.toFixed(1)+' MIPS · '+ev.coremark.toFixed(0)+' CM', ev.coremarkPerMhz.toFixed(2)+' CoreMark/MHz'],
           ['Core Logic Area', ev.logicKge.toFixed(1)+' kGE · '+ev.logicAreaMm2.toFixed(3)+' mm²', '68% util @ '+ev.nd.kgePerMm2+' kGE/mm²'],
@@ -353,13 +419,13 @@ function renderCpu() {
           ['Total Power', ev.totalMw.toFixed(2)+' mW', 'Dyn '+ev.dynLogicMw.toFixed(2)+' + Clk '+ev.clkMw.toFixed(2)+' + SRAM '+ev.sramDynMw.toFixed(2)+' + Leak '+ev.leakMw.toFixed(3)+' mW'],
           ['Energy Efficiency', ev.mipsPerMw.toFixed(1)+' MIPS/mW', ev.pjPerInstr.toFixed(1)+' pJ / instruction']
         ]) +
-        '<p class="wb-note">Transfer estimate · '+icFmt(ev.nd.vdd)+' V · '+icFmt(ev.totalMw/ev.nd.vdd)+' mA. The buck action updates the Analog SMPS configuration.</p>'+
+        '<p class="wb-note">Transfer estimate · '+icFmt(ev.nd.vdd)+' V · '+icFmt(+(ev.totalMw/ev.nd.vdd).toPrecision(3))+' mA. The buck action updates the Analog SMPS configuration.</p>'+
         '<div class="ic-actions" style="margin-top:8px"><button id="cpuToPwr">Size buck converter →</button><button id="cpuToPcb">Create PCB load rail →</button><button id="cpuUndoTransfer">Undo last transfer</button><button id="cpuLogSheet">Log to Design Sheet</button><span id="cpuTransferStatus" role="status"></span></div><div id="cpuTransferPreview"></div>' +
       '</section></div>';
     if (available) {
       const units=[['adder','ADD / SUB',['native','ripple','prefix']],['shifter','Shifter',['native','staged']]];
       if (s.isa==='RV32IM') units.push(['multiplier','Multiplier',['native','array']]);
-      body.querySelector('section').insertAdjacentHTML('beforeend','<h4>RTL execution units</h4><div class="cpu-controls">'+cpuFields(s,units)+'</div><p>These choices change generated hardware. All units are combinational. Compare synthesis reports for logic cost. Dashboard estimates exclude unit-specific delays.</p>');
+      body.querySelector('section').insertAdjacentHTML('beforeend','<h4>RTL execution units</h4><div class="cpu-controls">'+cpuFields(s,units)+'</div><p>These choices change the generated hardware. All three units are combinational. The clock period and area above come from synthesis only with native units: other choices use the estimate, which leaves out unit-specific delays. Run synthesis to compare their cost.</p>');
       cpuBindFields(body,s,renderCpu);
     }
     ui('cpuNode').onchange = e => { s.node = e.target.value; renderCpu(); };
@@ -520,7 +586,7 @@ function cpuDiagram(sim,s) {
     '</svg></div><output>'+esc(sim.event||'Select a stage to inspect its signals.')+'</output>'+
     '<h4>'+selected+' · '+esc(e?.text||'Idle')+'</h4>'+
     icTable(['Signal','Hex','Signed','Binary'],signals.map(([k,v])=>[k,cpuHex(v),v|0,(v>>>0).toString(2).padStart(32,'0')]))+
-    '<p>'+(s.stages===1?'Whole cycle':stage.name)+' · '+stage.fo4+' FO4 · '+((stage.fo4*ev.nd.fo4Ps+ev.nd.flopPs+ev.nd.skewPs)/1000).toFixed(2)+' ns estimated'+(stage===ev.critStage?' · critical path':'')+'</p>';
+    '<p>'+(s.stages===1?'Whole cycle':stage.name)+' · '+stage.fo4+' FO4 · '+(cpuStagePs(ev.nd,stage.fo4,s.stages===1)*ev.stageScale/1000).toFixed(2)+' ns '+(ev.synthesis&&stage===ev.critStage?'synthesized':'estimated')+(stage===ev.critStage?' · critical path':'')+'</p>';
   box.querySelectorAll('g[data-stage]').forEach(g=>{
     g.onclick=()=>{ box.dataset.stage=g.dataset.stage; cpuDiagram(sim,s); };
     g.onkeydown=event=>{ if(['Enter',' '].includes(event.key)){ event.preventDefault(); g.onclick(); box.querySelector('[data-stage="'+box.dataset.stage+'"]').focus(); } };

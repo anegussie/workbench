@@ -1,0 +1,53 @@
+// What each tool result rests on, said the same way everywhere: is it an estimate, a simplified simulation or a
+// foundry-model simulation, and how many PVT corners does it cover. An AI that repeats a number should repeat this too.
+'use strict';
+
+const PVT45 = '45 PVT corners (5 processes x 3 supplies x 3 temperatures)';
+const label = (source, corners, says) => ({ source, corners, says });
+
+// A simulation's label comes from the models ngspice actually loaded, and the corners it actually ran.
+function simulated(model, corners) {
+  const where = corners === 1 ? 'at the nominal corner only' : corners === 45 ? 'over all ' + PVT45 : `over ${corners} of the 45 PVT corners (the extremes)`;
+  return model === 'PDK'
+    ? label('foundry-model simulation', corners, `Simulated in ngspice with the foundry BSIM4 models ${where}.`)
+    : label('simplified simulation', corners, `Simulated in ngspice with simplified level 1 transistor models, not foundry models, ${where}.`);
+}
+
+const NOT_SIMULATED = 'ngspice was not found, so nothing was simulated.';
+
+const EVIDENCE = {
+  evaluate_ota: () => label('estimate', 1, 'Estimated with the workbench equations at the nominal corner only. Not simulated.'),
+  run_pvt_45: () => label('estimate', 45, `Estimated with the workbench equations over ${PVT45}. Not simulated.`),
+  optimize_ota: () => label('estimate', 45, `Estimated with the workbench equations over ${PVT45}, offset and noise at the nominal corner. Not simulated.`),
+  explain_design: () => label('estimate', 45, `Causes and fixes from the workbench equations over ${PVT45}, offset and noise at the nominal corner. Not simulated.`),
+  run_monte_carlo: (a, r) => label('estimate', 1, `Estimated with the workbench equations over ${r.trials} random trials of process spread and mismatch. Not simulated.`),
+  export_spice: () => label('not run', 0, 'A netlist, schematic or layout script only. Nothing was simulated or checked.'),
+  parse_simulator_output: () => label('your file', 0, 'Read from the text you gave. The workbench did not produce or check these numbers.'),
+  closed_loop_simulate_and_size: (a, r) => r.mode === 'closed-loop-ngspice'
+    ? simulated(r.finalSimulated?.provenance?.model, 1)
+    : label('estimate', 45, `${NOT_SIMULATED} Estimated with the workbench equations over ${PVT45}.`),
+  run_ngspice_pvt_signoff: (a, r) => r.mode === 'ngspice-pvt-signoff'
+    ? simulated(r.model, r.coverage)
+    : label('estimate', 45, `${NOT_SIMULATED} Estimated with the workbench equations over ${PVT45}.`),
+  select_topology: () => label('estimate', 45, `Estimated with the workbench equations over ${PVT45}. Not simulated.`),
+  lookup_element: () => label('reference data', 0, 'Handbook values from the built-in element table.'),
+  silicon_and_interconnects: () => label('formula', 0, 'Textbook formulas for silicon and thin-film metals. Not measured or simulated.'),
+  pcb_microstrip_z0: () => label('formula', 0, 'Closed-form microstrip formula. Not a field-solver result.'),
+  rf_patch_antenna: () => label('formula', 0, 'Closed-form patch antenna formula. Not an EM simulation.'),
+  diagnose_hardware_log: () => label('pattern match', 0, 'Matched against known error patterns. A likely cause, not a certainty.'),
+  synthesize_circuit: () => label('simplified simulation', 1, 'Solved with the Schematic Studio circuit solver using ideal parts at one operating point. Not a foundry-model simulation.'),
+  codesign_system: () => label('estimate', 45, `Estimated with formulas, the amplifier over ${PVT45}. Nothing was simulated.`)
+};
+
+// The label goes first, so it survives when a long result is shortened. A list result is kept whole under "result".
+function withEvidence(tool, args, result) {
+  const make = EVIDENCE[tool];
+  if (!make || result === null || typeof result !== 'object') return result;
+  const evidence = make(args || {}, result);
+  return Array.isArray(result) ? { evidence, result } : { evidence, ...result };
+}
+
+const CLI_TOOLS = { evaluate: 'evaluate_ota', pvt: 'run_pvt_45', optimize: 'optimize_ota', explain: 'explain_design', mc: 'run_monte_carlo', spice: 'export_spice',
+  element: 'lookup_element', silicon: 'silicon_and_interconnects', 'pcb-z0': 'pcb_microstrip_z0', 'rf-patch': 'rf_patch_antenna' };
+
+module.exports = { withEvidence, CLI_TOOLS, EVIDENCE };

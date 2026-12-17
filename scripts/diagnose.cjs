@@ -123,7 +123,7 @@ if (require.main === module) {
     if (args[i].startsWith('--')) { const k = args[i].slice(2); opts[k] = args[i + 1] && !args[i + 1].startsWith('--') ? args[++i] : true; }
   }
   const text = opts.text ?? fs.readFileSync(opts.file, 'utf8');
-  console.log(JSON.stringify(diagnoseHardwareLog({ kind: opts.kind || 'ngspice', text }), null, 2));
+  console.log(JSON.stringify(require('./evidence.cjs').withEvidence('diagnose_hardware_log', {}, diagnoseHardwareLog({ kind: opts.kind || 'ngspice', text })), null, 2));
 }
 
 module.exports = { diagnoseHardwareLog };

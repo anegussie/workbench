@@ -185,13 +185,45 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(log)},'utf8'));`);
   const sta = eda.staScript('rv32i_core', 10);
   check('STA script falls back to older report_checks options', /-group_path_count 10/.test(sta) && /-group_count 10/.test(sta) && /read_sdc constraints\.sdc/.test(sta));
 
+  console.log('\nfanout buffering');
+  {
+    const pins = eda.libertyPins(eda.demoLiberty());
+    check('the plain buffer is found from the library, not by name', pins.buffer && pins.buffer.cell === 'BUF_X1' && pins.buffer.in === 'A' && pins.buffer.out === 'Y' &&
+      pins.outputs.get('DFF_X1').has('Q') && !pins.outputs.get('DFF_X1').has('D'));
+    const sky = eda.libertyPins('library (x) { cell (sky130_fd_sc_hd__clkbuf_16) { area : 20; pin (A) { direction : input; } pin (X) { direction : output; function : "A"; } }\n' +
+      'cell (sky130_fd_sc_hd__buf_4) { area : 7.5; pin (A) { direction : input; } pin (X) { direction : output; function : "A"; } }\n' +
+      'cell (sky130_fd_sc_hd__buf_8) { area : 15; pin (A) { direction : input; } pin (X) { direction : output; function : "(A)"; } }\n' +
+      'cell (sky130_fd_sc_hd__inv_2) { area : 3.75; pin (A) { direction : input; } pin (Y) { direction : output; function : "!A"; } } }');
+    check('clock buffers and inverters are not used; drive strength 8 is preferred', sky.buffer.cell === 'sky130_fd_sc_hd__buf_8');
+    // One net with 25 loads (one escaped name), one with 3.
+    const loads = Array.from({length: 25}, (_, i) => '  INV_X1 u' + i + ' (\n    .A(' + (i === 7 ? '\\big[0] ' : '\\big[0] ') + '),\n    .Y(o' + i + ')\n  );').join('\n');
+    const small = Array.from({length: 3}, (_, i) => '  INV_X1 s' + i + ' (\n    .A(n1),\n    .Y(p' + i + ')\n  );').join('\n');
+    const net = 'module t(input clk, output y);\n  wire n1;\n  DFF_X1 f (\n    .CK(clk),\n    .D(y),\n    .Q(\\big[0] )\n  );\n' + loads + '\n' + small + '\nendmodule\n';
+    const r = eda.bufferFanout(net, pins, 10);
+    const fan = {}; for (const m of r.netlist.matchAll(/\.(?:A|D)\(([^()]*)\)/g)) fan[m[1].trim()] = (fan[m[1].trim()] || 0) + 1;
+    check('a net with 25 loads is split under three buffers and no net keeps more than 10 loads',
+      r.buffers === 3 && r.nets === 1 && fan['\\big[0]'] === 3 && fan.n1 === 3 && Object.values(fan).every(n => n <= 10) && /\.A\(\\big\[0\] \)/.test(r.netlist), JSON.stringify(fan));
+    const wide = eda.bufferFanout(net.replace(/u(\d+)/g, 'u$1'), pins, 2);
+    const fan2 = {}; for (const m of wide.netlist.matchAll(/\.(?:A|D)\(([^()]*)\)/g)) fan2[m[1].trim()] = (fan2[m[1].trim()] || 0) + 1;
+    check('buffer trees grow levels until every net is within the limit', Object.values(fan2).every(n => n <= 2), JSON.stringify(fan2));
+    check('a netlist within the limit is returned unchanged', eda.bufferFanout(net, pins, 30).netlist === net);
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-pdk-'));
+    try {
+      const rel = 'sky130A/libs.ref/sky130_fd_sc_hd/lib/sky130_fd_sc_hd__tt_025C_1v80.lib';
+      fs.mkdirSync(path.join(root, 'sky130-abc', path.dirname(rel)), {recursive: true});
+      fs.writeFileSync(path.join(root, 'sky130-abc', rel), 'library (x) {}');
+      check('cell libraries are found in a volare-style folder per PDK version',
+        eda.findCellLibrary('sky130', [root]) === path.join(root, 'sky130-abc', rel) && eda.findCellLibrary('gf180', [root]) === null);
+    } finally { fs.rmSync(root, {recursive: true, force: true}); }
+  }
+
   console.log('\neda-flow runner with fixture tools');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-eda-test-'));
   try {
     const bins = fakeTools(dir);
     const gz = path.join(dir, 'tiny.lib.gz');
     fs.writeFileSync(gz, zlib.gzipSync('library (tiny) { cell (INVX1) { area : 1; pin (A) { direction : input; } } cell (DFFX1) { area : 4; ff (IQ,IQN) { next_state : "D"; clocked_on : "CK"; } } }'));
-    const libs = eda.discoverLibraries([gz, path.join(dir, 'missing.lib')]);
+    const libs = eda.discoverLibraries([gz, path.join(dir, 'missing.lib')], []);
     check('library discovery keeps demo first and skips missing files', libs.length === 2 && libs[0].demo && libs[1].name === 'tiny.lib');
     const env = {...bins, libraries: libs};
     const sv = 'module rv32i_core(input clk);\nendmodule\n';
@@ -410,7 +442,7 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(log)},'utf8'));`);
       !sweep.results[2].ok && /syntax error/.test(sweep.results[2].error));
     check('runDse rejects empty sweeps', (() => { try { eda.runDse({runs: []}, env); return false; } catch { return true; } })());
 
-    const srv = createBridgeServer({yosys: bins.yosys, sta: bins.sta, liberty: gz});
+    const srv = createBridgeServer({yosys: bins.yosys, sta: bins.sta, liberty: gz, pdkRoots: []});
     await new Promise(r => srv.listen(0, '127.0.0.1', r));
     try {
       const base = 'http://127.0.0.1:' + srv.address().port;
@@ -431,6 +463,53 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(log)},'utf8'));`);
       const fsmRes = await (await fetch(base + '/fsm', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({sv: fsmSv})})).json();
       check('bridge /fsm returns parsed machines without tools', fsmRes.ok && fsmRes.machines.length === 1 && fsmRes.machines[0].states.length === 4);
     } finally { srv.close(); }
+
+    // Layout sign-off: the report parsers, and the bridge route without tools, where every stage says what it skipped.
+    const lf = require('./layout-flow.cjs'), icCtx = require('./ic-cli.cjs').loadIcRuntime();
+    const drc = lf.parseDrc('DRC errors: 3\nMetal2 spacing < 0.14um (met2.2): 2\nVia1 enclosure (via.4a): 1\n');
+    check('layout DRC report gives the count and each rule', drc.errors === 3 && drc.rules.length === 2 && drc.rules[0].rule === 'Metal2 spacing < 0.14um (met2.2)' && drc.rules[1].count === 1);
+    check('a DRC report without a count is not read as clean', lf.parseDrc('').errors === null);
+    const lvsOk = lf.parseLvs('Final result: Circuits match uniquely.\n'), lvsSize = lf.parseLvs('Circuits match uniquely with property errors.\n'),
+      lvsWire = lf.parseLvs('Netlists do not match.\n');
+    check('LVS passes only on a unique match without property errors',
+      lvsOk.match && !lvsSize.match && /property errors/.test(lvsSize.detail) && !lvsWire.match && /do not match/.test(lvsWire.detail) && !lf.parseLvs('').match);
+    const par = lf.parseParasitics('.subckt p B GA GB\nC0 GA GB 1.5f\nC1 GA B 2e-15\nC2 GB B 0.002p\nX0 a b c d nfet w=1 l=1\n.ends\n');
+    check('extracted capacitors convert to fF and sum per pin',
+      par.caps.length === 3 && par.caps[0].fF === 2 && Math.abs(par.totals.GA - 3.5) < 1e-9 && Math.abs(par.totals.B - 4) < 1e-9);
+    const lsrv = createBridgeServer({pdkRoots: [], layoutTools: {magic: null, netgen: null, ngspice: null, pdkRoot: null}});
+    await new Promise(r => lsrv.listen(0, '127.0.0.1', r));
+    try {
+      const lbase = 'http://127.0.0.1:' + lsrv.address().port, post = body => fetch(lbase + '/layout-run', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+      const health = await (await fetch(lbase + '/health')).json();
+      check('bridge health reports the layout tools', health.magic === false && health.netgen === false && health.layoutPdk === false);
+      check('bridge /layout-run needs a design', (await post({})).status === 400);
+      const r = await (await post({state: icCtx.icSkyOtaPreset(), pattern: 'ABBA'})).json();
+      const st = id => r.stages.find(s => s.id === id);
+      check('without tools every layout stage is skipped with its reason and nothing claims a simulation',
+        !r.ok && st('drc').status === 'skipped' && /magic not found/.test(st('drc').detail.error) && st('lvs').status === 'skipped' &&
+        st('post').status === 'skipped' && r.evidence.source === 'none' && r.nf === 12 && r.w === 2 && r.l === 0.5);
+      const gf = icCtx.icSkyOtaPreset(); icCtx.icApplyNode(gf, 'gf180');
+      const rg = await (await post({state: gf})).json();
+      check('a GF180 design is not laid out', !rg.ok && /SKY130 only/.test(rg.stages[0].detail.error));
+    } finally { lsrv.close(); }
+    const tools = lf.findLayoutTools();
+    if (tools.magic && tools.netgen && tools.ngspice && tools.pdkRoot) {
+      const r = lf.runLayoutFlow(icCtx, icCtx.icSkyOtaPreset(), {tools}), st = id => r.stages.find(s => s.id === id);
+      const sims = st('post').detail.sims || {}, par = st('parasitics')?.detail;
+      check('installed Magic, Netgen and ngspice sign off the SKY130 input pair',
+        r.ok && st('drc').detail.errors === 0 && st('lvs').detail.devices === 26 && r.evidence.source === 'foundry-model simulation', JSON.stringify(r.stages.map(s => [s.id, s.status])));
+      check('the extracted layout is slower than the schematic and its pins load the pair evenly',
+        sims.extracted.gbwMhz < sims.fingers.gbwMhz && par.gateMismatchPct < 5 && par.drainMismatchPct < 5, JSON.stringify({sims, par}));
+      const cs = st('post').detail.corners;
+      check('post-layout runs the five PVT corners at their supply and temperature',
+        cs.length === 5 && cs.map(c => c.corner).join() === 'TT,FF,SS,FS,SF' && cs.every(c => c.extracted.gbwMhz < c.schematic.gbwMhz) &&
+        r.evidence.corners === 5 && st('post').detail.layoutMisses.length === 0 && st('post').detail.designMisses.includes('pmDeg'));
+      // A phase-margin target between the schematic (37.3 deg at TT) and the extracted layout (36.4 deg) is one the layout breaks.
+      const tight = icCtx.icSkyOtaPreset(); tight.ota.targetPm = 36.9;
+      const rt = lf.runLayoutFlow(icCtx, tight, {tools}), pt = rt.stages.find(s => s.id === 'post').detail;
+      check('a target the schematic meets and the layout misses fails the sign-off and names the corner',
+        !rt.ok && pt.layoutMisses.some(m => m.corner === 'TT' && m.metric === 'pmDeg') && /Layout breaks \d+ target/.test(lf.summary(rt)), JSON.stringify(pt.layoutMisses));
+    } else console.log('  skip real Magic/Netgen layout sign-off (needs magic, netgen, ngspice and the SKY130 PDK)');
 
     // Real tools, when installed, must accept the generated scripts and demo library.
     const which = n => spawnSync('which', [n], {encoding: 'utf8'}).stdout.trim();

@@ -122,12 +122,15 @@ function cpuAssemble(src,isa='RV32I') {
   return prog;
 }
 
+// The generated RV32IM core divides one quotient bit per cycle: a divide loads the divider in its first execute cycle,
+// takes 32 more to finish and leaves execute in the cycle after, so it holds execute for 33 extra cycles.
+const cpuDivideHold=33;
 function cpuCreateSim(asm,forwarding=true,stages=5,isa='RV32I') {
   if (![1,5].includes(stages)) throw Error('Choose 1 or 5 stages');
   const prog=cpuAssemble(asm,isa), mem=new Int32Array(1024);
   prog.data.forEach((v,address)=>mem[address>>>2]=v);
   return {prog,isa,forwarding,stages,pc:0,cycle:0,retired:0,stalls:0,flushes:0,
-    regs:new Int32Array(32),mem,pipe:{},done:false,trap:'',event:''};
+    regs:new Int32Array(32),mem,pipe:{},done:false,trap:'',event:'',divideLeft:0,dividing:false};
 }
 
 function cpuExecute(ins,a,b) {
@@ -197,12 +200,18 @@ function cpuStepSim(s) {
     ex.taken=!!s.branch(ex.a,ex.b,(ex.word>>>12)&7);
     ex.trap=ex.taken&&(ex.target&3)?'PC alignment':'';
   }
-  const commit=single?cpuMemory(s,ex):wb;
+  // A divide holds execute, and the stages before it, while older instructions drain.
+  let hold=false;
+  if (ex && !ex.trap && /^(DIV|REM)/.test(ex.op)) {
+    if (!s.dividing) { s.dividing=true; s.divideLeft=cpuDivideHold; }
+    if (s.divideLeft>0) { s.divideLeft--; hold=true; } else s.dividing=false;
+  }
+  const commit=single?(hold?null:cpuMemory(s,ex)):wb;
   const redirect=ex&&(ex.trap||ex.taken!==!!ex.predicted);
   const next=ex?.taken?ex.target:ex?.pc+4;
   if (s.predictor && ex?.f==='B' && !ex.trap) s.predictor.resolve(ex);
   const dep=e=>e?.rd && (p.IF?.rs1===e.rd||p.IF?.rs2===e.rd);
-  const stall=!single&&!redirect&&(s.hazard&&p.IF
+  const stall=hold||!single&&!redirect&&(s.hazard&&p.IF
     ? !!s.hazard(p.IF.rs1,p.IF.rs2,ex?.rd||0,ex?.f==='L'&&ex?.size?1:0,mem?.rd||0,s.forwarding?1:0)
     : ((dep(ex)&&(!s.forwarding||ex.f==='L'&&ex.size))||(!s.forwarding&&dep(mem))));
   if (commit && !commit.trap) {
@@ -215,13 +224,13 @@ function cpuStepSim(s) {
   s.commit=commit;
   if (stall) s.stalls++;
   if (redirect && !single) s.flushes++;
-  s.event=ex?.trap || (stall?'Stall · '+(s.forwarding?'load-use':'RAW dependency'):
+  s.event=ex?.trap || (hold?'Divide · '+(s.divideLeft+1)+(s.divideLeft?' cycles':' cycle')+' left':stall?'Stall · '+(s.forwarding?'load-use':'RAW dependency'):
     redirect?(single?'Jump':'Flush')+' → '+cpuHex(next):paths.join(' · '));
   s.active={IF:fetch,ID:single?fetch:p.IF,EX:ex,MEM:single?commit:mem,WB:commit};
   if (ex?.trap) s.pc=s.prog.length*4;
   else if (redirect) s.pc=next;
   else if (!stall && fetch) s.pc=(s.pc+(fetch.predicted?fetch.imm:4))>>>0;
-  s.pipe=single?{}:{IF:redirect?null:stall?p.IF:fetch,ID:redirect||stall?null:p.IF,EX:ex,MEM:mem};
+  s.pipe=single?{}:hold?{IF:p.IF,ID:p.ID,EX:null,MEM:mem}:{IF:redirect?null:stall?p.IF:fetch,ID:redirect||stall?null:p.IF,EX:ex,MEM:mem};
   s.trap=commit?.trap||'';
   s.done=!!s.trap || s.pc===s.prog.length*4 && !Object.values(s.pipe).some(Boolean);
   return s;
