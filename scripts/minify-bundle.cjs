@@ -15,7 +15,8 @@ async function main() {
   let end = 0;
   for (const script of html.matchAll(scripts)) {
     const {code} = await minify(script[1], {
-      compress: false,
+      // Default rewrites only, none of terser's unsafe ones. Top-level names stay, because scripts share them.
+      compress: {toplevel: false},
       mangle: {toplevel: false},
       format: {comments: false, inline_script: true, quote_style: 1}
     });

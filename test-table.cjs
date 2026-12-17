@@ -3830,8 +3830,8 @@ suite('unit conversion', async () => {
        found in the source text: a duplicate is invisible once the object is built. */
     const lit = await page.evaluate(() => {
       const src = [...document.querySelectorAll('script:not([src])')]
-        .map(s => s.textContent).find(t => /const UNIT_FACTORS\s*=/.test(t));
-      const m = src?.match(/const UNIT_FACTORS\s*=\s*\{([\s\S]*?)\}\s*;/);
+        .map(s => s.textContent).find(t => /\bUNIT_FACTORS\s*=\s*\{/.test(t)); // the bundle joins const lists
+      const m = src?.match(/\bUNIT_FACTORS\s*=\s*\{([\s\S]*?)\}\s*[;,]/);
       return m ? m[1] : null;
     });
     check('located the UNIT_FACTORS literal', lit !== null);
