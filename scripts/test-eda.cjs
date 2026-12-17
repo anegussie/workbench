@@ -491,6 +491,10 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(log)},'utf8'));`);
       const gf = icCtx.icSkyOtaPreset(); icCtx.icApplyNode(gf, 'gf180');
       const rg = await (await post({state: gf})).json();
       check('a GF180 design is not laid out', !rg.ok && /SKY130 only/.test(rg.stages[0].detail.error));
+      const cpost = body => fetch(lbase + '/cpu-synth', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+      const noCore = await cpost({}), rv64 = await cpost({state: {node: 'sky130', isa: 'RV64GC', stages: 5}}), n28 = await cpost({state: {node: 'n28', isa: 'RV32I', stages: 5}});
+      check('bridge /cpu-synth needs a core it can build on foundry cells',
+        noCore.status === 400 && rv64.status === 400 && /Estimates only/.test((await rv64.json()).error) && n28.status === 400 && /sky130 or gf180/.test((await n28.json()).error));
     } finally { lsrv.close(); }
     const tools = lf.findLayoutTools();
     if (tools.magic && tools.netgen && tools.ngspice && tools.pdkRoot) {
@@ -527,9 +531,22 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(log)},'utf8'));`);
     if (realY && realS && eda.findCellLibrary('sky130')) {
       const {runTool} = require('./tools.cjs');
       const loose = runTool('synthesize_cpu', {node: 'sky130', isa: 'RV32I', stages: 5, targetMhz: 85});
-      const tight = runTool('synthesize_cpu', {node: 'sky130', isa: 'RV32I', stages: 5, targetMhz: 200});
-      check('synthesize_cpu closes RV32I at 85 MHz, misses 200 MHz, and labels both before placement',
+      // The tight run goes through the bridge, as the browser's Synthesize button sends it.
+      const bsrv = createBridgeServer({pdkRoots: []});
+      await new Promise(r => bsrv.listen(0, '127.0.0.1', r));
+      let tight;
+      try {
+        const send = () => fetch('http://127.0.0.1:' + bsrv.address().port + '/cpu-synth', {method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({state: {node: 'sky130', isa: 'RV32I', stages: 5, forwarding: true, targetMhz: 200, bpred: 'bht2', simProg: 'sum10'}})});
+        const first = send();
+        await new Promise(r => setTimeout(r, 500));
+        const second = await send();
+        check('the bridge runs one CPU synthesis at a time', second.status === 409);
+        tight = await (await first).json();
+      } finally { bsrv.close(); }
+      check('synthesize_cpu closes RV32I at 85 MHz, misses 200 MHz through the bridge, and labels both before placement',
         loose.closes && !tight.closes && tight.worstSlackNs < 0 && loose.evidence.source === 'synthesis before placement' && /before placement/.test(loose.evidence.says) &&
+        tight.evidence.source === 'synthesis before placement' &&
         /^[a-z_]+\[\d+\]$|^[a-z_]+$/.test(loose.criticalPath.from) && loose.logicKge > 15 && loose.logicKge < 30, JSON.stringify([loose, tight.worstSlackNs]));
     } else console.log('  skip synthesize_cpu on real cells (needs yosys, sta and the SKY130 PDK)');
   } finally { fs.rmSync(dir, {recursive: true, force: true}); }

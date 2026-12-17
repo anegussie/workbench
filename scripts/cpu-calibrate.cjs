@@ -214,4 +214,4 @@ async function main() {
 if (require.main === module) {
   main().catch(e => { console.error(e.message); process.exitCode = 1; });
 }
-module.exports = {calibrate, closeAtSync, cellsOf, save, SAVED, CELLS};
+module.exports = {calibrate, closeAt, closeAtSync, cellsOf, save, SAVED, CELLS};

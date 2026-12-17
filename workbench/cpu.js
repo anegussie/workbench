@@ -351,6 +351,38 @@ function cpuExportCode(s, fmt) {
 }
 
 function cpuSource(s) { return s.asm ?? cpuSimPrograms[s.simProg].asm; }
+// The core every CPU page works on, set in one place above the views. Caches have their own page and are summarised.
+function cpuConfigBar(s) {
+  const fld=(label,html,title)=>'<label'+(title?' title="'+esc(title)+'"':'')+'>'+label+html+'</label>';
+  const prog=cpuTask!=='sim'?fld('Program','<select id="cpuCfgProg">'+(s.asm!=null?'<option value="" selected>Custom program</option>':'')+
+    Object.entries(cpuSimPrograms).map(([k,p])=>icOption(k,p.name,s.asm==null?s.simProg:'')).join('')+'</select>','The program the measured CPI, waveforms and comparisons run'):'';
+  return '<section class="cpu-config" aria-label="Core configuration">'+
+    fld('Process','<select id="cpuNode">'+Object.entries(cpuNodes).map(([k,n])=>icOption(k,n.name,s.node)).join('')+'</select>')+
+    fld('ISA','<select id="cpuIsa">'+Object.keys(cpuIsas).map(k=>icOption(k,k,s.isa)).join('')+'</select>')+
+    fld('Pipeline','<select id="cpuStages">'+[1,3,5,7].map(n=>icOption(n,n===1?'Single cycle':n+' stages',s.stages)).join('')+'</select>')+
+    '<label class="cpu-check"><input id="cpuFwd" type="checkbox"'+(s.forwarding?' checked':'')+(s.stages===1?' disabled':'')+'>Forwarding</label>'+
+    fld('Branch predictor','<select id="cpuBpred"'+(s.stages===1?' disabled title="A single-cycle core resolves branches in the same cycle"':'')+'>'+icOption('none','Fall-through',s.bpred)+icOption('static','Static (BTFN)',s.bpred)+icOption('bht2','2-bit BHT',s.bpred)+'</select>')+
+    fld('Target clock (MHz)','<input id="cpuMhz" type="number" min="1" max="4000" step="10" value="'+s.targetMhz+'">')+
+    (s.isa==='RV32IM'?fld('Multiplier','<select data-field="multiplier">'+cpuUnitChoices.multiplier.map(v=>icOption(v,cpuUnitLabels[v]||v,s.multiplier)).join('')+'</select>',
+      'Native and array finish in one cycle; two-cycle holds execute for one more cycle per multiply'):'')+
+    prog+
+    (cpuTask==='cache'?'':'<div class="cpu-cfg-field"><span>Caches</span><button type="button" class="cpu-cache-link" id="cpuCfgCache" title="Edit caches in Cache &amp; SRAM">I$ '+s.icacheKb+' KB · D$ '+s.dcacheKb+' KB</button></div>')+'</section>';
+}
+function cpuBindConfig(s) {
+  const bar=document.querySelector('#cpu-view .cpu-config');
+  ui('cpuNode').onchange=e=>{ s.node=e.target.value; renderCpu(); };
+  ui('cpuIsa').onchange=e=>{ s.isa=e.target.value; cpuSimObj=null; renderCpu(); };
+  ui('cpuStages').onchange=e=>{ s.stages=+e.target.value; cpuSimObj=null; renderCpu(); };
+  ui('cpuBpred').onchange=e=>{ s.bpred=e.target.value; cpuSimObj=null; renderCpu(); };
+  ui('cpuFwd').onchange=e=>{ s.forwarding=e.target.checked; cpuSimObj=null; renderCpu(); };
+  ui('cpuMhz').onchange=e=>{ if (e.target.valueAsNumber>0) { s.targetMhz=e.target.valueAsNumber; renderCpu(); } };
+  if (ui('cpuCfgProg')) ui('cpuCfgProg').onchange=e=>{
+    if (!e.target.value) return;
+    s.simProg=e.target.value; if (s.simProg==='dot') s.isa='RV32IM'; delete s.asm; cpuSimObj=null; renderCpu();
+  };
+  if (ui('cpuCfgCache')) ui('cpuCfgCache').onclick=()=>cpuGo('cache');
+  cpuBindFields(bar,s,()=>{ cpuSimObj=null; renderCpu(); });
+}
 // The program in the simulator, run on this core and its caches: what the CPI estimate is checked against.
 function cpuMeasuredRow(s) {
   if (!['RV32I','RV32IM'].includes(s.isa) || ![1,5].includes(s.stages)) return [];
@@ -369,9 +401,38 @@ function cpuBasis(kind,notes) {
 }
 // The answer first: does the core reach the clock it was asked for, and on what evidence.
 function cpuVerdict(s,ev) {
+  const canSynth=['sky130','gf180'].includes(s.node)&&['RV32I','RV32IM'].includes(s.isa)&&[1,5].includes(+s.stages);
   return '<div class="cpu-verdict" data-pass="'+ev.timingPass+'"><strong>'+ev.fmaxMhz.toFixed(0)+' MHz</strong> fmax for a '+s.targetMhz+' MHz target '+
     boardBadge(ev.timingPass?'pass':'fail',ev.timingPass?'Meets target':'Misses target')+' '+cpuBasis(ev.synthesis?'Synthesized':'Estimate','').html+
-    (ev.timingPass?'':'<span class="u-mut">Slowest stage: '+esc(ev.critStage.name)+'</span>')+'</div>';
+    (ev.timingPass?'':'<span class="u-mut">Slowest stage: '+esc(ev.critStage.name)+'</span>')+
+    (canSynth?'<button type="button" id="cpuSynthRun" title="Yosys + OpenSTA on the foundry cells at the target clock, through the local bridge">Synthesize at '+s.targetMhz+' MHz</button>':'')+
+    '</div><div id="cpuSynthOut" role="status">'+cpuSynthHtml(s)+'</div>';
+}
+// Runs from the bridge, kept for this session by the exact configuration they synthesized.
+const cpuSynthRuns=new Map();
+const cpuSynthKey=s=>JSON.stringify(['node','isa','stages','forwarding','targetMhz','adder','shifter','multiplier'].map(k=>s[k]));
+function cpuSynthHtml(s) {
+  const r=cpuSynthRuns.get(cpuSynthKey(s));
+  if (!r) return '';
+  if (r.error) return '<p class="cpu-synth-msg">'+esc(r.error)+'</p>';
+  return '<p class="cpu-synth-msg"><span>Your run:</span>'+boardBadge(r.closes?'pass':'fail',r.closes?'Closes at '+s.targetMhz+' MHz':'Does not close at '+s.targetMhz+' MHz')+' '+
+    cpuBasis('Synthesized','worst slack '+(r.worstSlackNs>=0?'+':'')+r.worstSlackNs+' ns · critical path '+r.criticalPathNs+' ns from '+r.criticalPath.from+' to '+r.criticalPath.to+
+      ' · '+r.logicKge+' kGE · '+r.library+', before placement').html+
+    (cpuSynthesisOf(s)?'<span class="u-mut">The table keeps the saved calibration run; the synthesizer works to each target, so its slack differs slightly.</span>':'')+'</p>';
+}
+function cpuBindSynth(s) {
+  const b=ui('cpuSynthRun'); if (!b) return;
+  b.onclick=async()=>{
+    const key=cpuSynthKey(s), out=ui('cpuSynthOut');
+    b.disabled=true;
+    out.innerHTML='<p class="cpu-synth-msg">Synthesizing with Yosys and timing with OpenSTA'+(s.isa==='RV32IM'&&s.multiplier!=='twocycle'?' (RV32IM with a one-cycle multiplier takes up to 20 minutes)':'')+'…</p>';
+    try {
+      const res=await fetch('http://127.0.0.1:8765/cpu-synth',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({state:s})});
+      const r=await res.json();
+      cpuSynthRuns.set(key,res.ok?r:{error:r.error||'Synthesis failed'});
+    } catch { cpuSynthRuns.set(key,{error:'Local bridge unreachable · start node scripts/wb-bridge.cjs'}); }
+    if (ui('cpuSynthOut')) { ui('cpuSynthOut').innerHTML=cpuSynthHtml(s); if (ui('cpuSynthRun')) ui('cpuSynthRun').disabled=false; }
+  };
 }
 
 // ---------- Browser UI ----------
@@ -392,24 +453,27 @@ function cpuGo(task) {
 }
 
 function cpuStageSvg(ev) {
-  const W = 560, H = 36 + ev.stageMap.length * 34;
+  // Bars use 280 px so the longest one keeps room for its label, and the target label stays inside the chart.
+  const W = 540, H = 36 + ev.stageMap.length * 34, S = 280, X = 112;
   const maxNs = Math.max(ev.targetNs * 1.15, ev.critNs * 1.15, 1);
-  const tx = 175 + 340 * (ev.targetNs / maxNs);
+  const tx = X + S * (ev.targetNs / maxNs);
+  const target = 'Target '+ev.targetNs.toFixed(2)+' ns ('+(ev.fmaxMhz>=1000?(ev.fmaxMhz/1000).toFixed(2)+' GHz':ev.fmaxMhz.toFixed(0)+' MHz max')+')';
+  const tEnd = tx + 4 + 6 * target.length > W;
   const bars = ev.stageMap.map((st, i) => {
     const ns = cpuStagePs(ev.nd, st.fo4, ev.stageMap.length === 1) * ev.stageScale / 1000;
-    const w = Math.max(4, 340 * (ns / maxNs));
+    const w = Math.max(4, S * (ns / maxNs));
     const y = 18 + i * 34;
     const col = ns > ev.targetNs ? '#ef4444' : ns > ev.targetNs * 0.85 ? '#f59e0b' : 'var(--cyan)';
     const label = st.fo4+' FO4 · '+ns.toFixed(2)+' ns';
-    return '<text x="168" y="'+(y+16)+'" text-anchor="end" fill="var(--text)" font-size="12">'+esc(st.name)+'</text>'+
-      '<rect x="175" y="'+(y+3)+'" width="'+w.toFixed(1)+'" height="18" rx="4" fill="'+col+'" opacity="0.85"/>'+
-      '<rect x="'+(178+w).toFixed(1)+'" y="'+(y+4)+'" width="'+(6.3*label.length+6).toFixed(0)+'" height="16" fill="var(--bg2)"/>'+
-      '<text x="'+(181+w).toFixed(1)+'" y="'+(y+16)+'" fill="var(--muted)" font-size="11">'+label+'</text>';
+    return '<text x="'+(X-7)+'" y="'+(y+16)+'" text-anchor="end" fill="var(--text)" font-size="12">'+esc(st.name)+'</text>'+
+      '<rect x="'+X+'" y="'+(y+3)+'" width="'+w.toFixed(1)+'" height="18" rx="4" fill="'+col+'" opacity="0.85"/>'+
+      '<rect x="'+(X+3+w).toFixed(1)+'" y="'+(y+4)+'" width="'+(6.3*label.length+6).toFixed(0)+'" height="16" fill="var(--bg2)"/>'+
+      '<text x="'+(X+6+w).toFixed(1)+'" y="'+(y+16)+'" fill="var(--muted)" font-size="11">'+label+'</text>';
   }).join('');
   // The target line goes under the bars' labels, which sit on the panel colour so the line never runs through them.
   return '<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Pipeline stage timing" style="width:100%;max-width:640px">'+
     '<line x1="'+tx.toFixed(1)+'" y1="10" x2="'+tx.toFixed(1)+'" y2="'+(H-12)+'" stroke="#f59e0b" stroke-width="1.8" stroke-dasharray="4 3"/>'+bars+
-    '<text x="'+(tx+4).toFixed(1)+'" y="'+(H-2)+'" fill="#f59e0b" font-size="11">Target '+ev.targetNs.toFixed(2)+' ns ('+(ev.fmaxMhz>=1000?(ev.fmaxMhz/1000).toFixed(2)+' GHz':ev.fmaxMhz.toFixed(0)+' MHz max')+')</text></svg>';
+    '<text x="'+(tEnd?tx-4:tx+4).toFixed(1)+'" y="'+(H-2)+'"'+(tEnd?' text-anchor="end"':'')+' fill="#f59e0b" font-size="11">'+target+'</text></svg>';
 }
 
 function renderCpu() {
@@ -419,7 +483,7 @@ function renderCpu() {
     '<button id="cpuPreTiny">Single-cycle RV32I</button><button id="cpuPreBal">5-stage RV32I</button><button id="cpuPre65">65 nm RV32IMC</button><button id="cpuPre28">28 nm RV64GC</button></div>' +
     '<nav class="ic-tabs" aria-label="CPU design views">' +
     Object.entries(cpuTasks).map(([k, t]) => '<button data-cputask="'+k+'" aria-pressed="'+(cpuTask === k)+'">'+t.label+'</button>').join('') +
-    '</nav><div id="cpuBody"></div>' +
+    '</nav>' + cpuConfigBar(s) + '<div id="cpuBody"></div>' +
     '<p class="ic-source">FO4 delay, CPI, cache AMAT and power are analytical estimates for architectural exploration. Verify final timing and area with Yosys, OpenROAD/LibreLane and OpenSTA.</p>';
 
   ui('cpuPreTiny').onclick = () => { cpuPreset('tiny'); };
@@ -427,29 +491,22 @@ function renderCpu() {
   ui('cpuPre65').onclick   = () => { cpuPreset('n65'); };
   ui('cpuPre28').onclick   = () => { cpuPreset('n28'); };
   v.querySelectorAll('[data-cputask]').forEach(b => b.onclick = () => cpuGo(b.dataset.cputask));
+  cpuBindConfig(s);
 
   const body = ui('cpuBody');
   const available=['RV32I','RV32IM'].includes(s.isa) && [1,5].includes(s.stages);
-  const banner=document.createElement('div');
-  banner.className='cpu-status';
-  banner.innerHTML=available?
-    '<strong>'+s.isa+' · '+(s.stages===1?'single cycle':'5 stages · forwarding '+(s.forwarding?'on':'off'))+'</strong> &nbsp; Simulator and RTL use separate instruction and data ports. Cache and prediction models are available in Design Explorer.':
-    '<strong>Estimates only</strong> · Choose single-cycle or five-stage RV32I or RV32IM to run and export. <button id="cpuUse">Use 5-stage RV32I</button>';
-  body.before(banner);
-  if (!available) ui('cpuUse').onclick=()=>{ s.isa='RV32I'; s.stages=5; cpuSimObj=null; renderCpu(); };
+  // The bar above already says which core this is; the banner is only for one the simulator and RTL cannot build.
+  if (!available) {
+    const banner=document.createElement('div');
+    banner.className='cpu-status';
+    banner.innerHTML='<strong>Estimates only</strong> · Choose single-cycle or five-stage RV32I or RV32IM to run and export. <button id="cpuUse">Use 5-stage RV32I</button>';
+    body.before(banner);
+    ui('cpuUse').onclick=()=>{ s.isa='RV32I'; s.stages=5; cpuSimObj=null; renderCpu(); };
+  }
   if (cpuTask === 'dashboard') {
     body.innerHTML = '<div class="pb-split">' +
-      '<section class="ic-box"><h3>Architecture &amp; Process Parameters</h3><div class="ic-grid">' +
-        '<label>Process Node<select id="cpuNode">'+Object.entries(cpuNodes).map(([k, n]) => icOption(k, n.name, s.node)).join('')+'</select></label>' +
-        '<label>ISA<select id="cpuIsa">'+Object.keys(cpuIsas).map(k => icOption(k, k, s.isa)).join('')+'</select></label>' +
-        '<label>Pipeline Stages<select id="cpuStages">'+[1, 3, 5, 7].map(n => icOption(n, n + (n === 1 ? ' (Single-cycle)' : ' stages'), s.stages)).join('')+'</select></label>' +
-        '<label>Branch Predictor<select id="cpuBpred">'+icOption('none', 'Fall-through', s.bpred)+icOption('static', 'Static (BTFN)', s.bpred)+icOption('bht2', '2-bit BHT', s.bpred)+'</select></label>' +
-        '<label>Target Clock (MHz)<input id="cpuMhz" type="number" min="1" max="4000" step="10" value="'+s.targetMhz+'"></label>' +
-        '<label>Activity Factor (α)<input id="cpuAlpha" type="number" min="0.02" max="0.6" step="0.02" value="'+s.alpha+'"></label>' +
-        '<label>L1 I-Cache (KB)<input id="cpuIkb" type="number" min="0" max="256" step="1" value="'+s.icacheKb+'"></label>' +
-        '<label>L1 D-Cache (KB)<input id="cpuDkb" type="number" min="0" max="256" step="1" value="'+s.dcacheKb+'"></label>' +
-      '</div><label style="display:inline-flex;align-items:center;gap:6px;margin-top:10px"><input id="cpuFwd" type="checkbox"' + (s.forwarding ? ' checked' : '') + (s.stages===1?' disabled':'') + '>Data Forwarding / Bypass Network</label>' +
-      '<h4 style="margin-top:14px">Pipeline Stage Critical-Path Breakdown</h4>' + cpuStageSvg(ev) + '</section>' +
+      '<section class="ic-box"><h3>Pipeline Stage Critical-Path Breakdown</h3>' + cpuStageSvg(ev) +
+        '<div class="cpu-controls"><label>Activity factor (α) for power<input id="cpuAlpha" type="number" min="0.02" max="0.6" step="0.02" value="'+s.alpha+'"></label></div></section>' +
       '<section class="ic-box"><h3>Preliminary PPA</h3>' +
         cpuVerdict(s, ev) +
         '<p class="cpu-evidence'+(cpuEvidence(s).checked?'':' cpu-unchecked')+'">'+esc(cpuEvidence(s).says)+'</p>' +
@@ -468,19 +525,11 @@ function renderCpu() {
       '</section></div>';
     if (available) {
       const units=[['adder','ADD / SUB',cpuUnitChoices.adder],['shifter','Shifter',cpuUnitChoices.shifter]];
-      if (s.isa==='RV32IM') units.push(['multiplier','Multiplier',cpuUnitChoices.multiplier]);
-      body.querySelector('section').insertAdjacentHTML('beforeend','<h4>RTL execution units</h4><div class="cpu-controls">'+cpuFields(s,units)+'</div><p>These choices change the generated hardware. The adder, the shifter and the array multiplier finish in one cycle; the two-cycle multiplier holds execute for one more cycle per multiply, which the simulator, the RTL and the measured CPI count. The clock period and area above come from synthesis with native units or the two-cycle multiplier: other choices use the estimate, which leaves out unit-specific delays. Run synthesis to compare their cost.</p>');
+      body.querySelector('section').insertAdjacentHTML('beforeend','<h4>RTL execution units</h4><div class="cpu-controls">'+cpuFields(s,units)+'</div><p>These choices change the generated hardware; both finish in one cycle. The clock period and area above come from synthesis with native units: other choices use the estimate, which leaves out unit-specific delays. The multiplier is set in the core bar above.</p>');
       cpuBindFields(body,s,renderCpu);
     }
-    ui('cpuNode').onchange = e => { s.node = e.target.value; renderCpu(); };
-    ui('cpuIsa').onchange = e => { s.isa = e.target.value; cpuSimObj=null; renderCpu(); };
-    ui('cpuStages').onchange = e => { s.stages = +e.target.value; cpuSimObj=null; renderCpu(); };
-    ui('cpuBpred').onchange = e => { s.bpred = e.target.value; renderCpu(); };
-    ui('cpuFwd').onchange = e => { s.forwarding = e.target.checked; cpuSimObj=null; renderCpu(); };
-    ui('cpuMhz').onchange = e => { if (e.target.valueAsNumber > 0) { s.targetMhz = e.target.valueAsNumber; renderCpu(); } };
     ui('cpuAlpha').onchange = e => { if (e.target.valueAsNumber > 0) { s.alpha = e.target.valueAsNumber; renderCpu(); } };
-    ui('cpuIkb').onchange = e => { if (e.target.value && e.target.checkValidity()) { s.icacheKb = e.target.valueAsNumber; renderCpu(); } };
-    ui('cpuDkb').onchange = e => { if (e.target.value && e.target.checkValidity()) { s.dcacheKb = e.target.valueAsNumber; renderCpu(); } };
+    cpuBindSynth(s);
     if (ui('cpuToPwr')) ui('cpuToPwr').onclick = () => WorkbenchHub.previewTransfer('smps',ui('cpuTransferPreview'));
     if (ui('cpuToPcb')) ui('cpuToPcb').onclick = () => WorkbenchHub.previewTransfer('rail',ui('cpuTransferPreview'));
     if (ui('cpuUndoTransfer')) ui('cpuUndoTransfer').onclick = () => { ui('cpuTransferStatus').textContent=WorkbenchHub.undoTransfer(); };
@@ -533,8 +582,7 @@ function cpuEditor(body,s) {
     '</select><input id="cpuElf" type="file" accept=".elf" hidden><button id="cpuLoad">Load ELF</button></div>'+
     '<details><summary>Compile C locally</summary><p>Save a freestanding C file with int main(void). From the repository with Zig on PATH, run</p><pre class="scroll-x">node scripts/cpu-cli.cjs --c main.c --isa '+s.isa+' --out cpu-c</pre><p>Load cpu-c/program.elf here and inspect the return value in x10. Use a new directory on each run.</p></details>'+
     '<textarea id="cpuAsm" aria-label="RISC-V program" spellcheck="false" rows="11">'+esc(cpuSource(s))+'</textarea>'+
-    '<div class="ic-actions"><button id="cpuReset">Assemble &amp; reset</button><button id="cpuStep">Step cycle</button><button id="cpuRetire">Step instruction</button><button id="cpuRun">Run</button>'+
-    '<label><input type="checkbox" id="cpuSimFwd" '+(s.forwarding?'checked ':'')+(s.stages===1?'disabled':'')+'> Forwarding</label></div>'+
+    '<div class="ic-actions"><button id="cpuReset">Assemble &amp; reset</button><button id="cpuStep">Step cycle</button><button id="cpuRetire">Step instruction</button><button id="cpuRun">Run</button></div>'+
     '<div class="cpu-controls"><label>Break at PC or event<input id="cpuBreak" placeholder="0x0c or stall" title="A PC such as 0x0c, or an event: stall, branch or trap" value="'+esc(s.breakPc||'')+'"></label><label>Watch access'+CpuDraw.watchSelect(s)+'</label><label>Watch byte<input id="cpuWatch" placeholder="e.g. 512" value="'+esc(s.watch||'')+'"></label></div>'+
     '<div class="ic-actions"><button id="cpuSeeWaves">Waveforms</button><button id="cpuSeeCompare">Compare designs</button></div>'+
     '<p id="cpuNotice" role="alert"></p><p>Use x0–x31, labels, decimal, 0x, 0b or eight-digit machine words. Branch offsets are in bytes. Data RAM is 4 KiB, little endian. EBREAK and ECALL stop on a trap.</p>'+
@@ -593,7 +641,6 @@ function cpuEditor(body,s) {
   ui('cpuRetire').onclick=()=>run(4096,true);
   ui('cpuRun').onclick=()=>run(4096);
   ui('cpuReset').onclick=()=>{ clear(); run(0); };
-  ui('cpuSimFwd').onchange=e=>{ s.forwarding=e.target.checked; clear(); run(0); };
   run(0);
 }
 

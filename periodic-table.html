@@ -417,6 +417,18 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 #cpu-view [role=alert]{color:#f59e0b}
 #cpu-view .cpu-evidence{margin:0 0 10px;font-size:13px;line-height:1.45;color:var(--muted)}
 #cpu-view .cpu-unchecked{color:#f59e0b}
+#cpu-view .cpu-config{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 14px;margin:0 0 14px;padding:12px 14px;background:var(--bg2);border:var(--edge);border-radius:10px}
+#cpu-view .cpu-config>:is(label,.cpu-cfg-field){display:grid;gap:4px;font-size:12px;color:var(--muted);flex:0 1 auto}
+#cpu-view .cpu-config :is(select,input:not([type=checkbox]),.cpu-cache-link){width:auto;min-width:0;margin-top:0;padding:0 8px;height:36px;box-sizing:border-box}
+#cpu-view .cpu-config #cpuMhz{width:90px}
+#cpu-view .cpu-config .cpu-check{display:flex;align-items:center;gap:6px;height:36px;color:var(--text);font-size:13px}
+#cpu-view .cpu-config #cpuCfgProg{max-width:200px}
+@media (max-width:700px){#cpu-view .cpu-config{flex-wrap:nowrap;overflow-x:auto;padding:10px 12px;scrollbar-width:thin}#cpu-view .cpu-config>:is(label,.cpu-cfg-field){flex:0 0 auto;white-space:nowrap}}
+#cpu-view .cpu-cache-link{font-variant-numeric:tabular-nums;white-space:nowrap}
+#cpu-view #cpuAlpha{display:block;width:90px}
+#cpu-view #cpuSynthRun{margin-left:auto}
+#cpu-view .ic-box>h3+.ic-grid{margin-top:12px}
+#cpu-view .cpu-synth-msg{margin:0 0 10px;font-size:13px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 #cpu-view .cpu-verdict{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:2px 0 10px;font-size:14px}
 #cpu-view .cpu-verdict strong{font-size:20px;font-variant-numeric:tabular-nums}
 .cpu-basis{display:inline-block;padding:1px 6px;border:1px solid var(--border);border-radius:4px;font-size:11px;color:var(--muted);white-space:nowrap}
@@ -502,6 +514,7 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 @media(max-width:1000px){#cpu-view .dg-layout{flex-direction:column}#cpu-view .dg-layout aside{flex:auto}#cpu-view .dg-layout .dg-parts{max-height:180px}#cpu-view .dg-parts h4{display:inline-block;margin:4px 5px}}
 /* Digital studio */
 #cpu-view:has(#dgBoard) :is(.ic-title,.cpu-status,.ic-source){display:none}
+#cpu-view:has(#cpuBody.dg-max) .cpu-config{display:none}
 #cpu-view:has(#dgBoard) .ic-tabs{display:flex;flex-wrap:nowrap;overflow:auto;white-space:nowrap;margin:2px 0 8px}
 #cpu-view:has(.dg-studio){position:fixed;inset:0;z-index:80;max-width:none;background:var(--bg);padding:10px 14px;overflow:auto}
 body:has(#cpu-view:not([style*="display: none"]) .dg-studio){overflow:hidden}
@@ -664,6 +677,9 @@ body:has(#cpu-view:not([style*="display: none"]) .dg-studio){overflow:hidden}
 .ic-range{grid-template-columns:1.6fr 1.5fr 1fr 1fr;gap:8px}
 #icCircuit svg{display:block;width:100%;max-height:154px;color:#a5bed7;font-size:12px;margin:6px auto;border-bottom:var(--edge);padding-bottom:6px}
 .ic-help{margin-top:12px}
+/* A closed section in a design workspace says it opens: without a marker it reads as a table row or an input. */
+:is(#ic-view,#cpu-view,#pcb-view,#dsp-view,#ant-view,#ana-view) details:not(.menu,.ic-help,.task-info)>summary::before{content:'';display:inline-block;width:6px;height:6px;margin:0 11px 2px 2px;border:solid var(--cyan);border-width:0 2px 2px 0;transform:rotate(-45deg);transition:transform .12s}
+:is(#ic-view,#cpu-view,#pcb-view,#dsp-view,#ant-view,#ana-view) details[open]:not(.menu,.ic-help,.task-info)>summary::before{transform:rotate(45deg);margin-bottom:4px}
 .ic-help summary{padding:4px 0;color:var(--muted);background:none;border:none}
 .ic-help summary::before{content:'＋ '}.ic-help[open] summary::before{content:'− '}
 .ic-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px;font-size:12px}
@@ -1266,8 +1282,8 @@ button.legend-item:hover,button.legend-item[aria-pressed=true]{border-color:var(
 .split-tools .calc{min-width:0;overflow:auto}
 .setup{margin:12px 0}
 .setup summary{background:var(--bg2);padding:10px 12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.setup summary::before{content:'▸';margin-right:9px;color:var(--cyan)}
-.setup[open]>summary::before{content:'▾'}
+.setup summary::before{content:'';display:inline-block;width:6px;height:6px;margin:0 11px 2px 2px;border:solid var(--cyan);border-width:0 2px 2px 0;transform:rotate(-45deg);transition:transform .12s}
+.setup[open]>summary::before{transform:rotate(45deg);margin-bottom:4px}
 .bench>*{min-width:0}
 .bench .ic-box:has(> .pb-table){overflow-x:auto}
 .bench .ic-title span{font-size:12px}
@@ -21479,8 +21495,9 @@ function switchTab(tab){
   adaptInspector();
   document.body.classList.remove('nav-open');
   ui('tableTools').hidden = tab !== 'table';
-  // IC setup fields have explicit fixed units, including in their JSON files.
-  document.querySelectorAll('.header .cg').forEach(group => group.hidden = tab === 'ic' || tab === 'pcb' || tab === 'dsp' || tab === 'ant' || tab === 'ana' || tab === 'studio' || tab === 'learn');
+  // Temperature and unit-system choices apply only to the pages that read them; the design workspaces state fixed
+  // units on every field, so the controls would change nothing there.
+  document.querySelectorAll('.header .cg').forEach(group => group.hidden = !['table','trends','chem','phys','data','mats','eng','shop','tools'].includes(tab));
   document.querySelector('.table-layout').hidden = tab !== 'table';
   ui('cp').hidden = tab !== 'table';
   ui('filterMenu').open = false;

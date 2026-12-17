@@ -67,30 +67,41 @@ function simulateCpuProgram(args) {
 
 // One synthesis at the target clock. It says whether this netlist closes at that clock and how long its critical path
 // is; the fastest clock the core can reach needs a search (scripts/cpu-calibrate.cjs).
-function synthesizeCpu(args) {
+// Checks and paths for one synthesis run, or the reason it cannot run.
+function synthesisPlan(args) {
   const s = cpuState(args);
   cpu.cpuExecutable(s);
   if (!['sky130', 'gf180'].includes(s.node)) throw Error('Synthesis needs a foundry cell library: use node sky130 or gf180');
   const { findCellLibrary, libertyPins } = require('./eda-flow.cjs');
   const lib = findCellLibrary(s.node);
-  if (!lib) return { config: config(s), synthesized: false, error: 'No ' + s.node + ' standard-cell library found in PDK_ROOT or ~/.volare' };
+  if (!lib) return { s, error: 'No ' + s.node + ' standard-cell library found in PDK_ROOT or ~/.volare' };
   const which = n => require('node:child_process').spawnSync('which', [n], { encoding: 'utf8' }).stdout.trim();
-  if (!which('yosys') || !which('sta')) return { config: config(s), synthesized: false, error: 'Yosys and OpenSTA (sta) must be on PATH' };
-  const { closeAtSync, cellsOf } = require('./cpu-calibrate.cjs');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-cpu-synth-'));
-  const T = 1000 / s.targetMhz;
-  try {
-    const res = closeAtSync(s, T, path.join(dir, 'run'), lib, libertyPins(fs.readFileSync(lib, 'utf8')));
-    const ev = cpu.cpuEvaluate({ ...s, estimateOnly: true });
-    const nand2 = cellsOf(s.node, lib).nand2Um2;
-    return {
-      config: config(s), synthesized: true, library: cpu.cpuNodes[s.node].synthesized,
-      targetNs: r(T, 4), worstSlackNs: r(res.wns, 4), closes: res.wns >= 0, criticalPathNs: r(T - res.wns, 4),
-      criticalPath: { from: res.start, to: res.end }, areaUm2: res.areaUm2, logicKge: r(res.areaUm2 / 1000 / nand2), fanoutBuffers: res.buffers,
-      estimate: { criticalPathNs: r(ev.critNs, 4), logicKge: r(ev.logicKge) },
-      note: 'The synthesizer works to the target clock, so a looser target gives a slower netlist: criticalPathNs is this netlist, not the fastest the core can reach.'
-    };
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  if (!which('yosys') || !which('sta')) return { s, error: 'Yosys and OpenSTA (sta) must be on PATH' };
+  return { s, lib, pins: libertyPins(fs.readFileSync(lib, 'utf8')), T: 1000 / s.targetMhz, dir: fs.mkdtempSync(path.join(os.tmpdir(), 'wb-cpu-synth-')) };
+}
+function synthesisResult(p, res) {
+  const { s, lib, T } = p, ev = cpu.cpuEvaluate({ ...s, estimateOnly: true });
+  const nand2 = require('./cpu-calibrate.cjs').cellsOf(s.node, lib).nand2Um2;
+  return {
+    config: config(s), synthesized: true, library: cpu.cpuNodes[s.node].synthesized,
+    targetNs: r(T, 4), worstSlackNs: r(res.wns, 4), closes: res.wns >= 0, criticalPathNs: r(T - res.wns, 4),
+    criticalPath: { from: res.start, to: res.end }, areaUm2: res.areaUm2, logicKge: r(res.areaUm2 / 1000 / nand2), fanoutBuffers: res.buffers,
+    estimate: { criticalPathNs: r(ev.critNs, 4), logicKge: r(ev.logicKge) },
+    note: 'The synthesizer works to the target clock, so a looser target gives a slower netlist: criticalPathNs is this netlist, not the fastest the core can reach.'
+  };
+}
+function synthesizeCpu(args) {
+  const p = synthesisPlan(args);
+  if (p.error) return { config: config(p.s), synthesized: false, error: p.error };
+  try { return synthesisResult(p, require('./cpu-calibrate.cjs').closeAtSync(p.s, p.T, path.join(p.dir, 'run'), p.lib, p.pins)); }
+  finally { fs.rmSync(p.dir, { recursive: true, force: true }); }
+}
+// The same run without blocking, for the browser bridge: RV32IM with a one-cycle multiplier takes up to 20 minutes.
+async function synthesizeCpuAsync(args) {
+  const p = synthesisPlan(args);
+  if (p.error) return { config: config(p.s), synthesized: false, error: p.error };
+  try { return synthesisResult(p, await require('./cpu-calibrate.cjs').closeAt(p.s, p.T, path.join(p.dir, 'run'), p.lib, p.pins)); }
+  finally { fs.rmSync(p.dir, { recursive: true, force: true }); }
 }
 
-module.exports = { cpuState, evaluateCpu, simulateCpuProgram, synthesizeCpu };
+module.exports = { cpuState, evaluateCpu, simulateCpuProgram, synthesizeCpu, synthesizeCpuAsync };

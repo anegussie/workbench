@@ -157,7 +157,7 @@ function createBridgeServer(opts = {}) {
   const libraries = discoverLibraries(typeof opts.liberty === 'string' ? opts.liberty.split(',') : [], opts.pdkRoots);
   // Layout sign-off tools; tests pass their own. The IC runtime loads on the first layout run.
   const layoutTools = opts.layoutTools || findLayoutTools({ magic: opts.magic, netgen: opts.netgen, ngspice: ngspiceBin || undefined, pdkRoot: opts.pdkRoot });
-  let icRuntime = null;
+  let icRuntime = null, cpuSynthBusy = false;
   const store = opts.storeDir || process.env.WB_STORE_DIR ? createStore(opts.storeDir || process.env.WB_STORE_DIR) : defaultStore;
 
   const shaOf = text => require('node:crypto').createHash('sha256').update(text).digest('hex');
@@ -463,6 +463,21 @@ function createBridgeServer(opts = {}) {
         const body = await readJson(req);
         const keepN = Math.max(0, Math.floor(Number(body.keep) || 0));
         return send(200, {ok: true, counts: store.pruneAll(keepN)});
+      }
+      // The generated CPU core on the foundry cells at its target clock, as the synthesize_cpu tool runs it. One at a
+      // time: an RV32IM core with a one-cycle multiplier takes up to 20 minutes and the bridge keeps serving meanwhile.
+      if (req.method === 'POST' && req.url === '/cpu-synth') {
+        const body = await readJson(req);
+        if (!body.state || typeof body.state !== 'object') return send(400, { error: 'Missing CPU design state' });
+        if (cpuSynthBusy) return send(409, { error: 'A CPU synthesis is already running. Wait for it to finish.' });
+        cpuSynthBusy = true;
+        try {
+          const { synthesizeCpuAsync } = require('./cpu-tools.cjs'), { withEvidence } = require('./evidence.cjs');
+          const keys = ['node', 'isa', 'stages', 'forwarding', 'bpred', 'targetMhz', 'adder', 'shifter', 'multiplier'];
+          const args = Object.fromEntries(keys.filter(k => body.state[k] !== undefined).map(k => [k, body.state[k]]));
+          return send(200, withEvidence('synthesize_cpu', args, await synthesizeCpuAsync(args)));
+        } catch (e) { return send(400, { error: e.message }); }
+        finally { cpuSynthBusy = false; }
       }
       if (req.method === 'POST' && req.url === '/layout-run') {
         const body = await readJson(req);

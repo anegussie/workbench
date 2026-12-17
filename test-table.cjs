@@ -1976,6 +1976,64 @@ suite('CPU & Digital Processor workspace', async () => {
         /Synthesized \+\d+\.\d+ ns slack/.test(document.querySelector('#cpu-view').textContent) &&
         /fitted to Yosys \+ OpenSTA runs/.test(cpuEvidence({...cpuState, adder: 'ripple'}).says) && line.checkVisibility() || [ev.critNs, ev.logicKge, gf.critNs, line?.textContent];
     }));
+    check('one core configuration bar sits above every CPU view and drives the design', await page.evaluate(() => {
+      const keep = JSON.stringify(cpuState), seen = [];
+      for (const task of Object.keys(cpuTasks)) {
+        cpuGo(task);
+        const bar = document.querySelectorAll('#cpu-view .cpu-config');
+        seen.push(bar.length === 1 && !!bar[0].querySelector('#cpuNode') && !!bar[0].querySelector('#cpuMhz') && !!bar[0].querySelector('#cpuFwd') &&
+          !!bar[0].querySelector('#cpuCfgProg') === (task !== 'sim') && !!bar[0].querySelector('#cpuCfgCache') === (task !== 'cache'));
+      }
+      cpuGo('sim');
+      const mhz = ui('cpuMhz'); mhz.value = '75'; mhz.dispatchEvent(new Event('change'));
+      const stages = ui('cpuStages'); stages.value = '1'; stages.dispatchEvent(new Event('change'));
+      const single = cpuState.stages === 1 && cpuState.targetMhz === 75 && ui('cpuFwd').disabled && ui('cpuBpred').disabled && cpuTask === 'sim';
+      cpuGo('dashboard');
+      const isa = ui('cpuIsa'); isa.value = 'RV32IM'; isa.dispatchEvent(new Event('change'));
+      const mul = document.querySelector('#cpu-view .cpu-config [data-field="multiplier"]'); mul.value = 'twocycle'; mul.dispatchEvent(new Event('change'));
+      const twocycle = cpuState.multiplier === 'twocycle' && !document.querySelector('#cpuBody [data-field="multiplier"]');
+      ui('cpuCfgCache').click();
+      const toCache = cpuTask === 'cache';
+      cpuState = JSON.parse(keep); cpuGo('dashboard');
+      return seen.every(Boolean) && single && twocycle && toCache &&
+        !document.querySelector('#cpu-view .cpu-status') || [seen, single, twocycle, toCache];
+    }));
+    check('synthesis runs from the fmax verdict through the bridge and shows the run with its evidence', await page.evaluate(async () => {
+      const realFetch = window.fetch, sent = [];
+      window.fetch = async (url, opt) => { sent.push([url, JSON.parse(opt.body)]); return new Response(JSON.stringify({synthesized: true, closes: false,
+        worstSlackNs: -0.35, criticalPathNs: 11.46, criticalPath: {from: 'xi[6]', to: 'imem_addr[31]'}, logicKge: 22.1, library: 'sky130_fd_sc_hd, typical corner, 1.8 V, 25 °C',
+        evidence: {source: 'synthesis before placement'}}), {status: 200}); };
+      try {
+        cpuState.targetMhz = 90; cpuGo('dashboard');
+        const button = ui('cpuSynthRun'), label = button.textContent;
+        button.click();
+        const running = /Synthesizing with Yosys/.test(ui('cpuSynthOut').textContent) && button.disabled;
+        await new Promise(r => setTimeout(r, 50));
+        const out = ui('cpuSynthOut').textContent;
+        cpuGo('cache'); cpuGo('dashboard');
+        const kept = ui('cpuSynthOut').textContent === out;
+        cpuState.targetMhz = 50; cpuGo('dashboard');
+        const other = ui('cpuSynthOut').textContent === '';
+        cpuState.node = 'n28'; cpuGo('dashboard');
+        const none = !ui('cpuSynthRun');
+        cpuState.node = 'sky130';
+        return label === 'Synthesize at 90 MHz' && running && sent[0][0] === 'http://127.0.0.1:8765/cpu-synth' && sent[0][1].state.targetMhz === 90 &&
+          /Your run:.*Does not close at 90 MHz.*Synthesized.*worst slack -0\.35 ns · critical path 11\.46 ns from xi\[6\] to imem_addr\[31\].*before placement/.test(out) &&
+          kept && other && none || [label, running, out, kept, other, none];
+      } finally { window.fetch = realFetch; cpuState.targetMhz = 50; cpuGo('dashboard'); }
+    }));
+    check('the temperature and unit controls show only on pages that use them', await page.evaluate(() => {
+      const shown = tab => { switchTab(tab); return [...document.querySelectorAll('.header .cg')].every(g => !g.hidden); };
+      const r = [shown('table'), shown('mats'), !shown('cpu'), !shown('ic'), !shown('home'), !shown('projects')];
+      // A closed section in a workspace draws a chevron that turns when it opens.
+      icGoto('dashboard');
+      const d = [...document.querySelectorAll('#ic-view details:not(.menu,.task-info)')].find(x => !x.open && x.checkVisibility()), mark = () => getComputedStyle(d.querySelector(':scope>summary'), '::before');
+      // The turn is animated, so the open state is read from its margin, which is not.
+      const closed = mark().borderRightWidth === '2px' && mark().transform !== 'none' && mark().marginBottom === '2px';
+      d.open = true; r.push(closed, mark().marginBottom === '4px'); d.open = false;
+      cpuGo('dashboard');
+      return r.every(Boolean) || r;
+    }));
     const keptCpu = await page.evaluate(() => { const keep = JSON.stringify(cpuState); cpuPreset('n28'); return keep; });
     await page.waitForSelector('#cpu-view .cpu-evidence.cpu-unchecked');
     check('a generic process or a core without RTL is marked as not checked against synthesis', await page.evaluate(() => {
@@ -2519,7 +2577,8 @@ suite('CPU schematic pipeline and debugging tools',async()=>{
     await page.setViewportSize({width:390,height:844});await click('Max');
     check('mobile waveform tabs and trace stay below sticky controls',await page.evaluate(()=>{
       const bounds=id=>ui(id).getBoundingClientRect();
-      return bounds('dgwaves').top>=bounds('dgHead').bottom&&bounds('dgGraph').bottom<=innerHeight&&bounds('dgGraph').height>200;
+      return bounds('dgwaves').top>=bounds('dgHead').bottom&&bounds('dgGraph').bottom<=innerHeight&&bounds('dgGraph').height>200||
+        [bounds('dgwaves').top,bounds('dgHead').bottom,bounds('dgGraph').bottom,innerHeight,bounds('dgGraph').height];
     }));
     await click('breaks');
     check('mobile panel selection scrolls into view',await page.evaluate(()=>ui('dgbreaks').getBoundingClientRect().right<innerWidth));
