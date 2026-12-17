@@ -9458,10 +9458,16 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
       const o = t => icParseSpecPrompt(t, icDefaults()).state.ota, a = o('SKY130 Folded OTA 60 dB 8 mV offset 120 uVrms noise'), b = o('OTA 50 dB offset under 7 mV, noise <= 90 µV'), d = o('OTA 50 dB');
       return [a.targetOffset, a.targetNoise, b.targetOffset, b.targetNoise, d.targetOffset, d.targetNoise, icSkyOtaPreset().ota.targetNoise].join() === '8,120,7,90,5,150,150';
     }));
-    check('cascode bias leaves the device behind it 0.1 V past saturation, and corners keep the nominal bias', await page.evaluate(() => {
-      const s = icSkyOtaPreset(); s.ota.topo = 'folded';
-      const lift = x => +icReferenceDeck(x, 'ota').match(/^Vs3 sb3 0 (\S+)$/m)[1], cold = icApplyCorner(s, icLegacyCorners(s)[2]);
-      return Math.abs(lift(s) - icOtaBias(s, 'n', s.ota.i2, 1).sat - 0.1) < 1e-3 && lift(cold) === lift(s);
+    check('cascode bias leaves the device behind it 60 mV past saturation and follows temperature, not process', await page.evaluate(() =>
+      [['folded', s => s.ota.i2, '0'], ['telescopic', s => s.ota.itail / 2, 'ntr']].every(([topo, id, ref]) => {
+        const s = icSkyOtaPreset(); s.ota.topo = topo;
+        const lift = x => +icReferenceDeck(x, 'ota').match(RegExp('^Vs3 sb3 ' + ref + ' (\\S+)$', 'm'))[1];
+        const at = (name, temp) => lift(icApplyCorner(s, icCornerList(s).find(c => c.name === name && c.temp === temp)));
+        return Math.abs(lift(s) - icOtaBias(s, 'n', id(s), 1).sat - 0.06) < 1e-3 && at('SS', -40) === at('FF', -40) && at('TT', -40) < lift(s) && lift(s) < at('TT', 125);
+      })));
+    check('SKY130 telescopic sizing meets every default target', await page.evaluate(() => {
+      const s = icSkyOtaPreset(); s.ota.topo = 'telescopic';
+      return icOptimize(s).gap === 0;
     }));
     check('each Miller length gets its own lambda, and every export still recognises the devices', await page.evaluate(() => {
       const s = structuredClone(icState); Object.assign(s.ota, { topo: 'miller', l1: 0.3, l2: 0.8 }); s.node = 'sky130'; s.kit = null;

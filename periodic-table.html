@@ -10567,8 +10567,9 @@ function icOtaBias(s,type,id,g){
   const vth = (type==='n'?p.vtn:p.vtp) - (pre?.tcv?.[type==='n'?0:1]||0)*(p.temp-25);
   return {gs:vth+(weak?2*nvt*Math.log(Math.expm1(ov/(2*nvt))):ov), sat:weak?2*Math.hypot(nvt,ov/2):ov};
 }
-// VDS given to the device behind a cascode: its nominal saturation voltage plus 0.1 V.
-function icOtaLift(s,type,id,g){ return +(icOtaBias({...(s.nominal||s),ota:s.ota},type,id,g).sat+0.1).toFixed(3); }
+// VDS given to the device behind a cascode: 60 mV past its saturation voltage, which grows with temperature.
+// The bias follows temperature but not process, so it is worked out on the nominal device.
+function icOtaLift(s,type,id,g){ const n=s.nominal||s; return +(icOtaBias({...n,ota:s.ota,values:{...n.values,temp:s.values.temp}},type,id,g).sat+0.06).toFixed(3); }
 function icOtaHeadroom(s){
   const o = s.ota, vdd = s.values.vdd, half = o.itail/2, mid = vdd/2, fold = o.topo==='folded', body = icNodePresets[s.node]?.body||0;
   const dev = (type,id,g) => icOtaBias(s,type,id,g);
@@ -10581,7 +10582,7 @@ function icOtaHeadroom(s){
     const up = icOtaLift(s,'p',o.i2+half,2), mn = icOtaLift(s,'n',o.i2,1), fn = vdd-up;
     rows.push(['M1',fn-tail-input.sat],['M3',up-src.sat],['M5',fn-load.gs-casc.sat],['M6',fn-mid-casc.sat],['M7',mn-load.sat],['M9',load.gs-mn-load.sat],['M10',mid-mn-load.sat]);
   }else{
-    const load = dev('p',half,2), s1 = (vdd*0.62-input.gs)/(1+body), up = icOtaLift(s,'p',half,2), p1 = vdd-up, d1 = vdd-load.gs;
+    const load = dev('p',half,2), s1 = tail+icOtaLift(s,'n',half,1), up = icOtaLift(s,'p',half,2), p1 = vdd-up, d1 = vdd-load.gs;
     rows.push(['M1',s1-tail-input.sat],['M3',d1-s1-input.sat],['M4',mid-s1-input.sat],['M5',p1-d1-load.sat],['M6',p1-mid-load.sat],['M7',up-load.sat]);
   }
   const worst = rows.reduce((a,b)=>b[1]<a[1]?b:a);
@@ -10821,10 +10822,12 @@ function icReferenceDeck(s,circuit){
     // Each cascode gate comes from a same-size device whose source is lifted to the VDS wanted behind the cascode.
     const pBias = (n,net,ua,lift) => 'Vs'+n+' vddb sb'+n+' '+lift+'\nIb'+n+' '+net+' 0 '+ua+'u\nMB'+n+' '+net+' '+net+' sb'+n+' vddb '+(folded?'pch1':'pch')+' w='+o.w2+'u l='+o.l2+'u\n';
     if(o.topo==='telescopic'||o.topo==='telescope'){
-      const vbn = (p.vdd*0.62).toFixed(3);
       return hdr+'* Telescopic cascode OTA testbench\n'+
         'Vcm vcm 0 '+(p.vdd/2).toFixed(3)+'\nVin inp vcm dc 0 ac 1\nVref inn vcm dc 0\n'+
-        'Vbn vbn 0 '+vbn+'\nVddb vddb 0 {VDD}\n'+pBias(1,'vbp',o.itail/2,icOtaLift(s,'p',o.itail/2,2))+
+        'Vddb vddb 0 {VDD}\n'+
+        '* MB4 copies M1, so the cascode gate follows the tail node of the pair\n'+
+        'Ib3 vddb vbn '+half+'u\nMB3 vbn vbn sb3 0 nch w='+o.w1+'u l='+o.l1+'u\nVs3 sb3 ntr '+icOtaLift(s,'n',half,1)+'\n'+
+        'MB4 vddb vcm ntr 0 nch w='+o.w1+'u l='+o.l1+'u\nIb4 ntr 0 '+o.itail+'u\n'+pBias(1,'vbp',o.itail/2,icOtaLift(s,'p',o.itail/2,2))+
         'Itail ntail 0 '+(o.itail)+'u\n'+
         'M1 s1 inp ntail 0 nch w='+o.w1+'u l='+o.l1+'u\n'+
         'M2 s2 inn ntail 0 nch w='+o.w1+'u l='+o.l1+'u\n'+
