@@ -11,7 +11,7 @@ const { runLocalAgent } = require('./local-agent.cjs');
 
 const EVAL_SPECS = [
   'SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW -40 to 125 C',
-  'SKY130 Folded OTA 55 dB 50 MHz 60 deg 2 pF 600 uW -40 to 125 C',
+  'SKY130 Folded OTA 55 dB 50 MHz 60 deg 2 pF 600 uW 8 mV offset -40 to 125 C',
   'GF180 Miller OTA 65 dB 30 MHz 60 deg 3 pF 800 uW -40 to 125 C',
   '65 nm Miller OTA 55 dB 80 MHz 60 deg 1 pF 300 uW -40 to 125 C',
   '28 nm Miller OTA 50 dB 100 MHz 60 deg 1 pF 250 uW -40 to 125 C'

@@ -11,7 +11,7 @@ const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
 const { runPvtSignoffAgent } = require('./ic-signoff-agent.cjs');
 const { codesignSystem } = require('./sys-agent.cjs');
-const { runFlow, runDse, runFormal, runFormalAsync, parseFsm, discoverLibraries } = require('./eda-flow.cjs');
+const { runFlow, runDse, runFormal, runFormalAsync, parseFsm, pdnProposal, discoverLibraries } = require('./eda-flow.cjs');
 // Full simulation traces and VCD captures are kept server-side, paged by the
 // browser, and persisted on disk so a bridge restart does not lose them.
 // Diagnostic logs stay capped and never carry WBTRACE frames.
@@ -108,32 +108,6 @@ function icSnapshotSummary(result) {
   const byLabel = l => margins.find(m => String(m.metric).includes(l))?.margin ?? null;
   return {...base, ok: margins.every(m => m.margin == null || m.margin >= 0),
     worstGainDb: null, worstGbwMhz: null, worstPmDeg: null, cornersPass: null, cornersTotal: null, margins};
-}
-// CPU-power -> PDN/PMIC proposal: regulator class, PDN impedance target and
-// bulk capacitance from the CPU dashboard power breakdown.
-function pdnProposal(body = {}) {
-  const vdd = Number(body.vdd) > 0 ? Number(body.vdd) : 1.8;
-  const dyn = Number(body.dynLogicMw) || 0, clk = Number(body.clkMw) || 0, sram = Number(body.sramDynMw) || 0, leak = Number(body.leakMw) || 0;
-  const totalMw = (dyn + clk + sram + leak) > 0 ? dyn + clk + sram + leak : (Number(body.totalMw) || 0);
-  if (!(totalMw > 0)) throw Error('Power estimate required (totalMw or dyn/clk/sram/leak breakdown)');
-  const dynMw = (dyn + clk + sram) || totalMw * 0.7;
-  const peakMw = dynMw * 1.8 + leak + totalMw * 0.1;
-  const avgMa = totalMw / vdd, peakMa = peakMw / vdd;
-  const ripplePct = Math.min(10, Math.max(0.5, Number(body.ripplePct) || 3));
-  const dV = vdd * ripplePct / 100, dI = Math.max(peakMa - avgMa, peakMa * 0.3) / 1000;
-  const zMohm = dV / dI * 1000;
-  const bulkUf = dI * 10e-6 / dV * 1e6;
-  const vin = Number(body.vin) > 0 ? Number(body.vin) : null;
-  const ldoEff = vin ? Math.round(vdd / vin * 1000) / 10 : null;
-  const buck = avgMa >= 1000 || (ldoEff != null && ldoEff < 70);
-  return {ok: true, vdd, totalMw: +totalMw.toFixed(2), avgMa: +avgMa.toFixed(1), peakMa: +peakMa.toFixed(1),
-    ripplePct, targetImpedanceMohm: +zMohm.toFixed(2), bulkCapacitanceUf: +bulkUf.toFixed(1),
-    bulkBasis: 'ΔI × 10 µs response / ΔV',
-    regulator: {type: buck ? 'buck' : 'LDO or buck', estEfficiencyPct: buck ? 85 : ldoEff,
-      reason: buck ? (avgMa >= 1000 ? 'average current >= 1 A favors switching regulation' : 'LDO efficiency would be below 70% at this vin/vout')
-                   : 'sub-ampere load with adequate LDO efficiency assumed; buck if vin is much higher than vdd'},
-    notes: ['Estimates from the analytical CPU power breakdown; confirm with workload traces.',
-            'Impedance target uses a 30-50% load step against the ripple budget.']};
 }
 function parseVcd(text) {
   const names = new Map(), counts = new Map(); let scope = '', inValues = false, transitions = 0;
@@ -492,7 +466,7 @@ function createBridgeServer(opts = {}) {
         try {
           const f = path.join(dir, 'design.cir');
           fs.writeFileSync(f, deck, 'utf8');
-          const log = execFileSync(ngspiceBin, ['-b', f], { cwd: dir, env: { ...process.env, ...(opts.env || {}) }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+          const log = execFileSync(ngspiceBin, ['-b', f], { cwd: dir, env: { ...process.env, ...(opts.env || {}) }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60000, killSignal: 'SIGKILL' });
           const file = deck.match(/^wrdata (ic-(?:ac|wave|stb|step)\.txt) /m)?.[1] || 'ic-wave.txt';
           const wave = fs.existsSync(path.join(dir,file)) ? fs.readFileSync(path.join(dir,file),'utf8') : null;
           const version = execFileSync(ngspiceBin,['-v'],{encoding:'utf8'}).match(/ngspice-\S+/i)?.[0] || 'ngspice';

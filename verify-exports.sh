@@ -68,6 +68,7 @@ if (!pw) throw new Error("Playwright not found");
       "ic_ota_folded_stb.cir": icOtaStbDeck({...icSkyOtaPreset(), ota:{...icSkyOtaPreset().ota, topo:"folded"}}),
       "ic_ota_telescopic_stb.cir": icOtaStbDeck({...icSkyOtaPreset(), ota:{...icSkyOtaPreset().ota, topo:"telescopic"}}),
       "ic_ota_step.cir": icOtaStepDeck(icSkyOtaPreset()),
+      ...Object.fromEntries(["folded", "telescopic"].map(topo => [`ic_ota_${topo}_step.cir`, icOtaStepDeck({...icSkyOtaPreset(), ota: {...icSkyOtaPreset().ota, topo}})])),
       "ic_ota_pvt.cir": icPvtSpiceTb(icSkyOtaPreset(), "ota"),
       "ic_ota.sch": icXschemExport(icSkyOtaPreset(), "ota", false),
       "ic_ota_pdk.sch": icXschemExport(icSkyOtaPreset(), "ota", true),
@@ -153,6 +154,14 @@ if command -v ngspice >/dev/null 2>&1; then
     rm -f "$OUT/ic-stb.txt"
     (cd "$OUT" && ngspice -b "$base" >"$OUT/${base}.log" 2>&1)
     echo "  ok  ngspice -b $base"
+    case "$base" in ic_ota*_step.cir)
+      node -e '
+        const tr = require(process.argv[2] + "/scripts/ic-cli.cjs").loadIcRuntime().icParseTrace(require("fs").readFileSync(process.argv[1], "utf8"));
+        const [vin, vout] = tr.rows.at(-1).slice(1);
+        if (!tr.stepMetrics || Math.abs(vin - vout) > 0.01) throw new Error(process.argv[3] + " does not follow its input: " + vin + " V in, " + vout + " V out");
+        console.log("  ok  " + process.argv[3] + " settles within 10 mV");
+      ' "$OUT/ic-step.txt" "$ROOT" "$base"; rm -f "$OUT/ic-step.txt" ;;
+    esac
     if [ "$base" = "ic_ota_stb.cir" ] || [ "$base" = "ic_ota_folded_stb.cir" ] || [ "$base" = "ic_ota_telescopic_stb.cir" ]; then
       node -e '
         const fs = require("fs");
@@ -165,6 +174,56 @@ if command -v ngspice >/dev/null 2>&1; then
       ' "$OUT/ic-stb.txt" "$ROOT" "$base"
     fi
   done
+  # The corner sweep reuses one circuit and alters it 45 times. Each case must match a fresh
+  # single-corner deck, or a value that silently fails to alter would look like a passing corner.
+  node -e '
+    const fs = require("fs"), path = require("path"), {execFileSync} = require("child_process");
+    const ctx = require(process.argv[2] + "/scripts/ic-cli.cjs").loadIcRuntime(), dir = process.argv[1];
+    const run = deck => { fs.writeFileSync(path.join(dir, "case.cir"), deck); return execFileSync("ngspice", ["-b", "case.cir"], {cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"]}); };
+    for (const topo of ["miller", "folded", "telescopic"]) {
+      const s = ctx.icSkyOtaPreset();
+      s.ota.topo = topo; s.corners.ageVth = 40; s.corners.ageMu = 10;
+      const rows = ctx.icParsePvt(run(ctx.icPvtSpiceTb(s, "ota"))), list = ctx.icCornerList(s), cover = ctx.icPvtCoverage(s, rows);
+      if (cover.completed !== 45 || cover.unexpected || cover.duplicates) throw new Error(topo + " PVT coverage: " + JSON.stringify(cover));
+      list.forEach((corner, i) => {
+        const log = run(ctx.icOtaStbDeck(ctx.icApplyCorner(s, corner)));
+        const tr = ctx.icParseTrace(fs.readFileSync(path.join(dir, "ic-stb.txt"), "utf8")), r = rows[i];
+        const off = [r.gain - tr.rows[0][1], (r.ugf * 1e6 / tr.unity - 1) * 10, r.pm - tr.pm, (r.power / ctx.icMeasuredPower(log) - 1) * 100, r.swing - ctx.icMeasuredSwing(log), r.cm - ctx.icMeasuredCm(log)];
+        if (!off.every(x => Math.abs(x) < 0.05)) throw new Error(topo + " " + JSON.stringify(corner) + " sweep differs from a single run: " + off);
+      });
+      console.log("  ok  " + topo + " PVT sweep matches 45 single-corner runs");
+    }
+    // The estimates must describe the circuit that is drawn and exported. Rz moves the Miller
+    // poles and zero, so it is swept from none to far past the useful range. Level 1 scales gm and ro by
+    // 1 + lambda*VDS, which the estimates leave out: that is most of the gain and bandwidth allowance.
+    // The EKV estimate also counts channel charge delay, which level 1 does not have, so its phase margin reads lower.
+    let squeezed = 0;
+    for (const topo of ["miller", "folded", "telescopic"]) for (const node of ["sky130", "gf180", "n65", "n28"]) for (const deviceModel of ["sq", "ekv"]) for (const [l, l2] of [[0.5, 0.5], [1, 1], [0.3, 0.8]]) for (const rz of topo === "miller" ? [0, 1.1, 3, 6] : [1.1]) {
+      const s = ctx.icSkyOtaPreset();
+      ctx.icApplyNode(s, node); Object.assign(s.ota, {topo, l1: l, l2, rz}); s.deviceModel = deviceModel;
+      const log = run(ctx.icOtaStbDeck(s)), tr = ctx.icParseTrace(fs.readFileSync(path.join(dir, "ic-stb.txt"), "utf8")), e = ctx.icEvaluateOta(s);
+      const off = {gainDb: tr.rows[0][1] - e.gainDb, gbwPct: 100 * (tr.unity / 1e6 / e.gbwMhz - 1), pmDeg: tr.pm - e.pmDeg, powerPct: 100 * (ctx.icMeasuredPower(log) / e.powerUw - 1), swingV: ctx.icMeasuredSwing(log) - e.swingV, cmV: ctx.icMeasuredCm(log) - e.cmV};
+      const triode = ctx.icParseOp(log).filter(d => Math.abs(d.vds) < Math.abs(d.vdsat)).map(d => d.name);
+      if (deviceModel === "ekv" && e.headMargin < 0) { squeezed++; continue; } // already reported as a headroom failure
+      if (!(Math.abs(off.gainDb) < 6 && Math.abs(off.gbwPct) < 15 && off.pmDeg > -6 && off.pmDeg < (deviceModel === "ekv" ? 15 : 6) && Math.abs(off.powerPct) < 6) || (deviceModel === "ekv" && !(off.swingV > -0.35 && off.swingV < 0.35 && off.cmV < 0.35 && off.cmV > -0.35 * e.cmV - 0.1)) || triode.length)
+        throw new Error([topo, node, deviceModel, l, l2, rz, JSON.stringify(off), "triode: " + triode].join(" "));
+    }
+    if (squeezed > 12) throw new Error("too few designs left to compare: " + squeezed + " lack headroom");
+    // Random sizes: any device the simulator finds out of saturation must already fail the headroom check.
+    let seed = 7, starved = 0;
+    const size = (a, b) => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return +(a * (b / a) ** ((seed + 0.5) / 2 ** 32)).toPrecision(3); };
+    for (let i = 0; i < 90; i++) {
+      const s = ctx.icSkyOtaPreset();
+      ctx.icApplyNode(s, ["sky130", "gf180", "n65", "n28"][i % 4]); s.deviceModel = "sq";
+      Object.assign(s.ota, {topo: ["miller", "folded", "telescopic"][i % 3], w1: size(2, 150), w2: size(2, 150), l1: size(0.15, 1.5), l2: size(0.15, 1.5), itail: size(20, 300), i2: size(20, 300)});
+      const out = ctx.icParseOp(run(ctx.icOtaStbDeck(s))).filter(d => Math.abs(d.vds) < Math.abs(d.vdsat)).map(d => d.name), e = ctx.icEvaluateOta(s);
+      if (out.length) starved++;
+      if (out.length && e.headMargin >= 0) throw new Error("headroom missed " + out + ": " + e.headMargin + " V for " + JSON.stringify(s.ota));
+    }
+    if (starved < 5) throw new Error("the random designs no longer exercise the headroom check: " + starved);
+    console.log("  ok  headroom estimate catches all " + starved + " of 90 random designs that leave saturation");
+    console.log("  ok  Miller, folded and telescopic estimates agree with ngspice on four processes");
+  ' "$OUT" "$ROOT"
 else
   echo "  skip ngspice (not installed)"
 fi

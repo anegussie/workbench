@@ -8,6 +8,7 @@ const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { loadIcRuntime } = require('./ic-cli.cjs');
+const { resizeFromSimulation } = require('./ic-opt.cjs');
 
 function findNgspice(explicit) {
   if (explicit && fs.existsSync(explicit)) return explicit;
@@ -17,7 +18,7 @@ function findNgspice(explicit) {
   return null;
 }
 
-const { detectPdk, toBsim4Deck } = require('./pdk-smoke.cjs');
+const { detectPdk, toBsim4Deck, trimPdkLib } = require('./pdk-smoke.cjs');
 const { createHash } = require('node:crypto');
 const digest = text => createHash('sha256').update(text).digest('hex');
 
@@ -34,17 +35,20 @@ function applyPdkToDeck(deck, node, pdkRoot, corner = 'TT') {
   if (!lib) throw Error('Missing '+node+' library for '+corner);
   const result = toBsim4Deck(deck,node,lib,corner);
   const section = result.match(/^\.lib ".+" (\S+)/m)?.[1];
-  if (!result.includes('.lib "' + lib + '" ') || /^\.model [np]ch\b|^M\d+\s/m.test(result) || !/^XM\d+\s/m.test(result))
+  if (!result.includes('.lib "' + lib + '" ') || /^\.model [np]ch|^M\w+\s/m.test(result) || !/^XM\d+\s/m.test(result))
     throw Error('Incomplete PDK substitution for '+corner);
   return result.replace(/^\* Level 1.*$/m,'* PDK '+node+' · '+section);
 }
 
+const ngspiceTimeoutMs = 60000;
 function runNgspiceDeck(ngspiceBin, dir, name, deck, extraEnv = {}) {
   const file = path.join(dir, name);
   const env = { ...process.env, ...extraEnv };
   const invoke = text => {
-    fs.writeFileSync(file, text, 'utf8');
-    return execFileSync(ngspiceBin, ['-b', file], {cwd:dir,env,encoding:'utf8',stdio:['ignore','pipe','pipe'],maxBuffer:16*1024*1024,timeout:60000});
+    fs.writeFileSync(file, trimPdkLib(text), 'utf8');
+    const run = () => execFileSync(ngspiceBin, ['-b', file], {cwd:dir,env,encoding:'utf8',stdio:['ignore','pipe','pipe'],maxBuffer:16*1024*1024,timeout:ngspiceTimeoutMs});
+    // A computer that sleeps mid-run wakes to an expired timeout, so one timeout is not yet a hang.
+    try { return run(); } catch (e) { if (e.code !== 'ETIMEDOUT') throw e; return run(); }
   };
   // Subcircuit instance names vary across libraries. Inspect the expanded
   // topology before probing; ambiguous wrappers leave the check incomplete.
@@ -55,6 +59,11 @@ function runNgspiceDeck(ngspiceBin, dir, name, deck, extraEnv = {}) {
       const hits = paths.filter(m=>m[2].toLowerCase()==='x'+id.toLowerCase());
       return hits.length===1 ? line.replaceAll('@'+id,'@'+hits[0][1]) : '* Missing unique operating point for '+id;
     });
+    // The input range probe reads the same devices. An unmapped one fails its measurement, so the range stays unknown.
+    deck = deck.replace(/^(?:save|let) .*@m\d+\[.*$/gm,line=>line.replace(/@(m\d+)(?=\[)/g,(at,id)=>{
+      const hits = paths.filter(m=>m[2].toLowerCase()==='x'+id);
+      return hits.length===1 ? '@'+hits[0][1] : at;
+    }));
   }
   const output = deck.match(/^wrdata (ic-(?:ac|wave|stb|step)\.txt) /m)?.[1];
   const read = f => f && fs.existsSync(path.join(dir,f)) ? fs.readFileSync(path.join(dir,f),'utf8') : null;
@@ -79,12 +88,12 @@ function measureOta(ctx, run, state) {
   });
   const missingDevices=margins.filter(d=>d.mv==null).map(d=>d.name);
   return {gainDb:stb?.rows[0][1]??null,gbwMhz:stb?.unity?stb.unity/1e6:null,pmDeg:stb?.pm??null,
-    powerUw:ctx.icMeasuredPower(run.log),minSatMv:missingDevices.length?null:Math.min(...margins.map(d=>d.mv)),
+    powerUw:ctx.icMeasuredPower(run.log),swingV:ctx.icMeasuredSwing(run.log),cmV:ctx.icMeasuredCm(run.log),minSatMv:missingDevices.length?null:Math.min(...margins.map(d=>d.mv)),
     triodeDevices:margins.filter(d=>d.mv!=null&&d.mv<0).map(d=>d.name),missingDevices,devices,provenance:run.provenance};
 }
 
 function checkOta(sim, o) {
-  const checks=[['gainDb',o.targetGain],['gbwMhz',o.targetGbw],['pmDeg',o.targetPm],['powerUw',o.targetPower],['minSatMv',0]];
+  const checks=[['gainDb',o.targetGain],['gbwMhz',o.targetGbw],['pmDeg',o.targetPm],['powerUw',o.targetPower],['swingV',o.targetSwing],['cmV',o.targetCm],['minSatMv',0]];
   const missing=checks.filter(([k])=>!Number.isFinite(sim[k])).map(([k])=>k);
   const failed=checks.filter(([k,v])=>Number.isFinite(sim[k])&&(k==='powerUw'?sim[k]>v:sim[k]<v)).map(([k])=>k);
   return {pass:!missing.length&&!failed.length,missing,failed};
@@ -118,7 +127,7 @@ function closedLoopDesign(opts = {}) {
   const pdkRoot = findPdkRoot(opts.pdkRoot || opts['pdk-root'], s.node);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ic-agent-'));
   const history = [];
-  let converged = false;
+  let converged = false, aim;
 
   try {
     for (let iter = 1; iter <= maxIter; iter++) {
@@ -130,34 +139,11 @@ function closedLoopDesign(opts = {}) {
         slewVus:step?.stepMetrics?.slewVus??null,overshootPct:step?.stepMetrics?.overshootPct??null,
         settleNs:step?.stepMetrics?.settleNs??null};
       const {pass,missing,failed} = checkOta(sim,s.ota);
-      history.push({ iter, ota: { ...s.ota }, analytical: { gainDb: an.gainDb, gbwMhz: an.gbwMhz, pmDeg: an.pmDeg, powerUw: an.powerUw }, simulated: sim, pass, missing, failed });
+      history.push({ iter, ota: { ...s.ota }, analytical: { gainDb: an.gainDb, gbwMhz: an.gbwMhz, pmDeg: an.pmDeg, powerUw: an.powerUw, swingV: an.swingV, cmV: an.cmV }, simulated: sim, pass, missing, failed });
       if (pass) { converged = true; break; }
       if (iter===maxIter || missing.length) break;
 
-      // Closed-loop physical correction based on simulated ngspice discrepancy
-      const o = s.ota;
-      if (sim.pmDeg !== null && sim.pmDeg < o.targetPm) {
-        if (o.topo === 'miller') {
-          const deficit = o.targetPm - sim.pmDeg;
-          o.rz = +(o.rz * (1 + Math.min(0.6, deficit / 45))).toPrecision(4);
-          o.cc = +(o.cc * (1 + Math.min(0.4, deficit / 80))).toPrecision(4);
-        } else {
-          o.w2 = +(o.w2 * 1.25).toPrecision(4);
-        }
-      }
-      if (sim.gbwMhz !== null && sim.gbwMhz < o.targetGbw) {
-        const ratio = Math.min(1.6, o.targetGbw / Math.max(1, sim.gbwMhz));
-        o.w1 = +(o.w1 * ratio).toPrecision(4);
-        if (sim.powerUw * 1.15 <= o.targetPower) o.itail = +(o.itail * Math.min(1.25, ratio)).toPrecision(4);
-      }
-      if (sim.gainDb !== null && sim.gainDb < o.targetGain) {
-        o.l1 = +(Math.min(2.0, o.l1 * 1.25)).toPrecision(3);
-      }
-      if (sim.powerUw > o.targetPower) {
-        const scale = Math.max(0.7, (o.targetPower * 0.95) / sim.powerUw);
-        o.itail = +(Math.max(10, o.itail * scale)).toPrecision(4);
-        o.i2 = +(Math.max(10, o.i2 * scale)).toPrecision(4);
-      }
+      ({ ota: s.ota, aim } = resizeFromSimulation(ctx, s, [sim], aim));
     }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

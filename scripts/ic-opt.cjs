@@ -12,7 +12,7 @@ function optimizeContinuous(ctx, s) {
   // Bounds in log-space for [w1, l1, w2, l2, itail, i2, cc, rz]
   const keys = fold ? ['w1', 'l1', 'w2', 'l2', 'itail', 'i2'] : ['w1', 'l1', 'w2', 'l2', 'itail', 'i2', 'cc', 'rz'];
   const bounds = {
-    w1: [1, 150], l1: [minL, 2.5], w2: [1, 150], l2: [minL, 2.5],
+    w1: [1, 300], l1: [minL, 2.5], w2: [1, 300], l2: [minL, 2.5],
     itail: [20, 450], i2: [20, 450], cc: [0.4, 8], rz: [0.1, 6]
   };
   const clamp = (k, v) => Math.max(bounds[k][0], Math.min(bounds[k][1], v));
@@ -24,19 +24,16 @@ function optimizeContinuous(ctx, s) {
   };
 
   function score(ota) {
-    let gap = 0;
+    const nom = ctx.icEvaluateOta({ ...s, ota }), worst = specs.map(() => 0);
     for (const cs of cases) {
       const r = ctx.icEvaluateOta({ ...cs, ota });
-      for (const [, k, t, , d = 1] of specs) {
-        gap = Math.max(gap, d * (t - r[k]) / Math.max(0.1, t));
-      }
+      specs.forEach(([, k, t, , d = 1], i) => { worst[i] = Math.max(worst[i], d * (t - r[k]) / Math.max(0.1, t)); });
     }
-    const nom = ctx.icEvaluateOta({ ...s, ota });
-    const pen = Math.max(0, (nom.noiseUv - 100) / 100, (nom.sigVos3Mv - 5) / 5);
-    const totalGap = Math.max(gap, pen);
-    // Objective: eliminate any spec miss with a small safety buffer, then minimize power.
-    const obj = totalGap > 0 ? 1e4 * totalGap + nom.powerUw / 1e4 : nom.powerUw;
-    return { ota, gap: totalGap < 5e-4 ? 0 : totalGap, power: nom.powerUw, obj };
+    worst.push(Math.max(0, nom.noiseUv / (o.targetNoise || 100) - 1), Math.max(0, nom.sigVos3Mv / (o.targetOffset || 5) - 1));
+    const totalGap = Math.max(...worst), miss = worst.reduce((a, b) => a + b);
+    // Objective: remove every spec miss (summed, so progress on one counts while another is worse), then minimize power.
+    const obj = miss > 0 ? 1e6 * (1 + miss) : nom.powerUw; // any miss ranks below every passing design
+    return { ota, gap: totalGap, power: nom.powerUw, obj };
   }
 
   // Stage 1: Seed with analytical grid + 320 deterministic quasi-random global samples
@@ -104,4 +101,26 @@ function optimizeContinuous(ctx, s) {
   return { ota: best.ota, gap: best.gap, power: best.power };
 }
 
-module.exports = { optimizeContinuous };
+// After a failed simulation: raise (or lower) each missed design target past what the estimate already claims,
+// by the simulated miss plus a guard, and size again. `aim` carries the design targets between rounds.
+// The specs the result is judged against never change.
+function resizeFromSimulation(ctx, s, sims, aim = {}) {
+  const o = s.ota, cases = ctx.icCornerList(s).map(c => ctx.icEvaluateOta(ctx.icApplyCorner(s, c)));
+  const next = { ...aim };
+  for (const [key, est, sim, guard, sign] of [
+    ['targetGain', 'gainDb', 'gainDb', 0.5, 1], ['targetGbw', 'gbwMhz', 'gbwMhz', 0.02 * o.targetGbw, 1],
+    ['targetPm', 'pmDeg', 'pmDeg', 1, 1], ['targetPower', 'powerUw', 'powerUw', 0.01 * o.targetPower, -1],
+    ['targetSwing', 'swingV', 'swingV', 0.02, 1], ['targetCm', 'cmV', 'cmV', 0.02, 1], ['targetHead', 'headMargin', 'minSatMv', 0.01, 1]]) {
+    const scale = sim === 'minSatMv' ? 1e-3 : 1, limit = sim === 'minSatMv' ? 0 : o[key];
+    const seen = sims.map(r => r[sim]).filter(Number.isFinite).map(x => sign * (limit - x * scale));
+    const miss = Math.max(...seen);
+    if (!(miss > 0)) continue;
+    const claimed = Math.min(...cases.map(r => sign * r[est]));
+    next[key] = +(sign * (Math.max(claimed, sign * (aim[key] ?? o[key])) + miss + guard)).toPrecision(5);
+  }
+  const { ota } = optimizeContinuous(ctx, { ...s, ota: { ...o, ...next } });
+  for (const k of Object.keys(o)) if (k.startsWith('target')) ota[k] = o[k];
+  return { ota, aim: next };
+}
+
+module.exports = { optimizeContinuous, resizeFromSimulation };

@@ -436,7 +436,7 @@ const StudioExport=(()=>{
       wire('V1.a','U1.ctrl'); wire('U1.a','C1.a'); wire('U1.a','R1.a'); port('J1',528,168,'OUT','U1.a');
       return p;
     }
-    if(topo==='ota_miller'||topo==='ota_folded'){
+    if(topo==='ota_miller'||topo==='ota_folded'||topo==='ota_telescopic'){
       const o = s.ota, ev = icEvaluateOta(s);
       const {p,add,wire,gnd,port} = mkProj('IC OTA ('+ev.gbwMhz.toFixed(1)+' MHz)', 'ac', {
         start:100, end:Math.max(1e6,ev.gbwMhz*1e6*10), drive:'V1', probes:['v:J1.a','','','']

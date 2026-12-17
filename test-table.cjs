@@ -108,7 +108,8 @@ async function launch(target) {
   const page = await SHARED_BROWSER.newPage({ viewport: { width: 1440, height: 1000 } });
   const errs = watch(page);
   try {
-    await page.goto('file://' + target);
+    // The app opens on Home; most suites start from the periodic table.
+    await page.goto('file://' + target + '#t=table');
     await page.waitForSelector('#pt .cell', { timeout: 20000 });
   } catch (e) {
     await page.close();
@@ -133,6 +134,19 @@ async function visitTab(page,key){
     await page.click('[aria-controls="'+group+'"]');
   }
   await tab.click();
+}
+
+// Design-stage tabs show one stage's pages at a time, as a user would find them.
+async function icPage(page,key){
+  const b = page.locator('[data-ictask="'+key+'"]');
+  if(!await b.isVisible()) await page.click('[data-ic-stage="'+await b.evaluate(el=>el.closest('.pb-nav-grp').querySelector('small').textContent)+'"]');
+  await b.click();
+}
+// Click a control that lives inside a toolbar menu.
+async function menuClick(page,selector){
+  const menu = page.locator(selector).locator('xpath=ancestor::details[contains(@class,"menu")]');
+  if(await menu.count() && !await menu.evaluate(el=>el.open)) await menu.locator('summary').click();
+  await page.click(selector);
 }
 
 // Numerical regression suites exercise multiple panels together.
@@ -163,9 +177,26 @@ suite('Analog circuit design models and workspace', async () => {
   const {browser,page,errs} = await launch(TARGET);
   try{
     await visitTab(page,'ana');
-    await page.click('#ana-view .setup summary');
     const task = k => page.click('[data-anatask="'+k+'"]');
+    await task('dashboard');
+    await page.click('#ana-view .setup summary');
     check('Analog dashboard renders verification checks',await page.evaluate(()=>ui('anaCustom').querySelectorAll('[data-agoto]').length>=7));
+    check('signal-chain builder re-evaluates downstream levels when a stage is removed',await page.evaluate(async()=>{
+      const keep=JSON.stringify(anaState.chain);
+      anaState=anaValidate({...anaState,chain:{stages:['source','inamp','filter','adc'],vinMv:10,loadOhm:10000}});
+      const before=anaChainEvaluate(anaState);
+      const adcBefore=before.rows.find(r=>r.id==='adc').levelMv;
+      anaState.chain.stages=['source','filter','adc'];
+      const after=anaChainEvaluate(anaState);
+      const adcAfter=after.rows.find(r=>r.id==='adc').levelMv;
+      anaGoto('chain');
+      await new Promise(r=>setTimeout(r,600));
+      const uiOk=!!document.querySelector('[data-chain-node="power"]')&&!!document.querySelector('[data-chain-node="adc"]')&&
+        document.querySelectorAll('[data-chain-del]').length===3;
+      const checks=anaVerificationChecks(anaState).some(r=>r.t==='chain');
+      anaState.chain=JSON.parse(keep); anaSaveStorage(); anaGoto('dashboard');
+      return adcBefore===adcAfter*100&&uiOk&&checks&&after.totalNoiseUv>0&&after.bwHz>0;
+    }));
     await task('budget');
     check('signal-chain error & noise budget computes DC RTI, SNR, ENOB and NFB',await page.evaluate(()=>{
       const r = anaEvaluateBudget(anaState);
@@ -233,10 +264,18 @@ suite('Analog circuit design models and workspace', async () => {
       const nt = anaEvaluateFilter({...anaState, filter:{...anaState.filter, type:'notch', f0Hz:60, qTarget:8}});
       return bp.stages[0].r1>0 && nt.stages[0].r3>0 && Math.min(...nt.pts.map(p=>p.db))<-20;
     }));
+    check('project settings stay open when the page redraws right after the click', await page.evaluate(() => {
+      const panel = () => document.querySelector('#ana-view details.setup'), was = panel().open;
+      panel().querySelector('summary').click(); renderAna();
+      const flipped = panel().open === !was;
+      panel().querySelector('summary').click(); renderAna();
+      return flipped && panel().open === was;
+    }));
     await page.click('#anaTiaPre');
     check('10 MHz TIA preset updates TIA GBW and 4th-order Bessel filter',await page.evaluate(()=>anaState.tia.gbwMhz===150 && anaState.filter.order===4));
     await task('schematics');
     check('Analog Schematics view renders live Bode plot, inline tuner, flow toggle, Print-Light and cross-probe',await page.evaluate(()=>{
+      ui('anaSchTopo').value = 'filter'; ui('anaSchTopo').dispatchEvent(new Event('change'));
       const ok1 = !!ui('anaSchTopo') && !!ui('anaCustom').querySelector('[data-sch-stage] svg') && !!ui('anaCustom').querySelector('.sch-plot-wrap svg');
       ui('anaCustom').querySelector('[data-sch-flow]').click();
       const flowOk = ui('anaCustom').querySelector('[data-sch-stage]').classList.contains('flow');
@@ -1073,7 +1112,7 @@ suite('Schematic Studio connected projects and instruments',async()=>{
     await st('ac').click();await st('phase').selectOption('angle');
     check('Bode phase readout',(await st('plot').textContent()).includes('°'));
     await page.evaluate(()=>boardGo('schematics'));
-    await page.click('#pbCustom [data-sch-lab]');
+    await menuClick(page,'#pbCustom [data-sch-lab]');
     await page.selectOption('#pbCustom [data-lab="model"]','divider');
     await page.click('#pbCustom [data-lab="studio"]');
     check('Circuit Lab transfers to a new named Studio project',(await st('projects').locator('option:checked').textContent()).includes('divider'));
@@ -1125,7 +1164,7 @@ suite('Circuit lab analysis and schematic probes', async () => {
     });
     check('lab opens in each viewer with workspace inputs',homes.join(',')==='gate,filter,dsp,feed,rail',homes.join(','));
     const lab=k=>page.locator('#pbCustom [data-lab="'+k+'"]');
-    await page.click('#pbCustom [data-sch-lab]');
+    await menuClick(page,'#pbCustom [data-sch-lab]');
     await lab('model').selectOption('divider');
     await page.click('#pbCustom [data-lab-id=R2]');
     check('pointer selects correct symbol and branch current',await lab('part').inputValue()==='R2'&&await lab('quantity').inputValue()==='i');
@@ -1321,6 +1360,63 @@ suite('PCB design models and workspace', async () => {
       const ev=boardEvaluateMfg(board);
       return ev.areaRatio>0 && ev.bomUnit>ev.bomAlt && ev.savings>0;
     }));
+    check('rail inspector reports voltage, current, transients, losses, decoupling, target Z and Tj',await page.evaluate(()=>{
+      const html=boardRailInspector(board,board.rail);
+      return ['Voltage','Current','Load transients','Conductor losses','Decoupling','Target impedance','Temperatures'].every(k=>html.includes(k)) && !html.includes('NaN');
+    }));
+    await task('mfgreview');
+    check('manufacturing review page covers stackup, fab, DRC, copper/drill, BOM, footprint, KiCad sync and exceptions',await page.evaluate(()=>{
+      const txt=document.querySelector('#pcb-view').innerText;
+      return ['Stackup approval','Fabrication & assembly','Trace & via','Copper & drill','BOM completeness','Footprint consistency','KiCad rule synchronization','Outstanding engineering'].every(k=>txt.includes(k));
+    }));
+    check('manufacturing fix previews all affected rules and applies with undo',await page.evaluate(async()=>{
+      board.values.line=0.05; boardSaveStorage(); renderBoardMfgReview(document.querySelector('#pbCustom'),board);
+      document.querySelector('[data-mfgfixname="Min trace width (power/signal)"]')?.click();
+      await new Promise(r=>setTimeout(r,300));
+      const preview=document.querySelector('#pbMfgPreview')?.innerText||'';
+      const shown=preview.toLowerCase().includes('candidate')&&preview.toLowerCase().includes('differential')&&preview.toLowerCase().includes('apply fix');
+      document.querySelector('#pbMfgApply')?.click();
+      await new Promise(r=>setTimeout(r,300));
+      const applied=board.values.line>=board.fabRules.minTrace;
+      document.querySelector('#pbMfgUndo2')?.click();
+      await new Promise(r=>setTimeout(r,300));
+      return shown&&applied&&board.values.line===0.05;
+    }));
+    check('CPU transfer preview shows operating mode and Update/Create alternative/Cancel, alternative leaves design unchanged',await page.evaluate(async()=>{
+      const host=document.createElement('div'); document.body.append(host);
+      WorkbenchHub.previewTransfer('smps',host);
+      const txt=host.innerText, before=anaState.smps.voutV;
+      const ok=txt.includes('Operating mode')&&txt.includes('Requires verification')&&
+        !!host.querySelector('[data-transfer-apply]')&&!!host.querySelector('[data-transfer-alt]')&&!!host.querySelector('[data-transfer-cancel]');
+      host.querySelector('[data-transfer-alt]')?.click();
+      await new Promise(r=>setTimeout(r,200));
+      const unchanged=anaState.smps.voutV===before;
+      host.remove();
+      return ok&&unchanged;
+    }));
+    check('board explorer renders derived components, persists dragged positions, inspects and suggests placement',await page.evaluate(async()=>{
+      localStorage.removeItem('pt.pcb.explorer.v1');
+      boardGo('explorer');
+      await new Promise(r=>setTimeout(r,700));
+      const comps=document.querySelectorAll('[data-bx-comp]').length;
+      const reg=document.querySelector('[data-bx-comp="reg0"]');
+      if(!reg) return false;
+      reg.dispatchEvent(new MouseEvent('click',{bubbles:true}));
+      await new Promise(r=>setTimeout(r,300));
+      const inspected=(document.querySelector('#bxInspect')?.innerText||'').includes('Rail');
+      document.querySelector('#bxSuggest')?.click();
+      await new Promise(r=>setTimeout(r,300));
+      const ghost=!!document.querySelector('#bxApplyGhost');
+      document.querySelector('#bxApplyGhost')?.click();
+      await new Promise(r=>setTimeout(r,300));
+      const saved=JSON.parse(localStorage.getItem('pt.pcb.explorer.v1')||'{}');
+      const persisted=Object.keys(saved.positions||{}).length>0;
+      document.querySelector('#bxReset')?.click();
+      await new Promise(r=>setTimeout(r,200));
+      localStorage.removeItem('pt.pcb.explorer.v1');
+      window.scrollTo(0,0);
+      return comps>=4&&inspected&&ghost&&persisted;
+    }));
     await task('kicad');
     await page.click('#pbKicadSample');
     check('KiCad parser extracts nets/lengths and generates .kicad_dru',await page.evaluate(()=>
@@ -1412,7 +1508,7 @@ suite('IC analog circuits and comparison', async () => {
 
     await visitTab(page,'ic');
     await page.click('#ic-view .setup summary');
-    const task = t => page.click('[data-ictask="'+t+'"]');
+    const task = t => icPage(page,t);
     await task('mirror');
     await page.selectOption('#icResult','1');
     await page.selectOption('#icAxis','offset');
@@ -1427,7 +1523,7 @@ suite('IC analog circuits and comparison', async () => {
     check('use point applies +10 mV and computes a negative delta',await page.evaluate(()=>
       icState.values.offset===10 && document.querySelector('#icOverview .ic-change').textContent.includes('Δ -')));
     const pending=page.waitForEvent('download',{timeout:5000});
-    await page.click('#icSave');
+    await menuClick(page,'#icSave');
     const content=fs.readFileSync(await (await pending).path());
     await task('pair');
     await page.click('[data-type=p]');
@@ -1489,7 +1585,7 @@ suite('IC design OTA measurement workflow',async()=>{
       return r[1][1]===20&&r[3][1]===null&&icAlignTrace(c,d,1)[1][1]===3&&
         icAlignTrace(c,b,1)===null&&icAlignTrace(a,{...b,head:['frequency','foo','bar']},1)===null;
     }));
-    for(const [topo,n] of [['folded',8],['telescopic',8],['miller',5]]){
+    for(const [topo,n] of [['folded',10],['telescopic',8],['miller',5]]){
       await page.selectOption('#icOtaTopo',topo);
       check(topo+' renders the complete netlist',await page.locator('#icSvgOta [data-icdev]').count()===n);
     }
@@ -1502,7 +1598,7 @@ suite('IC design OTA measurement workflow',async()=>{
       return route.fulfill({json:{ok:true,file,version:'fixture',
         sha256:require('node:crypto').createHash('sha256').update(deck).digest('hex'),
         wave:file==='ic-step.txt'?'time v_in v_out\n0 0 0\n1 1 .9\n2 1 1':'frequency gain_db phase_deg\n10 60 -80\n1e8 -10 -120',
-        noise:'frequency inoise_spectrum onoise_spectrum\n10 1e-8 1e-7\n1e5 1e-9 1e-8',
+        noise:'frequency unity_noise\n10 1e-8\n1e5 1e-9',
         log:'power_uw = 350\n'+log}});
     });
     await page.click('#icSimOta');
@@ -1570,7 +1666,7 @@ suite('IC design models and workspace', async () => {
       close(model.m1[0],12.5)&&close(model.m1[1],12.5)&&close(model.m1[3],2.25125)&&close(model.m1[4],3.25));
     check('two parallel vias add 2.25 ohms at the receiver',close(model.via[0],14.75)&&close(model.via[4],3.2725));
 
-    const task = key => page.click('[data-ictask="'+key+'"]');
+    const task = key => icPage(page,key);
     const read = selector => page.locator(selector).innerText();
     const download = async selector => {
       const pending = page.waitForEvent('download',{timeout:5000});
@@ -1595,7 +1691,7 @@ suite('IC design models and workspace', async () => {
     check('inverted range blocks export and removes old chart',await page.evaluate(()=>document.getElementById('icCSV').disabled&&!document.getElementById('icGraph')));
     await page.click('#icEdit'); await page.click('#icCopy');
     await page.fill('[data-stack="sheet"][data-index="0"]','200');
-    const setup = JSON.parse(await download('#icSave'));
+    const setup = JSON.parse(await (async()=>{ await page.locator('details.menu',{has:page.locator('#icSave')}).locator('summary').click(); return download('#icSave'); })());
     check('editable custom routing values are exported',setup.profile==='custom'&&setup.custom.sheet[0]===200);
     await page.click('[data-metal="5"]');
     check('top layer has no upper via',await page.evaluate(()=>!document.getElementById('icVia')&&!icState.withVia));
@@ -1671,6 +1767,26 @@ suite('IC design models and workspace', async () => {
         !!ui('icSvgPll') && !!ui('icSvgSar');
     }));
     await task('schematics');
+    const deviceRow=page.locator('#icCustom [data-sch-row]').first();
+    const deviceLabel=await deviceRow.locator('td').first().innerText();
+    await deviceRow.press('Enter');
+    await page.selectOption('#icSchCorner','FF');
+    await page.fill('#icInspector [data-linked="w1"]','24');
+    await page.locator('#icInspector [data-linked="w1"]').press('Tab');
+    check('schematic keyboard probe survives corner and parameter changes',
+      (await page.locator('#icCustom [data-sch-callout]').innerText()).includes(deviceLabel));
+    check('schematic probe matches grouped identifiers without matching M10 for M1',await page.evaluate(()=>{
+      const box=document.createElement('div');document.body.append(box);
+      box.innerHTML=schRenderStage({title:'Probe',controlsHtml:'',svgHtml:'<svg><text id="probeM1">M1</text><text id="probeM2">M2</text><text id="probeM10">M10</text></svg>',
+        cols:['Part','Type','Value','Nodes'],rows:[['M1, M2','pair','x','y'],['M10','device','x','y']]});
+      schBindCanvas(box,'fixture',()=>{});
+      box.querySelector('[data-sch-row="0"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+      const decoration=id=>box.querySelector('#'+id).style.textDecoration;
+      const grouped=decoration('probeM1')==='underline'&&decoration('probeM2')==='underline'&&!decoration('probeM10');
+      box.querySelector('#probeM10').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+      const keyboard=box.querySelector('[data-sch-callout]').textContent.includes('M10');
+      box.remove();return grouped&&keyboard;
+    }));
     check('IC Schematics view switches topologies, PVT corners, Digital STA/CDC/SRAM and live plots',await page.evaluate(()=>{
       const ok1 = !!ui('icSchTopo') && !!ui('icSchCorner') && !!ui('icCustom').querySelector('.sch-plot-wrap svg');
       ui('icSchCorner').value = 'SS'; ui('icSchCorner').dispatchEvent(new Event('change'));
@@ -1734,7 +1850,7 @@ suite('IC design models and workspace', async () => {
       const fDeck=icSpiceNetlist(sf,'ota'), pvtDeck=icPvtSpiceTb(s,'ota'), pdkSch=icXschemExport(s,'ota',true);
       const otaSq=icEvaluateOta({...s,deviceModel:'sq'}), otaLut=icEvaluateOta({...s,deviceModel:'lut'});
       const otaL1=icEvaluateOta({...s,ota:{...s.ota,l1:1.0}}), otaPar=icEvaluateOta({...s,ota:{...s.ota,parasitics:true}});
-      const noise=icParseTrace('frequency inoise_spectrum onoise_spectrum\n10 1e-7 1e-4\n1e6 1e-8 1e-5\n');
+      const noise=icParseTrace('frequency unity_noise\n10 1e-7\n1e6 1e-8\n');
       const op=icParseOp('@m1[id] = 4.0e-5\n@m1[gm] = 2.5e-4\n@m1[gds] = 1.0e-6\n@m1[vdsat] = 0.15\n@m1[vds] = 0.65\n');
       const aged=icApplyCorner({...s,corners:{...s.corners,ageVth:40,ageMu:10}},icLegacyCorners(s)[0]);
       const mosOk=['folded','telescope','mirror','cmos','ldo','sram','comparator','bandgap','flop','lc'].every(k=>icStudyDeck(k,icStudies[k][4],icStudies[k][7],s,'mos').includes('.model nch'));
@@ -1746,9 +1862,9 @@ suite('IC design models and workspace', async () => {
       const mil=StudioExport.buildFromIc(s,'ota_miller_mos'), milConn=StudioParts.connect(mil), milSol=StudioMath.calculate(mil,milConn);
       const pvtParsed=icParsePvt('dc_gain = 104.2\nugf = 1.4e8\nPVT TT VDD=1.8 TEMP=25\ndc_gain = 99.1\nugf = 1.1e8\nPVT SS VDD=1.62 TEMP=125\n');
       const modParsed=icParseSpiceModel('.model nfet_01v8 nmos (vth0=0.42 u0=350 toxe=4.1n)\n.model pfet_01v8 pmos (vth0=-0.46 kp=110u lambda=0.07)\n');
-      return fDeck.includes('Folded-cascode OTA') && fDeck.includes('ic-noise.txt') && fDeck.includes('OP_BEGIN') &&
+      return fDeck.includes('Folded-cascode OTA') && icOtaStepDeck(sf).includes('wrdata ic-noise.txt unity_noise') && fDeck.includes('OP_BEGIN') &&
         pvtDeck.includes('45-Corner PVT Sweep') && pvtDeck.includes('altermod nch') &&
-        stb.includes('Lfb out inp 1e6') && stp.includes('Vfb inp out 0') &&
+        stb.includes('Lfb fbx inp 1e9') && stp.includes('Vfb inp out 0') &&
         trStep.stepMetrics && trStep.stepMetrics.overshootPct>5 && trStep.stepMetrics.slewVus>0 &&
         trBgr.bgrMetrics && trBgr.bgrMetrics.tcPpm>10 && trBgr.bgrMetrics.tcPpm<100 &&
         trSram.snmMetrics && trSram.snmMetrics.snmMv>400 && trSram.snmMetrics.mirror.length===5 &&
@@ -1759,7 +1875,7 @@ suite('IC design models and workspace', async () => {
         mag.includes('magic::gencell sky130_fd_pr__nfet_01v8') && mag.includes('ext2spice lvs') &&
         lvs.includes('netgen -batch lvs') && sh.includes('ngspice -b ota-stb.cir') &&
         pdkSch.includes('sky130_fd_pr/nfet_01v8.sym') && pdkSch.includes('nf=') &&
-        otaLut.gm1!==otaSq.gm1 && otaL1.ro1>otaSq.ro1 && otaPar.pmDeg<otaSq.pmDeg &&
+        otaLut.gm1!==otaSq.gm1 && otaL1.ro1>otaSq.ro1 && otaPar.pmDeg<icEvaluateOta(s).pmDeg &&
         noise.noiseVrms>0 && op.length===1 && op[0].name==='M1' && op[0].id>0 &&
         aged.values.vtn>s.values.vtn && aged.values.kn<s.values.kn && mosOk;
     }));
@@ -1772,7 +1888,7 @@ suite('IC design models and workspace', async () => {
       icLoadCurves(sLut,'type,l,vds,vsb,temp,gmid,idw,gmgds,ft\nn,0.18,0.9,0,25,10,30,30,30\nn,0.18,0.9,0,25,16,5,55,10\nn,0.5,0.9,0,25,10,12,70,12\nn,0.5,0.9,0,25,16,2,110,4\n','multi.csv');
       const surMid=icLutDevice(sLut,'n',50,10,0.34), surLo=icLutDevice(sLut,'n',50,10,0.18), surHi=icLutDevice(sLut,'n',50,10,0.5);
       return parsed.state.node==='sky130' && parsed.state.ota.targetGain===65 && parsed.state.ota.cl===3 &&
-        fixes.length>=1 && fixes.every(f=>f.gain>0 && f.margins.length===5) &&
+        fixes.length>=1 && fixes.every(f=>f.gain>0 && f.margins.length===7) &&
         brief.includes('IC Engineering Design Brief') && brief.includes('45-Corner PVT Margins') &&
         pareto.front.length>=2 && surMid.ro>surLo.ro && surMid.ro<surHi.ro;
     }));
@@ -1897,6 +2013,46 @@ suite('CPU & Digital Processor workspace', async () => {
       if (cpuSimObj.done || !ui('cpuNotice').textContent.includes('Store at') || cpuSimObj.mem[0]!==12) return false;
       ui('cpuRun').click();
       return cpuSimObj.done && cpuSimObj.regs[5]===24;
+    }));
+    check('pinned architecture comparison runs on one workload and marks unsupported configs', await page.evaluate(async()=>{
+      localStorage.removeItem('pt.cpu.pins.v1');
+      cpuGo('compare');
+      await new Promise(r=>setTimeout(r,1200));
+      if(!ui('cpuPinNow')) return false;
+      ui('cpuPinNow').click();
+      await new Promise(r=>setTimeout(r,300));
+      const awaiting=ui('cpuPins').innerText.includes('awaiting run');
+      ui('cpuPinRun').click();
+      await new Promise(r=>setTimeout(r,1200));
+      const txt=ui('cpuPins').innerText;
+      const pinnedCycles=/workload cycles/i.test(txt)&&/(core \d+)/.test(txt);
+      const mismatch=cpuRunConfig({...cpuPinConfig(cpuState),isa:'RV32IM'},{isa:'RV32I',asm:cpuSource(cpuState)});
+      cpuPinRemove(cpuPinsLoad()[0].id);
+      localStorage.removeItem('pt.cpu.pins.v1');
+      return awaiting&&pinnedCycles&&/Unsupported|ISA mismatch/.test(mismatch.unsupported||'')&&/Unverified/.test(txt);
+    }));
+    check('pinned column opens in simulator with its configuration applied and workload preserved',await page.evaluate(async()=>{
+      localStorage.removeItem('pt.cpu.pins.v1');
+      const keepAsm=cpuState.asm, keepProg=cpuState.simProg;
+      cpuGo('compare');
+      await new Promise(r=>setTimeout(r,1200));
+      ui('cpuPinNow').click();
+      await new Promise(r=>setTimeout(r,300));
+      const list=cpuPinsLoad(); const pin=list[0];
+      pin.config={...pin.config,stages:1,forwarding:false,targetMhz:77};
+      pin.results=cpuRunConfig(pin.config,{isa:cpuState.isa,asm:cpuSource(cpuState)});
+      cpuPinsSave([pin]);
+      cpuGo('compare');
+      await new Promise(r=>setTimeout(r,1200));
+      const btns=[...document.querySelectorAll('[data-pin-open]')];
+      btns.at(-1)?.click();
+      await new Promise(r=>setTimeout(r,1200));
+      const ok=cpuTask==='sim'&&cpuState.stages===1&&cpuState.targetMhz===77&&!!document.querySelector('#cpuAsm');
+      cpuState=cpuValidateState({...cpuState,stages:5,targetMhz:100,asm:keepAsm,simProg:keepProg});
+      cpuSaveState(); cpuSimObj=null;
+      localStorage.removeItem('pt.cpu.pins.v1');
+      cpuGo('dashboard');
+      return ok;
     }));
     check('CPU workspace ran without exceptions', !errs.length, errs.join('; '));
   } finally { await browser.close(); }
@@ -2672,6 +2828,7 @@ suite('CPU schematic digital design',async()=>{
     await page.keyboard.press('Escape');
     await page.click('[data-cputask="dashboard"]');
     await page.click('#cpuToPwr');
+    await page.click('[data-transfer-apply]');
     check('CPU to Buck/LDO handoff activates Analog SMPS',await page.evaluate(()=>anaTask==='smps'));
     await visitTab(page,'cpu');
     await page.click('[data-cputask="schematic"]');
@@ -2888,7 +3045,7 @@ suite('workbench shortcuts and filters', async () => {
     await page.fill('#search','heatsink');
     await page.press('#search','Enter');
     await visitTab(page,'home');
-    await page.click('#home-view .primary');
+    await page.locator('#home-view').getByRole('button',{name:'Browse calculators'}).click();
     check('Browse calculators returns to the library',await page.isVisible('#toolLinks.grouped'));
     check('no errors in shortcuts and filters',!errs.length,errs.join('; '));
   } finally { await browser.close(); }
@@ -3021,7 +3178,9 @@ suite('engineering review and transfers',async()=>{
     await visitTab(page,'home');
     check('CPU Design is available from Home',await page.getByRole('button',{name:'CPU Design',exact:true}).last().isVisible());
     await page.locator('#home-view').getByRole('button',{name:'CPU Design',exact:true}).click();
+    await page.click('[data-cputask="dashboard"]');
     await page.click('#cpuToPwr');
+    await page.click('[data-transfer-apply]');
     check('CPU handoff updates the SMPS fields used by its model',await page.evaluate(()=>{
       const ev=cpuEvaluate(cpuState);
       return state.tab==='ana'&&anaTask==='smps'&&anaState.smps.voutV===ev.nd.vdd&&
@@ -3029,12 +3188,15 @@ suite('engineering review and transfers',async()=>{
     }));
     await visitTab(page,'cpu');
     await page.click('#cpuToPcb');
+    await page.click('[data-transfer-apply]');
     check('CPU handoff creates and selects a PCB load rail',await page.evaluate(()=>{
       const r=board.rails[board.rail], ev=cpuEvaluate(cpuState);
       return state.tab==='pcb'&&boardTask==='power'&&r.name==='CPU estimate'&&r.volts===ev.nd.vdd&&
         r.amps===ev.totalMw/(ev.nd.vdd*1000);
     }));
     await page.evaluate(()=>{cpuState.targetMhz*=1.5;});
+    await page.evaluate(()=>anaGoto('smps'));
+    check('analog shows changed CPU source at the destination',await page.locator('#ana-view').innerText().then(text=>text.includes('Source changed')));
     await visitTab(page,'projects');
     await page.locator('.project-verify summary').click();
     check('project verification shows stale handoffs and exports model evidence',await page.evaluate(()=>
@@ -3053,7 +3215,8 @@ suite('engineering review and transfers',async()=>{
         text.includes('CPU Clock limit · estimated')&&text.includes('Verification baseline · A');
     }));
     await visitTab(page,'ic');
-    await page.evaluate(()=>{icState.ota.targetGain=70; icGoto('dashboard');});
+    // One knob away from passing, so a single suggested change must be enough.
+    await page.evaluate(()=>{icState.ota.targetGain=70; icState.ota=icOptimize(icState).ota; icState.ota.rz=+(icState.ota.rz*0.5).toPrecision(3); icGoto('dashboard');});
     const old=await page.evaluate(()=>JSON.stringify(icState.ota));
     await page.locator('#ic-view details').filter({has:page.locator('button[data-fix="0"]')}).last().locator('summary').click();
     await page.click('[data-fix="0"]');
@@ -3074,7 +3237,106 @@ suite('engineering correctness and project round trip',async()=>{
   const {browser,page,errs}=await launch(TARGET);
   try{
     await visitTab(page,'cpu');
+    await page.locator('#actions > summary').click();
+    await page.click('#openVerification');
+    await page.selectOption('[data-verify-domain-filter]','ana');
+    await page.selectOption('[data-verify-status-filter]','fail');
+    check('verification opens from CPU and filters analog failures',await page.evaluate(()=>{
+      const rows=[...document.querySelectorAll('[data-verify-status]')].filter(row=>!row.hidden);
+      return state.tab==='projects' && ui('projects-view').querySelector('.project-verify').open &&
+        rows.length>0 && rows.every(row=>row.dataset.verifyDomain==='ana'&&row.dataset.verifyStatus==='fail');
+    }));
+    check('verification center includes system-chain cross-domain checks',await page.evaluate(()=>{
+      const panel=ui('projects-view').querySelector('.project-verify');
+      const txt=panel.textContent;
+      const rows=[...panel.querySelectorAll('[data-verify-status]')].filter(r=>r.textContent.includes('System chain'));
+      return rows.length>=5&&txt.includes('SMPS capacity covers CPU load')&&
+        rows.some(r=>r.textContent.includes('SMPS capacity'))&&
+        rows.some(r=>r.dataset.verifyStatus==='unverified'||r.dataset.verifyStatus==='fail'||r.dataset.verifyStatus==='pass');
+    }));
+    check('shared problems panel collects failures across disciplines and navigates to the source',await page.evaluate(async()=>{
+      const problems=WorkbenchHub.collectProblems();
+      const domains=new Set(problems.map(p=>p.tab));
+      const hasFail=problems.some(p=>p.status==='fail');
+      WorkbenchHub.openProblems();
+      await new Promise(r=>setTimeout(r,300));
+      const dlg=ui('problemsDlg');
+      const visible=dlg.open && problems.length>0 && dlg.querySelector('#problemsBody').innerText.length>0;
+      document.querySelector('[data-prob-go]')?.click();
+      await new Promise(r=>setTimeout(r,400));
+      return hasFail&&domains.has('ic')&&domains.has('pcb')&&visible&&['ic','pcb','ana','cpu'].includes(state.tab);
+    }));
+    check('status bar shows project, context conditions, verification counts and opens problems',await page.evaluate(async()=>{
+      startDesign('ic');
+      WorkbenchHub.refreshStatusBar(true);
+      await new Promise(r=>setTimeout(r,300));
+      const bar=ui('wbStatus');
+      const ok=bar&&bar.innerText.includes('Rev')&&bar.innerText.includes('failed')&&bar.innerText.includes('local');
+      ui('wbStatusProblems')?.click();
+      await new Promise(r=>setTimeout(r,400));
+      const opened=ui('problemsDlg').open;
+      ui('problemsDlg').close();
+      return ok&&opened;
+    }));
+    check('following a problem focuses the corrective control in its calculator',await page.evaluate(async()=>{
+      const ps=WorkbenchHub.collectProblems();
+      const i=ps.findIndex(p=>p.tab==='pcb'&&p.task==='trace');
+      if(i<0) return false;
+      const focus=WorkbenchHub.problemFocusFor(ps[i].tab,ps[i].task,ps[i].name);
+      WorkbenchHub.gotoProblem(ps[i].tab,ps[i].task,focus);
+      await new Promise(r=>setTimeout(r,1500));
+      const active=document.activeElement;
+      return state.tab==='pcb'&&boardTask==='trace'&&active&&active.id==='pb-width'&&active.style.outline.includes('cyan');
+    }));
+    check('IC corner heatmap highlights the limiting corner for the selected metric',await page.evaluate(async()=>{
+      switchTab('ic'); icGoto('ota');
+      await new Promise(r=>setTimeout(r,1800));
+      const btn=document.querySelector('[data-an-corners]');
+      if(btn){btn.closest('details').open=true; btn.click();}
+      await new Promise(r=>setTimeout(r,800));
+      const txt=document.querySelector('[data-an-out]')?.innerText||'';
+      return txt.toLowerCase().includes('corner heatmap')&&txt.toLowerCase().includes('limiting corner');
+    }));
+    await visitTab(page,'cpu'); await page.click('[data-cputask="dashboard"]');
+    const analogBefore=await page.evaluate(()=>JSON.stringify(anaState));
     await page.click('#cpuToPwr');
+    check('CPU power preview preserves the destination',await page.evaluate(()=>JSON.stringify(anaState))===analogBefore);
+    await page.click('[data-transfer-cancel]');
+    await page.click('#cpuToPwr');
+    await page.click('[data-transfer-apply]');
+    await visitTab(page,'cpu');
+    await page.click('#cpuUndoTransfer');
+    check('CPU power transfer can be undone',await page.evaluate(()=>JSON.stringify(anaState))===analogBefore);
+    const boardBefore=await page.evaluate(()=>JSON.stringify(board));
+    await page.click('#cpuToPcb');
+    await page.click('[data-transfer-apply]');
+    await visitTab(page,'cpu');
+    await page.click('#cpuUndoTransfer');
+    check('CPU PCB transfer can be undone',await page.evaluate(()=>JSON.stringify(board))===boardBefore);
+    check('destination edit after transfer flags downstream stale with downstream list until accepted',await page.evaluate(async(beforeJson)=>{
+      const recordsBefore=projectFiles.getItem('pt.handoffs.v1');
+      switchTab('cpu');
+      document.querySelector('#cpuToPwr')?.click();
+      await new Promise(r=>setTimeout(r,400));
+      document.querySelector('[data-transfer-apply]')?.click();
+      await new Promise(r=>setTimeout(r,800));
+      anaState.smps.voutV=1.2; anaSaveStorage(); renderAna();
+      await new Promise(r=>setTimeout(r,400));
+      const warnTxt=document.querySelector('#ana-view').innerText;
+      const shown=warnTxt.includes('Downstream affected')&&warnTxt.includes('signal-chain');
+      const btn=document.querySelector('[data-handoff-accept="smps"]');
+      btn?.click();
+      await new Promise(r=>setTimeout(r,500));
+      const rec=JSON.parse(projectFiles.getItem('pt.handoffs.v1')).smps;
+      const accepted=typeof rec.acceptedAt==='string'&&rec.received[2]===1.2;
+      const cleared=!document.querySelector('#ana-view').innerText.includes('Transferred inputs need review');
+      anaState=anaValidate(JSON.parse(beforeJson)); anaSaveStorage();
+      if(recordsBefore) projectFiles.setItem('pt.handoffs.v1',recordsBefore);
+      switchTab('cpu');
+      return shown&&accepted&&cleared;
+    },analogBefore));
+    await page.click('#cpuToPwr');
+    await page.click('[data-transfer-apply]');
     check('SMPS uses the transferred load and labels light-load operation unverified',await page.evaluate(()=>{
       const result=anaEvaluateSmps(anaState);
       return result.status==='unverified' && result.ilAvg===anaState.smps.ioutA &&
@@ -3103,15 +3365,16 @@ suite('engineering correctness and project round trip',async()=>{
     }));
     await visitTab(page,'ic');
     await page.evaluate(()=>icGoto('results'));
+    const partialFp=await page.evaluate(()=>icFingerprint(icState));
     await page.locator('#icPvtFile').setInputFiles({name:'partial-pvt.log',mimeType:'text/plain',
-      buffer:Buffer.from('ngspice-47\ndc_gain = 71\nugf = 54000000\nPVT SS VDD=1.62 TEMP=125\n')});
+      buffer:Buffer.from('ngspice-47\ndc_gain = 71\nugf = 54000000\nphase_ugf = -115\npower_uw = 390\nswing_low = 0.2\nswing_high = 1.4\ncm_mid = 0.1\ncm_low = 0.6\ncm_high = 1.2\nPVT SS VDD=1.62 TEMP=125 DESIGN='+partialFp+'\n')});
     await page.locator('#icPvtBox h4').waitFor();
     check('PVT import reports incomplete corner coverage',await page.locator('#icPvtBox h4').innerText().then(t=>t.includes('1/45')));
-    check('project archive preserves imported PVT evidence and its fingerprint',await page.evaluate(()=>{
+    check('project archive preserves imported PVT evidence and its fingerprint',await page.evaluate(fp=>{
       const archive=projectFiles.parse(JSON.stringify(projectFiles.capture())).data[icProjKey];
       const evidence=archive.projects.find(project=>project.id===archive.activeId).evidence;
-      return evidence?.pvt?.length===1&&evidence.pvtDesign===icPvtDesignKey(icState);
-    }));
+      return evidence?.pvt?.length===1&&evidence.pvtDesign===icPvtDesignKey(icState)&&evidence.pvtFp===fp;
+    },partialFp));
     await page.evaluate(()=>icGoto('corners'));
     await page.fill('[data-cn="tMax"]','150');
     await page.locator('[data-cn="tMax"]').press('Tab');
@@ -3171,7 +3434,7 @@ suite('scoped requirements, review reports and revision history',async()=>{
       !(await verification.innerText()).includes('SMPS efficiency'));
 
     const pvt=await page.evaluate(()=>icCornerList(icState).map((c,i)=>
-      'dc_gain = '+(i===2?59:71)+'\nugf = 54000000\nPVT '+c.name+' VDD='+c.vdd+' TEMP='+c.temp));
+      'dc_gain = '+(i===2?59:71)+'\nugf = 54000000\nphase_ugf = -115\npower_uw = 390\nswing_low = 0.2\nswing_high = 1.4\ncm_mid = 0.1\ncm_low = 0.6\ncm_high = 1.2\nPVT '+c.name+' VDD='+c.vdd+' TEMP='+c.temp+' DESIGN='+icFingerprint(icState)));
     await importLog(pvt.slice(0,1));
     await verification.locator('summary').click();
     check('incomplete PVT cannot pass a requirement',/1\/45.*Unverified.*Incomplete/.test(
@@ -3191,10 +3454,20 @@ suite('scoped requirements, review reports and revision history',async()=>{
       (await requirement('REQ-2').innerText()).includes('71 dB')&&
       (await requirement('REQ-2').innerText()).includes('Fail'));
     await importLog([...pvt,pvt[0]]);
-    await verification.locator('summary').click();
-    check('duplicate PVT records block simulated compliance',
+    await page.evaluate(()=>{const d=document.querySelector('.project-verify');if(d&&!d.open)d.querySelector('summary').click()});
+    check('identical duplicate PVT records do not block simulated compliance',
+      (await verification.innerText()).includes('45/45 cases'));
+    await importLog([...pvt,pvt[3].replace('dc_gain = 71','dc_gain = 72')]);
+    await page.evaluate(()=>{const d=document.querySelector('.project-verify');if(d&&!d.open)d.querySelector('summary').click()});
+    check('conflicting duplicate PVT records block simulated compliance',
       /Unverified.*Incomplete/s.test(await requirement('REQ-2').innerText())&&
       (await verification.innerText()).includes('1 duplicate record'));
+    check('zero supply tolerance yields distinct corners without false duplicates',await page.evaluate(()=>{
+      const copy=structuredClone(icState);copy.corners.vddTol=0;
+      const rows=icCornerList(copy).flatMap(c=>[0,1,2].map(()=>({corner:c.name,vdd:c.vdd,temp:c.temp,gain:60,ugf:40,pm:65,power:390,swing:1.2,cm:0.6})));
+      const cov=icPvtCoverage(copy,rows);
+      return cov.expected===15&&cov.completed===15&&cov.duplicates===0&&cov.unexpected===0;
+    }));
     await importLog(pvt);
 
     await page.evaluate(()=>{
@@ -3265,12 +3538,23 @@ suite('scoped requirements, review reports and revision history',async()=>{
     check('export and import restore scope, requirements and verification history',await page.evaluate(()=>
       projectFiles.meta().name==='Verification study (import)'&&projectFiles.meta().scope.join()=== 'ic,cpu'&&
       projectFiles.meta().specs.length===2&&['synth','formal'].every(kind=>!!projectFiles.getItem('pt.cpu.rtl.1.'+kind))));
+    check('PVT log from a different design is Unverified, never Pass',await page.evaluate(()=>{
+      const copy=structuredClone(icState);copy.ota.cc=8;
+      return icFingerprint(copy)!==icFingerprint(icState);
+    })&&await (async()=>{await importLog(pvt.map(l=>l.replace(/DESIGN=[0-9a-f]+/,'DESIGN=deadbeef')));
+      await page.waitForFunction(()=>icEvidence(icState)?.pvtFp==='deadbeef');
+      await use('projects');
+      await page.evaluate(()=>{const d=document.querySelector('.project-verify');if(d&&!d.open)d.querySelector('summary').click()});
+      const ok=/does not match.*Unverified/s.test(await requirement('REQ-2').innerText());
+      await importLog(pvt);
+      await page.waitForFunction(()=>icEvidence(icState)?.pvtFp&&icEvidence(icState).pvtFp!=='deadbeef');
+      return ok})());
     await use('ic');
     await page.evaluate(()=>icGoto('corners'));
     await page.fill('[data-cn="tMax"]','150');
     await page.locator('[data-cn="tMax"]').press('Tab');
     await use('projects');
-    await verification.locator('summary').click();
+    await page.evaluate(()=>{const d=document.querySelector('.project-verify');if(d)d.open=true});
     check('changed sweep makes imported evidence stale in Projects and reports',
       /Unverified.*Stale/s.test(await requirement('REQ-2').innerText())&&
       (await download('report')).includes('Design or sweep settings changed'));
@@ -3546,8 +3830,8 @@ suite('unit conversion', async () => {
        found in the source text: a duplicate is invisible once the object is built. */
     const lit = await page.evaluate(() => {
       const src = [...document.querySelectorAll('script:not([src])')]
-        .map(s => s.textContent).find(t => /const UNIT_FACTORS\s*=/.test(t));
-      const m = src?.match(/const UNIT_FACTORS\s*=\s*\{([\s\S]*?)\}\s*;/);
+        .map(s => s.textContent).find(t => /\bUNIT_FACTORS\s*=\s*\{/.test(t)); // the bundle joins const lists
+      const m = src?.match(/\bUNIT_FACTORS\s*=\s*\{([\s\S]*?)\}\s*[;,]/);
       return m ? m[1] : null;
     });
     check('located the UNIT_FACTORS literal', lit !== null);
@@ -4186,7 +4470,7 @@ suite('responsive layout', async () => {
     for (const w of [360, 390, 420, 480, 540, 640, 760, 1024]) {
       const page = await browser.newPage({ viewport: { width: w, height: 900 } });
       const errs = watch(page);
-      await page.goto('file://' + TARGET);
+      await page.goto('file://' + TARGET + '#t=table');
       await page.waitForSelector('#pt .cell', { timeout: 20000 });
       const worst = await page.evaluate(() => {
         let max = 0, who = '';
@@ -4308,7 +4592,7 @@ suite('standalone bundle', async () => {
       };
     });
     const srcPage = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
-    await srcPage.goto('file://' + SOURCE);
+    await srcPage.goto('file://' + SOURCE + '#t=table');
     await srcPage.waitForSelector('#pt .cell');
     const a = await metrics(srcPage);
     const b2 = await metrics(page);
@@ -8673,6 +8957,704 @@ suite('IC panels: subthreshold swing, intrinsic density, and a Si mobility cross
     check('no page errors while probing the IC panels', errs.length === 0,
       errs.slice(0, 2).join('; '));
   } finally { await page.close(); }
+});
+
+/* Review findings: "mp>1000C" returned 61 rows (read as 1000 K) while "mp>1000\u00b0C" returned 47;
+   "H C N O" returned all 118 because one-letter tokens were dropped as noise; the phase slider
+   queried `.el[data-z]` (the cells are `.cell`) so it reported zero of everything; and the Analog
+   header "Simulate in Studio" ignored the topology chosen in the schematic selector. */
+suite('review regressions: unit-glued search, symbol lists, phase slider, Studio routing', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  const r = await page.evaluate(() => {
+    const n = q => ELEMENTS.filter(e => matches(e, q)).length;
+    return {
+      glued: n('mp>1000C'), degree: n('mp>1000\u00b0C'), spaced: n('mp>1000 C'), kelvin: n('mp>1000K'),
+      hcno: ELEMENTS.filter(e => matches(e, 'H C N O')).map(e => e.s).join(''),
+      lower: ELEMENTS.filter(e => matches(e, 'h c n o')).map(e => e.s).join(''),
+      names: n('Fe Ni Cu'), century: n('19th century'), badUnit: n('mp>1000 mohm')
+    };
+  });
+  check('mp>1000C equals mp>1000\u00b0C', r.glued === r.degree && r.glued === r.spaced, JSON.stringify(r));
+  check('mp>1000K still reads kelvin', r.kelvin > r.glued, String(r.kelvin));
+  check('H C N O finds exactly four elements', r.hcno === 'HCNO' && r.lower === 'HCNO', r.hcno + '/' + r.lower);
+  check('three element names still find three', r.names === 3, String(r.names));
+  check('an incompatible unit matches nothing', r.badUnit === 0, String(r.badUnit));
+  check('ordinal "19th century" is not split into a unit', r.century > 0, String(r.century));
+
+  await page.evaluate(() => { const s = document.getElementById('ptTemp'); s.value = '1500'; s.dispatchEvent(new Event('input', { bubbles: true })); });
+  const hint = await page.textContent('#ptPhaseHint');
+  const m = /Solid (\d+) .* Liquid (\d+) .* Gas (\d+)/.exec(hint) || [];
+  check('1500 K reports solids, liquids and gases', +m[1] > 0 && +m[2] > 0 && +m[3] > 0, hint);
+  const outlined = await page.evaluate(() => document.querySelectorAll('#pt .cell[data-z]').length && [...document.querySelectorAll('#pt .cell[data-z]')].filter(c => c.style.boxShadow).length);
+  check('cells are outlined at 1500 K', outlined > 80, String(outlined));
+  await page.evaluate(() => { ui('search').value = 'metal'; ui('search').dispatchEvent(new Event('input', { bubbles: true })); });
+  const kept = await page.evaluate(() => [...document.querySelectorAll('#pt .cell[data-z]')].filter(c => c.style.boxShadow).length);
+  check('phase outlines survive a table re-render', kept > 80, String(kept));
+
+  await page.evaluate(() => anaGoto('schematics'));
+  await page.waitForSelector('#anaSchTopo');
+  await page.selectOption('#anaSchTopo', 'tia');
+  const names = await page.evaluate(() => {
+    const seen = [], o = SchematicStudio.openProject;
+    SchematicStudio.openProject = pr => { seen.push(pr.name || ''); };
+    document.getElementById('anaSimStudio').click();
+    document.getElementById('anaSchSim').click();
+    SchematicStudio.openProject = o;
+    return seen;
+  });
+  check('both Simulate in Studio buttons open the selected TIA', names.length === 2 && names.every(x => /TIA/.test(x)), names.join(' | '));
+  check('no page errors', errs.length === 0, errs.join('; '));
+  await browser.close();
+});
+
+/* Project Home: the first view for design engineers is status, not a launcher. Each domain card
+   reads the same checks as Project verification and jumps to its worst unresolved item. A returning
+   user resumes the last design from Home; a first-time visitor is offered a new block. */
+suite('Project Home: design status cards and smart startup', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  const blank = await page.evaluate(() => { switchTab('home'); return ui('home-view').innerText; });
+  check('example values are not reported as failures', !/\d+ fail|Fix:/.test(blank) && /New block/.test(blank), blank.slice(0, 200));
+  await page.evaluate(() => { ['ic', 'cpu', 'ana', 'pcb'].forEach(startDesign); switchTab('home'); });
+  const cards = await page.evaluate(() => [...document.querySelectorAll('#home-view .ds-card')].map(c => c.querySelector('strong').textContent));
+  check('Home shows four domain status cards', cards.length === 4, cards.join(','));
+  const banner = await page.textContent('#home-view .ds-banner');
+  check('Home shows a status banner', /pass|No checks/.test(banner), banner);
+  const total = await page.evaluate(() => { const s = designStatusSummary(projectFiles.verifyRows()); return Object.values(s.total).reduce((a, b) => a + b, 0); });
+  const rows = await page.evaluate(() => projectFiles.verifyRows().filter(r => ['ic','cpu','ana','pcb'].includes(r.tab)).length);
+  check('card totals equal the verification rows', total === rows, total + ' vs ' + rows);
+  const issues = await page.evaluate(() => [...document.querySelectorAll('#home-view .ds-issue small')].map(s => s.textContent));
+  check('cards list unresolved checks with result vs requirement', issues.length > 0 && issues.every(s => / vs /.test(s)), issues.slice(0, 2).join(' | '));
+  const worstBtn = await page.$('#home-view .ds-card button.primary');
+  if (worstBtn) {
+    await worstBtn.click();
+    const tab = await page.evaluate(() => state.tab);
+    check('a Fix button opens its workspace', ['ic','cpu','ana','pcb'].includes(tab), tab);
+  } else check('a Fix button opens its workspace (no failing check to click)', true);
+  await page.evaluate(() => { preferences.startup = undefined; delete preferences.startup; switchTab('ic'); });
+  await page.goto('file://' + TARGET);
+  await page.waitForSelector('#pt .cell', { state: 'attached' });
+  check('no startup choice opens Home', await page.evaluate(() => state.tab) === 'home');
+  await page.click('#home-view [data-resume]');
+  check('Resume reopens the last design workspace', await page.evaluate(() => state.tab) === 'ic');
+  await page.evaluate(() => { preferences.startup = 'table'; savePreferences(); });
+  await page.goto('file://' + TARGET);
+  await page.waitForSelector('#pt .cell', { state: 'attached' });
+  const chosen = await page.evaluate(() => state.tab);
+  check('an explicit Periodic table choice is respected', chosen === 'table', chosen);
+  check('no page errors', errs.length === 0, errs.join('; '));
+  await browser.close();
+});
+
+/* The dashboard used to be the landing page of every workspace, and icTask was never restored, so a
+   reload followed by a plain workspace link always lost the engineer's place. The schematic also
+   opened on a Miller OTA whatever topology the design used, and CPU Fix buttons focused a preset. */
+suite('workspace first view: schematic with margins, remembered task, Fix routing', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await visitTab(page, 'ic');
+    const ic = await page.evaluate(() => {
+      const rows = icCheckAll(icState).checks.filter(c => c.key), worst = rows.find(c => c.status === 'fail');
+      const cards = [...ui('icCustom').querySelectorAll('[data-sch-spec]')];
+      const part = icLimitingPart(icState, worst);
+      return { task: icTask, cards: cards.length, rows: rows.length, worst: worst.name, part: part.parts,
+        text: cards.map(c => c.innerText).join('|'), calc: rows.every(r => cards.some(c => { const v = c.querySelector('strong'); return v.title === r.calc && Math.abs(parseFloat(v.innerText) / parseFloat(r.calc) - 1) < 0.006; })),
+        pressed: ui('icCustom').querySelector('[data-sch-spec][aria-pressed=true]').innerText, note: ui('icCustom').querySelector('[data-sch-note]').innerText,
+        outlined: [...ui('icCustom').querySelectorAll('.sch-limit')].map(r => r.parentNode.dataset.part) };
+    });
+    check('first IC visit opens the schematic', ic.task === 'schematics', ic.task);
+    check('the spec strip shows every OTA check with the dashboard values', ic.cards === ic.rows && ic.calc, ic.text);
+    check('the failing spec is selected and its limiting part outlined', ic.pressed.includes(ic.worst) && ic.note.includes(ic.worst) &&
+      ic.outlined.join() === ic.part.join(), JSON.stringify(ic));
+    const fit = await page.evaluate(() => {
+      const a = ui('icCustom').querySelector('[data-sch-stage]').getBoundingClientRect(), b = ui('icSvgOta').getBoundingClientRect();
+      return { inside: b.top >= a.top && b.bottom <= a.bottom && b.left >= a.left && b.right <= a.right, share: b.height / a.height };
+    });
+    check('the schematic fills its stage without clipping', fit.inside && fit.share > 0.8, JSON.stringify(fit));
+    const lever = await page.evaluate(() => {
+      const bad = [];
+      for (const topo of ['miller', 'folded', 'telescopic']) {
+        const d = structuredClone(icState); d.ota.topo = topo;
+        for (const c of icCheckAll(d).checks.filter(c => c.key)) {
+          const p = icLimitingPart(d, c); if (!p) continue;
+          const at = icApplyCorner(d, c.at), o = d.ota;
+          const to = p.raise ? Math.max(o[p.param] * 1.05, o[p.param] + (p.param === 'rz' ? 0.05 : 0)) : o[p.param] * 0.95;
+          const gain = c.dir * (icEvaluateOta({ ...at, ota: { ...o, [p.param]: to } })[c.key] - icEvaluateOta(at)[c.key]);
+          const svg = icOtaSchematicSvg(d, null);
+          if (!(gain > 0) || !p.parts.every(x => svg.includes('data-part="' + x + '"'))) bad.push(topo + ' ' + c.name + ' ' + p.param);
+        }
+      }
+      return bad;
+    });
+    check('every suggested lever improves its spec and is drawn, in all three topologies', lever.length === 0, lever.join('; '));
+    await page.click('#icCustom [data-sch-spec="5"]');
+    check('selecting another spec moves the outline', await page.evaluate(() => {
+      const c = icCheckAll(icState).checks.filter(c => c.key)[5];
+      return ui('icCustom').querySelector('[data-sch-note]').textContent.includes(c.name) &&
+        [...ui('icCustom').querySelectorAll('.sch-limit')].map(r => r.parentNode.dataset.part).join() === icLimitingPart(icState, c).parts.join();
+    }));
+    const download = page.waitForEvent('download');
+    await menuClick(page,'#icCustom [data-sch-svg]');
+    const svg = fs.readFileSync(await (await download).path(), 'utf8');
+    check('exported schematics omit the review outline', svg.includes('<svg') && !svg.includes('sch-limit'));
+    check('the schematic opens on the design\'s own topology', await page.evaluate(() => {
+      const keep = icState.ota.topo, seen = [];
+      for (const k of ['folded', 'telescopic', 'miller']) { icState.ota.topo = k; icGoto('schematics'); seen.push(ui('icSchTopo').value === 'ota_' + k); }
+      icState.ota.topo = keep; icSaveStorage(); return seen.every(Boolean);
+    }));
+
+    await visitTab(page, 'ana');
+    const ana = await page.evaluate(() => ({ task: anaTask, topo: ui('anaSchTopo').value, cards: ui('anaCustom').querySelectorAll('[data-sch-spec]').length,
+      rows: anaVerificationChecks(anaState), problems: ui('anaCustom').querySelectorAll('[data-sch-problem]').length, outlined: ui('anaCustom').querySelectorAll('.sch-limit').length }));
+    check('first Analog visit opens the schematic of the failing circuit with the check list', ana.task === 'schematics' && ana.cards === ana.rows.length &&
+      ana.topo === ana.rows.find(r => r.st === 'fail').t && ana.outlined > 0 && ana.problems === ana.rows.filter(r => r.st !== 'pass').length, JSON.stringify(ana));
+    await page.locator('#anaCustom [data-sch-spec]').nth(3).press('Enter');
+    check('a check card opens its circuit and keeps keyboard focus', await page.evaluate(() =>
+      ui('anaSchTopo').value === 'tia' && document.activeElement.dataset.schSpec === '3'));
+    await visitTab(page, 'cpu');
+    check('first CPU visit opens the program and datapath', await page.evaluate(() => cpuTask === 'sim' && !!ui('cpuAsm')));
+
+    await page.evaluate(() => { icGoto('corners'); cpuGo('cache'); });
+    await page.goto('about:blank');
+    await page.goto('file://' + TARGET + '#t=ic');
+    await page.waitForSelector('#pt .cell', { state: 'attached' });
+    const back = await page.evaluate(() => { const a = icTask; switchTab('cpu'); return [a, cpuTask, (switchTab('ana'), anaTask)]; });
+    check('a plain workspace link reopens the last task after a reload', back.join() === 'corners,cache,schematics', back.join());
+    await page.goto('about:blank');
+    await page.goto('file://' + TARGET + '#t=ic&ic=noise');
+    await page.waitForSelector('#pt .cell', { state: 'attached' });
+    check('a link that names a task still opens that task', await page.evaluate(() => icTask === 'noise'));
+
+    await page.evaluate(() => switchTab('home'));
+    check('Home names no undefined project', !(await page.innerText('#home-view')).includes('undefined'));
+    await page.click('#home-view .ds-card:nth-child(1) button.primary');
+    await page.waitForFunction(() => document.activeElement?.dataset.schLever !== undefined);
+    check('Fix opens the failing check with its lever beside the schematic', await page.evaluate(() => {
+      const c = icCheckAll(icState).checks.find(c => c.status === 'fail');
+      return icTask === c.task && ui('icCustom').querySelector('[data-sch-note]').textContent.includes(c.name) &&
+        document.activeElement.dataset.linked === icLimitingPart(icState, c).param && !!ui('icCustom').querySelector('.ic-desk .sch-limit');
+    }));
+    const param = await page.evaluate(() => document.activeElement.dataset.linked);
+    await page.fill('#icCustom [data-sch-lever]', '2');
+    await page.press('#icCustom [data-sch-lever]', 'Tab');
+    check('editing the lever updates the design', await page.evaluate(k => icState.ota[k] === 2, param));
+    await page.evaluate(() => switchTab('home'));
+    await page.evaluate(() => { startDesign('cpu'); switchTab('home'); });
+    await page.click('#home-view .ds-card:nth-child(2) button.primary');
+    await page.waitForFunction(() => document.activeElement?.id === 'rtVerify');
+    check('CPU Fix opens RTL verification, not a preset', await page.evaluate(() => cpuTask === 'rtl'));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => icGoto('schematics'));
+    check('the first view fits a phone', await page.evaluate(() => document.documentElement.scrollWidth === 390));
+    check('no page errors', errs.length === 0, errs.join('; '));
+  } finally { await browser.close(); }
+});
+
+/* The inspector existed only in the OTA designer and held dashes until ngspice had run. It now sits
+   beside the landing schematic, where one selection drives the drawing, the table and the values. */
+suite('IC schematic inspector: shared selection, honest estimates, live sizing', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await visitTab(page, 'ic');
+    const insp = () => page.innerText('#icInspector');
+    const start = await page.evaluate(() => icLimitingPart(icState, icFocusCheck(icCheckAll(icState).checks.filter(c => c.key))).parts[0]);
+    check('the inspector opens on the limiting part', (await insp()).startsWith(start + ' '), await insp());
+    const box = await page.locator('#icSvgOta [data-part="M5"]').boundingBox();
+    await page.mouse.click(box.x + box.width * 0.45, box.y + box.height * 0.8);
+    check('clicking a symbol body selects the device everywhere', (await insp()).startsWith('M5 · PMOS') && await page.evaluate(() =>
+      ui('icCustom').querySelector('.sch-row-hi').cells[0].textContent === 'M5' && (ui('icCustom').querySelector('.sch-pick') || ui('icCustom').querySelector('.sch-limit')).parentNode.dataset.part === 'M5'));
+    check('unsimulated values are marked as estimates', /≈ [\d.]+ µA/.test(await insp()) && /Unmeasured/.test(await insp()) && /Estimated bias/.test(await insp()), await insp());
+    const bias = await page.evaluate(() => {
+      const bad = [];
+      for (const topo of ['miller', 'folded', 'telescopic']) for (const model of ['sq', 'ekv']) {
+        const d = structuredClone(icState); d.ota.topo = topo; d.deviceModel = model;
+        const all = icOtaDevices(d), est = all.map(x => icOpEstimate(d, x)), ev = icEvaluateOta(d);
+        const supply = all.reduce((sum, x, i) => sum + (x.src === 'vdd' ? est[i].id * 1e6 : 0), 0) * d.values.vdd;
+        if (Math.abs(est[0].gm * 1e6 - ev.gm1) > 1e-6 * ev.gm1) bad.push(topo + model + ' gm');
+        if (Math.abs(supply - ev.powerUw) > 1e-6 * ev.powerUw) bad.push(topo + model + ' power ' + supply + ' ' + ev.powerUw);
+      }
+      return bad;
+    });
+    check('estimated currents and gm agree with the OTA model', bias.length === 0, bias.join('; '));
+    check('the inspector shows everything without scrolling', await page.evaluate(() => ui('icInspector').scrollHeight <= ui('icInspector').clientHeight));
+    await page.fill('#icInspector [data-linked="w2"]', '80');
+    await page.press('#icInspector [data-linked="w2"]', 'Enter');
+    check('sizing in the inspector updates the design, drawing and strip, and keeps its place', await page.evaluate(() =>
+      icState.ota.w2 === 80 && ui('icSvgOta').querySelector('[data-part="M5"]').textContent.includes('80/') && ui('icInspector').textContent.startsWith('M5') &&
+      document.activeElement.dataset.linked === 'w2' && ui('icCustom').querySelectorAll('.sch-spec strong')[2].title === icCheckAll(icState).checks[2].calc));
+    await page.fill('#icInspector [data-linked="l2"]', '0');
+    await page.press('#icInspector [data-linked="l2"]', 'Enter');
+    check('an impossible size is refused', await page.evaluate(() => icState.ota.l2 > 0));
+    await page.selectOption('#icSchCorner', 'SS');
+    check('the selection survives a corner change and the estimate follows it', (await insp()).startsWith('M5') && /125 °C/.test(await insp()), await insp());
+    await page.selectOption('#icSchCorner', 'TT');
+    for (const name of ['Itail', 'I2', 'Rz', 'Cc', 'CL']) {
+      await page.locator('#icCustom [data-sch-row]').filter({ hasText: new RegExp('^' + name) }).first().press('Enter');
+      check(name + ' is editable from the keyboard', (await insp()).startsWith(name) && await page.locator('#icInspector [data-linked]').count() === 1);
+    }
+    await page.click('#icCustom [data-sch-spec="0"]');
+    check('choosing a spec inspects its limiting part', await page.evaluate(() =>
+      ui('icInspector').textContent.startsWith(icLimitingPart(icState, icCheckAll(icState).checks.filter(c => c.key)[0]).parts[0])));
+    const download = page.waitForEvent('download');
+    await page.locator('#icCustom [data-sch-row]').nth(1).press('Enter');
+    await menuClick(page,'#icCustom [data-sch-svg]');
+    check('exports omit the selection', !fs.readFileSync(await (await download).path(), 'utf8').includes('sch-pick'));
+    await page.click('[data-sch-designer]');
+    check('the designer opens on the same device', await page.evaluate(() => icTask === 'ota' && ui('icInspector').textContent.startsWith('M2')));
+    await page.evaluate(() => {
+      const rows = icOtaDevices(icState).map(d => ({ name: d.name, id: 1e-4, gm: 1e-3, gds: 1e-5, vds: 0.1, vdsat: 0.2 }));
+      icStoreRun(icState, { design: icDesignKey(icState), sources: {}, op: rows }); icGoto('schematics');
+    });
+    await page.locator('#icCustom [data-sch-row]').first().press('Enter');
+    check('a simulated operating point replaces the estimate', /Triode/.test(await insp()) && /Simulated/.test(await insp()) && !/≈/.test(await insp()), await insp());
+    for (const [w, stacked] of [[1440, false], [1024, false], [390, true]]) {
+      await page.setViewportSize({ width: w, height: 900 });
+      check('layout fits at ' + w + ' px', await page.evaluate(stacked => {
+        const a = ui('icCustom').querySelector('[data-sch-stage]').getBoundingClientRect(), b = ui('icInspector').getBoundingClientRect();
+        return document.documentElement.scrollWidth <= innerWidth && (stacked ? b.top >= a.bottom : b.left >= a.right);
+      }, stacked));
+    }
+    check('no page errors', errs.length === 0, errs.join('; '));
+  } finally { await browser.close(); }
+});
+
+/* Chip designers start from a block and its limits. The offset and noise limits used to be constants in
+   the code, every IC block was judged as an OTA, and an estimated pass looked like a simulated one. */
+suite('chip design flow: start screen, stages, specs, evidence, history', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.goto('about:blank');
+    await page.goto('file://' + TARGET);
+    await page.waitForSelector('#home-view [data-new]');
+    check('a first visit opens Home with new-block choices', await page.locator('#home-view [data-new]').count() === 5);
+    check('the sidebar leads with chip design and folds Reference', await page.evaluate(() =>
+      [...document.querySelectorAll('#navigation .tab')].slice(0, 5).map(t => t.dataset.tab).join() === 'home,projects,ic,cpu,studio' &&
+      document.getElementById('nav-reference').classList.contains('folded') && !document.getElementById('nav-chip').classList.contains('folded')));
+    check('arrow-key order matches the sidebar', await page.evaluate(() => [...document.querySelectorAll('#navigation .tab')].map(t => t.dataset.tab).join() === TABS.join()));
+
+    await page.click('#home-view [data-new="ldo"]');
+    const ldo = await page.evaluate(() => ({ task: icTask, names: icCheckAll(icState).checks.map(c => c.name).join('|'), rows: document.querySelectorAll('[data-limit]').length, title: ui('icBlockTitle').textContent }));
+    check('a new LDO opens its spec page and is judged as an LDO', ldo.task === 'specs' && ldo.rows === 5 && /Dropout/.test(ldo.names) && !/OTA/.test(ldo.names) && ldo.title === 'New LDO regulator', JSON.stringify(ldo));
+    await page.fill('[data-limit="ldoEff"]', '90');
+    await page.press('[data-limit="ldoEff"]', 'Tab');
+    check('tightening a limit turns the check into a failure', await page.evaluate(() => icCheckAll(icState).checks.find(c => c.key === 'ldoEff').status === 'fail'));
+    await page.fill('[data-limit="ldoEff"]', '0');
+    await page.press('[data-limit="ldoEff"]', 'Tab');
+    check('a zero limit is refused with a reason', await page.evaluate(() => icState.limits.ldoEff === 90) && /greater than zero/.test(await page.innerText('[data-spec-note]')));
+    await page.click('[data-next]');
+    check('Design opens on the LDO schematic with its own specs', await page.evaluate(() => icTask === 'schematics' && ui('icSchTopo').value === 'ldo' &&
+      document.querySelectorAll('[data-sch-spec]').length === 5 && /Efficiency misses/.test(document.querySelector('[data-sch-note]').textContent)));
+    await reloadWorkbench(page);
+    check('block type and limits survive a reload', await page.evaluate(() => icState.block === 'ldo' && icState.limits.ldoEff === 90));
+
+    await page.evaluate(() => switchTab('home'));
+    check('Home reports the block that was started, and only that', await page.evaluate(() => {
+      const cards = [...document.querySelectorAll('#home-view .ds-card')].map(c => c.innerText);
+      return /Fix: Efficiency/.test(cards[0]) && cards.slice(1).every(c => /Not started/.test(c));
+    }));
+    await page.click('[data-new-block]');
+    await page.click('#home-view [data-new="ota"]');
+    await page.fill('[data-limit="noiseUv"]', '200');
+    await page.press('[data-limit="noiseUv"]', 'Tab');
+    check('the noise limit is editable and reaches every consumer', await page.evaluate(() => icState.ota.targetNoise === 200 &&
+      icCheckAll(icState).checks.find(c => c.key === 'noiseUv').target === '≤ 200 µVrms' && projectFiles.verifyRows().some(r => r.target === '≤ 200 µVrms')));
+    check('a design saved before these limits existed keeps the old ones', await page.evaluate(() => {
+      const old = structuredClone(icState); delete old.block; delete old.limits; for (const k of ['targetNoise', 'targetOffset', 'targetHead']) delete old.ota[k];
+      const raw = icCheckAll(old).checks, v = icValidate(structuredClone(old));
+      return raw[4].target === '≤ 100 µVrms' && raw[3].target === '≤ 5 mV' && v.block === 'ota' && v.ota.targetHead === 0.05;
+    }));
+
+    const pages = {};
+    for (const stage of ['Specs', 'Design', 'Simulate', 'Verify', 'Physical', 'Review', 'Reference']) {
+      await page.click('[data-ic-stage="' + stage + '"]');
+      pages[stage] = await page.locator('[data-ictask]:visible').count();
+    }
+    check('the stages hold every page once', Object.values(pages).reduce((a, b) => a + b) === await page.evaluate(() => Object.keys(icTasks).length), JSON.stringify(pages));
+    await page.evaluate(() => icGoto('schematics'));
+    await page.locator('#icCustom [data-sch-row]').nth(1).press('Enter');
+    await page.click('[data-ic-stage="Verify"]');
+    check('every working stage shows the spec strip and the panel', await page.locator('[data-ic-spec]').count() === 9 && await page.isVisible('#icDock [data-ic-dock="history"]'));
+    await page.click('[data-ic-stage="Design"]');
+    check('the selected device survives a stage change', (await page.innerText('#icInspector')).startsWith('M2'));
+    await page.evaluate(() => icGoto('ota'));
+    check('and carries into the OTA Designer', (await page.innerText('#icInspector')).startsWith('M2'));
+
+    const badge = () => page.evaluate(() => { icGoto('specs'); return [...document.querySelectorAll('#icCustom tbody tr')].slice(0, 2).map(r => r.lastElementChild.innerText.trim() + (r.querySelector('.pb-badge').classList.contains('est') ? '*' : '')).join('|'); });
+    check('an estimate is labelled and styled as one', /^\W*Est\. (pass|marginal|fail)\*\|\W*Est\. (pass|marginal|fail)\*$/.test(await badge()), await badge());
+    const est = await page.evaluate(() => getComputedStyle(document.querySelector('.pb-badge.est')).borderStyle + getComputedStyle(document.querySelector('.pb-badge.est')).backgroundColor);
+    check('estimate badges are dashed and unfilled', est === 'dashedrgba(0, 0, 0, 0)', est);
+    const sim = (gain) => page.evaluate(gain => icStoreRun(icState, { design: icDesignKey(icState), sources: {}, stb: { log: true, head: ['frequency', 'gain_db'], rows: [[10, gain]], unity: 9e7, pm: 70 } }), gain);
+    await sim(80);
+    check('a nominal simulation is shown but does not claim a corner pass', /Est\. pass\*/.test(await badge()) && /80 dB · TT/.test(await page.innerText('#icCustom tbody')));
+    await sim(40);
+    check('a failing simulation overrides a passing estimate', (await badge()).startsWith('■ Simulated fail|'), await badge());
+    await page.evaluate(() => {
+      const fp = icFingerprint(icState);
+      icStoreRun(icState, { design: icDesignKey(icState), pvtDesign: icPvtDesignKey(icState), sources: {}, pvt: icCornerList(icState).map(c => ({ corner: c.name, vdd: c.vdd, temp: c.temp, gain: 75, ugf: 80, pm: 65, power: 390, swing: 1.2, cm: 0.6, fp })) });
+    });
+    check('only a complete corner sweep earns a simulated pass', await badge() === '● Simulated pass|● Simulated pass', await badge());
+
+    await page.click('[data-ic-dock="history"]');
+    await page.fill('#icDock form input', 'Baseline');
+    await page.click('#icDock form button');
+    const rz = await page.evaluate(() => { const was = icState.ota.rz; icState.ota.rz = 3; icSaveStorage(); return was; });
+    await page.click('[data-cmp="0"]');
+    check('compare lists the changed value', /ota\.rz\s+1\.1\s+3/.test(await page.innerText('[data-diff]')), await page.innerText('[data-diff]'));
+    await reloadWorkbench(page);
+    check('checkpoints survive a reload', await page.evaluate(() => icHistory().length) === 1);
+    check('a project file with history passes its own validation', await page.evaluate(() => projectFiles.parse(JSON.stringify(projectFiles.capture())).data[icProjKey].projects.some(p => p.history?.length === 1)));
+    await page.evaluate(() => { icDockTab = 'history'; icGoto('specs'); });
+    await page.click('[data-restore="0"]');
+    check('restore brings the value back and keeps the replaced design', await page.evaluate(rz => icState.ota.rz === rz && icHistory().length === 2 && icHistory()[0].state.ota.rz === 3, rz));
+
+    await page.evaluate(() => icGoto('schematics'));
+    await page.locator('#icCustom details.menu summary').first().click();
+    await page.keyboard.press('Escape');
+    check('Escape closes a toolbar menu and keeps focus', await page.evaluate(() => !document.querySelector('#icCustom details.menu[open]') && document.activeElement.matches('.menu summary')));
+    for (const w of [1440, 1100, 390]) {
+      await page.setViewportSize({ width: w, height: 900 });
+      const wide = await page.evaluate(() => Object.keys(icTasks).filter(k => { icGoto(k); return document.documentElement.scrollWidth > innerWidth; }));
+      const clipped = await page.evaluate(async () => {
+        icGoto('schematics');
+        const bad = [];
+        for (const m of document.querySelectorAll('#ic-view details.menu')) {
+          m.open = true; await new Promise(r => setTimeout(r, 60));
+          const p = m.lastElementChild.getBoundingClientRect(), box = (m.closest('section') || m.closest('.view')).getBoundingClientRect();
+          if (p.left < Math.max(0, box.left) - 1 || p.right > Math.min(innerWidth, box.right) + 1) bad.push(m.innerText.split('\n')[0]);
+          m.open = false;
+        }
+        return bad;
+      });
+      check('menus open inside their panel at ' + w + ' px', clipped.length === 0, clipped.join());
+      check('no stage overflows at ' + w + ' px', wide.length === 0, wide.join());
+    }
+    check('no page errors', errs.length === 0, errs.join('; '));
+  } finally { await browser.close(); }
+});
+
+/* The stages warn about what is missing but never lock. An accepted item must not outlive the design
+   it was accepted for, and an estimate or a partial simulation must not close Simulate or Verify. */
+suite('IC stage checklists: warnings, accepted reasons, review', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  try {
+    await page.evaluate(() => icNewBlock('ota'));
+    const open = () => page.evaluate(() => Object.fromEntries(Object.entries(icGates(icState)).map(([k, v]) => [k, v.filter(i => i.state === 'open').map(i => i.id).join()])));
+    let o = await open();
+    check('a new block opens with its limits unconfirmed and its process set', o.Specs === 'limits', JSON.stringify(o));
+    check('the stage tabs show the open counts', await page.evaluate(() => icFlow.slice(0, -1).every(k => {
+      const n = icGates(icState)[k].filter(i => i.state === 'open').length;
+      return document.querySelector('[data-ic-stage="' + k + '"] [data-mark]').textContent === (n ? String(n) : '✓');
+    })));
+    await page.click('[data-next]');
+    check('continuing from Specs confirms the limits', (await open()).Specs === '');
+    await page.evaluate(() => { icState.ota.targetGain = 61; icSaveStorage(); });
+    check('changing a limit asks for confirmation again', (await open()).Specs === 'limits');
+    await page.evaluate(() => icConfirmLimits(icState));
+
+    check('each estimated failure is an open Design item', o.Design === await page.evaluate(() => icCheckAll(icState).checks.filter(c => c.key && c.status === 'fail').map(c => c.key).join()), o.Design);
+    await page.click('[data-ic-next]');
+    check('Next moves on although items are open', await page.evaluate(() => icStageOf(icTask).group === 'Simulate'));
+
+    await page.click('[data-ic-stage="Design"]');
+    await page.click('[data-ic-dock="checklist"]');
+    const row = page.locator('#icDock [data-gate="Design.noiseUv"]');
+    await row.locator('[data-accept]').click();
+    await row.locator('form button').click();
+    check('a reason is required', /noiseUv/.test((await open()).Design));
+    await row.locator('input').fill('Noise budget <b>moved</b> to the filter');
+    await row.locator('form button').click();
+    check('an accepted item shows its reason and is not called met', /✓ Accepted/.test(await row.innerText()) && /Reason: Noise budget bmoved\/b to the filter/.test(await row.innerText()), await row.innerText());
+    await reloadWorkbench(page);
+    check('the acceptance survives a reload and a project export', !/noiseUv/.test((await open()).Design) &&
+      await page.evaluate(() => projectFiles.parse(JSON.stringify(projectFiles.capture())).data[icProjKey].projects.some(p => p.accepted?.['Design.noiseUv'])));
+    await page.evaluate(() => { icState.ota.cl = 2.1; icSaveStorage(); icDockTab = 'checklist'; icGoto('schematics'); });
+    check('changing the design expires the acceptance and says so', /noiseUv/.test((await open()).Design) && /acceptance expired/.test(await page.innerText('#icDock')));
+
+    const run = data => page.evaluate(data => {
+      if (data.pvt) data.pvt = icCornerList(icState).slice(0, data.pvt).map(c => ({ corner: c.name, vdd: c.vdd, temp: c.temp, gain: 75, ugf: data.ugf, pm: 65, power: 390, swing: 1.2, cm: 0.6, fp: icFingerprint(icState) }));
+      icStoreRun(icState, { design: icDesignKey(icState), pvtDesign: icPvtDesignKey(icState), sources: {}, ...data });
+    }, data);
+    await run({ stb: { log: true, head: ['frequency', 'gain_db'], rows: [[10, 80]], unity: 9e7, pm: 70 } });
+    o = await open();
+    check('a nominal run settles Simulate but not Verify', o.Simulate === '' && o.Verify === 'corners', JSON.stringify(o));
+    await run({ pvt: 44, ugf: 80 });
+    check('an incomplete sweep does not settle Verify', (await open()).Verify === 'corners');
+    check('the sweep deck alters supply, bias and every model as a deck of that corner alone would', await page.evaluate(() => {
+      const s = structuredClone(icState); s.ota.topo = 'folded';
+      const cases = icPvtSpiceTb(s).split('.control\n')[1].split('destroy all').slice(0, 45), list = icCornerList(s);
+      return cases.length === 45 && !/altermod \w+ \S+=\S+ \S+=/.test(cases.join('')) && cases.every((c, i) => {
+        const v = icApplyCorner(s, list[i]).values, at = re => +c.match(re)?.[1], near = (a, b) => Math.abs(a - b) < 1e-3 * Math.abs(b);
+        return near(at(/alter Vdd = (\S+)/), v.vdd) && near(at(/alter Vcm = (\S+)/), v.vdd / 2) && near(at(/alter Vddb = (\S+)/), v.vdd) &&
+          ['nch', 'nch1', 'pch', 'pch1'].every(m => ['vto', 'kp', 'tnom'].every(k =>
+            at(RegExp('altermod ' + m + ' ' + k + '=(\\S+)')) === +icReferenceDeck(icApplyCorner(s, list[i]), 'ota').match(RegExp('^\\.model ' + m + ' .*?\\b' + k + '=(\\S+)', 'm'))[1])) && +c.match(/set temp = (\S+)/)[1] === list[i].temp;
+      });
+    }));
+    check('bandwidth and phase margin are read where the Bode curve crosses 0 dB', await page.evaluate(() => ['miller', 'folded', 'telescopic'].every(topo => [0, 1.1, 6].every(rz => {
+      const s = structuredClone(icState); Object.assign(s.ota, { topo, rz });
+      const ev = icEvaluateOta(s), [, db, ph] = icOtaBodeAt(s, [ev.gbwMhz * 1e6])[0];
+      return Math.abs(db) < 0.01 && Math.abs(180 + ph - ev.pmDeg) < 0.1 && !/^Rz .* 0k$/m.test(icReferenceDeck(s, 'ota'));
+    }))));
+    check('a starved cascode fails headroom and names the device', await page.evaluate(() => {
+      const s = structuredClone(icState); Object.assign(s.ota, { topo: 'telescopic', w1: 150, l1: 0.69, w2: 2.55, l2: 1.45, itail: 66, i2: 21 });
+      const c = icCheckAll(s).checks.find(c => c.key === 'headMargin');
+      return c.status === 'fail' && /^M[56] has the least room/.test(c.hint);
+    }));
+    check('SKY130 sizing reaches every limit at all corners from the default design', await page.evaluate(() => {
+      const s = icSkyOtaPreset(), best = icOptimize(s), kept = icCheckAll({ ...s, ota: best.ota }).checks.filter(c => c.key);
+      return best.gap === 0 && kept.length >= 5 && kept.every(c => c.status !== 'fail') && icParetoOta(s).front.some(p => p.pass);
+    }));
+    check('devices wider than the foundry limit are exported in parallel', await page.evaluate(() => {
+      const s = icSkyOtaPreset(); s.ota.w1 = 250;
+      return /^XM1 .* W=83\.3333 L=0\.5 m=3$/m.test(icPdkSpiceTb(s, 'ota')) && /^XM5 .* W=48 L=0\.5$/m.test(icPdkSpiceTb(s, 'ota')) && /W=83\.3333 nf=\d+ mult=3/.test(icXschemExport(s, 'ota', true));
+    }));
+    check('a design the optimizer calls clean passes every limit on the checklist', await page.evaluate(() =>
+      ['sky130', 'gf180', 'n65', 'n28'].every(node => ['miller', 'folded', 'telescopic'].every(topo => {
+        const s = icSkyOtaPreset(); icApplyNode(s, node); Object.assign(s.ota, { topo, targetPower: 1000, targetGbw: 30 });
+        const best = icOptimize(s), clean = icCheckAll({ ...s, ota: best.ota }).checks.filter(c => c.key).every(c => c.status !== 'fail');
+        return (best.gap === 0) === clean;
+      }))));
+    check('GF180 export loads the parameter file its models need, and the fit resets with the process', await page.evaluate(() => {
+      const s = icSkyOtaPreset(); icApplyNode(s, 'gf180');
+      const deck = icPdkSpiceTb(s, 'ota'), gf = [s.ekv.cox, s.ekv.avt, s.corners.dvth].join();
+      const inc = deck.indexOf('.include "$PDK_ROOT/gf180mcuD/libs.tech/ngspice/design.ngspice"'), lib = deck.indexOf('.lib "$PDK_ROOT/gf180mcuD');
+      icApplyNode(s, 'sky130');
+      return inc >= 0 && inc < lib && gf === '4.3,8.6,0.12' && s.ekv.cox === 8.5 && !icPdkSpiceTb(s, 'ota').includes('design.ngspice');
+    }));
+    // Offset (3 sigma, mV): 150 foundry mismatch runs each. Noise (uVrms): foundry unity-gain noise simulation.
+    check('offset and noise estimates match the foundry simulations of the same designs', await page.evaluate(() =>
+      Object.entries({ sky130: { miller: [6.43, 163.3], folded: [11.87, 181.1], telescopic: [5.29, 110.6] },
+        gf180: { miller: [5.33, 128.7], folded: [10.07, 122.6], telescopic: [5.32, 83] } }).every(([node, rows]) =>
+        Object.entries(rows).every(([topo, [mv, uv]]) => {
+          const s = icSkyOtaPreset(); icApplyNode(s, node);
+          Object.assign(s.ota, { topo, w1: 60, l1: .6, w2: 60, l2: .6, itail: 60, i2: 60, cc: 1.5, rz: 2 });
+          const e = icEvaluateOta(s);
+          return Math.abs(e.sigVos3Mv / mv - 1) < 0.15 && Math.abs(e.noiseUv / uv - 1) < 0.1;
+        }))));
+    check('a folded OTA with a mirror slower than its crossover is not credited with the phase recovery', await page.evaluate(() => {
+      const s = icSkyOtaPreset(); s.ota.topo = 'folded';
+      Object.assign(s.ota, { itail: 175.1, i2: 22.48, w1: 300, l1: 1.036, w2: 53.7, l2: 0.5209, cl: 2 }); // foundry simulation: 33 deg
+      return icEvaluateOta(s).pmDeg < 50;
+    }));
+    check('a single PMOS uses the fitted PMOS flicker noise and mismatch', await page.evaluate(() => {
+      const s = icSkyOtaPreset(), n = icEvaluateNoiseMismatch({ ...s, polarity: 'n' }), p = icEvaluateNoiseMismatch({ ...s, polarity: 'p' });
+      return Math.abs(p.sv1fAt1 / n.sv1fAt1 - 0.55) < 1e-6 && Math.abs(p.sigVthMv / n.sigVthMv - 1.1) < 1e-6;
+    }));
+    check('65 nm and 28 nm sizing meets the estimated limits with realistic transconductance per current', await page.evaluate(() =>
+      ['65 nm Miller OTA 55 dB 80 MHz 60 deg 1 pF 300 uW', '28 nm Miller OTA 50 dB 100 MHz 60 deg 1 pF 250 uW'].every(spec => {
+        const s = icParseSpecPrompt(spec, icDefaults()).state, best = icOptimize(s), e = icEvaluateOta({ ...s, ota: best.ota });
+        const gmId = e.gm1 / (best.ota.itail / 2); // 1/V; weak inversion allows at most about 28
+        return s.deviceModel === 'ekv' && best.gap === 0 && gmId > 5 && gmId < 28;
+      })));
+    check('Level 1 decks carry the all-region bias of each device, and square-law decks the raw parameters', await page.evaluate(() => {
+      const s = icSkyOtaPreset(); s.ota.topo = 'folded';
+      const read = (x, m) => icReferenceDeck(x, 'ota').match(RegExp('^\\.model ' + m + ' \\w+ \\(level=1 vto=(\\S+) kp=(\\S+)', 'm')).slice(1).map(Number);
+      const fits = [['nch', 'n', s.ota.itail / 2, 1], ['nch1', 'n', s.ota.i2, 1], ['pch', 'p', s.ota.i2 + s.ota.itail / 2, 2], ['pch1', 'p', s.ota.i2, 2]].every(([m, type, id, g]) => {
+        const [vto, kp] = read(s, m), b = icOtaBias(s, type, id, g), sat = Math.sqrt(2 * id * 1e-6 * s.ota['l' + g] / (kp * s.ota['w' + g]));
+        return Math.abs(sat - b.sat) < 1e-4 && Math.abs(Math.abs(vto) + sat - b.gs) < 1e-4;
+      });
+      const raw = read({ ...s, deviceModel: 'sq' }, 'nch');
+      return fits && raw[0] === s.values.vtn && Math.abs(raw[1] * 1e6 / s.values.kn - 1) < 1e-3;
+    }));
+    check('a spec line sets the offset and noise limits', await page.evaluate(() => {
+      const o = t => icParseSpecPrompt(t, icDefaults()).state.ota, a = o('SKY130 Folded OTA 60 dB 8 mV offset 120 uVrms noise'), b = o('OTA 50 dB offset under 7 mV, noise <= 90 µV'), d = o('OTA 50 dB');
+      return [a.targetOffset, a.targetNoise, b.targetOffset, b.targetNoise, d.targetOffset, d.targetNoise, icSkyOtaPreset().ota.targetNoise].join() === '8,120,7,90,5,150,150';
+    }));
+    check('cascode bias leaves the device behind it 60 mV past saturation and follows temperature, not process', await page.evaluate(() =>
+      [['folded', s => s.ota.i2, '0'], ['telescopic', s => s.ota.itail / 2, 'ntr']].every(([topo, id, ref]) => {
+        const s = icSkyOtaPreset(); s.ota.topo = topo;
+        const lift = x => +icReferenceDeck(x, 'ota').match(RegExp('^Vs3 sb3 ' + ref + ' (\\S+)$', 'm'))[1];
+        const at = (name, temp) => lift(icApplyCorner(s, icCornerList(s).find(c => c.name === name && c.temp === temp)));
+        return Math.abs(lift(s) - icOtaBias(s, 'n', id(s), 1).sat - 0.06) < 1e-3 && at('SS', -40) === at('FF', -40) && at('TT', -40) < lift(s) && lift(s) < at('TT', 125);
+      })));
+    check('the tail is a real transistor at the current density of the pair, biased from a copy, and the drawing keeps its numbering', await page.evaluate(() =>
+      ['miller', 'folded', 'telescopic'].every(topo => {
+        const s = icSkyOtaPreset(); s.ota.topo = topo; s.ota.w1 = 30;
+        const deck = icReferenceDeck(s, 'ota');
+        return !/^Itail /m.test(deck) && /^M0 ntail ng0 0 0 nch w=60u l=0\.5u$/m.test(deck) && /^MB0 ntr ng0 0 0 nch w=60u l=0\.5u$/m.test(deck) &&
+          /^Vcm vcm /m.test(icOtaStepDeck(s)) && icOtaDevices(s)[0].name === 'M1' && icOtaSchematicSvg(s).includes('M0 60/0.5');
+      })));
+    check('every margin card on the dashboard takes its status from its own spec', await page.evaluate(() => {
+      const keep = [icState, icTask], s = icSkyOtaPreset();
+      icState = s; icGoto('dashboard');
+      const { checks, otaCorners } = icCheckAll(s), margins = icOtaMargins(s, otaCorners), cards = [...document.querySelectorAll('.ic-margin-cards>div')];
+      const ok = cards.length === 7 && cards.every((c, i) => c.querySelector('.pb-status').classList.contains(checks.find(x => x.key === margins[i].key).status));
+      icState = keep[0]; icGoto(keep[1]);
+      return ok;
+    }));
+    check('input range is estimated, measured outward from mid-supply, and can be asked for in the spec line', await page.evaluate(() => {
+      const s = icSkyOtaPreset(), ev = topo => icEvaluateOta({ ...s, ota: { ...s.ota, topo } }), e = ev('miller'), f = ev('folded'), vdd = s.values.vdd;
+      const log = 'cm_mid = 1.0e-01\ncm_bottom           =  1.0e-15 at=  1.0e-15\ncm_low              =  6.0e-01\ncm_top              =  1.8e+00 at=  1.8e+00\n';
+      const rows = icParsePvt(log + 'cm_high = 1.2e+00\nPVT TT VDD=1.8 TEMP=25\ncm_mid = -2e-2\nPVT SS VDD=1.62 TEMP=125\nPVT FF VDD=1.98 TEMP=-40\n');
+      const tele = icOtaStbDeck({ ...s, ota: { ...s.ota, topo: 'telescopic' } });
+      return e.cmLo < vdd / 2 && e.cmHi > vdd / 2 && f.cmHi === vdd && f.cmV > e.cmV && ev('telescopic').cmV < f.cmV &&
+        Math.abs(icMeasuredCm(log) - 1.2) < 1e-9 && Math.abs(rows[0].cm - 0.6) < 1e-9 && rows[1].cm === 0 && rows[2].cm === null &&
+        icParseSpecPrompt('SKY130 Folded OTA 60 dB 0.7 V input range', s).state.ota.targetCm === 0.7 &&
+        icParseSpecPrompt('SKY130 Folded OTA 60 dB ICMR 600 mV, 1 V swing', s).state.ota.targetCm === 0.6 &&
+        /^save all .*@m4\[vdsat\]$/m.test(tele) && (icPvtSpiceTb(s).match(/^save all /gm) || []).length === 1 && /Inputs can sit from/.test(icCheckAll(s).checks.find(c => c.key === 'cmV').hint);
+    }));
+    check('output swing is estimated, read from the simulator log and the corner sweep, and can be asked for in the spec line', await page.evaluate(() => {
+      const s = icSkyOtaPreset(), swing = topo => icEvaluateOta({ ...s, ota: { ...s.ota, topo } }).swingV;
+      const e = icEvaluateOta(s), c = icCheckAll(s).checks.find(c => c.key === 'swingV');
+      const log = 'swing_mid = 7.0e+01\nswing_low           =  1.0e-01\nswing_high          =  1.6e+00\n';
+      const row = icParsePvt(log + 'PVT TT VDD=1.8 TEMP=25\nswing_low = 1e-1\nmeas dc swing_high failed!\nPVT SS VDD=1.62 TEMP=125\n');
+      return Math.abs(e.swingHi - e.swingLo - e.swingV) < 1e-12 && e.swingLo > 0 && e.swingHi < s.values.vdd &&
+        swing('miller') > swing('folded') && swing('miller') > swing('telescopic') && c.unit === 'V' && /Output can move from/.test(c.hint) &&
+        Math.abs(icMeasuredSwing(log) - 1.5) < 1e-9 && icMeasuredSwing('swing_low = 1e-1') === null &&
+        Math.abs(row[0].swing - 1.5) < 1e-9 && row[1].swing === null &&
+        icParseSpecPrompt('SKY130 Miller OTA 60 dB 1.2 V swing', s).state.ota.targetSwing === 1.2 &&
+        icParseSpecPrompt('SKY130 Miller OTA 60 dB swing 800 mV', s).state.ota.targetSwing === 0.8 &&
+        (icPvtSpiceTb(s).match(/^meas dc swing_low /gm) || []).length === 45;
+    }));
+    check('the Miller output current comes from M6, sized at the current density of the pair and drawn as I2', await page.evaluate(() => {
+      const s = icSkyOtaPreset(); Object.assign(s.ota, { w1: 30, l1: 0.5, l2: 1, itail: 80, i2: 120 });
+      const deck = icReferenceDeck(s, 'ota');
+      return !/^(I2|Ro2) /m.test(deck) && /^M6 out ng6 0 0 nch2 w=180u l=1u$/m.test(deck) && /^MB6 nb6 ng6 0 0 nch2 w=180u l=1u$/m.test(deck) &&
+        !icOtaDevices(s).some(d => d.name === 'M6') && icOtaSchematicSvg(s).includes('M6 180/1') && icInspectorHtml(s, 'I2').includes('M6');
+    }));
+    check('SKY130 telescopic sizing meets every default target', await page.evaluate(() => {
+      const s = icSkyOtaPreset(); s.ota.topo = 'telescopic';
+      return icOptimize(s).gap === 0;
+    }));
+    check('each Miller length gets its own lambda, and every export still recognises the devices', await page.evaluate(() => {
+      const s = structuredClone(icState); Object.assign(s.ota, { topo: 'miller', l1: 0.3, l2: 0.8 }); s.node = 'sky130'; s.kit = null;
+      const deck = icReferenceDeck(s, 'ota'), lam = m => +deck.match(new RegExp('^\\.model ' + m + ' .*lambda=(\\S+)', 'm'))[1], want = l => s.values.lambda * s.values.l / l;
+      const near = (a, b) => Math.abs(a / b - 1) < 1e-3, pdk = icPdkSpiceTb(s, 'ota'), sweep = icPvtSpiceTb(s);
+      return near(lam('nch'), want(0.3)) && near(lam('pch1'), want(0.3)) && near(lam('pch'), want(0.8)) &&
+        icOtaDevices(s).map(d => d.p).join() === 'false,false,true,true,true' && !/[np]ch\d?\b/.test(pdk.replace(/^\*.*$/gm, '')) && (pdk.match(/^XM\d/gm) || []).length === 7 && (pdk.match(/^XMB\d/gm) || []).length === 3 &&
+        (sweep.match(/^altermod pch1 kp=/gm) || []).length === 45 && (icXschemExport(s, 'ota').match(/pmos4\.sym/g) || []).length === 3;
+    }));
+    check('a sweep log yields phase margin and power, and unstable phase stays negative', await page.evaluate(() => {
+      const r = icParsePvt('power_uw = 3.96e+02\ndc_gain             =  9.8e+01\nugf                 =  1.3e+08\nphase_ugf           =  -1.2e+02\nPVT TT VDD=1.8 TEMP=25\nphase_ugf = -200\nPVT SS VDD=1.62 TEMP=125\n');
+      return r[0].power === 396 && r[0].pm === 60 && r[1].pm === -20 && r[1].power === null;
+    }));
+    await page.evaluate(() => {
+      const fp = icFingerprint(icState);
+      icStoreRun(icState, { design: icDesignKey(icState), pvtDesign: icPvtDesignKey(icState), sources: {}, pvt: icCornerList(icState).map((c, i) => ({ corner: c.name, vdd: c.vdd, temp: c.temp, gain: 75, ugf: 80, pm: i === 7 ? 40 : 65, power: i === 9 ? 9000 : 390, swing: 1.2, cm: 0.6, fp })) });
+    });
+    check('a simulated badge sits beside the simulated margin, not the estimate', await page.evaluate(() => {
+      icDockTab = 'problems'; icGoto('corners');
+      const card = [...document.querySelectorAll('[data-ic-spec]')].find(b => /Phase margin/.test(b.innerText));
+      const row = [...document.querySelectorAll('#icDock li')].find(l => /phase margin/i.test(l.innerText)), badge = row.querySelector('.pb-badge').getBoundingClientRect();
+      return /−20°/.test(card.innerText) && /Simulated fail/.test(card.innerText) && /Simulated 40°, estimated/.test(row.innerText) &&
+        badge.right <= row.querySelector('span:not(.pb-badge)').getBoundingClientRect().left;
+    }));
+    check('table headers keep the case of their units', await page.evaluate(() => {
+      icGoto('results');
+      const th = [...document.querySelectorAll('#icPvtBox th')].at(-1);
+      return [...document.querySelectorAll('#icPvtBox th')].some(x => x.innerText === 'Power (µW)') && th.innerText === 'Input range (V)' && getComputedStyle(th).textTransform === 'none';
+    }));
+    check('one bad corner of phase margin or power keeps Verify open', (await open()).Verify === 'pvt-pmDeg,pvt-powerUw', (await open()).Verify);
+    await run({ pvt: 45, ugf: 20 });
+    check('a complete sweep below the limit stays open', (await open()).Verify === 'pvt-gbwMhz', (await open()).Verify);
+    await run({ pvt: 45, ugf: 80 });
+    check('a complete passing sweep settles Verify', (await open()).Verify === '');
+
+    await page.evaluate(() => { Object.assign(icState.ota, { rz: 3, targetNoise: 200, parasitics: true }); icState.values.current = 0.5; icSaveStorage(); icGoto('review'); });
+    for (let i = 0; i < 12 && await page.locator('#icCustom [data-accept]').count(); i++) {
+      await page.locator('#icCustom [data-accept]').first().click();
+      await page.fill('#icCustom form input', 'Reviewed');
+      await page.click('#icCustom form button');
+    }
+    if (await page.locator('#icCustom [data-confirm]').count()) await page.click('#icCustom [data-confirm]');
+    check('the review settles only when every stage is met or accepted', await page.evaluate(() => icGates(icState).Review[0].ok) && /Nothing open/.test(await page.innerText('#icCustom [role=status]')), JSON.stringify(await open()));
+    const pending = page.waitForEvent('download');
+    await page.click('[data-review-md]');
+    const md = fs.readFileSync(await (await pending).path(), 'utf8');
+    check('the summary records accepted reasons and their limits', /\| Accepted \| Reviewed \(\d{4}-/.test(md) && !/OPEN/.test(md) && /do not replace foundry-model/.test(md), md.slice(0, 300));
+    await page.locator('#icCustom [data-undo]').first().click();
+    check('an acceptance can be withdrawn', /1 open/.test(await page.innerText('#icCustom [role=status]')));
+
+    await page.evaluate(() => icNewBlock('pll'));
+    o = await open();
+    check('a block without a testbench stays open until someone accounts for it', o.Simulate === 'nominal' && o.Verify === 'corners', JSON.stringify(o));
+    await page.setViewportSize({ width: 390, height: 844 });
+    check('review fits a phone with its tab in view', await page.evaluate(() => {
+      icGoto('review');
+      const tab = document.querySelector('[data-ic-stage="Review"]').getBoundingClientRect();
+      return document.documentElement.scrollWidth <= innerWidth && tab.left >= 0 && tab.right <= innerWidth && ui('icStrip').offsetHeight < 60;
+    }));
+    check('met items carry no repair advice', await page.evaluate(() => Object.values(icGates(icState)).flat().every(i => i.state !== 'met' || !i.detail || /^(Estimated|\d)/.test(i.detail))));
+    check('no page errors', errs.length === 0, errs.join('; '));
+  } finally { await browser.close(); }
+});
+
+/* Branch review findings. Each check reproduces one: a restore that dropped imported data while saying it was kept,
+   an imported process judged with the previous node's mismatch, Pareto points marked Pass that fail a spec, DSP and
+   antenna failures missing from the status bar, the example opening the engineer's own design, an upper-case power
+   limit ignored, the wrong circuit sent to Studio, and two element searches that returned nothing. */
+suite('branch review regressions: restore, process import, Pareto, status bar, example, spec text, Studio, search', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  const run = (name, fn) => page.evaluate(fn).then(r => check(name, r === true, JSON.stringify(r)), e => check(name, false, e.message.split('\n')[0]));
+  try {
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    for (const [tab, fail] of [['dsp', () => { dspState.fir.taps = 3; }], ['ant', () => { antState.patch.er = 12; antState.patch.er *= 50; }]]) {
+      const before = await page.evaluate(() => { WorkbenchHub.refreshStatusBar(true); return ui('wbStatus').innerText; });
+      await page.evaluate(fail);
+      const after = await page.evaluate(() => { WorkbenchHub.refreshStatusBar(true); return ui('wbStatus').innerText; });
+      check('a failing ' + tab + ' design shows in the status bar', /No design started/.test(before) && /\d+ failed/.test(after), before + ' -> ' + after);
+      await page.evaluate(() => { dspState = dspDefaults(); antState = antDefaults(); });
+    }
+    await run('"Open the example OTA" leaves an edited single project alone', () => {
+      const open = () => { const v = document.createElement('div'); document.body.append(v); icRenderStart(v); v.querySelector('[data-example]').click(); v.remove(); };
+      open();
+      const reused = icProjects.length === 1;
+      icState.ota.w1 = 77; icSaveStorage(); open();
+      return reused && icProjects.length === 2 && icState.ota.w1 === icDefaults().ota.w1 && icProjects.some(p => p.state.ota.w1 === 77) || [reused, icProjects.length, icState.ota.w1];
+    });
+    await run('a restore keeps imported curves, layer and kit changes it replaces', () => {
+      icNewBlock('ota'); icCheckpoint('A');
+      icState.lut = icState.lut.map(r => [r[0], r[1] * 2, r[2], r[3]]); icState.lutSource = 'measured.csv'; icState.layer = 3; icSaveStorage();
+      icDockTab = 'history'; icGoto('specs');
+      document.querySelector('#icDock [data-cmp]').click();
+      const compared = document.querySelector('[data-diff]').innerText;
+      document.querySelector('#icDock [data-restore]').click();
+      const kept = icHistory().find(h => /^Before restoring/.test(h.label));
+      return kept?.state.lutSource === 'measured.csv' && kept.state.layer === 3 && icState.layer === 1 && /measured\.csv/.test(compared) || [compared, icHistory().length];
+    });
+    await run('restoring an identical checkpoint says so and adds nothing', () => {
+      icNewBlock('ota'); icCheckpoint('Same'); icDockTab = 'history'; icGoto('specs');
+      document.querySelector('#icDock [data-restore]').click();
+      return icHistory().length === 1 && /already matches/.test(document.querySelector('#icDock [role=status]').textContent);
+    });
+    await run('an imported process drops the previous node\'s mismatch, noise and spread', () => {
+      const s = icDefaults(), d = icDefaults(); icApplyNode(s, 'sky130');
+      icInstallKit(s, { ...icKitTemplate(s), name: 'Other process' });
+      const reset = JSON.stringify(s.ekv) === JSON.stringify(d.ekv) && s.corners.dvth === d.corners.dvth && s.values.exponent === d.values.exponent;
+      s.ekv.avt = 3; icInstallKit(s, { ...icKitTemplate(s), name: 'Update' });
+      return reset && s.ekv.avt === 3 || [reset, s.ekv, s.corners.dvth];
+    });
+    await page.evaluate(() => { icNewBlock('ota'); icGoto('process'); });
+    await page.locator('#icModFile').setInputFiles({ name: 'other.lib', mimeType: 'text/plain', buffer: Buffer.from('.model nfet nmos (vth0=0.42 u0=350 toxe=4.1n)\n') });
+    await page.waitForFunction(() => icState.kit?.name === 'other.lib');
+    await run('so does an imported SPICE .model card', () => icState.values.vtn === 0.42 && icState.ekv.avt === icDefaultEkv().avt && icState.corners.dvth === icDefaultCorners().dvth || [icState.ekv.avt, icState.corners.dvth]);
+    await run('a Pareto point marked Pass meets every OTA spec', () => {
+      const s = icSkyOtaPreset(); s.ota.topo = 'folded';
+      const bad = [];
+      for (const targets of [{ targetOffset: 8, targetSwing: 1.5 }, { targetOffset: 8 }, { targetOffset: 1 }]) {
+        const t = { ...s, ota: { ...s.ota, ...targets } };
+        for (const p of icParetoOta(t).all) if (p.pass !== icCheckAll({ ...t, ota: p.ota }).checks.every(c => !icOtaLimits[c.key] || c.status !== 'fail')) bad.push(targets);
+      }
+      return bad.length === 0 || bad.length;
+    });
+    await run('a power limit is read in any case, and M still means mega', () => {
+      const got = ['400 UW', '400 uW', '0.4 mW', '400000 NW', '1 MW'].map(icSpecPowerUw);
+      return got.join() === '400,400,400,400,1000000000000' || got;
+    });
+    await run('a telescopic OTA opens in Studio as an OTA', () => {
+      const s = icSkyOtaPreset(); s.ota.topo = 'telescopic';
+      const p = StudioExport.buildFromIc(s, 'ota_telescopic');
+      return /^IC OTA/.test(p.name) && p.parts.some(x => x.t === 'O') || p.name;
+    });
+    await run('production can be searched in tonnes', () => {
+      const n = q => ELEMENTS.filter(e => matches(e, q)).length, got = ['production > 1000', 'production > 1000 tonnes', 'production > 1000 tonne', 'production > 1000 tons', 'production > 1000 t/yr', 'production > 1000 ohm'].map(n);
+      return got[0] > 20 && got.slice(0, 5).every(x => x === got[0]) && got[5] === 0 || got;
+    });
+    await run('a unit letter after a property is not an element', () => {
+      const n = q => ELEMENTS.filter(e => matches(e, q)).length, got = [n('melting point'), n('melting point in C'), n('melting point in F'), n('boiling point in K'), n('boiling point'), n('H C N O')];
+      return got[0] > 90 && got[1] === got[0] && got[2] === got[0] && got[3] === got[4] && got[5] === 4 || got;
+    });
+    check('no page errors', errs.length === 0, errs.join('; '));
+  } finally { await browser.close(); }
 });
 
 /* A new panel was added by reusing the id `subOut`, which the element-substitute panel already owned,

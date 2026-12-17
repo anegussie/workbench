@@ -44,10 +44,27 @@ function toBsim4Deck(deck, node, libPath, corner = 'tt') {
   const nMod = isGf ? 'nfet_03v3' : 'sky130_fd_pr__nfet_01v8';
   const pMod = isGf ? 'pfet_03v3' : 'sky130_fd_pr__pfet_01v8';
   const suffix = isGf ? 'u' : '';
+  const params = path.join(path.dirname(libPath), 'design.ngspice'); // GF180 models read their switches from here
   return deck
-    .replace(/^\.model nch.*\n\.model pch.*$/m, `.lib "${libPath}" ${section}`)
-    .replace(/^(M\d+) (.+?) ([np])ch w=(\S+)u l=(\S+)u$/gm,
-      (_, id, pins, t, w, l) => `X${id} ${pins} ${t === 'n' ? nMod : pMod} W=${w}${suffix} L=${l}${suffix}`);
+    .replace(/^(?:\.model [np]ch.*\n)+/m, `${fs.existsSync(params) ? `.include "${params}"\n` : ''}.lib "${libPath}" ${section}\n`)
+    .replace(/^(M\w+) (.+?) ([np])ch\d? w=(\S+)u l=(\S+)u$/gm,
+      (_, id, pins, t, w, l) => {
+        const m = Math.ceil(w / 100); // foundry models stop at 100 µm, so wider devices go in parallel
+        return `X${id} ${pins} ${t === 'n' ? nMod : pMod} W=${m > 1 ? +(w / m).toPrecision(6) : w}${suffix} L=${l}${suffix}${m > 1 ? ' m=' + m : ''}`;
+      });
+}
+
+// The SKY130 library loads every device in the process, which takes ngspice about 10 s a run. Our decks use two
+// transistors, so include only their files for the same corner. An unfamiliar layout keeps the full library.
+function trimPdkLib(deck) {
+  return deck.replace(/^\.lib "([^"\n]+sky130\.lib\.spice)" (\w+)$/m, (full, lib, section) => {
+    const dir = path.dirname(lib), corner = path.join(dir, 'corners', section + '.spice'), lod = path.join(dir, 'parameters', 'lod.spice');
+    if (!fs.existsSync(corner) || !fs.existsSync(lod)) return full;
+    const files = [...fs.readFileSync(corner, 'utf8').matchAll(/^\.include "([^"]+__[np]fet_01v8__[^"]+)"/gm)].map(m => path.resolve(path.dirname(corner), m[1]));
+    if (files.length !== 4 || !files.every(f => fs.existsSync(f))) return full;
+    return ['.param mc_mm_switch=0 mc_pr_switch=0', '.option scale=1.0u', ...[lod, ...files].map(f => `.include "${f}"`),
+      '.param sky130_fd_pr__nfet_01v8__dlc_rotweak=0 sky130_fd_pr__pfet_01v8__dlc_rotweak=0'].join('\n');
+  });
 }
 
 function runPdkSmoke(opts = {}) {
@@ -149,4 +166,4 @@ if (require.main === module) {
   if (!res.ok) process.exit(1);
 }
 
-module.exports = { detectPdk, toBsim4Deck, runPdkSmoke };
+module.exports = { detectPdk, toBsim4Deck, trimPdkLib, runPdkSmoke };

@@ -11,7 +11,7 @@ const assert = require('node:assert/strict');
 function loadCpu() {
   const code = ['cpuisa','cpurtl','cpulab','digital','cpu'].map(name =>
     fs.readFileSync(path.join(__dirname,'..','workbench',name+'.js'),'utf8')).join('\n');
-  return vm.runInNewContext(code + '\n({Digital,cpuRtl,cpuCompare,cpuElf,cpuSnapshot,cpuVcd,cpuExecutable,cpuCacheTrace,cpuDefaults,cpuNodes,cpuOps,cpuSimPrograms,cpuCreateSim,cpuStepSim,cpuHex,cpuExportCode,cpuAssemble,cpuDecode})');
+  return vm.runInNewContext(code + '\n({Digital,cpuRtl,cpuCompare,cpuElf,cpuSnapshot,cpuVcd,cpuExecutable,cpuCacheTrace,cpuDefaults,cpuNodes,cpuOps,cpuSimPrograms,cpuCreateSim,cpuStepSim,cpuHex,cpuExportCode,cpuAssemble,cpuDecode,cpuRunConfig,cpuPinConfig,cpuApplyPinConfig})');
 }
 const cpu = loadCpu();
 

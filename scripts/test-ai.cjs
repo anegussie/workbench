@@ -33,7 +33,7 @@ function check(name, cond, detail = '') {
   check('ic-cli evaluates SKY130 Miller OTA', ev.node === 'sky130' && ev.metrics.gainDb > 50 && ev.metrics.gbwMhz > 10);
 
   const pvt = runCommand('pvt', { spec: 'SKY130 Miller OTA 65 dB 40 MHz 60 deg 3 pF 350 uW' });
-  check('ic-cli runs 45-corner PVT and Sensitivity Fix Advisor', pvt.margins.length === 5 && pvt.fixes.length >= 1);
+  check('ic-cli runs 45-corner PVT and Sensitivity Fix Advisor', pvt.margins.length === 7 && pvt.fixes.length >= 1);
 
   const opt = runCommand('optimize', { node: 'GF180', spec: 'GF180 Folded OTA 60 dB 35 MHz 60 deg 2 pF 900 uW', ota: { extra_llm_field: 'ignored' } });
   check('ic-opt optimizes 8 continuous variables across 45 corners (with node normalization)', opt.gap === 0 && opt.pareto.length >= 2);
@@ -53,7 +53,7 @@ function check(name, cond, detail = '') {
 
   const ds = generateDataset(4);
   check('ic-dataset generates valid grounded JSONL records',
-    ds.length === 4 && ds.every(r => r.instruction && r.output?.ota && r.output?.margins?.length === 5));
+    ds.length === 4 && ds.every(r => r.instruction && r.output?.ota && r.output?.margins?.length === 7));
 
   // 3. Unified log diagnostics
   const dNg = diagnoseHardwareLog({ kind: 'ngspice', text: 'doAnalyses: TRAN: Timestep too small; check node n_flt' });
@@ -129,23 +129,34 @@ function check(name, cond, detail = '') {
     mimeFor('datasheet.pdf') === 'application/pdf' && mimeFor('sch.png') === 'image/png');
 
   // 9. PDK smoke calibration & folded/telescopic STB decks
-  const { runPdkSmoke, toBsim4Deck } = require('./pdk-smoke.cjs');
+  const { runPdkSmoke, toBsim4Deck, trimPdkLib } = require('./pdk-smoke.cjs');
   const pdkRes = runPdkSmoke({ node: 'sky130', topo: 'telescopic', ngspice: '/nonexistent' });
   const bsim = toBsim4Deck('.model nch nmos\n.model pch pmos\nM1 d g s 0 nch w=10u l=0.5u\n', 'sky130', '/pdk/sky130.lib.spice', 'tt');
   check('pdk-smoke evaluates telescopic OTA and rewrites BSIM4 subckt calls',
     pdkRes.ok === true && pdkRes.analytical.gainDb > 60 && bsim.includes('XM1 d g s 0 sky130_fd_pr__nfet_01v8 W=10 L=0.5'));
+  check('pdk-smoke splits devices past 100 um and keeps an unfamiliar library whole',
+    toBsim4Deck('M1 d g s 0 nch w=250u l=0.5u\n', 'sky130', '/pdk/sky130.lib.spice', 'tt').includes('W=83.3333 L=0.5 m=3') && trimPdkLib(bsim) === bsim);
 
   // Exercise the library boundary with synthetic wrappers, independent of
   // the user's foundry installation. These fixtures only test connectivity.
   const fs=require('node:fs'),os=require('node:os');
   const {loadIcRuntime}=require('./ic-cli.cjs');
   const {applyPdkToDeck,checkOta}=require('./ic-agent.cjs');
+  {
+    const { loadIcRuntime } = require('./ic-cli.cjs'), { optimizeContinuous, resizeFromSimulation } = require('./ic-opt.cjs');
+    const ctx = loadIcRuntime(), s = ctx.icParseSpecPrompt('SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 400 uW', ctx.icDefaults()).state;
+    const worstPm = ota => Math.min(...ctx.icCornerList(s).map(c => ctx.icEvaluateOta(ctx.icApplyCorner({ ...s, ota }, c)).pmDeg));
+    s.ota = optimizeContinuous(ctx, s).ota;
+    const was = worstPm(s.ota), { ota, aim } = resizeFromSimulation(ctx, s, [{ gainDb: 70, gbwMhz: 45, pmDeg: 56, powerUw: 300, swingV: 1, cmV: 1, minSatMv: 200 }]);
+    check('sign-off repair adds the simulated phase margin miss and keeps the specs',
+      worstPm(ota) >= was + 4 && ota.targetPm === 60 && Object.keys(aim).join() === 'targetPm');
+  }
   const {runPvtSignoffAgent}=require('./ic-signoff-agent.cjs');
   const runtime=loadIcRuntime(),raw=runtime.icOtaStbDeck(runtime.icSkyOtaPreset());
-  const good={gainDb:80,gbwMhz:100,pmDeg:75,powerUw:200,minSatMv:10};
-  const limits={targetGain:60,targetGbw:50,targetPm:60,targetPower:210};
+  const good={gainDb:80,gbwMhz:100,pmDeg:75,powerUw:200,swingV:1,cmV:1,minSatMv:10};
+  const limits={targetGain:60,targetGbw:50,targetPm:60,targetPower:210,targetSwing:.5,targetCm:.2};
   check('saturation, missing probes and measured power gate a pass',checkOta(good,limits).pass&&
-    [{minSatMv:-1},{minSatMv:null},{powerUw:null},{powerUw:211},{pmDeg:null}].every(diff=>!checkOta({...good,...diff},limits).pass));
+    [{cmV:.1},{cmV:null},{swingV:.1},{swingV:null},{minSatMv:-1},{minSatMv:null},{powerUw:null},{powerUw:211},{pmDeg:null}].every(diff=>!checkOta({...good,...diff},limits).pass));
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'wb-models-'));
   let bin;
   try{bin=execFileSync('which',['ngspice'],{encoding:'utf8'}).trim();}catch{}
@@ -170,7 +181,7 @@ function check(name, cond, detail = '') {
         const r=runPvtSignoffAgent({node,ngspice:bin,pdkRoot:root,maxIter:1,spec:'Miller OTA 110 dB 400 MHz 80 deg 2 pF 400 uW'});
         check(node+' failed final iteration preserves simulated geometry and nested MOS probes',
           !r.allPass&&r.iterations===1&&r.history.length===1&&r.ota.w1===r.history[0].ota.w1&&
-          r.corners.length===5&&r.corners.every((c,i)=>c.devices.length===5&&c.missingDevices.length===0&&c.powerUw>0&&
+          r.corners.length===5&&r.corners.every((c,i)=>c.devices.length===7&&c.missingDevices.length===0&&c.powerUw>0&&
             c.provenance.section===sections[i]&&c.provenance.deckSha256.length===64&&c.provenance.librarySha256.length===64));
       }
     }

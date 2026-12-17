@@ -307,6 +307,7 @@ function cpuStageSvg(ev) {
 
 function renderCpu() {
   const v = ui('cpu-view'), s = cpuState, ev = cpuEvaluate(s);
+  rememberTask('cpu',cpuTask);
   v.innerHTML = '<div class="ic-title"><h2>CPU &amp; Digital Processor Workbench</h2>' +
     '<button id="cpuPreTiny">Single-cycle RV32I</button><button id="cpuPreBal">5-stage RV32I</button><button id="cpuPre65">65 nm RV32IMC</button><button id="cpuPre28">28 nm RV64GC</button></div>' +
     '<nav class="ic-tabs" aria-label="CPU design views">' +
@@ -353,7 +354,7 @@ function renderCpu() {
           ['Energy Efficiency', ev.mipsPerMw.toFixed(1)+' MIPS/mW', ev.pjPerInstr.toFixed(1)+' pJ / instruction']
         ]) +
         '<p class="wb-note">Transfer estimate · '+icFmt(ev.nd.vdd)+' V · '+icFmt(ev.totalMw/ev.nd.vdd)+' mA. The buck action updates the Analog SMPS configuration.</p>'+
-        '<div class="ic-actions" style="margin-top:8px"><button id="cpuToPwr">Size buck converter →</button><button id="cpuToPcb">Create PCB load rail →</button><button id="cpuLogSheet">Log to Design Sheet</button><span id="cpuTransferStatus" role="status"></span></div>' +
+        '<div class="ic-actions" style="margin-top:8px"><button id="cpuToPwr">Size buck converter →</button><button id="cpuToPcb">Create PCB load rail →</button><button id="cpuUndoTransfer">Undo last transfer</button><button id="cpuLogSheet">Log to Design Sheet</button><span id="cpuTransferStatus" role="status"></span></div><div id="cpuTransferPreview"></div>' +
       '</section></div>';
     if (available) {
       const units=[['adder','ADD / SUB',['native','ripple','prefix']],['shifter','Shifter',['native','staged']]];
@@ -370,8 +371,9 @@ function renderCpu() {
     ui('cpuAlpha').onchange = e => { if (e.target.valueAsNumber > 0) { s.alpha = e.target.valueAsNumber; renderCpu(); } };
     ui('cpuIkb').onchange = e => { if (e.target.value && e.target.checkValidity()) { s.icacheKb = e.target.valueAsNumber; renderCpu(); } };
     ui('cpuDkb').onchange = e => { if (e.target.value && e.target.checkValidity()) { s.dcacheKb = e.target.valueAsNumber; renderCpu(); } };
-    if (ui('cpuToPwr')) ui('cpuToPwr').onclick = () => typeof WorkbenchHub !== 'undefined' && WorkbenchHub.cpuToPower();
-    if (ui('cpuToPcb')) ui('cpuToPcb').onclick = () => typeof WorkbenchHub !== 'undefined' && WorkbenchHub.cpuToPcb();
+    if (ui('cpuToPwr')) ui('cpuToPwr').onclick = () => WorkbenchHub.previewTransfer('smps',ui('cpuTransferPreview'));
+    if (ui('cpuToPcb')) ui('cpuToPcb').onclick = () => WorkbenchHub.previewTransfer('rail',ui('cpuTransferPreview'));
+    if (ui('cpuUndoTransfer')) ui('cpuUndoTransfer').onclick = () => { ui('cpuTransferStatus').textContent=WorkbenchHub.undoTransfer(); };
     if (ui('cpuLogSheet')) ui('cpuLogSheet').onclick = () => {
       if (typeof logDesign === 'function') {
         logDesign({ title: 'CPU · ' + s.isa + ' (' + s.stages + '-stage)', verdict: ev.timingPass ? 'PASS' : 'FAIL', cls: ev.timingPass ? 'ok' : 'bad',

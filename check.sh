@@ -21,6 +21,7 @@ echo "== AI, CLI & MCP tests =="
 node scripts/test-ai.cjs
 node scripts/test-cpu.cjs
 node scripts/test-eda.cjs
+node scripts/test-analysis.cjs
 
 echo
 echo "== regression suite =="
