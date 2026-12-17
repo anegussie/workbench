@@ -9421,8 +9421,8 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
     }));
     // Offset (3 sigma, mV): 150 foundry mismatch runs each. Noise (uVrms): foundry unity-gain noise simulation.
     check('offset and noise estimates match the foundry simulations of the same designs', await page.evaluate(() =>
-      Object.entries({ sky130: { miller: [5.96, 139.1], folded: [11.87, 180.6], telescopic: [5.29, 105.6] },
-        gf180: { miller: [4.95, 113.9], folded: [10.07, 122.1], telescopic: [5.32, 79] } }).every(([node, rows]) =>
+      Object.entries({ sky130: { miller: [6.43, 163.3], folded: [11.87, 181.1], telescopic: [5.29, 110.6] },
+        gf180: { miller: [5.33, 128.7], folded: [10.07, 122.6], telescopic: [5.32, 83] } }).every(([node, rows]) =>
         Object.entries(rows).every(([topo, [mv, uv]]) => {
           const s = icSkyOtaPreset(); icApplyNode(s, node);
           Object.assign(s.ota, { topo, w1: 60, l1: .6, w2: 60, l2: .6, itail: 60, i2: 60, cc: 1.5, rz: 2 });
@@ -9472,6 +9472,12 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
         return !/^Itail /m.test(deck) && /^M0 ntail ng0 0 0 nch w=60u l=0\.5u$/m.test(deck) && /^MB0 ntr ng0 0 0 nch w=60u l=0\.5u$/m.test(deck) &&
           /^Vcm vcm /m.test(icOtaStepDeck(s)) && icOtaDevices(s)[0].name === 'M1' && icOtaSchematicSvg(s).includes('M0 60/0.5');
       })));
+    check('the Miller output current comes from M6, sized at the current density of the pair and drawn as I2', await page.evaluate(() => {
+      const s = icSkyOtaPreset(); Object.assign(s.ota, { w1: 30, l1: 0.5, l2: 1, itail: 80, i2: 120 });
+      const deck = icReferenceDeck(s, 'ota');
+      return !/^(I2|Ro2) /m.test(deck) && /^M6 out ng6 0 0 nch2 w=180u l=1u$/m.test(deck) && /^MB6 nb6 ng6 0 0 nch2 w=180u l=1u$/m.test(deck) &&
+        !icOtaDevices(s).some(d => d.name === 'M6') && icOtaSchematicSvg(s).includes('M6 180/1') && icInspectorHtml(s, 'I2').includes('M6');
+    }));
     check('SKY130 telescopic sizing meets every default target', await page.evaluate(() => {
       const s = icSkyOtaPreset(); s.ota.topo = 'telescopic';
       return icOptimize(s).gap === 0;
@@ -9481,7 +9487,7 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
       const deck = icReferenceDeck(s, 'ota'), lam = m => +deck.match(new RegExp('^\\.model ' + m + ' .*lambda=(\\S+)', 'm'))[1], want = l => s.values.lambda * s.values.l / l;
       const near = (a, b) => Math.abs(a / b - 1) < 1e-3, pdk = icPdkSpiceTb(s, 'ota'), sweep = icPvtSpiceTb(s);
       return near(lam('nch'), want(0.3)) && near(lam('pch1'), want(0.3)) && near(lam('pch'), want(0.8)) &&
-        icOtaDevices(s).map(d => d.p).join() === 'false,false,true,true,true' && !/[np]ch1?\b/.test(pdk.replace(/^\*.*$/gm, '')) && (pdk.match(/^XM\d/gm) || []).length === 6 && (pdk.match(/^XMB\d/gm) || []).length === 2 &&
+        icOtaDevices(s).map(d => d.p).join() === 'false,false,true,true,true' && !/[np]ch\d?\b/.test(pdk.replace(/^\*.*$/gm, '')) && (pdk.match(/^XM\d/gm) || []).length === 7 && (pdk.match(/^XMB\d/gm) || []).length === 3 &&
         (sweep.match(/^altermod pch1 kp=/gm) || []).length === 45 && (icXschemExport(s, 'ota').match(/pmos4\.sym/g) || []).length === 3;
     }));
     check('a sweep log yields phase margin and power, and unstable phase stays negative', await page.evaluate(() => {

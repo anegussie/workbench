@@ -730,7 +730,7 @@ function icPdkSpiceTb(s,circuit='mos'){
   // inspect its expanded subcircuits and bind those probes.
   return (kit.prefix==='X'?deck.replace(/^print @m\d+.*$/gmi,''):deck).replace(/^\* Level 1.*$/m,'* Process '+(s.node||'custom')+' | '+kit.section+' | replace $PDK_ROOT with the local path')
     .replace(/^(?:\.model [np]ch.*\n)+/m,()=>(!s.kit&&s.node==='gf180'?'.include "'+kit.lib.replace(/[^/]+$/,'design.ngspice')+'"\n':'')+'.lib "'+kit.lib+'" '+kit.section+'\n')
-    .replace(/^(M\w+) (.+?) ([np])ch1? w=(\S+)u l=(\S+)u$/gm,(_,id,pins,type,w,l)=>{
+    .replace(/^(M\w+) (.+?) ([np])ch\d? w=(\S+)u l=(\S+)u$/gm,(_,id,pins,type,w,l)=>{
       const m=s.kit?1:Math.ceil(w/100); // foundry models stop at 100 µm, so wider devices go in parallel
       return (kit.prefix==='X'?'X':'')+id+' '+pins+' '+kit[type]+' W='+(m>1?+(w/m).toPrecision(6):w)+suffix+' L='+l+suffix+(m>1?' m='+m:'');
     });
@@ -1010,7 +1010,7 @@ function icParseOp(text){
   return rows;
 }
 function icOtaDevices(s){
-  return icReferenceDeck(s,'ota').split('\n').filter(line=>/^M[1-9]\d* /.test(line)).map(line=>{ // M0 is drawn as Itail
+  return icReferenceDeck(s,'ota').split('\n').filter(line=>/^M[1-9]\d* /.test(line)&&!(s.ota.topo==='miller'&&line.startsWith('M6 '))).map(line=>{ // M0 is drawn as Itail, the Miller M6 as I2
     const [name,d,g,src,b,type,w,l]=line.split(' '),p=/^pch/.test(type);
     const group=s.ota.topo==='miller'?name==='M5'?2:1:p?2:1;
     return {name,d,g,src,b,p,group,w:parseFloat(w.slice(2)),l:parseFloat(l.slice(2))};
@@ -1047,9 +1047,10 @@ function icInspectorHtml(s,name,op){
   };
   if(icOtaParts[name]){
     const [key,role]=icOtaParts[name];
-    const m0=name==='Itail'&&icOpStats(op?.find(r=>r.name==='M0'));
+    const real={Itail:['M0','two input devices in parallel',2*s.ota.w1,s.ota.l1],I2:['M6','L2 at the current density of the pair',icOtaSinkWidth(s.ota),s.ota.l2]}[name];
+    const m=real&&icOpStats(op?.find(r=>r.name===real[0])).margin;
     return '<h3>'+name+' · '+role+'</h3><div class="ic-size">'+input(key)+'</div>'+
-      (name==='Itail'?'<small>M0, two input devices in parallel: '+icFmt(2*s.ota.w1)+'/'+s.ota.l1+' µm.'+(m0&&Number.isFinite(m0.margin)?' Simulated headroom '+icFmt(+m0.margin.toPrecision(3))+' mV.':'')+'</small>':'');
+      (real?'<small>'+real[0]+', '+real[1]+': '+icFmt(real[2])+'/'+real[3]+' µm.'+(Number.isFinite(m)?' Simulated headroom '+icFmt(+m.toPrecision(3))+' mV.':'')+'</small>':'');
   }
   const all=icOtaDevices(s),d=all.find(a=>a.name===name)||all[0];
   const run=op?.find(r=>r.name===d.name),stats=icOpStats(run||icOpEstimate(s,d));
@@ -1096,7 +1097,7 @@ function icOtaSchematicSvg(s,op,interactive=false){
   if(m){
     const x=vddEnd,y=(25+low)/2;
     const cx=x-dx,cy=y+31;
-    body+=line('M'+x+' '+y+'V'+low)+sink(x,low,'I2')+line('M'+cx+' '+y+'v31h66m40 0h30m8 0h'+(dx-144))+
+    body+=line('M'+x+' '+y+'V'+low)+sink(x,low,'I2')+label(x-22,low+29,'M6 '+icFmt(icOtaSinkWidth(o))+'/'+o.l2,'#d1e1ee','end')+line('M'+cx+' '+y+'v31h66m40 0h30m8 0h'+(dx-144))+
       '<g data-part="Rz">'+line('M'+(cx+66)+' '+cy+'l5 -7 10 14 10 -14 10 14 5 -7')+label(x-136,y+57,'Rz')+'</g>'+
       '<g data-part="Cc">'+line('M'+(cx+136)+' '+(cy-10)+'v20m8 -20v20')+label(x-80,y+57,'Cc')+'</g>';
   }else if(f){
