@@ -57,7 +57,7 @@ function cpuCompare(s) {
   const trace=[],rows=[];
   let reference;
   for (const [stages,forwarding,bpred] of [[1,false,'none'],[5,false,'none'],...['none','static','bht2','gshare'].map(k=>[5,true,k])]) {
-    const sim=cpuCreateSim(asm,forwarding,stages,s.isa);
+    const sim=cpuCreateSim(asm,forwarding,stages,s.isa,{multiplier:s.multiplier});
     if (stages===5) sim.predictor=cpuPredictor(bpred);
     let idx=0;
     while (!sim.done && sim.cycle<32768) {
@@ -84,6 +84,31 @@ function cpuCompare(s) {
   }
   const {icacheKb,dcacheKb,lineBytes,ways,missPenalty,busBytes,replacement}=s;
   return {ic,dc,rows,memory:{icacheKb,dcacheKb,lineBytes,ways,missPenalty,busBytes,replacement}};
+}
+
+// Run one program on the chosen core and caches and split its cycles by cause. Cache misses stall the pipeline
+// in full (no overlap), so the cache share is an upper bound. Short programs are dominated by cold misses.
+function cpuMeasure(s,asm=cpuSource(s)) {
+  cpuExecutable(s);
+  const ic=cpuCacheTrace(s.icacheKb,s), dc=cpuCacheTrace(s.dcacheKb,s);
+  const sim=cpuCreateSim(asm,s.stages===5&&s.forwarding,s.stages,s.isa,{multiplier:s.multiplier});
+  if (s.stages===5 && s.bpred && s.bpred!=='none') sim.predictor=cpuPredictor(s.bpred);
+  while (!sim.done && sim.cycle<32768) {
+    cpuStepSim(sim);
+    const e=sim.commit;
+    if (!e || e.trap) continue;
+    ic.touch(e.pc);
+    if (e.size) dc.touch(e.addr,e.f==='S');
+  }
+  if (!sim.done) throw Error('The program ran past 32768 cycles. Shorten it to measure CPI.');
+  const cycles=sim.cycle+ic.wait+dc.wait, per=n=>sim.retired?n/sim.retired:0;
+  // What is left after one cycle per instruction and the counted stalls: pipeline fill and drain, and branch flushes.
+  const other=sim.cycle-sim.retired-sim.hazardStalls-sim.divideCycles-sim.multiplyCycles;
+  return {retired:sim.retired,cycles,coreCycles:sim.cycle,cpi:per(cycles),coreCpi:per(sim.cycle),trap:sim.trap||null,flushes:sim.flushes,
+    branches:sim.predictor?.branches||0,mispredicts:sim.predictor?.misses||0,
+    breakdown:{instructions:1,hazard:per(sim.hazardStalls),divide:per(sim.divideCycles),multiply:per(sim.multiplyCycles),
+      fillAndFlush:per(other),icache:per(ic.wait),dcache:per(dc.wait)},
+    cache:{icacheMisses:ic.misses,icacheHits:ic.hits,dcacheMisses:dc.misses,dcacheHits:dc.hits}};
 }
 
 // Cycle snapshots for the inspector and standard VCD tools. Times are logical ticks.
@@ -179,7 +204,7 @@ function cpuRunConfig(cfg,workload){
   if(![1,5].includes(cfg.stages)) return {...base,unsupported:'Simulator executes 1/5 stages only'};
   try{
     const ic=cpuCacheTrace(cfg.icacheKb,cfg), dc=cpuCacheTrace(cfg.dcacheKb,cfg);
-    const sim=cpuCreateSim(workload.asm,cfg.forwarding,cfg.stages,cfg.isa);
+    const sim=cpuCreateSim(workload.asm,cfg.forwarding,cfg.stages,cfg.isa,{multiplier:cfg.multiplier});
     if(cfg.stages===5&&cfg.bpred&&cfg.bpred!=='none') sim.predictor=cpuPredictor(cfg.bpred);
     while(!sim.done&&sim.cycle<32768){
       cpuStepSim(sim); const e=sim.commit; if(!e)continue;
@@ -269,9 +294,10 @@ function cpuPinnedSection(body,s){
   return draw;
 }
 
+const cpuUnitLabels={native:'Native',ripple:'Ripple carry',prefix:'Prefix',staged:'Staged',array:'Array',twocycle:'Two-cycle'};
 function cpuFields(s,fields) {
   return fields.map(([key,label,options])=>
-    '<label>'+label+'<select data-field="'+key+'">'+(options.includes(s[key])?options:[s[key],...options]).map(v=>icOption(v,v,s[key])).join('')+'</select></label>').join('');
+    '<label>'+label+'<select data-field="'+key+'">'+(options.includes(s[key])?options:[s[key],...options]).map(v=>icOption(v,cpuUnitLabels[v]||v,s[key])).join('')+'</select></label>').join('');
 }
 function cpuBindFields(body,s,update) {
   body.querySelectorAll('[data-field]').forEach(input=>input.onchange=()=>{

@@ -50,15 +50,25 @@ const cpuSynthesized = {
   'gf180-RV32I-5-nofwd': { periodNs: 22.144, kge: 21.5 },
   'gf180-RV32IM-1-fwd': { periodNs: 68.583, kge: 32 },
   'gf180-RV32IM-5-fwd': { periodNs: 43.175, kge: 35.9 },
-  'gf180-RV32IM-5-nofwd': { periodNs: 43.164, kge: 35.2 }
+  'gf180-RV32IM-5-nofwd': { periodNs: 43.164, kge: 35.2 },
+  'sky130-RV32IM-1-fwd-twocycle': { periodNs: 17.016, kge: 31.2 },
+  'sky130-RV32IM-5-fwd-twocycle': { periodNs: 15.542, kge: 35.5 },
+  'sky130-RV32IM-5-nofwd-twocycle': { periodNs: 13.992, kge: 35.1 },
+  'gf180-RV32IM-1-fwd-twocycle': { periodNs: 46.212, kge: 33 },
+  'gf180-RV32IM-5-fwd-twocycle': { periodNs: 31.278, kge: 36.8 },
+  'gf180-RV32IM-5-nofwd-twocycle': { periodNs: 30.151, kge: 36.6 }
 };
 // The synthesized result for exactly this design, or null: same library, ISA, pipeline, forwarding and arithmetic
 // units, with no edited schematic sheets.
 function cpuSynthesisOf(s) {
-  if (s.adder !== 'native' || s.shifter !== 'native' || s.multiplier !== 'native' || s.sheetDeltaFo4 || s.sheetDeltaGe) return null;
+  const mul = s.isa === 'RV32IM' ? s.multiplier || 'native' : 'native';
+  if (s.adder !== 'native' || s.shifter !== 'native' || mul === 'array' || s.sheetDeltaFo4 || s.sheetDeltaGe) return null;
   const st = +s.stages;
-  return cpuSynthesized[[s.node, s.isa, st, st === 1 || s.forwarding ? 'fwd' : 'nofwd'].join('-')] || null;
+  return cpuSynthesized[[s.node, s.isa, st, st === 1 || s.forwarding ? 'fwd' : 'nofwd', ...(mul === 'native' ? [] : [mul])].join('-')] || null;
 }
+// Execute depth with the two-cycle multiplier, fitted to its six synthesized cores (within 14%): each cycle carries
+// half the product, so the ALU stage is shorter than with a one-cycle multiplier.
+const cpuTwoCycleAluFo4 = 54;
 
 function cpuDefaults() {
   return {
@@ -87,6 +97,8 @@ const cpuPresets = {
   n28:  () => ({ ...cpuDefaults(), meta: { name: '28 nm App Core', rev: 'Rev A' }, node: 'n28', isa: 'RV64GC', stages: 7, forwarding: true, bpred: 'bht2', targetMhz: 600, icacheKb: 32, dcacheKb: 32, ways: 4, lineBytes: 64 })
 };
 
+// Execution units the RTL generator can build, and the cache replacement policies.
+const cpuUnitChoices={adder:['native','ripple','prefix'],shifter:['native','staged'],multiplier:['native','array','twocycle'],replacement:['lru','fifo']};
 const cpuStateKey = 'pt.cpu.state.v1';
 function cpuValidateState(raw){
   const fallback=cpuDefaults();
@@ -96,6 +108,8 @@ function cpuValidateState(raw){
     ![1,3,5,7].includes(s.stages)||!['none','static','bht2'].includes(s.bpred)||
     typeof s.forwarding!=='boolean'||!Object.hasOwn(cpuSimPrograms,s.simProg)||
     (s.asm!=null&&typeof s.asm!=='string')) throw Error('Invalid CPU architecture or program.');
+  for(const [field,values] of Object.entries(cpuUnitChoices))
+    if(!values.includes(s[field])) throw Error('Invalid CPU '+field+': use '+values.join(', ')+'.');
   for(const field of ['targetMhz','alpha','icacheKb','dcacheKb','ways','lineBytes','missPenalty','busBytes']){
     if(!Number.isFinite(s[field])||s[field]<0||(['targetMhz','ways','lineBytes','busBytes'].includes(field)&&s[field]<1))
       throw Error('Invalid CPU parameter '+field+'.');
@@ -151,12 +165,13 @@ function cpuEvaluateCache(kb, ways, lineBytes, missPenalty, bits, node) {
 // What the dashboard numbers rest on, in the same terms as the IC tools' evidence labels.
 function cpuEvidence(s) {
   const nd = cpuNodes[s.node] || cpuNodes.sky130, rtl = ['RV32I','RV32IM'].includes(s.isa) && [1,5].includes(+s.stages);
-  const divide = s.isa==='RV32IM'?' A divide holds the pipeline for '+cpuDivideHold+' extra cycles, which the CPI estimate leaves out.':'';
+  const divide = s.isa==='RV32IM'?' A divide holds the pipeline for '+cpuDivideHold+' extra cycles'+(cpuMultiplyHold[s.multiplier]?' and a multiply for '+cpuMultiplyHold[s.multiplier]:'')+
+    ', which the CPI estimate leaves out.':'';
   if (nd.synthesized && rtl && cpuSynthesisOf(s)) return { source: 'synthesized', checked: true,
     says: 'Clock period and logic area are Yosys + OpenSTA results for this RTL on '+nd.synthesized+', before placement. Placement and wiring slow a real layout further.'+
-      (s.bpred==='bht2'?' The branch predictor is not in the RTL: its area is estimated.':'')+divide+' CPI, caches and power are estimates, not checked.' };
+      (s.bpred==='bht2'&&+s.stages>1?' The branch predictor is not in the RTL: its area is estimated.':'')+divide+' CPI, caches and power are estimates, not checked.' };
   if (nd.synthesized && rtl) return { source: 'estimate', checked: true,
-    says: 'Timing and logic area are estimates fitted to Yosys + OpenSTA runs of this RTL on '+nd.synthesized+', before placement (within '+(s.isa==='RV32IM'?'11':'2')+
+    says: 'Timing and logic area are estimates fitted to Yosys + OpenSTA runs of this RTL on '+nd.synthesized+', before placement (within '+(s.isa!=='RV32IM'?'2':s.multiplier==='twocycle'?'14':'11')+
       '% on the cores synthesized with default arithmetic and no edited sheets). Placement and wiring slow a real layout further.'+divide+' CPI, caches and power are estimates, not checked.' };
   const why = !nd.synthesized ? nd.name+' is a generic process with no cell library' : 'there is no RTL for '+s.isa+' with '+s.stages+' stage'+(+s.stages===1?'':'s');
   return { source: 'estimate', checked: false, says: 'Estimate only, not checked against synthesis: '+why+'. Its logic depth and area per stage come from the SKY130 and GF180 fit.' };
@@ -168,7 +183,7 @@ function cpuEvaluate(s) {
   const st = Math.max(1, Math.min(7, +s.stages || 5));
 
   // Stage FO4 depths (scaled by pipeline depth)
-  const aluFo4 = Math.max(8, isa.aluFo4 + (s.sheetDeltaFo4 || 0));
+  const aluFo4 = Math.max(8, (s.isa === 'RV32IM' && s.multiplier === 'twocycle' ? cpuTwoCycleAluFo4 : isa.aluFo4) + (s.sheetDeltaFo4 || 0));
   const fwdFo4 = st>1 && s.forwarding ? 3 : 0;
   // 3 and 7 stages have no RTL; their stages keep the same proportions to the 5-stage core.
   const exFo4 = aluFo4 + fwdFo4 + cpuExecuteExtraFo4;
@@ -226,9 +241,11 @@ function cpuEvaluate(s) {
   const coremark = coremarkPerMhz * s.targetMhz;
 
   // Area & Power
-  const pipeKge = st * (isa.bits === 64 ? 2.0 : 0.99) + (s.bpred === 'bht2' ? 2.5 : 0) + (st>1 && s.forwarding ? 0.4 : 0);
+  // A single-cycle core resolves branches in the same cycle: it has no predictor.
+  const bhtKge = s.bpred === 'bht2' && st > 1 ? 2.5 : 0;
+  const pipeKge = st * (isa.bits === 64 ? 2.0 : 0.99) + bhtKge + (st>1 && s.forwarding ? 0.4 : 0);
   const rfKge = isa.bits === 64 ? 11.5 : 5.8;
-  const logicKge = synthesis ? synthesis.kge + (s.bpred === 'bht2' ? 2.5 : 0)
+  const logicKge = synthesis ? synthesis.kge + bhtKge
     : Math.max(1, isa.baseKge + isa.mulKge + isa.fpKge + pipeKge + rfKge + (s.sheetDeltaGe || 0) / 1000);
   const logicAreaMm2 = (logicKge / nd.kgePerMm2) / 0.68; // 68% target utilization
   const sramAreaMm2 = ic.areaMm2 + dc.areaMm2;
@@ -334,6 +351,17 @@ function cpuExportCode(s, fmt) {
 }
 
 function cpuSource(s) { return s.asm ?? cpuSimPrograms[s.simProg].asm; }
+// The program in the simulator, run on this core and its caches: what the CPI estimate is checked against.
+function cpuMeasuredRow(s) {
+  if (!['RV32I','RV32IM'].includes(s.isa) || ![1,5].includes(s.stages)) return [];
+  const name=s.asm==null?cpuSimPrograms[s.simProg].name:'your program';
+  let m;
+  try { m=cpuMeasure(s); } catch (e) { return [['Measured CPI · '+name,'-',e.message]]; }
+  const b=m.breakdown, parts=[['fill/flush',b.fillAndFlush],['hazards',b.hazard],['divide',b.divide],['multiply',b.multiply],['I$',b.icache],['D$',b.dcache]]
+    .filter(([,x])=>x>0.005).map(([k,x])=>k+' +'+x.toFixed(2));
+  return [['Measured CPI · '+name, m.cpi.toFixed(2)+' CPI · '+m.coreCpi.toFixed(2)+' without cache waits',
+    m.retired+' instructions simulated'+(m.trap?', stopped by '+m.trap:'')+(parts.length?' · '+parts.join(', '):'')+(m.retired<200?' · cold misses dominate a short program':'')]];
+}
 
 // ---------- Browser UI ----------
 let cpuSimObj = null;
@@ -361,12 +389,15 @@ function cpuStageSvg(ev) {
     const w = Math.max(4, 340 * (ns / maxNs));
     const y = 18 + i * 34;
     const col = ns > ev.targetNs ? '#ef4444' : ns > ev.targetNs * 0.85 ? '#f59e0b' : 'var(--cyan)';
+    const label = st.fo4+' FO4 · '+ns.toFixed(2)+' ns';
     return '<text x="168" y="'+(y+16)+'" text-anchor="end" fill="var(--text)" font-size="12">'+esc(st.name)+'</text>'+
       '<rect x="175" y="'+(y+3)+'" width="'+w.toFixed(1)+'" height="18" rx="4" fill="'+col+'" opacity="0.85"/>'+
-      '<text x="'+(181+w).toFixed(1)+'" y="'+(y+16)+'" fill="var(--muted)" font-size="11">'+st.fo4+' FO4 · '+ns.toFixed(2)+' ns</text>';
+      '<rect x="'+(178+w).toFixed(1)+'" y="'+(y+4)+'" width="'+(6.3*label.length+6).toFixed(0)+'" height="16" fill="var(--bg2)"/>'+
+      '<text x="'+(181+w).toFixed(1)+'" y="'+(y+16)+'" fill="var(--muted)" font-size="11">'+label+'</text>';
   }).join('');
-  return '<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Pipeline stage timing" style="width:100%;max-width:640px">'+bars+
-    '<line x1="'+tx.toFixed(1)+'" y1="10" x2="'+tx.toFixed(1)+'" y2="'+(H-12)+'" stroke="#f59e0b" stroke-width="1.8" stroke-dasharray="4 3"/>'+
+  // The target line goes under the bars' labels, which sit on the panel colour so the line never runs through them.
+  return '<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Pipeline stage timing" style="width:100%;max-width:640px">'+
+    '<line x1="'+tx.toFixed(1)+'" y1="10" x2="'+tx.toFixed(1)+'" y2="'+(H-12)+'" stroke="#f59e0b" stroke-width="1.8" stroke-dasharray="4 3"/>'+bars+
     '<text x="'+(tx+4).toFixed(1)+'" y="'+(H-2)+'" fill="#f59e0b" font-size="11">Target '+ev.targetNs.toFixed(2)+' ns ('+(ev.fmaxMhz>=1000?(ev.fmaxMhz/1000).toFixed(2)+' GHz':ev.fmaxMhz.toFixed(0)+' MHz max')+')</text></svg>';
 }
 
@@ -412,7 +443,8 @@ function renderCpu() {
         '<p class="cpu-evidence'+(cpuEvidence(s).checked?'':' cpu-unchecked')+'">'+esc(cpuEvidence(s).says)+'</p>' +
         icTable(['Metric', 'Value', 'Status / Notes'], [
           ['Critical Path / fmax', ev.critNs.toFixed(2)+' ns · '+ev.fmaxMhz.toFixed(0)+' MHz', (ev.synthesis?'Synthesized':'Estimated')+(ev.timingPass ? ' margin (+'+ev.slackNs.toFixed(2)+' ns slack)' : ' shortfall ('+ev.slackNs.toFixed(2)+' ns slack) in '+ev.critStage.name)],
-          ['Effective CPI / IPC', ev.cpi.toFixed(2)+' CPI · '+ev.ipc.toFixed(2)+' IPC', 'Load-use +'+ev.loadUseStall.toFixed(2)+', Br +'+ev.branchStall.toFixed(2)+', Mem +'+ev.memStall.toFixed(2)],
+          ['Effective CPI / IPC', ev.cpi.toFixed(2)+' CPI · '+ev.ipc.toFixed(2)+' IPC', 'Estimate · Load-use +'+ev.loadUseStall.toFixed(2)+', Br +'+ev.branchStall.toFixed(2)+', Mem +'+ev.memStall.toFixed(2)],
+          ...cpuMeasuredRow(s),
           ['Throughput & CoreMark projection', ev.mips.toFixed(1)+' MIPS · '+ev.coremark.toFixed(0)+' CM', ev.coremarkPerMhz.toFixed(2)+' CoreMark/MHz'],
           ['Core Logic Area', ev.logicKge.toFixed(1)+' kGE · '+ev.logicAreaMm2.toFixed(3)+' mm²', '68% util @ '+ev.nd.kgePerMm2+' kGE/mm²'],
           ['L1 SRAM + Total Die', ev.sramAreaMm2.toFixed(3)+' mm² SRAM · '+ev.totalAreaMm2.toFixed(3)+' mm²', (ev.ic.totalKb + ev.dc.totalKb).toFixed(1)+' KB total SRAM'],
@@ -423,9 +455,9 @@ function renderCpu() {
         '<div class="ic-actions" style="margin-top:8px"><button id="cpuToPwr">Size buck converter →</button><button id="cpuToPcb">Create PCB load rail →</button><button id="cpuUndoTransfer">Undo last transfer</button><button id="cpuLogSheet">Log to Design Sheet</button><span id="cpuTransferStatus" role="status"></span></div><div id="cpuTransferPreview"></div>' +
       '</section></div>';
     if (available) {
-      const units=[['adder','ADD / SUB',['native','ripple','prefix']],['shifter','Shifter',['native','staged']]];
-      if (s.isa==='RV32IM') units.push(['multiplier','Multiplier',['native','array']]);
-      body.querySelector('section').insertAdjacentHTML('beforeend','<h4>RTL execution units</h4><div class="cpu-controls">'+cpuFields(s,units)+'</div><p>These choices change the generated hardware. All three units are combinational. The clock period and area above come from synthesis only with native units: other choices use the estimate, which leaves out unit-specific delays. Run synthesis to compare their cost.</p>');
+      const units=[['adder','ADD / SUB',cpuUnitChoices.adder],['shifter','Shifter',cpuUnitChoices.shifter]];
+      if (s.isa==='RV32IM') units.push(['multiplier','Multiplier',cpuUnitChoices.multiplier]);
+      body.querySelector('section').insertAdjacentHTML('beforeend','<h4>RTL execution units</h4><div class="cpu-controls">'+cpuFields(s,units)+'</div><p>These choices change the generated hardware. The adder, the shifter and the array multiplier finish in one cycle; the two-cycle multiplier holds execute for one more cycle per multiply, which the simulator, the RTL and the measured CPI count. The clock period and area above come from synthesis with native units or the two-cycle multiplier: other choices use the estimate, which leaves out unit-specific delays. Run synthesis to compare their cost.</p>');
       cpuBindFields(body,s,renderCpu);
     }
     ui('cpuNode').onchange = e => { s.node = e.target.value; renderCpu(); };

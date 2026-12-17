@@ -11,33 +11,37 @@ const rtlDir = process.argv[2];
 // for the designs that were synthesized, and the depth model fitted to them for everything else.
 {
   const saved = JSON.parse(fs.readFileSync(path.join(__dirname, 'cpu-calibration.json'), 'utf8'));
-  assert.equal(saved.cores.length, 12, 'every node, ISA and pipeline with RTL is synthesized');
-  assert.equal(Object.keys(cpu.cpuSynthesized).length, 12, 'the dashboard table has every synthesized core');
+  assert.equal(saved.cores.length, 18, 'every node, ISA, pipeline and RV32IM multiplier with RTL is synthesized, except the array multiplier');
+  assert.equal(Object.keys(cpu.cpuSynthesized).length, 18, 'the dashboard table has every synthesized core');
   for (const node of ['sky130', 'gf180']) {
     const n = cpu.cpuNodes[node], c = saved.cells[node];
     assert.equal(n.flopPs, c.flopPs, node + ' flop clock-to-Q plus setup is the measured one');
     assert.equal(n.kgePerMm2, Math.round(1000 / c.nand2Um2), node + ' gate density is one NAND2 per measured area');
   }
-  const worst = {RV32I: [0, 0], RV32IM: [0, 0]};
+  const worst = {RV32I: [0, 0], RV32IM: [0, 0], twocycle: [0, 0]};
   for (const c of saved.cores) {
-    const name = [c.node, c.isa, c.stages, c.forwarding ? 'fwd' : 'nofwd'].join('-');
+    const name = [c.node, c.isa, c.stages, c.forwarding ? 'fwd' : 'nofwd', ...(c.multiplier ? [c.multiplier] : [])].join('-');
     assert.equal(JSON.stringify(cpu.cpuSynthesized[name]), JSON.stringify({periodNs: c.periodNs, kge: c.synthKge}), name + ' in the dashboard table is the saved result');
-    const s = {...cpu.cpuDefaults(), bpred: 'none', node: c.node, isa: c.isa, stages: c.stages, forwarding: c.forwarding};
+    const s = {...cpu.cpuDefaults(), bpred: 'none', node: c.node, isa: c.isa, stages: c.stages, forwarding: c.forwarding, multiplier: c.multiplier || 'native'};
     const used = cpu.cpuEvaluate(s), model = cpu.cpuEvaluate({...s, estimateOnly: true});
     assert.ok(Math.abs(used.critNs - c.periodNs) < 1e-9 && used.logicKge === c.synthKge, name + ' dashboard shows the synthesized result');
     assert.equal(cpu.cpuEvidence(s).source, 'synthesized');
-    const w = worst[c.isa];
+    const w = worst[c.multiplier || c.isa];
     w[0] = Math.max(w[0], Math.abs(model.critNs / c.periodNs - 1));
     w[1] = Math.max(w[1], Math.abs(model.logicKge / c.synthKge - 1));
   }
   // The depth model, used for designs that were not synthesized, as the code comments and evidence line state it.
   assert.ok(worst.RV32I[0] < 0.02 && worst.RV32I[1] < 0.02, 'RV32I model within 2%: ' + worst.RV32I);
   assert.ok(worst.RV32IM[0] < 0.11 && worst.RV32IM[1] < 0.04, 'RV32IM model within 11% timing, 4% area: ' + worst.RV32IM);
+  assert.ok(worst.twocycle[0] < 0.14 && worst.twocycle[1] < 0.07, 'two-cycle multiplier model within 14% timing, 7% area: ' + worst.twocycle);
+  assert.equal(cpu.cpuEvaluate({...cpu.cpuDefaults(), isa: 'RV32IM', multiplier: 'array'}).synthesis, null, 'the array multiplier was not synthesized');
+  assert.equal(cpu.cpuEvaluate({...cpu.cpuDefaults(), stages: 1, bpred: 'bht2'}).logicKge, cpu.cpuEvaluate({...cpu.cpuDefaults(), stages: 1, bpred: 'none'}).logicKge,
+    'a single-cycle core has no branch predictor area');
   const ripple = {...cpu.cpuDefaults(), adder: 'ripple'};
   assert.equal(cpu.cpuEvaluate(ripple).synthesis, null, 'a different adder was not synthesized');
   assert.equal(cpu.cpuEvidence(ripple).source, 'estimate');
-  console.log('Synthesis · 12 cores shown as synthesized; model within ' + (100 * worst.RV32I[0]).toFixed(1) + '% (RV32I) and ' +
-    (100 * worst.RV32IM[0]).toFixed(1) + '% (RV32IM) on timing');
+  console.log('Synthesis · 18 cores shown as synthesized; model within ' + (100 * worst.RV32I[0]).toFixed(1) + '% (RV32I), ' +
+    (100 * worst.RV32IM[0]).toFixed(1) + '% (RV32IM) and ' + (100 * worst.twocycle[0]).toFixed(1) + '% (two-cycle multiplier) on timing');
 }
 function checkRtl(s,index) {
   const cwd=path.resolve(rtlDir);
@@ -174,9 +178,11 @@ SRL x24,x15,x2
 SUB x25,x15,x2
 ADD x26,x25,x2
 SW x26,516(x0)`;
-for(const [i,adder] of ['native','ripple','prefix'].entries()) {
-  const s={...cpu.cpuDefaults(),isa:'RV32IM',stages:i===0?1:5,forwarding:i!==1,asm:mProgram,
-    adder,shifter:i?'staged':'native',multiplier:i===2?'array':'native'};
+const mConfigs=[...['native','ripple','prefix'].map((adder,i)=>({stages:i===0?1:5,forwarding:i!==1,adder,shifter:i?'staged':'native',multiplier:i===2?'array':'native'})),
+  // The two-cycle multiplier holds execute for one cycle per multiply, in every pipeline.
+  ...[[1,true],[5,true],[5,false]].map(([stages,forwarding])=>({stages,forwarding,adder:'native',shifter:'native',multiplier:'twocycle'}))];
+for(const [i,cfg] of mConfigs.entries()) {
+  const adder=cfg.adder, s={...cpu.cpuDefaults(),isa:'RV32IM',asm:mProgram,...cfg};
   const waves=[];
   const result=simulate(s,waves);
   assert.equal(result.trap,null);
@@ -185,7 +191,51 @@ for(const [i,adder] of ['native','ripple','prefix'].entries()) {
   assert.equal(result.memory[516],-2147483648);
   assert.equal(waves.length,result.cycles);
   assert.match(cpu.cpuVcd(waves),/\$enddefinitions \$end\n#1\n/);
-  if (rtlDir) checkRtl(s,adder);
+  if (rtlDir) checkRtl(s,'RV32IM '+i);
+}
+// Back-to-back and dependent multiplies, a multiply fed by a load and by both forwarding paths, and a divide after it.
+const mulHazards=`ADDI x1,x0,-3
+LUI x2,0x12345
+ADDI x2,x2,0x678
+SW x2,512(x0)
+LW x3,512(x0)
+MUL x4,x3,x1
+MULH x5,x4,x3
+MULHU x6,x5,x4
+MULHSU x7,x6,x1
+ADD x8,x7,x4
+MUL x9,x8,x8
+DIV x10,x9,x1
+MUL x11,x10,x10
+SW x11,516(x0)`;
+for(const [stages,forwarding] of [[1,true],[5,true],[5,false]]) for(const multiplier of ['native','twocycle']) {
+  const s={...cpu.cpuDefaults(),isa:'RV32IM',stages,forwarding,multiplier,asm:mulHazards};
+  const r=simulate(s), sim=cpu.cpuCreateSim(mulHazards,forwarding,stages,'RV32IM',{multiplier});
+  while(!sim.done) cpu.cpuStepSim(sim);
+  assert.equal(sim.multiplyCycles,multiplier==='twocycle'?6:0,'one hold cycle per multiply');
+  assert.equal(sim.divideCycles,33);
+  assert.equal(sim.stalls,sim.hazardStalls+sim.divideCycles+sim.multiplyCycles);
+  assert.equal(r.cycles,sim.cycle);
+  if (rtlDir) checkRtl(s,'multiply hazards '+stages+' '+multiplier);
+}
+// Measured CPI: the causes add up to the total, and the cycles are those of the comparison runner.
+for(const [isa,simProg,stages,forwarding,bpred,multiplier] of [['RV32I','sum10',5,true,'bht2','native'],['RV32I','fib8',5,true,'static','native'],
+  ['RV32I','hazard',1,false,'none','native'],['RV32IM','dot',5,true,'none','twocycle'],['RV32IM','dot',5,false,'none','native']]) {
+  const s={...cpu.cpuDefaults(),isa,simProg,stages,forwarding,bpred,multiplier}, m=cpu.cpuMeasure(s);
+  const row=cpu.cpuCompare(s).rows.find(r=>r.stages===stages&&r.forwarding===(stages===5&&forwarding)&&r.bpred===(stages===1?'none':bpred));
+  assert.equal(m.cycles,row.cycles,simProg+' measured cycles match the comparison runner');
+  assert.equal(m.retired,row.retired);
+  assert.ok(Math.abs(Object.values(m.breakdown).reduce((x,y)=>x+y,0)-m.cpi)<1e-9,simProg+' CPI causes add up to the measured CPI');
+  assert.ok(Object.values(m.breakdown).every(x=>x>=0),simProg+' no negative cause');
+  assert.equal(m.coreCpi,m.coreCycles/m.retired);
+}
+{
+  const s={...cpu.cpuDefaults(),isa:'RV32IM',asm:mulHazards,stages:5,forwarding:true};
+  const one=cpu.cpuMeasure(s), two=cpu.cpuMeasure({...s,multiplier:'twocycle'});
+  assert.equal(two.coreCycles-one.coreCycles,6,'the two-cycle multiplier costs one cycle for each of six multiplies');
+  assert.equal(two.breakdown.multiply*two.retired,6);
+  assert.equal(one.breakdown.divide*one.retired,33);
+  assert.throws(()=>cpu.cpuMeasure({...s,asm:'loop: JAL x0,loop'}),/32768 cycles/);
 }
 const settings=cpu.cpuDefaults();
 const compared=cpu.cpuCompare(settings);
@@ -231,7 +281,7 @@ elf.writeUInt32LE(5,76); elf.writeUInt32LE(0x02a00513,84);
 assert.equal(simulate({...settings,asm:cpu.cpuElf(elf)}).regs[10],42);
 elf.writeUInt32LE(88,56);
 assert.throws(()=>cpu.cpuElf(elf),/Invalid/);
-console.log('RV32IM · 8 M instructions, three arithmetic configurations, ELF, VCD, predictors and caches',rtlDir?'with RTL':'');
+console.log('RV32IM · 8 M instructions, six arithmetic configurations including the two-cycle multiplier, multiply hazards, ELF, VCD, predictors and caches',rtlDir?'with RTL':'');
 
 // Exercise the digital graph independently of the DOM and of the RV32 core.
 const dig=cpu.Digital;

@@ -183,7 +183,7 @@ const CpuDraw=(()=>{
     if (cpuSimObj&&run&&run.signature===config())return run;
     const alu=D.arithmetic(d),branch=D.branch(d),hazard=D.hazard(d),immgen=D.immgen(d),fullAlu=D.fullAlu(d);
     syncPpa();
-    const make=()=>cpuCreateSim(cpuSource(settings),settings.forwarding,settings.stages,settings.isa);
+    const make=()=>cpuCreateSim(cpuSource(settings),settings.forwarding,settings.stages,settings.isa,{multiplier:settings.multiplier});
     const sim=make(),ref=make();
     sim.arithmetic=alu.exec;
     if(branch) sim.branch=branch.exec;

@@ -125,12 +125,17 @@ function cpuAssemble(src,isa='RV32I') {
 // The generated RV32IM core divides one quotient bit per cycle: a divide loads the divider in its first execute cycle,
 // takes 32 more to finish and leaves execute in the cycle after, so it holds execute for 33 extra cycles.
 const cpuDivideHold=33;
-function cpuCreateSim(asm,forwarding=true,stages=5,isa='RV32I') {
+// The two-cycle multiplier multiplies by the low half of the second operand in its first execute cycle and adds the
+// high half's product in the next, so a multiply holds execute for one extra cycle. The others finish in one.
+const cpuMultiplyHold={native:0,array:0,twocycle:1};
+function cpuCreateSim(asm,forwarding=true,stages=5,isa='RV32I',options={}) {
   if (![1,5].includes(stages)) throw Error('Choose 1 or 5 stages');
   const prog=cpuAssemble(asm,isa), mem=new Int32Array(1024);
   prog.data.forEach((v,address)=>mem[address>>>2]=v);
-  return {prog,isa,forwarding,stages,pc:0,cycle:0,retired:0,stalls:0,flushes:0,
-    regs:new Int32Array(32),mem,pipe:{},done:false,trap:'',event:'',divideLeft:0,dividing:false};
+  // stalls counts every cycle fetch waits; hazardStalls, divideCycles and multiplyCycles split it by cause.
+  return {prog,isa,forwarding,stages,pc:0,cycle:0,retired:0,stalls:0,flushes:0,hazardStalls:0,divideCycles:0,multiplyCycles:0,
+    multiplyHold:isa==='RV32IM'?cpuMultiplyHold[options.multiplier||'native']||0:0,
+    regs:new Int32Array(32),mem,pipe:{},done:false,trap:'',event:'',holdLeft:0,holding:false};
 }
 
 function cpuExecute(ins,a,b) {
@@ -200,11 +205,13 @@ function cpuStepSim(s) {
     ex.taken=!!s.branch(ex.a,ex.b,(ex.word>>>12)&7);
     ex.trap=ex.taken&&(ex.target&3)?'PC alignment':'';
   }
-  // A divide holds execute, and the stages before it, while older instructions drain.
+  // A divide, or a multiply on the two-cycle multiplier, holds execute and the stages before it while older
+  // instructions drain.
   let hold=false;
-  if (ex && !ex.trap && /^(DIV|REM)/.test(ex.op)) {
-    if (!s.dividing) { s.dividing=true; s.divideLeft=cpuDivideHold; }
-    if (s.divideLeft>0) { s.divideLeft--; hold=true; } else s.dividing=false;
+  const divide=ex && !ex.trap && /^(DIV|REM)/.test(ex.op), multiply=ex && !ex.trap && s.multiplyHold && /^MUL/.test(ex.op);
+  if (divide || multiply) {
+    if (!s.holding) { s.holding=true; s.holdLeft=divide?cpuDivideHold:s.multiplyHold; }
+    if (s.holdLeft>0) { s.holdLeft--; hold=true; if (divide) s.divideCycles++; else s.multiplyCycles++; } else s.holding=false;
   }
   const commit=single?(hold?null:cpuMemory(s,ex)):wb;
   const redirect=ex&&(ex.trap||ex.taken!==!!ex.predicted);
@@ -223,8 +230,9 @@ function cpuStepSim(s) {
   s.cycle++;
   s.commit=commit;
   if (stall) s.stalls++;
+  if (stall && !hold) s.hazardStalls++;
   if (redirect && !single) s.flushes++;
-  s.event=ex?.trap || (hold?'Divide · '+(s.divideLeft+1)+(s.divideLeft?' cycles':' cycle')+' left':stall?'Stall · '+(s.forwarding?'load-use':'RAW dependency'):
+  s.event=ex?.trap || (hold?(divide?'Divide':'Multiply')+' · '+(s.holdLeft+1)+(s.holdLeft?' cycles':' cycle')+' left':stall?'Stall · '+(s.forwarding?'load-use':'RAW dependency'):
     redirect?(single?'Jump':'Flush')+' → '+cpuHex(next):paths.join(' · '));
   s.active={IF:fetch,ID:single?fetch:p.IF,EX:ex,MEM:single?commit:mem,WB:commit};
   if (ex?.trap) s.pc=s.prog.length*4;
