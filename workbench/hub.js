@@ -293,7 +293,6 @@ const WorkbenchHub=(()=>{
     return out;
   }
   const problemFocusByTask={
-    ic:{ota:'[data-ota="targetGain"]'},
     pcb:{trace:'#pb-width',via:'#pb-count',impedance:'#pb-line',power:'#pbRailInspect',pdn:'#pb-ca',delay:'#pb-route',xtalk:'#pb-spacingMm'},
     ana:{budget:'[data-ab="gain"]',filter:'[data-af="f0Hz"]',smps:'[data-as="voutV"]',inamp:'[data-ai="gain"]'},
     cpu:{dashboard:'#cpuMhz',rtl:'#rtVerify,#cpuUse'},
@@ -301,13 +300,6 @@ const WorkbenchHub=(()=>{
   };
   function problemFocusFor(tab,task,name=''){
     const n=String(name).toLowerCase();
-    if(tab==='ic'){
-      if(n.includes('gain')) return '[data-ota="targetGain"]';
-      if(n.includes('gbw')||n.includes('bandwidth')||n.includes('unity')) return '[data-ota="targetGbw"]';
-      if(n.includes('phase margin')||n.includes(' pm')) return '[data-ota="targetPm"]';
-      if(n.includes('power')) return '[data-ota="targetPower"]';
-      if(n.includes('offset')) return '[data-ota="itail"]';
-    }
     if(tab==='pcb'){
       if(n.includes('trace width')||n.includes('min trace')) return '#pb-width';
       if(n.includes('spacing')||n.includes('clearance')) return '#pb-line';

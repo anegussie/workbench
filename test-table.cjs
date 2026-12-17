@@ -142,7 +142,11 @@ async function visitTab(page,key){
 // Design-stage tabs show one stage's pages at a time, as a user would find them.
 async function icPage(page,key){
   const b = page.locator('[data-ictask="'+key+'"]');
-  if(!await b.isVisible()) await page.click('[data-ic-stage="'+await b.evaluate(el=>el.closest('.pb-nav-grp').querySelector('small').textContent)+'"]');
+  if(!await b.isVisible()){
+    await page.click('[data-ic-stage="'+await b.evaluate(el=>el.closest('.pb-nav-grp').querySelector('small').textContent)+'"]');
+    // A stage with one page opens it and shows no page list.
+    if(!await b.isVisible()) return;
+  }
   await b.click();
 }
 // Click a control that lives inside a toolbar menu.
@@ -1590,7 +1594,7 @@ suite('IC design OTA measurement workflow',async()=>{
     }));
     for(const [topo,n] of [['folded',10],['telescopic',8],['miller',5]]){
       await page.selectOption('#icOtaTopo',topo);
-      check(topo+' renders the complete netlist',await page.locator('#icSvgOta [data-icdev]').count()===n);
+      check(topo+' renders the complete netlist',await page.locator('#icSvgOta [data-icdev^="M"]').count()===n);
     }
     let fail=false;
     await page.route('http://127.0.0.1:8765/run-ngspice',route=>{
@@ -9150,7 +9154,7 @@ suite('review regressions: unit-glued search, symbol lists, phase slider, Studio
 suite('Project Home: design status cards and smart startup', async () => {
   const { browser, page, errs } = await launch(TARGET);
   const blank = await page.evaluate(() => { switchTab('home'); return ui('home-view').innerText; });
-  check('example values are not reported as failures', !/\d+ fail|Fix:/.test(blank) && /New block/.test(blank), blank.slice(0, 200));
+  check('example values are not reported as failures', !/\d+ fail|Fix:/.test(blank) && /Describe your block/.test(blank) && /Or choose a block/.test(blank), blank.slice(0, 200));
   await page.evaluate(() => { ['ic', 'cpu', 'ana', 'pcb'].forEach(startDesign); switchTab('home'); });
   const cards = await page.evaluate(() => [...document.querySelectorAll('#home-view .ds-card')].map(c => c.querySelector('strong').textContent));
   check('Home shows four domain status cards', cards.length === 4, cards.join(','));
@@ -9189,6 +9193,11 @@ suite('workspace first view: schematic with margins, remembered task, Fix routin
   const { browser, page, errs } = await launch(TARGET);
   try {
     await visitTab(page, 'ic');
+    // The block's home opens first, offering a description, a block type or an example before any failing result.
+    check('first IC visit opens the block overview with the ways to start', await page.evaluate(() => icTask === 'dashboard' &&
+      icStageOf(icTask).group === 'Overview' && !!ui('icCustom').querySelector('.start-screen [data-describe]') &&
+      ui('icCustom').firstElementChild.classList.contains('start-screen')));
+    await page.evaluate(() => icGoto('schematics'));
     const ic = await page.evaluate(() => {
       const rows = icCheckAll(icState).checks.filter(c => c.key), worst = rows.find(c => c.status === 'fail');
       const cards = [...ui('icCustom').querySelectorAll('[data-sch-spec]')];
@@ -9198,7 +9207,6 @@ suite('workspace first view: schematic with margins, remembered task, Fix routin
         pressed: ui('icCustom').querySelector('[data-sch-spec][aria-pressed=true]').innerText, note: ui('icCustom').querySelector('[data-sch-note]').innerText,
         outlined: [...ui('icCustom').querySelectorAll('.sch-limit')].map(r => r.parentNode.dataset.part) };
     });
-    check('first IC visit opens the schematic', ic.task === 'schematics', ic.task);
     check('the spec strip shows every OTA check with the dashboard values', ic.cards === ic.rows && ic.calc, ic.text);
     check('the failing spec is selected and its limiting part outlined', ic.pressed.includes(ic.worst) && ic.note.includes(ic.worst) &&
       ic.outlined.join() === ic.part.join(), JSON.stringify(ic));
@@ -9292,6 +9300,7 @@ suite('IC schematic inspector: shared selection, honest estimates, live sizing',
   const { browser, page, errs } = await launch(TARGET);
   try {
     await visitTab(page, 'ic');
+    await page.evaluate(() => icGoto('schematics'));
     const insp = () => page.innerText('#icInspector');
     const start = await page.evaluate(() => icLimitingPart(icState, icFocusCheck(icCheckAll(icState).checks.filter(c => c.key))).parts[0]);
     check('the inspector opens on the limiting part', (await insp()).startsWith(start + ' '), await insp());
@@ -9401,11 +9410,17 @@ suite('chip design flow: start screen, stages, specs, evidence, history', async 
     }));
 
     const pages = {};
-    for (const stage of ['Specs', 'Design', 'Simulate', 'Verify', 'Physical', 'Review', 'Reference']) {
+    for (const stage of ['Overview', 'Specs', 'Design', 'Simulate', 'Verify', 'Physical', 'Review', 'Reference']) {
       await page.click('[data-ic-stage="' + stage + '"]');
-      pages[stage] = await page.locator('[data-ictask]:visible').count();
+      pages[stage] = await page.evaluate(() => [...document.querySelectorAll('.pb-nav-grp:not([hidden]) [data-ictask]')].map(b => b.dataset.ictask));
+      pages[stage].list = await page.locator('#ic-view .pb-nav').isVisible();
     }
-    check('the stages hold every page once', Object.values(pages).reduce((a, b) => a + b) === await page.evaluate(() => Object.keys(icTasks).length), JSON.stringify(pages));
+    check('the stages hold every page once', Object.values(pages).flat().length === await page.evaluate(() => Object.keys(icTasks).length) &&
+      new Set(Object.values(pages).flat()).size === Object.values(pages).flat().length, JSON.stringify(pages));
+    check('Overview is the block home, the flow stages hold its steps and Reference the single-device calculators',
+      pages.Overview.join() === 'dashboard' && pages.Design.join() === 'schematics,ota,ldo,pll' &&
+      ['sizing', 'mos', 'mirror', 'source', 'pair', 'library', 'physics'].every(k => pages.Reference.includes(k)), JSON.stringify(pages));
+    check('a stage with one page shows no page list and gives the page the full width', !pages.Overview.list && !pages.Review.list && pages.Design.list && pages.Reference.list);
     await page.evaluate(() => icGoto('schematics'));
     await page.locator('#icCustom [data-sch-row]').nth(1).press('Enter');
     await page.click('[data-ic-stage="Verify"]');
@@ -9414,6 +9429,32 @@ suite('chip design flow: start screen, stages, specs, evidence, history', async 
     check('the selected device survives a stage change', (await page.innerText('#icInspector')).startsWith('M2'));
     await page.evaluate(() => icGoto('ota'));
     check('and carries into the OTA Designer', (await page.innerText('#icInspector')).startsWith('M2'));
+    check('the OTA Designer has one editor per value: the part in the drawing', await page.evaluate(() => {
+      const box = ui('icCustom'), keep = structuredClone(icState.ota);
+      const noCopies = !box.querySelector('[data-ota]') && !box.querySelector('[data-sch-note] input') && box.querySelectorAll('#icOtaTopo').length === 1;
+      const tree = [...box.querySelectorAll('.ic-tree button')].map(b => b.dataset.icdev);
+      box.querySelector('#icSvgOta [data-icdev="Itail"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      const field = ui('icInspector').querySelector('[data-linked="itail"]');
+      const opened = /^Itail/.test(ui('icInspector').innerText) && !!field;
+      field.value = '90'; field.dispatchEvent(new Event('change'));
+      const saved = icState.ota.itail === 90 && document.activeElement === ui('icInspector').querySelector('[data-linked="itail"]') &&
+        /90 µA/.test(ui('icCustom').querySelector('.ic-tree [data-icdev="Itail"]').textContent);
+      icState.ota.topo = 'folded'; icGoto('ota');
+      const folded = [...ui('icCustom').querySelectorAll('.ic-tree h3 ~ button')].map(b => b.dataset.icdev).filter(n => !/^M/.test(n)).join() === 'Itail,I2,CL' && !ui('icOtaAuto');
+      icState.ota = keep; icSaveStorage(); icGoto('ota');
+      return noCopies && tree.join().includes('M1,M2,M3,M4,M5,Itail,I2,Rz,Cc,CL') && opened && saved && folded || [noCopies, tree, opened, saved, folded];
+    }));
+    check('the spec note offers the lever as a button that opens it on its part', await page.evaluate(() => {
+      const edit = ui('icCustom').querySelector('[data-sch-edit]');
+      if (!edit) return 'no lever';
+      edit.click();
+      const focused = document.activeElement;
+      return focused?.hasAttribute('data-sch-lever') && ui('icInspector').contains(focused) || [edit.textContent, focused?.outerHTML];
+    }));
+    check('the sized SKY130 example meets every limit at every corner', await page.evaluate(() => {
+      const rep = icCheckAll(icSkySizedOtaPreset());
+      return rep.summary.fail === 0 && rep.otaCorners.length === 45 && rep.checks.every(c => c.status !== 'fail') || rep.checks.filter(c => c.status === 'fail').map(c => c.name);
+    }));
 
     const badge = () => page.evaluate(() => { icGoto('specs'); return [...document.querySelectorAll('#icCustom tbody tr')].slice(0, 2).map(r => r.lastElementChild.innerText.trim() + (r.querySelector('.pb-badge').classList.contains('est') ? '*' : '')).join('|'); });
     check('an estimate is labelled and styled as one', /^\W*Est\. (pass|marginal|fail)\*\|\W*Est\. (pass|marginal|fail)\*$/.test(await badge()), await badge());
@@ -9464,6 +9505,28 @@ suite('chip design flow: start screen, stages, specs, evidence, history', async 
       check('menus open inside their panel at ' + w + ' px', clipped.length === 0, clipped.join());
       check('no stage overflows at ' + w + ' px', wide.length === 0, wide.join());
     }
+    // Describing the block in words: the limits come from it, anything no check reads is named, and nothing is made from nonsense.
+    await page.evaluate(() => switchTab('home'));
+    await page.click('[data-new-block]');
+    const before = await page.evaluate(() => icProjects.length);
+    await page.fill('#home-view [data-describe] input', 'the fastest amplifier ever');
+    await page.click('#home-view [data-describe] button');
+    await page.waitForFunction(() => /No recognized IC specs/.test(document.querySelector('#home-view [data-describe-status]')?.textContent));
+    await page.fill('#home-view [data-describe] input', 'SKY130 Miller OTA');
+    await page.click('#home-view [data-describe] button');
+    await page.waitForFunction(() => /No limit was read/.test(document.querySelector('#home-view [data-describe-status]')?.textContent));
+    check('a description without limits is refused and makes no project', await page.evaluate(n => icProjects.length === n, before));
+    await page.fill('#home-view [data-describe] input', 'GF180 folded cascode OTA 55 dB 30 MHz 60 deg 1 pF 800 uW CMRR 70 dB');
+    await page.click('#home-view [data-describe] button');
+    await page.waitForSelector('#ic-view .ic-described');
+    check('a described OTA gets those limits, is sized against them and names what was not checked', await page.evaluate(n => {
+      const note = document.querySelector('#ic-view .ic-described').textContent, o = icState.ota;
+      return icProjects.length === n + 1 && icTask === 'dashboard' && icState.node === 'gf180' && o.topo === 'folded' && o.targetGain === 55 &&
+        o.targetGbw === 30 && o.targetPower === 800 && o.cl === 1 && /^Not understood, so not checked: CMRR 70 dB\./.test(note) &&
+        /sized against these limits at 45 corners/.test(note) && !document.querySelector('#ic-view .start-screen') || note;
+    }, before));
+    await page.click('#ic-view .ic-described [data-ic-to="specs"]');
+    check('the note leads to the limits it set', await page.evaluate(() => icTask === 'specs' && document.querySelector('[data-limit="gainDb"]').value === '55'));
     check('no page errors', errs.length === 0, errs.join('; '));
   } finally { await browser.close(); }
 });

@@ -421,7 +421,7 @@ function icMarginPanel(box,s,rep){
     '<div class="ic-margin-cards">'+cards+'</div><details class="ic-margin-details" '+(innerWidth>680?'open':'')+'><summary>OTA results and baseline</summary>'+
     // The one table of OTA results: each row opens the page that fixes it.
     '<div class="scroll-x"><table class="pb-table ic-spec-table"><thead><tr>'+head.concat('Status','Fix').map((h,i)=>'<th'+(i>=2&&i<=4?' class="num"':'')+'>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+
-    current.map((row,i)=>'<tr class="pb-click" data-ic-jump="'+statuses[i].task+'" tabindex="0">'+row.filter(keep).map((x,j)=>'<td'+(j>=2&&j<=4?' class="num"':j===5?' class="u-mut"':j===1?' class="ic-nowrap"':'')+'>'+
+    current.map((row,i)=>'<tr class="pb-click" data-ic-jump="'+statuses[i].task+'" tabindex="0">'+row.filter(keep).map((x,j)=>'<td'+(j>=2&&j<=4?' class="num"':j===5?' class="u-mut ic-nowrap"':j===1?' class="ic-nowrap"':'')+'>'+
         (j===0?'<b>'+esc(x)+'</b>':j===4?schMargin({margin:base[i].margin,unit:base[i].unit}):esc(x))+'</td>').join('')+
       '<td>'+schBadge(statuses[i])+'</td><td class="u-mut">'+esc(statuses[i].hint)+' →</td></tr>').join('')+'</tbody></table></div>'+(icPinned?'<p>Pinned revision '+esc(icPinned.meta.rev)+' uses its saved operating conditions.</p>':'')+'</details>'+
     (canUndo?'<button id="icUndoCandidate">Undo applied candidate</button>':'')+fixHtml+
@@ -499,9 +499,6 @@ function icMarginPanel(box,s,rep){
       ui('icLlmReply').textContent=txt; showProposal(txt);
     }catch(err){ui('icLlmReply').textContent='Local LLM unavailable ('+err.message+'). Use Copy AI brief for external assistants.';}
   };
-}
-function icTargetInputs(o){
-  return icNumber('ota','targetPm','Minimum PM','°',o.targetPm,1,179)+icNumber('ota','targetGain','Minimum gain','dB',o.targetGain,0,250)+icNumber('ota','targetPower','Power budget','µW',o.targetPower,0.01);
 }
 function icTrialInputs(s){
   const c=s.corners;
@@ -609,7 +606,6 @@ function icOptimize(s){
 }
 function icOptimizer(box,s){
   box.insertAdjacentHTML('beforeend','<section class="ic-box"><div class="ic-title"><h3>Corner optimization &amp; Pareto frontier</h3><div class="ic-actions"><button id="icOptimize">Search sizing grid</button><button id="icPareto">Pareto front (Power vs GBW)</button></div></div><p>Minimize worst-case miss across 45 cases, or explore the multi-objective Power vs. GBW Pareto frontier.</p><div id="icCandidate" role="status"></div></section>');
-  ui('icOtaAuto').disabled=s.ota.topo==='folded';
   ui('icOptimize').onclick=()=>{
     const {ota,gap}=icOptimize(s), target={...s,ota};
     ui('icCandidate').innerHTML='<p>'+(gap?'Closest candidate misses a target by '+icFmt(100*gap)+'%.':'All estimated targets met.')+'</p>'+
@@ -1208,6 +1204,11 @@ function icOpEstimate(s,d){
 // Parts other than transistors that the inspector can size.
 const icOtaParts={Itail:['itail','Tail current source'],I2:['i2','Output bias current'],Rz:['rz','Nulling resistor'],
   Cc:['cc','Miller compensation'],CL:['cl','Load capacitance']};
+// Every value the OTA uses besides W and L, by the part that carries it. Folded cascodes have no CC or RZ.
+function icOtaPartNames(o){
+  const fields=icOtaStudyFields(o);
+  return Object.entries(icOtaParts).filter(([,[key]])=>key==='cl'||fields[key]).map(([name])=>name);
+}
 // Shared by the schematic view and the OTA designer. Inputs carry data-linked; the caller applies edits.
 function icInspectorHtml(s,name,op){
   const limits={...icOtaStudyFields({...s.ota,topo:'miller'}),cl:['CL','pF',0.05]};
@@ -1260,7 +1261,8 @@ function icOtaSchematicSvg(s,op,interactive=false){
     });
   });
   const mid=x0+dx/2;
-  const sink=(x,y,t)=>'<g data-part="'+t.split(' ')[0]+'">'+line('M'+x+' '+y+'v50m-10 0h20m-16 5h12m-9 5h6')+
+  const act=n=>interactive?' data-icdev="'+n+'" role="button" tabindex="0" aria-label="Inspect '+n+'"':'';
+  const sink=(x,y,t)=>'<g data-part="'+t.split(' ')[0]+'"'+act(t.split(' ')[0])+'>'+line('M'+x+' '+y+'v50m-10 0h20m-16 5h12m-9 5h6')+
     '<circle cx="'+x+'" cy="'+(y+25)+'" r="14" fill="#0b1219" stroke="#93afbe" stroke-width="2"/>'+
     line('M'+x+' '+(y+16)+'v17m-5 -6l5 6 5 -6')+label(x+22,y+29,t)+'</g>';
   body+=line('M'+x0+' '+low+'h'+dx)+pin(mid,low-10,'ntail')+sink(mid,low,'Itail '+o.itail+' µA')+label(mid+22,low+45,'M0 '+icFmt(2*o.w1)+'/'+o.l1,'#d1e1ee');
@@ -1268,12 +1270,12 @@ function icOtaSchematicSvg(s,op,interactive=false){
     const x=vddEnd,y=(25+low)/2;
     const cx=x-dx,cy=y+31;
     body+=line('M'+x+' '+y+'V'+low)+sink(x,low,'I2')+label(x-22,low+29,'M6 '+icFmt(icOtaSinkWidth(o))+'/'+o.l2,'#d1e1ee','end')+line('M'+cx+' '+y+'v31h66m40 0h30m8 0h'+(dx-144))+
-      '<g data-part="Rz">'+line('M'+(cx+66)+' '+cy+'l5 -7 10 14 10 -14 10 14 5 -7')+label(x-136,y+57,'Rz')+'</g>'+
-      '<g data-part="Cc">'+line('M'+(cx+136)+' '+(cy-10)+'v20m8 -20v20')+label(x-80,y+57,'Cc')+'</g>';
+      '<g data-part="Rz"'+act('Rz')+'>'+line('M'+(cx+66)+' '+cy+'l5 -7 10 14 10 -14 10 14 5 -7')+label(x-136,y+57,'Rz')+'</g>'+
+      '<g data-part="Cc"'+act('Cc')+'>'+line('M'+(cx+136)+' '+(cy-10)+'v20m8 -20v20')+label(x-80,y+57,'Cc')+'</g>';
   }else if(f){
     for(const i of [2,3])body+=line('M'+(x0+dx*i)+' '+low+'v6m-10 0h20m-16 5h12m-9 5h6');
   }
-  body+='<g data-part="CL">'+line('M614 '+(low+28)+'h14v-12m0 12v12m8 -24v24m0 -12h30m-4 -8v16')+
+  body+='<g data-part="CL"'+act('CL')+'>'+line('M614 '+(low+28)+'h14v-12m0 12v12m8 -24v24m0 -12h30m-4 -8v16')+
     label(582,low+33,'out','#5de5da')+label(610,low+57,'CL '+o.cl+'p')+'</g></g>';
   return icSchemWrap('icSvgOta','OTA · '+(op?'DC current':'W/L in µm')+' · matching labels share a net',body,h,686);
 }
@@ -1288,27 +1290,37 @@ function icOtaDesk(box,s,bode){
   const tabs={op:'Operating point',trace:run?.sources.Wave?'Imported':'AC',stb:'Stability',step:'Step',noise:'Noise',bode:'Estimate'};
   desk.innerHTML='<div class="ic-actions"><strong>'+esc(s.meta.name+' · '+s.meta.rev)+'</strong><small>'+
     esc(icNodePresets[s.node]?.name||profile.name)+' · TT · '+s.values.temp+' °C · '+s.values.vdd+' V · Level 1</small></div>'+
-    '<div class="ic-actions" id="icDeskTools"><button id="icSimOta">Run local ngspice</button></div>'+
+    '<div class="ic-actions" id="icDeskTools"><label for="icOtaTopo">Topology<select id="icOtaTopo" aria-label="OTA topology">'+
+      icOption('miller','Two-Stage Miller OTA',s.ota.topo)+icOption('folded','Folded-Cascode OTA',s.ota.topo)+icOption('telescopic','Telescopic OTA',s.ota.topo)+'</select></label>'+
+      '<button id="icSimOta">Run local ngspice</button>'+
+      '<label class="ic-check"><input id="icOtaPar" type="checkbox"'+(s.ota.parasitics?' checked':'')+'>Include layout parasitics</label>'+
+      (icOtaStudyFields(s.ota).cc?'<button id="icOtaAuto" title="CC near 0.35 CL for about 60° of phase margin, RZ to cancel the right-half-plane zero">Estimate CC &amp; RZ</button>':'')+'</div>'+
     '<div role="status" id="icDeskStatus"></div>'+icRunInfo(s)+'<p class="sch-limit-note" data-sch-note></p>'+
-    '<div class="ic-desk-body"><div class="ic-tree"><h3>Devices</h3>'+all.map(d=>pick(d.name,d.p?'P':'N')).join('')+'</div>'+
+    '<div class="ic-desk-body"><div class="ic-tree"><h3>Devices</h3>'+all.map(d=>pick(d.name,d.p?'P':'N')).join('')+
+      '<h3>Parts</h3>'+icOtaPartNames(s.ota).map(n=>{ const key=icOtaParts[n][0]; return pick(n,icFmt(s.ota[key])+' '+{itail:'µA',i2:'µA',cc:'pF',rz:'kΩ',cl:'pF'}[key]); }).join('')+'</div>'+
     '<div class="ic-diagram">'+icOtaSchematicSvg(s,op,true)+'</div><div id="icInspector"></div></div>'+
     '<div class="ic-actions" id="icOtaTabs">'+Object.entries(tabs).map(([k,v])=>'<button data-icplot="'+k+'">'+v+'</button>').join('')+'</div>'+
     '<div id="icOtaPlot"></div>';
-  ui('icDeskTools').prepend(ui('icOtaTopo').parentElement);
   icBindRun(s,ui('icSimOta'),ui('icDeskStatus'),()=>renderIcOta(box,s));
   const stat=d=>icOpStats(op?.find(r=>r.name===d.name));
+  let lever=null;
+  const parts=icOtaPartNames(s.ota);
   function select(name){
-    const d=all.find(a=>a.name===name)||all[0];
-    state.dev=d.name;
+    const dev=parts.includes(name)?name:(all.find(a=>a.name===name)||all[0]).name;
+    state.dev=dev;
     desk.querySelectorAll('[data-icdev]').forEach(el=>{
-      const active=el.dataset.icdev===d.name;
+      const active=el.dataset.icdev===dev;
       el.setAttribute('aria-pressed',active);
       if(el.closest('tr'))el.closest('tr').classList.toggle('ic-hit',active);
     });
-    ui('icInspector').innerHTML=icInspectorHtml(s,d.name,op);
-    desk.querySelectorAll('[data-linked]').forEach(el=>el.onchange=()=>{
-      const target=box.querySelector('[data-ota="'+el.dataset.linked+'"]');
-      target.value=el.value;target.dispatchEvent(new Event('change'));
+    ui('icInspector').innerHTML=icInspectorHtml(s,dev,op);
+    // The field the spec note names is the one a Fix control focuses.
+    if(lever) ui('icInspector').querySelector('[data-linked="'+lever.param+'"]')?.setAttribute('data-sch-lever','');
+    desk.querySelectorAll('#icInspector [data-linked]').forEach(el=>el.onchange=()=>{
+      if(!el.value||!el.reportValidity()) return;
+      const key=el.dataset.linked;
+      s.ota[key]=el.valueAsNumber; icSaveStorage(); renderIcOta(box,s);
+      box.querySelector('#icInspector [data-linked="'+key+'"]')?.focus({preventScroll:true});
     });
   }
   function show(tab){
@@ -1348,12 +1360,16 @@ function icOtaDesk(box,s,bode){
     if(e.target.matches('g[data-icdev]')&&['Enter',' '].includes(e.key)){e.preventDefault();select(icSelDev=e.target.dataset.icdev);}
   };
   const limit=icShowLimit(desk,s,icFocusCheck(icCheckAll(s).checks.filter(c=>c.key)));
-  // The lever is editable here, so the fix happens beside the schematic that shows it.
-  if(limit) desk.querySelector('[data-sch-note]').insertAdjacentHTML('beforeend','<label>'+limit.label+' ('+limit.unit+')<input type="number" aria-label="'+limit.label+' in '+limit.unit+', strongest lever" step="any" min="'+
-    box.querySelector('[data-ota="'+limit.param+'"]').min+'" data-sch-lever data-linked="'+limit.param+'" value="'+s.ota[limit.param]+'"></label>');
+  // The lever is sized in the inspector, beside the drawing that outlines it: one place for each value.
+  const leverPart=limit&&(limit.parts.find(n=>all.some(d=>d.name===n)||parts.includes(n)));
+  lever=leverPart?limit:null;
+  if(lever){
+    desk.querySelector('[data-sch-note]').insertAdjacentHTML('beforeend',' <button type="button" data-sch-edit>Edit '+esc(limit.label)+' on '+esc(leverPart)+'</button>');
+    desk.querySelector('[data-sch-edit]').onclick=()=>{ select(icSelDev=leverPart); ui('icInspector').querySelector('[data-sch-lever]')?.focus(); };
+  }
   // Arriving from a Fix control opens the inspector on the limiting device, once.
-  if(limit&&icSpecPick&&state.pick!==icSpecPick&&all.some(d=>d.name===limit.parts[0])) state.dev=limit.parts[0];
-  else if(all.some(d=>d.name===icSelDev)) state.dev=icSelDev;
+  if(leverPart&&icSpecPick&&state.pick!==icSpecPick) state.dev=leverPart;
+  else if(all.some(d=>d.name===icSelDev)||parts.includes(icSelDev)) state.dev=icSelDev;
   state.pick=icSpecPick;
   show(state.tab);
 }

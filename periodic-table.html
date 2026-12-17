@@ -651,7 +651,10 @@ body:has(#cpu-view:not([style*="display: none"]) .dg-studio){overflow:hidden}
 .ic-desk [aria-pressed=true],.ic-desk .ic-hit{background:#137d832b;color:var(--cyan);border-color:var(--cyan)}
 .ic-diagram{min-width:0;overflow:auto}
 .ic-diagram svg{min-width:480px}
-.ic-diagram g[data-icdev]{cursor:pointer}
+.ic-diagram g[data-icdev]{cursor:pointer;pointer-events:bounding-box}
+#ic-view .ic-desk .ic-check{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+#ic-view #icDeskTools{align-items:flex-end}
+.ic-tree h3+button{margin-top:0}.ic-tree button+h3{margin-top:8px}
 .ic-diagram g:is(:hover,[aria-pressed=true],:focus-visible)>rect{stroke:#53e0cf;stroke-width:2;fill:#163343}
 #icInspector{font-size:13px;min-width:0}
 #icInspector dl,.ic-size{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}
@@ -923,6 +926,18 @@ body:has(#cpu-view:not([style*="display: none"]) .dg-studio){overflow:hidden}
 .start-screen{margin:16px 0}
 .start-screen>p{color:var(--muted);margin:0 0 4px;max-width:70ch}
 .start-screen .start-blocks{grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr))}
+.start-screen .start-describe{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 2px}
+.start-screen .start-describe>*{height:40px;box-sizing:border-box;margin:0}
+.start-screen .start-describe input{flex:1 1 380px;min-width:0;width:auto}
+.start-screen>h3:not(:first-child){margin-top:22px}
+.start-screen [data-describe-status]:empty{display:none}
+.start-screen [data-describe-status]{color:var(--orange);margin:6px 0 0}
+#ic-view .start-screen{margin:0 0 14px;padding:16px 18px;background:var(--bg2);border:var(--edge);border-radius:12px}
+#ic-view .start-screen>h3:first-child{margin-top:0}
+#ic-view .start-screen>h3:not(:first-child){margin-top:22px}
+.ic-described{margin:0 0 12px;padding:10px 14px;background:var(--bg2);border:var(--edge);border-left:3px solid var(--cyan);border-radius:8px;font-size:13px}
+.ic-described strong{color:var(--orange)}
+.ic-described button{margin-left:6px}
 .landing-head h2{margin-right:auto}
 .sch-host{container-type:inline-size}
 .sch-work{display:grid;grid-template-columns:minmax(0,1fr) 222px;gap:12px;margin-top:10px}
@@ -1301,10 +1316,14 @@ button.legend-item:hover,button.legend-item[aria-pressed=true]{border-color:var(
   .pb-nav-grp button{text-align:left;padding:6px 9px;font-size:13px;white-space:normal}
   .pb-nav-grp small{padding:12px 10px 5px}
   .bench .pb-nav button[aria-pressed=true]{color:var(--cyan);background:#173936}
+  /* A stage with one page needs no page list: its content takes the whole width. */
+  #ic-view:has(.pb-nav-grp:not([hidden])>button:only-of-type) .pb-nav{display:none}
+  #ic-view:has(.pb-nav-grp:not([hidden])>button:only-of-type)>:not(.ic-title,.setup,.pb-nav){grid-column:1/-1}
 }
 @media(max-width:1100px){
   .bench .pb-nav{display:none}
   .bench .task-picker{display:block;margin:8px 0 12px;font-weight:600}
+  #ic-view:has(.pb-nav-grp:not([hidden])>button:only-of-type) .task-picker{display:none}
   .topics{position:static;max-height:none;margin-bottom:12px}
   .topics div{display:flex;overflow:auto;gap:3px}
   .topics button{width:auto;white-space:nowrap}
@@ -10027,14 +10046,17 @@ const icAnalogFields = {
 Object.assign(icFields,icAnalogFields);
 const icModelKeys = ['vtn','vtp','kn','kp','lambda','slope','exponent','tcr'];
 const icDockHtml = '<div id="icDock"></div>';   // the schematic places it under the drawing, other pages at the end
+// Overview is the block's home. The stages after it are this block's flow; Reference holds the single-device
+// calculators and studies, which are not steps of any one block.
 const icNavGroups = [
-  {group:'Specs',tasks:['specs','dashboard','process']},
-  {group:'Design',tasks:['schematics','ota','ldo','pll','sizing','mos','library','mirror','source','pair']},
+  {group:'Overview',tasks:['dashboard']},
+  {group:'Specs',tasks:['specs','process']},
+  {group:'Design',tasks:['schematics','ota','ldo','pll']},
   {group:'Simulate',tasks:['spice','results']},
   {group:'Verify',tasks:['corners','noise','adc']},
   {group:'Physical',tasks:['em','wire','timing','power']},
   {group:'Review',tasks:['review']},
-  {group:'Reference',tasks:['physics']}
+  {group:'Reference',tasks:['sizing','mos','mirror','source','pair','library','physics']}
 ];
 const icTasks = {};
 function initIcTasks(){
@@ -10210,6 +10232,16 @@ function icSkyOtaPreset(){
   s.values.vdd = 1.8; s.values.temp = 25; s.values.w = 20; s.values.l = 0.5;
   s.values.current = 1.15; s.values.width = 1.0; s.values.length = 120;
   s.ota = {...icDefaultOta(),topo:'miller',itail:80,i2:140,w1:24,l1:0.5,w2:48,l2:0.5,cl:2.0,cc:0.75,rz:1.1,targetGbw:50,targetPm:60,targetGain:60,targetPower:500};
+  return icValidate(s);
+}
+// The same block sized to meet every limit at all 45 corners with the EKV model: the smallest margin is about 3%
+// (gain, bandwidth, noise, power and headroom stay marginal), which is as much as these limits leave on SKY130.
+// The routing check uses a 1.4 µm wire, which carries the 1.15 mA within the M1 limit.
+function icSkySizedOtaPreset(){
+  const s = icSkyOtaPreset();
+  s.meta = {...s.meta,name:'SKY130 1.8V Miller OTA (sized)'};
+  s.values.width = 1.4;
+  Object.assign(s.ota,{itail:98,i2:142,w1:138,l1:0.87,w2:64.5,l2:0.43,cc:2.24,rz:1.96});
   return icValidate(s);
 }
 function icProfile(s){ return s.profile === 'custom' ? s.custom : icProfiles[s.profile]; }
@@ -11105,7 +11137,7 @@ function renderIcDashboard(box,s){
       '<td class="num">'+esc(c.target)+'</td><td>'+schBadge(c)+'</td><td class="u-mut">'+esc(c.hint)+' →</td></tr>').join('')+
     '</tbody></table></div>'+
     '<div class="ic-actions" style="margin-top:14px">'+
-      '<button id="icLoadOtaPreset">Load SKY130 1.8V OTA Example</button>'+
+      '<button id="icLoadOtaPreset" title="Meets every limit at all 45 corners, some by about 3%">Open sized SKY130 OTA example</button>'+
       '<button id="icOpenCorners">PVT Corner Matrix →</button>'+
       '<button id="icOpenOta">OTA Designer →</button>'+
       '<button id="icOpenSpice">Export SPICE Netlist →</button>'+
@@ -11116,7 +11148,10 @@ function renderIcDashboard(box,s){
     const go=()=>icGoto(tr.dataset.icJump);
     tr.onclick=go; tr.onkeydown=e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); go(); } };
   });
-  ui('icLoadOtaPreset').onclick=()=>icCreateProject(icSkyOtaPreset);
+  ui('icLoadOtaPreset').onclick=()=>{ startDesign('ic'); icCreateProject(icSkySizedOtaPreset); };
+  // Until a design is started, the block's home opens with the ways to start one.
+  if(!designStarted('ic')) icRenderStart(box,null,true);
+  icDescribedNote(box,s);
   ui('icOpenCorners').onclick=()=>icGoto('corners');
   ui('icOpenOta').onclick=()=>icGoto('ota');
   ui('icOpenSpice').onclick=()=>icGoto('spice');
@@ -11126,7 +11161,7 @@ function icSignoffReportMd(s){
   const rep=icCheckAll(s), mc=icRunMonteCarlo(s), lay=icLayoutPlan(s), pa=icPassiveArea(s);
   const cmp=icEvaluateComp(s), pk=icEvaluatePkgPdn(s), sr=icEvaluateSram(s), es=icEvaluateEsd(s), ck=icEvaluateClockTree(s), cdc=icEvaluateCdc(s), ir=icEvaluateIrGrid(s);
   return [
-    '# IC design review · analytical estimates — '+s.meta.name+' ('+s.meta.rev+')','',
+    '# IC design review · analytical estimates - '+s.meta.name+' ('+s.meta.rev+')','',
     '- **Node / Stack**: '+(s.node?icNodePresets[s.node]?.name:icProfile(s).name)+' · **VDD**: '+s.values.vdd+' V · **Temp**: '+s.values.temp+' °C',
     '- **PVT Dashboard**: '+rep.summary.pass+' Pass · '+rep.summary.warn+' Marginal · '+rep.summary.fail+' Fail',
     '- **Monte Carlo estimate** '+s.corners.trials+' trials · '+s.corners.variation+' · seed '+s.corners.seed+' · PM ≥ '+s.ota.targetPm+'° · '+icFmt(mc.pmYield)+'% pass · joint OTA '+icFmt(mc.joint)+'% · goal '+s.corners.goal+'%',
@@ -11426,26 +11461,8 @@ function renderIcOta(box,s){
     '<text x="494" y="22" fill="var(--orange)" font-size="10.5">0°</text>'+
     '<text x="494" y="162" fill="var(--orange)" font-size="10.5">−180°</text>'+
     '<text x="268" y="182" text-anchor="middle" fill="var(--muted)" font-size="11">Cyan: |A(f)| dB · Orange dashed: Phase (°) · 100 Hz – 1 GHz</text></svg>';
-  box.innerHTML = '<div class="pb-split">'+
-    '<section class="ic-box"><h3>OTA topology &amp; compensation</h3>'+
-      '<div class="pb-presets"><label for="icOtaTopo">Topology<select id="icOtaTopo" aria-label="OTA topology">'+
-        icOption('miller','Two-Stage Miller OTA',o.topo)+icOption('folded','Folded-Cascode OTA',o.topo)+icOption('telescopic','Telescopic OTA',o.topo)+'</select></label>'+
-        '<label style="display:inline-flex;align-items:center;gap:6px"><input id="icOtaPar" type="checkbox"'+(o.parasitics?' checked':'')+'>Include layout parasitics</label>'+
-        '<button id="icOtaAuto">Estimate CC &amp; RZ</button></div>'+
-      '<div class="ic-fields">'+
-        '<label>Tail current Itail<span class="ic-input"><input type="number" step="any" min="1" aria-label="OTA tail current uA" data-ota="itail" value="'+o.itail+'"><small>µA</small></span></label>'+
-        '<label>Stage-2 / Fold I2<span class="ic-input"><input type="number" step="any" min="1" aria-label="OTA stage 2 current uA" data-ota="i2" value="'+o.i2+'"><small>µA</small></span></label>'+
-        '<label>Input W1<span class="ic-input"><input type="number" step="any" min="0.2" aria-label="OTA input width um" data-ota="w1" value="'+o.w1+'"><small>µm</small></span></label>'+
-        '<label>Input L1<span class="ic-input"><input type="number" step="any" min="0.05" aria-label="OTA input length um" data-ota="l1" value="'+o.l1+'"><small>µm</small></span></label>'+
-        '<label>Stage-2 W2<span class="ic-input"><input type="number" step="any" min="0.2" aria-label="OTA stage 2 width um" data-ota="w2" value="'+o.w2+'"><small>µm</small></span></label>'+
-        '<label>Stage-2 L2<span class="ic-input"><input type="number" step="any" min="0.05" aria-label="OTA stage 2 length um" data-ota="l2" value="'+o.l2+'"><small>µm</small></span></label>'+
-        '<label>Load cap CL<span class="ic-input"><input type="number" step="0.1" min="0.05" aria-label="OTA load capacitance pF" data-ota="cl" value="'+o.cl+'"><small>pF</small></span></label>'+
-        '<label>Miller cap CC<span class="ic-input"><input type="number" step="0.05" min="0.05" aria-label="Miller compensation cap pF" data-ota="cc" value="'+o.cc+'"><small>pF</small></span></label>'+
-        '<label>Nulling RZ<span class="ic-input"><input type="number" step="0.1" min="0" aria-label="Nulling resistor kOhm" data-ota="rz" value="'+o.rz+'"><small>kΩ</small></span></label>'+
-        '<label>Target GBW<span class="ic-input"><input type="number" step="5" min="1" aria-label="Target GBW MHz" data-ota="targetGbw" value="'+o.targetGbw+'"><small>MHz</small></span></label>'+
-      icTargetInputs(o)+
-      '</div>'+
-    '</section>'+
+  // Sizes and currents are edited on the part in the drawing above; limits are edited on Specs.
+  box.innerHTML = '<div>'+
     // Nominal values: the worst case over the corners is in the spec chips above the page, so say which this is.
     '<section class="ic-box"><h3>Analytical estimates · nominal corner</h3>'+
       '<p class="sch-limit-note">TT · '+icFmt(s.values.vdd)+' V · '+icFmt(s.values.temp)+' °C. The chips above give the worst case over every corner.</p>'+
@@ -11466,17 +11483,13 @@ function renderIcOta(box,s){
   if(typeof EngAnalysis!=='undefined') EngAnalysis.mountIc(box,s);
   ui('icOtaTopo').onchange=e=>{ s.ota.topo=e.target.value; icSaveStorage(); renderIcOta(box,s); };
   ui('icOtaPar').onchange=e=>{ s.ota.parasitics=e.target.checked; icSaveStorage(); renderIcOta(box,s); };
-  ui('icOtaAuto').onclick=()=>{
+  if(ui('icOtaAuto')) ui('icOtaAuto').onclick=()=>{
     // Size CC ~ 0.35 * CL for 60 deg PM, and RZ = (1/gm2)*(1 + CL/CC) to cancel non-dominant pole
     s.ota.cc = +(Math.max(0.2, s.ota.cl * 0.35)).toPrecision(3);
     const gm2 = Math.sqrt(2 * s.values.kp * (s.ota.w2/s.ota.l2) * s.ota.i2); // µS
     s.ota.rz = +((1000/gm2) * (1 + s.ota.cl / s.ota.cc)).toPrecision(3);
     icSaveStorage(); renderIcOta(box,s);
   };
-  box.querySelectorAll('[data-ota]').forEach(el=>el.onchange=()=>{
-    const x = el.valueAsNumber;
-    if(Number.isFinite(x)&&el.validity.valid) { s.ota[el.dataset.ota]=x; icSaveStorage(); } renderIcOta(box,s);
-  });
   icBindSvgDl(box);
 }
 
@@ -21565,7 +21578,7 @@ function savePreferences(){
 }
 /* The first visit to a workspace opens on the design itself, with its spec margins; Home already
    carries the status summary. Later visits reopen the last task, also after a reload. */
-const FIRST_VIEW = {ic:'schematics', ana:'schematics', cpu:'sim'};
+const FIRST_VIEW = {ic:'dashboard', ana:'schematics', cpu:'sim'};
 function rememberTask(tab,task){
   if(state.tab!==tab) return;
   preferences.task = task;

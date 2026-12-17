@@ -62,7 +62,7 @@ function icRefreshFrame(){
   const strip=ui('icStrip'),stage=icStageOf(icTask).group;
   // Specs lists the same rows in full, and the schematic draws larger cards of its own.
   // Each chip shows the worst value, then its margin to the limit, so a margin is never read as the value.
-  if(stage==='Specs'||stage==='Reference'||icTask==='schematics') strip.replaceChildren();
+  if(stage==='Overview'||stage==='Specs'||stage==='Reference'||icTask==='schematics') strip.replaceChildren();
   else{
     const rows=icWithEvidence(s,icCheckAll(s).checks).filter(c=>c.key);
     strip.innerHTML='<div class="ic-strip" role="group" aria-label="Spec margins">'+rows.map((c,i)=>
@@ -190,9 +190,11 @@ function icDrawDock(s){
   // A marginal estimate is settled once every corner passes in simulation.
   const bad=c=>c.sim?.margin<0||(c.status!=='pass'&&!(c.status==='warn'&&schSimulated(c))), rank=c=>c.sim?.margin<0?-1:STATUS_RANK[c.status];
   const problems=checks.filter(bad).sort((a,b)=>rank(a)-rank(b)), history=icHistory();
-  const gates=icGates(s),stage=icStageOf(icTask).group,next=icFlow[icFlow.indexOf(stage)+1],open=gates[stage].filter(i=>i.state==='open').length;
+  // Overview is not a stage of the flow: it has no checklist of its own, and its next step is Specs.
+  const gates=icGates(s),stage=icStageOf(icTask).group,next=icFlow[icFlow.indexOf(stage)+1],open=(gates[stage]||[]).filter(i=>i.state==='open').length;
   icMarkStages(gates);
-  const tabs={problems:'Problems ('+problems.length+')',checklist:'Stage checklist ('+open+' open)',results:'Results',history:'History ('+history.length+')'};
+  const tabs={problems:'Problems ('+problems.length+')',...gates[stage]&&{checklist:'Stage checklist ('+open+' open)'},results:'Results',history:'History ('+history.length+')'};
+  if(!tabs[icDockTab]) icDockTab='problems';
   host.className='ic-dock';
   host.innerHTML='<div class="ic-dock-tabs" role="tablist" aria-label="Design panel">'+Object.entries(tabs).map(([k,label])=>
     '<button type="button" role="tab" data-ic-dock="'+k+'" aria-selected="'+(k===icDockTab)+'">'+label+'</button>').join('')+
@@ -338,17 +340,59 @@ function icNewBlock(kind){
   });
   icGoto('specs');
 }
-function icRenderStart(view,after){
+// What the description set and what it could not read, shown on the new block's Overview until it is edited.
+const icDescribed=new Map();
+const icDescribedKey=s=>JSON.stringify([s.ota,s.values,s.corners,s.limits,s.node,s.block]);
+function icDescribedNote(box,s){
+  const d=icDescribed.get(s.meta.id);
+  if(!d) return;
+  if(d.key!==icDescribedKey(s)){ icDescribed.delete(s.meta.id); return; }
+  const note=document.createElement('p');
+  note.className='ic-described';
+  note.innerHTML=(d.unread.length?'<strong>Not understood, so not checked: '+esc(d.unread.join(' · '))+'.</strong> ':'')+
+    'Set from your description: '+esc(d.applied.join(' · '))+'. The OTA was sized against these limits at '+d.corners+' corners. '+
+    '<button type="button" data-ic-to="specs">Check the limits on Specs →</button>';
+  note.querySelector('[data-ic-to]').onclick=()=>icGoto('specs');
+  box.prepend(note);
+}
+// Describe the block, the most direct start: the words become limits, the sizes are searched against them, and
+// anything the words held that no check reads is named before any result.
+function icStartFromWords(text,status){
+  const s=icSkyOtaPreset();
+  const {state,applied,unread}=icParseSpecPrompt(text,s);
+  if(!applied.some(a=>/[≥≤=]/.test(a))) throw Error('No limit was read from that. Name the specs with numbers and units, for example: SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 400 uW.');
+  Object.assign(s,state);
+  s.meta={...s.meta,name:'Described OTA'};
+  status.textContent='Sizing against every corner…';
+  s.ota=icOptimize(s).ota;
+  startDesign('ic');
+  icCreateProject(()=>s);
+  icDescribed.set(icState.meta.id,{applied,unread,key:icDescribedKey(icState),corners:icCheckAll(icState).otaCorners.length});
+  icGoto('dashboard');
+}
+function icRenderStart(view,after,inBlock=false){
   const box=document.createElement('section');
   box.className='start-screen';
   box.setAttribute('aria-label','Start a design');
   const notes={ota:'Gain, bandwidth, stability',ldo:'Dropout, stability, PSRR',bgr:'Temperature drift, offset error',pll:'Jitter, lock time',sar:'Settling, noise, linearity'};
-  box.innerHTML='<h3>New block</h3><p>Choose a block. It opens on its spec page with editable limits on SKY130, then moves through design, simulation, verification and physical checks.</p>'+
+  box.innerHTML='<h3>Describe your block</h3><p>Write the specification in words. The limits are set from it, the OTA is sized against all 45 corners, and its overview opens. This runs on this computer.</p>'+
+    '<form class="start-describe" data-describe><input required aria-label="Block specification in words" placeholder="SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 400 uW -40 to 125 C">'+
+    '<button class="primary">Set limits and size it</button></form><p role="status" data-describe-status></p>'+
+    '<h3>Or choose a block</h3><p>It opens on its spec page with editable limits on SKY130, then moves through design, simulation, verification and physical checks.</p>'+
     '<div class="launch-grid start-blocks">'+Object.entries(icBlocks).map(([k,b])=>'<button type="button" data-new="'+k+'"><span>'+b.label+'<small>'+notes[k]+'</small></span></button>').join('')+'</div>'+
-    '<h3>Or begin with</h3><div class="launch-grid"><button type="button" data-example><span>Open the example OTA<small>A Miller OTA with failing specs to fix</small></span></button>'+
+    '<h3>Or begin with</h3><div class="launch-grid"><button type="button" data-sized><span>Open the sized SKY130 OTA<small>Meets every limit at 45 corners, some by about 3%</small></span></button>'+
+    '<button type="button" data-example><span>'+(inBlock?'Keep this example OTA':'Open the example OTA')+'<small>A Miller OTA with failing specs to fix</small></span></button>'+
     '<button type="button" data-import><span>Import a project<small>Open a saved project file</small></span></button></div>';
-  if(after) after.after(box); else view.append(box);
+  if(inBlock) view.prepend(box); else if(after) after.after(box); else view.append(box);
+  box.querySelector('[data-describe]').onsubmit=e=>{
+    e.preventDefault();
+    const status=box.querySelector('[data-describe-status]'),text=box.querySelector('[data-describe] input').value;
+    status.textContent='Reading…';
+    // Let the status paint before the corner search, which takes a moment.
+    setTimeout(()=>{ try{ icStartFromWords(text,status); }catch(err){ status.textContent=err.message; } },30);
+  };
   box.querySelectorAll('[data-new]').forEach(b=>b.onclick=()=>icNewBlock(b.dataset.new));
+  box.querySelector('[data-sized]').onclick=()=>{ startDesign('ic'); icCreateProject(icSkySizedOtaPreset); icGoto('dashboard'); };
   box.querySelector('[data-example]').onclick=()=>{
     startDesign('ic');
     // The first project starts as the example. Once edited it is the engineer's own, so the example opens beside it.
