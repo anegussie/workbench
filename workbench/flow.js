@@ -12,6 +12,7 @@ function icSimValues(s){
     if(tr.pm!=null) out.pmDeg=[tr.pm,'TT'];
   }
   if(run.power!=null) out.powerUw=[run.power,'TT'];
+  if(run.swing!=null) out.swingV=[run.swing,'TT'];
   // run.noise is left out: the Level 1 models it comes from have no flicker noise, so it would flatter the design.
   if(Array.isArray(run.pvt)&&(run.pvtFp??icPvtFingerprint(run.pvt))===icFingerprint(s)){
     const {completed,expected,unexpected,duplicates}=icPvtCoverage(s,run.pvt);

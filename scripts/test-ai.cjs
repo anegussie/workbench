@@ -33,7 +33,7 @@ function check(name, cond, detail = '') {
   check('ic-cli evaluates SKY130 Miller OTA', ev.node === 'sky130' && ev.metrics.gainDb > 50 && ev.metrics.gbwMhz > 10);
 
   const pvt = runCommand('pvt', { spec: 'SKY130 Miller OTA 65 dB 40 MHz 60 deg 3 pF 350 uW' });
-  check('ic-cli runs 45-corner PVT and Sensitivity Fix Advisor', pvt.margins.length === 5 && pvt.fixes.length >= 1);
+  check('ic-cli runs 45-corner PVT and Sensitivity Fix Advisor', pvt.margins.length === 6 && pvt.fixes.length >= 1);
 
   const opt = runCommand('optimize', { node: 'GF180', spec: 'GF180 Folded OTA 60 dB 35 MHz 60 deg 2 pF 900 uW', ota: { extra_llm_field: 'ignored' } });
   check('ic-opt optimizes 8 continuous variables across 45 corners (with node normalization)', opt.gap === 0 && opt.pareto.length >= 2);
@@ -53,7 +53,7 @@ function check(name, cond, detail = '') {
 
   const ds = generateDataset(4);
   check('ic-dataset generates valid grounded JSONL records',
-    ds.length === 4 && ds.every(r => r.instruction && r.output?.ota && r.output?.margins?.length === 5));
+    ds.length === 4 && ds.every(r => r.instruction && r.output?.ota && r.output?.margins?.length === 6));
 
   // 3. Unified log diagnostics
   const dNg = diagnoseHardwareLog({ kind: 'ngspice', text: 'doAnalyses: TRAN: Timestep too small; check node n_flt' });
@@ -147,16 +147,16 @@ function check(name, cond, detail = '') {
     const ctx = loadIcRuntime(), s = ctx.icParseSpecPrompt('SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 400 uW', ctx.icDefaults()).state;
     const worstPm = ota => Math.min(...ctx.icCornerList(s).map(c => ctx.icEvaluateOta(ctx.icApplyCorner({ ...s, ota }, c)).pmDeg));
     s.ota = optimizeContinuous(ctx, s).ota;
-    const was = worstPm(s.ota), { ota, aim } = resizeFromSimulation(ctx, s, [{ gainDb: 70, gbwMhz: 45, pmDeg: 56, powerUw: 300, minSatMv: 200 }]);
+    const was = worstPm(s.ota), { ota, aim } = resizeFromSimulation(ctx, s, [{ gainDb: 70, gbwMhz: 45, pmDeg: 56, powerUw: 300, swingV: 1, minSatMv: 200 }]);
     check('sign-off repair adds the simulated phase margin miss and keeps the specs',
       worstPm(ota) >= was + 4 && ota.targetPm === 60 && Object.keys(aim).join() === 'targetPm');
   }
   const {runPvtSignoffAgent}=require('./ic-signoff-agent.cjs');
   const runtime=loadIcRuntime(),raw=runtime.icOtaStbDeck(runtime.icSkyOtaPreset());
-  const good={gainDb:80,gbwMhz:100,pmDeg:75,powerUw:200,minSatMv:10};
-  const limits={targetGain:60,targetGbw:50,targetPm:60,targetPower:210};
+  const good={gainDb:80,gbwMhz:100,pmDeg:75,powerUw:200,swingV:1,minSatMv:10};
+  const limits={targetGain:60,targetGbw:50,targetPm:60,targetPower:210,targetSwing:.5};
   check('saturation, missing probes and measured power gate a pass',checkOta(good,limits).pass&&
-    [{minSatMv:-1},{minSatMv:null},{powerUw:null},{powerUw:211},{pmDeg:null}].every(diff=>!checkOta({...good,...diff},limits).pass));
+    [{swingV:.1},{swingV:null},{minSatMv:-1},{minSatMv:null},{powerUw:null},{powerUw:211},{pmDeg:null}].every(diff=>!checkOta({...good,...diff},limits).pass));
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'wb-models-'));
   let bin;
   try{bin=execFileSync('which',['ngspice'],{encoding:'utf8'}).trim();}catch{}

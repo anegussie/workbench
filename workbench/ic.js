@@ -10,7 +10,7 @@ function icNumber(group,k,label,unit,value,min=0,max=1e9,step='any'){
 function icCondition(c){ return c.name+' · '+icFmt(c.vdd)+' V · '+c.temp+' °C'; }
 function icSpecs(s){
   const o=s.ota;
-  return [['Gain','gainDb',o.targetGain,'dB'],['GBW','gbwMhz',o.targetGbw,'MHz'],['PM','pmDeg',o.targetPm,'°'],['Power','powerUw',o.targetPower,'µW',-1],['Headroom','headMargin',o.targetHead??0.05,'V']];
+  return [['Gain','gainDb',o.targetGain,'dB'],['GBW','gbwMhz',o.targetGbw,'MHz'],['PM','pmDeg',o.targetPm,'°'],['Power','powerUw',o.targetPower,'µW',-1],['Headroom','headMargin',o.targetHead??0.05,'V'],['Swing','swingV',o.targetSwing??0.5,'V']];
 }
 function icLutDevice(s,type,idUa,wUm,lUm){
   const list=(s.curves||[]).filter(c=>c.type===type);
@@ -57,7 +57,7 @@ function icOtaMargins(s, cases){
 function icMarginRows(s,rep,baseline=icPinned){
   const pinned=baseline&&icOtaMargins(s,icCheckAll(baseline).otaCorners);
   const results=icCurrentResults(s), tr=results?.stb||results?.trace;
-  const simVal={powerUw:results?.power,gainDb:tr&&tr.log&&tr.head.includes('gain_db')?tr.rows[0][tr.head.indexOf('gain_db')]:null,gbwMhz:tr?.unity?tr.unity/1e6:null,pmDeg:tr?.pm??null};
+  const simVal={powerUw:results?.power,gainDb:tr&&tr.log&&tr.head.includes('gain_db')?tr.rows[0][tr.head.indexOf('gain_db')]:null,gbwMhz:tr?.unity?tr.unity/1e6:null,pmDeg:tr?.pm??null,swingV:results?.swing??null};
   return icOtaMargins(s,rep.otaCorners).map(({label,key,target,unit,direction,worst,margin},i)=>{
     const fmt=n=>icFmt(n)+' '+unit;
     const row=[label,(direction>0?'≥ ':'≤ ')+fmt(target),fmt(rep.otaCorners[0].r[key]),fmt(worst.r[key]),
@@ -251,6 +251,8 @@ function icParseSpecPrompt(text,s){
     const u=word==='offset'?'mv':'[uµμ]v(?:rms)?', m=t.match(RegExp('(\\d+(?:\\.\\d+)?)\\s*'+u+'\\s*'+word))||t.match(RegExp(word+'\\D{0,12}(\\d+(?:\\.\\d+)?)\\s*'+u));
     if(m&&+m[1]>0){next.ota[key]=+m[1];applied.push(label+' ≤ '+m[1]+' '+unit);}
   }
+  const sw=t.match(/(\d+(?:\.\d+)?)\s*(m?)v(?:pp)?\s*(?:output\s+)?swing/)||t.match(/swing\D{0,12}(\d+(?:\.\d+)?)\s*(m?)v/);
+  if(sw&&+sw[1]>0){next.ota.targetSwing=+(sw[1]*(sw[2]?1e-3:1)).toPrecision(6);applied.push('Swing ≥ '+next.ota.targetSwing+' V');}
   const tr=t.match(/(-?\d+)\s*(?:°c|c)?\s*(?:to|–|-)\s*(\d+)\s*(?:°c|c)/);
   if(tr&&+tr[1]<+tr[2]){next.corners.tMin=+tr[1];next.corners.tMax=+tr[2];applied.push('Temp '+tr[1]+'..'+tr[2]+' °C');}
   if(!applied.length) throw Error('No recognized IC specs found. Include values like "SKY130 Miller OTA 65 dB 40 MHz 60 deg 3 pF 300 uW".');
@@ -263,7 +265,7 @@ function icAiBrief(s){
     '- **OTA ('+s.ota.topo+')**: W1/L1='+s.ota.w1+'/'+s.ota.l1+' µm, W2/L2='+s.ota.w2+'/'+s.ota.l2+' µm, Itail='+s.ota.itail+' µA, I2='+s.ota.i2+' µA, CC='+s.ota.cc+' pF, RZ='+s.ota.rz+' kΩ, CL='+s.ota.cl+' pF',
     '- **45-Corner PVT Margins**:',
     ...icMarginRows(s,rep).map(r=>'  - '+r[0]+': target '+r[1]+', nominal '+r[2]+', worst '+r[3]+' (margin '+r[4]+' at '+r[5]+')'),
-    '- **Monte Carlo ('+s.corners.trials+' trials, '+s.corners.variation+')**: PM yield '+icFmt(mc.pmYield)+'%, joint 5-spec yield '+icFmt(mc.joint)+'%',
+    '- **Monte Carlo ('+s.corners.trials+' trials, '+s.corners.variation+')**: PM yield '+icFmt(mc.pmYield)+'%, joint yield on all corner specs '+icFmt(mc.joint)+'%',
     ...fixes.map(f=>'- Candidate: '+f.label+' '+f.from+' → '+f.to+' '+f.pUnit+' · '+f.failures+' OTA requirements below target'),
     ...(tr?['- **Imported Trace ('+tr.stage+' · '+tr.name+')**: '+(tr.unity?'UGF '+icFmt(tr.unity/1e6)+' MHz':'')+(tr.pm!=null?' · PM '+icFmt(tr.pm)+'°':'')+(tr.noiseVrms!=null?' · Noise '+icFmt(tr.noiseVrms*1e6)+' µVrms':'')]:[]),
     '','```json',JSON.stringify({node:s.node,deviceModel:s.deviceModel,ota:s.ota,corners:s.corners},null,2),'```',''].join('\n');
@@ -303,12 +305,12 @@ function icMarginPanel(box,s,rep){
   const undo=icCandidateUndo.get(s);
   const canUndo=undo&&JSON.stringify(s.ota)===undo.applied;
   const fixHtml=base.some(m=>m.margin<0)?'<h4>OTA change candidates</h4>'+
-    (fixes.length?fixes.map((f,i)=>'<details><summary>'+esc(f.label+' '+f.from+' → '+f.to+' '+f.pUnit+' · '+(5-f.failures)+'/5 targets met')+'</summary>'+
+    (fixes.length?fixes.map((f,i)=>'<details><summary>'+esc(f.label+' '+f.from+' → '+f.to+' '+f.pUnit+' · '+(f.margins.length-f.failures)+'/'+f.margins.length+' targets met')+'</summary>'+
       icTable(['Spec','Target','Current worst','Proposed worst','Proposed margin','Limiting case'],f.margins.map((m,j)=>[
         m.label,current[j][1],current[j][3],icFmt(m.worst.r[m.key])+' '+m.unit,icFmt(m.margin)+' '+m.unit,icCondition(m.worst.c)]))+
       '<button data-fix="'+i+'">Apply candidate</button></details>').join(''):
       '<p>The tested single-parameter changes found no improvement that preserves every passing target.</p>'):'';
-  const statuses=rep.checks.filter((_,i)=>[0,1,2,5,6].includes(i));
+  const statuses=base.map(m=>rep.checks.find(c=>c.key===m.key));
   const badges=statuses.map(c=>({pass:'Pass',warn:'Marginal',fail:'Fail'}[c.status]));
   const cards=current.map((row,i)=>'<div><strong>'+esc(row[0])+'</strong> <span class="pb-status '+statuses[i].status+'">'+badges[i]+'</span>'+
     '<span>Worst '+esc(row[3])+' · '+esc(row[1])+' target</span><span>Margin '+esc(row[4])+' · '+esc(row[5])+'</span></div>').join('');
@@ -407,8 +409,8 @@ function icBindTrials(box,s,rows){
     obj[key]=el.valueAsNumber; redraw();
   });
   ui('icVariation').onchange=e=>{s.corners.variation=e.target.value;redraw();};
-  ui('icCsv').onclick=()=>downloadText('ota-pvt.csv',['process,VDD_V,temp_C,load_pF,gain_dB,GBW_MHz,PM_deg,power_uW,headroom_V,meets_targets',
-    ...rows.map(({cn,ota})=>[cn.name,cn.vdd,cn.temp,s.ota.cl,ota.gainDb,ota.gbwMhz,ota.pmDeg,ota.powerUw,ota.headMargin,
+  ui('icCsv').onclick=()=>downloadText('ota-pvt.csv',['process,VDD_V,temp_C,load_pF,gain_dB,GBW_MHz,PM_deg,power_uW,headroom_V,swing_V,meets_targets',
+    ...rows.map(({cn,ota})=>[cn.name,cn.vdd,cn.temp,s.ota.cl,ota.gainDb,ota.gbwMhz,ota.pmDeg,ota.powerUw,ota.headMargin,ota.swingV,
       icSpecs(s).every(([,k,t,,d=1])=>d*(ota[k]-t)>=0)].join(','))].join('\n'),'text/csv');
 }
 function icRunMonteCarlo(s){
@@ -500,7 +502,7 @@ function icOptimizer(box,s){
   ui('icOtaAuto').disabled=s.ota.topo==='folded';
   ui('icOptimize').onclick=()=>{
     const {ota,gap}=icOptimize(s), target={...s,ota};
-    ui('icCandidate').innerHTML='<p>'+(gap?'Closest candidate misses a target by '+icFmt(100*gap)+'%.':'All five estimated targets met.')+'</p>'+
+    ui('icCandidate').innerHTML='<p>'+(gap?'Closest candidate misses a target by '+icFmt(100*gap)+'%.':'All estimated targets met.')+'</p>'+
       icTable(['Parameter','Current','Candidate'],[['w1','W1 µm'],['l1','L1 µm'],['w2','W2 µm'],['l2','L2 µm'],['itail','Tail µA'],['i2','I2 µA'],['cc','CC pF'],['rz','RZ kΩ']].map(([k,label])=>[label,s.ota[k],ota[k]]))+
       icTable(['Spec','Target','Nominal','Worst','Margin','Limiting case'],icMarginRows(target,icCheckAll(target)).map(r=>r.slice(0,6)))+
       '<button id="icApplyCandidate">Pin current design &amp; apply</button>';
@@ -663,6 +665,19 @@ function icMeasuredPower(log){
   const val=Number(log.match(/^power_uw\s*=\s*(\S+)/mi)?.[1]);
   return Number.isFinite(val)&&val>=0?val:null;
 }
+// Output range between the points where the DC gain is 20 dB below its value at mid-supply.
+// The log holds both edges; a missing edge leaves the result unknown.
+function icMeasuredSwing(log){
+  const [lo,hi]=['low','high'].map(k=>parseFloat(log.match(RegExp('^swing_'+k+'\\s*=\\s*(\\S+)','mi'))?.[1]));
+  return Number.isFinite(hi-lo)&&hi>=lo?hi-lo:null;
+}
+// Vsw sits inside the DC loop, so it moves the output while the loop finds the input that holds it there.
+function icSwingProbe(s){
+  const half=s.values.vdd/2;
+  return ['dc Vsw '+(-half)+' '+half+' '+s.values.vdd/200,'let swing_gain = db(abs(deriv(v(out))/deriv(v(inp)-v(inn))))',
+    'meas dc swing_mid find swing_gain at=0','let swing_drop = swing_gain - swing_mid + 20',
+    'meas dc swing_low find v(out) when swing_drop=0 rise=last to=0','meas dc swing_high find v(out) when swing_drop=0 fall=1 from=0'];
+}
 function icSpiceNetlist(s,circuit){
   const deck=icReferenceDeck(s,circuit);
   const output={ota:'v(out)',pair:'v(out2)',mos:'i(vd)',mirror:'i(vd)',wire:'v(out)'}[circuit];
@@ -679,9 +694,9 @@ function icLoopProbe(s){ return ['folded','telescopic','telescope'].includes(s.o
 // The 1 GH choke stays far above a cascode output resistance even at 10 Hz.
 function icOtaStbDeck(s){
   const base=icReferenceDeck(s,'ota'), s1=['folded','telescopic','telescope'].includes(s.ota.topo);
-  const fb=s1?'Vref inp vcm dc 0\nLfb out inn 1e9\nCinj inn acsrc 1e6\nVac acsrc 0 ac 1':'Vref inn vcm dc 0\nLfb out inp 1e9\nCinj inp acsrc 1e6\nVac acsrc 0 ac 1';
+  const fb=s1?'Vref inp vcm dc 0\nVsw out fb dc 0\nLfb fb inn 1e9\nCinj inn acsrc 1e6\nVac acsrc 0 ac 1':'Vref inn vcm dc 0\nVsw out fb dc 0\nLfb fb inp 1e9\nCinj inp acsrc 1e6\nVac acsrc 0 ac 1';
   return '* Closed-loop DC-feedback AC stability (STB) testbench\n'+
-    base.replace(/^Vin .*\nVref .*$/m,fb).replace(/\.end\s*$/,'.control\nset wr_singlescale\nset wr_vecnames\nop\n'+icOpCommands(base).join('\n')+'\nac dec 20 10 1g\nlet loop_t = '+icLoopProbe(s)+'\nlet gain_db = db(loop_t)\nlet phase_deg = 180/pi*ph(loop_t)\nwrdata ic-stb.txt gain_db phase_deg\nquit\n.endc\n.end\n');
+    base.replace(/^Vin .*\nVref .*$/m,fb).replace(/\.end\s*$/,'.control\nset wr_singlescale\nset wr_vecnames\nop\n'+icOpCommands(base).join('\n')+'\nac dec 20 10 1g\nlet loop_t = '+icLoopProbe(s)+'\nlet gain_db = db(loop_t)\nlet phase_deg = 180/pi*ph(loop_t)\nwrdata ic-stb.txt gain_db phase_deg\n'+icSwingProbe(s).join('\n')+'\nquit\n.endc\n.end\n');
 }
 // The same unity-gain loop gives the output noise that the estimate and the noise target refer to.
 function icOtaStepDeck(s){
@@ -691,7 +706,7 @@ function icOtaStepDeck(s){
     base.replace(/^Vin .*\nVref .*$/m,stim).replace(/\.end\s*$/,'.control\nset wr_singlescale\nset wr_vecnames\ntran 100p 200n\nlet v_in = v('+(s1?'inp':'inn')+')\nlet v_out = v(out)\nwrdata ic-step.txt v_in v_out\nnoise v(out) Vin dec 20 '+Math.max(1,s.ekv?.fmin||10)+' 10g\nsetplot noise1\nlet unity_noise = onoise_spectrum\nwrdata ic-noise.txt unity_noise\nquit\n.endc\n.end\n');
 }
 // What a corner sweep measures: row field -> [spec key, label, unit, sign of a better value].
-const icPvtMetrics={gain:['gainDb','DC gain','dB',1],ugf:['gbwMhz','UGF','MHz',1],pm:['pmDeg','Phase margin','°',1],power:['powerUw','Power','µW',-1]};
+const icPvtMetrics={gain:['gainDb','DC gain','dB',1],ugf:['gbwMhz','UGF','MHz',1],pm:['pmDeg','Phase margin','°',1],power:['powerUw','Power','µW',-1],swing:['swingV','Output swing','V',1]};
 function icPvtWorst(rows,key){
   const sign=icPvtMetrics[key][3],seen=rows.filter(r=>Number.isFinite(r[key]));
   return seen.length?seen.reduce((a,b)=>sign*b[key]<sign*a[key]?b:a):null;
@@ -708,11 +723,11 @@ function icPvtSpiceTb(s,circuit='ota'){
     circuit==='pair'?['ac dec 10 10 1g','meas ac dc_gain max vdb(out2)','meas ac ugf when vdb(out2)=0 fall=1']:
     circuit==='wire'?['tran 1p 1n']:['dc Vd 0 {VDD} 0.1'];
   const cases=icCornerList(s).map(cn=>{
-    const x=deck(icApplyCorner(s,cn));
+    const at=icApplyCorner(s,cn),x=deck(at);
     return ['* '+cn.name+' '+cn.vdd+' V '+cn.temp+' C',
       ...[...x.matchAll(/^\.model (\w+) \w+ \(level=1 vto=(\S+) kp=(\S+).*/gm)].filter(m=>x.includes(' '+m[1]+' w=')).flatMap(m=>['altermod '+m[1]+' vto='+m[2],'altermod '+m[1]+' kp='+m[3],...(m[0].includes('tnom=')?['altermod '+m[1]+' tnom='+cn.temp]:[])]),
       ...[...x.matchAll(/^(V\w+) \S+ \S+ ([\d.]+|\{VDD\})$/gm)].map(m=>'alter '+m[1]+' = '+m[2]),
-      'set temp = '+cn.temp,'op',...measure,
+      'set temp = '+cn.temp,'op',...measure,...(ota?icSwingProbe(at):[]),
       'echo "PVT '+cn.name+' VDD='+cn.vdd+' TEMP='+cn.temp+' DESIGN='+fp+'"','destroy all'].join('\n').replaceAll('{VDD}',cn.vdd);
   });
   return '* '+cases.length+'-Corner PVT Sweep ('+circuit+') · DESIGN-FINGERPRINT: '+fp+' · aging ΔVth='+(c.ageVth||0)+'mV Δμ='+(c.ageMu||0)+'%\n'+
@@ -878,6 +893,7 @@ function icBindRun(s,btn,status,done){
         if(kind==='stb'){
           data.op=icParseOp(result.log);
           data.power=icMeasuredPower(result.log);
+          data.swing=icMeasuredSwing(result.log);
         }
       }
       icStoreRun(s,data);
@@ -978,18 +994,20 @@ function icSignoffBundleSh(s){
     'echo "Simulations finished. Review results. Import ic-ac.txt, ic-stb.txt, ic-step.txt, ic-noise.txt, ota-stb.log and ota-pvt.log into Results."',''].join('\n');
 }
 function icParsePvt(text){
-  const rows=[]; let cur={};
+  const rows=[]; let cur={},low=NaN,high=NaN;
   for(const line of text.split(/\r?\n/)){
-    const m=line.match(/^\s*(dc_gain|ugf|phase_ugf|power_uw)\s*=\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)/i);
+    const m=line.match(/^\s*(dc_gain|ugf|phase_ugf|power_uw|swing_low|swing_high)\s*=\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)/i);
     if(m){
       const k=m[1].toLowerCase(), v=+m[2];
       if(k==='dc_gain') cur.gain=v;
       else if(k==='ugf') cur.ugf=v/1e6;
       else if(k==='power_uw') cur.power=v;
+      else if(k==='swing_low') low=v;
+      else if(k==='swing_high') high=v;
       else{ const pm=((180+v)%360+360)%360; cur.pm=pm>180?pm-360:pm; }
     }
     const p=line.match(/^PVT\s+(\S+)\s+VDD=([+-]?[\d.eE+-]+)\s+TEMP=([+-]?[\d.eE+-]+)(?:\s+DESIGN=([0-9a-f]+))?/);
-    if(p){ rows.push({corner:p[1],vdd:+p[2],temp:+p[3],gain:null,ugf:null,pm:null,power:null,...cur,...(p[4]?{fp:p[4]}:{})}); cur={}; }
+    if(p){ rows.push({corner:p[1],vdd:+p[2],temp:+p[3],gain:null,ugf:null,pm:null,power:null,swing:high>=low?high-low:null,...cur,...(p[4]?{fp:p[4]}:{})}); cur={}; low=high=NaN; }
   }
   if(!rows.length) throw Error('No PVT records found. Export Multi-corner PVT (.cir) and run ngspice -b pvt.cir > pvt.log.');
   return rows;
@@ -1154,7 +1172,7 @@ function icOtaDesk(box,s,bode){
       div.querySelectorAll('tbody tr').forEach((tr,i)=>tr.firstElementChild.innerHTML=pick(all[i].name));
     }else if(t){
       const g=t.head.indexOf('gain_db');
-      const val={gainDb:g>0?t.rows[0][g]:null,pmDeg:t.pm,gbwMhz:t.unity?t.unity/1e6:null,powerUw:run.power};
+      const val={gainDb:g>0?t.rows[0][g]:null,pmDeg:t.pm,gbwMhz:t.unity?t.unity/1e6:null,powerUw:run.power,swingV:run.swing};
       const margin=icSpecs(s).filter(a=>val[a[1]]!=null).map(([label,k,target,u,dir=1])=>{
         const diff=dir*(val[k]-target);
         return label+' '+icFmt(val[k])+' '+u+' ('+(diff>=0?'+':'')+icFmt(diff)+')';
@@ -1315,6 +1333,7 @@ function icResultPanel(box,s){
         cmpRows.push(['DC Gain',icFmt(ev.gainDb)+' dB',icFmt(g0)+' dB',icFmt(g0-ev.gainDb)+' dB']);
         cmpRows.push(['Unity-Gain BW',icFmt(ev.gbwMhz)+' MHz',t.unity?icFmt(t.unity/1e6)+' MHz':'No crossing',t.unity?icFmt(t.unity/1e6-ev.gbwMhz)+' MHz':'—']);
         cmpRows.push(['Phase Margin',icFmt(ev.pmDeg)+'°',t.pm===null?'—':icFmt(t.pm)+'°',t.pm===null?'—':icFmt(t.pm-ev.pmDeg)+'°']);
+        if(store.swing!=null) cmpRows.push(['Output swing',icFmt(ev.swingV)+' V',icFmt(store.swing)+' V',icFmt(store.swing-ev.swingV)+' V']);
       }
       if(t.noiseVrms!=null) cmpRows.push(['Integrated noise (unity gain)',icFmt(ev.noiseUv)+' µVrms',icFmt(t.noiseVrms*1e6)+' µVrms',icFmt(t.noiseVrms*1e6-ev.noiseUv)+' µVrms']);
       if(t.stepMetrics){
@@ -1395,10 +1414,10 @@ function icResultPanel(box,s){
         if(key==='Wave'){
           delete store.sources.trace;
           delete store.stb;delete store.step;delete store.noise;
-          if(!store.sources.Op){delete store.op;delete store.power;}
+          if(!store.sources.Op){delete store.op;delete store.power;delete store.swing;}
           delete store.sources.stb;delete store.sources.step;
         }
-        if(key==='Op'){store.power=icMeasuredPower(text);}
+        if(key==='Op'){store.power=icMeasuredPower(text);store.swing=icMeasuredSwing(text);}
         store.sources[key]={name:f.name,stage:ui('icStage').value,time:new Date().toISOString(),version:text.match(/ngspice(?:[- ]v?)([0-9][\w.-]*)/i)?.[1],sha256:hash&&Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('')};
         icStoreRun(s,store);
         ui('icResultInfo').innerHTML=icRunInfo(s);bind();

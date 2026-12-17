@@ -269,6 +269,7 @@ const projectFiles=(()=>{
     otaUgf:['ic','ota','OTA worst-case UGF','MHz','gbwMhz','ugf'],
     otaPm:['ic','ota','OTA worst-case phase margin','°','pmDeg','pm'],
     otaPower:['ic','ota','OTA worst-case power','µW','powerUw','power'],
+    otaSwing:['ic','ota','OTA worst-case output swing','V','swingV','swing'],
     cpuClock:['cpu','dashboard','CPU clock limit','MHz',m=>m.cpu?.fmaxMhz],
     cpuPower:['cpu','dashboard','CPU power','mW',m=>m.cpu?.totalMw],
     cpuArea:['cpu','dashboard','CPU area','mm²',m=>m.cpu?.totalAreaMm2],
@@ -481,7 +482,7 @@ const projectFiles=(()=>{
       rows.push(['PVT worst '+label,pvt.status,icFmt(worst[key])+' '+unit+' · '+icCondition({...worst,name:worst.corner})]);
     }
     return icTable(['Simulation evidence','Status','Coverage, result or provenance'],rows.concat(pvt.runs))+
-      '<p>Imported PVT logs are associated with the configuration at import. Supported PVT measurements are DC gain, unity-gain frequency, phase margin and power.</p>';
+      '<p>Imported PVT logs are associated with the configuration at import. Supported PVT measurements are DC gain, unity-gain frequency, phase margin, power and output swing.</p>';
   }
   function verificationTable(checks,links=false,offset=0){
     const rows=checks.map(({tab,task,name,calc,target,status,basis},i)=>{

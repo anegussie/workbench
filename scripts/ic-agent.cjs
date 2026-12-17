@@ -83,12 +83,12 @@ function measureOta(ctx, run, state) {
   });
   const missingDevices=margins.filter(d=>d.mv==null).map(d=>d.name);
   return {gainDb:stb?.rows[0][1]??null,gbwMhz:stb?.unity?stb.unity/1e6:null,pmDeg:stb?.pm??null,
-    powerUw:ctx.icMeasuredPower(run.log),minSatMv:missingDevices.length?null:Math.min(...margins.map(d=>d.mv)),
+    powerUw:ctx.icMeasuredPower(run.log),swingV:ctx.icMeasuredSwing(run.log),minSatMv:missingDevices.length?null:Math.min(...margins.map(d=>d.mv)),
     triodeDevices:margins.filter(d=>d.mv!=null&&d.mv<0).map(d=>d.name),missingDevices,devices,provenance:run.provenance};
 }
 
 function checkOta(sim, o) {
-  const checks=[['gainDb',o.targetGain],['gbwMhz',o.targetGbw],['pmDeg',o.targetPm],['powerUw',o.targetPower],['minSatMv',0]];
+  const checks=[['gainDb',o.targetGain],['gbwMhz',o.targetGbw],['pmDeg',o.targetPm],['powerUw',o.targetPower],['swingV',o.targetSwing],['minSatMv',0]];
   const missing=checks.filter(([k])=>!Number.isFinite(sim[k])).map(([k])=>k);
   const failed=checks.filter(([k,v])=>Number.isFinite(sim[k])&&(k==='powerUw'?sim[k]>v:sim[k]<v)).map(([k])=>k);
   return {pass:!missing.length&&!failed.length,missing,failed};
@@ -134,7 +134,7 @@ function closedLoopDesign(opts = {}) {
         slewVus:step?.stepMetrics?.slewVus??null,overshootPct:step?.stepMetrics?.overshootPct??null,
         settleNs:step?.stepMetrics?.settleNs??null};
       const {pass,missing,failed} = checkOta(sim,s.ota);
-      history.push({ iter, ota: { ...s.ota }, analytical: { gainDb: an.gainDb, gbwMhz: an.gbwMhz, pmDeg: an.pmDeg, powerUw: an.powerUw }, simulated: sim, pass, missing, failed });
+      history.push({ iter, ota: { ...s.ota }, analytical: { gainDb: an.gainDb, gbwMhz: an.gbwMhz, pmDeg: an.pmDeg, powerUw: an.powerUw, swingV: an.swingV }, simulated: sim, pass, missing, failed });
       if (pass) { converged = true; break; }
       if (iter===maxIter || missing.length) break;
 

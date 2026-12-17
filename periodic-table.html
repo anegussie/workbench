@@ -817,12 +817,13 @@ body:has(#cpu-view:not([style*="display: none"]) .dg-studio){overflow:hidden}
 .sch-hint{position:absolute;right:10px;bottom:7px;font-size:11px;color:#94a3b8;pointer-events:none;background:rgba(11,18,25,.75);padding:2px 7px;border-radius:4px}
 .sch-stage.light .sch-hint{color:#475569;background:rgba(248,250,252,.85)}
 .sch-row-hi{background:rgba(56,189,248,.16) !important;outline:1px solid #38bdf8}
-.sch-specs{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));gap:8px;margin-top:10px}
-@media(max-width:1250px){.sch-specs{grid-template-columns:repeat(auto-fit,minmax(138px,1fr))}}
-.sch-spec{display:flex;flex-direction:column;align-items:flex-start;gap:3px;padding:8px 10px;text-align:left;white-space:normal;background:var(--bg);border:var(--edge);border-radius:8px;font-variant-numeric:tabular-nums}
+.sch-specs{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));gap:6px;margin-top:10px}
+@media(max-width:1330px){.sch-specs{grid-template-columns:repeat(auto-fit,minmax(138px,1fr))}}
+.sch-spec{display:flex;flex-direction:column;align-items:flex-start;gap:3px;padding:8px 7px;text-align:left;white-space:normal;background:var(--bg);border:var(--edge);border-radius:8px;font-variant-numeric:tabular-nums}
 .sch-spec :is(small,span){color:var(--muted);font-size:11.5px;line-height:1.35}
 .sch-spec small{min-height:2.7em}
 .sch-spec strong{color:var(--text);font-size:15px}
+@media(min-width:1331px) and (max-width:1420px){.sch-spec strong{font-size:13px}}
 .sch-spec .pb-badge{margin:auto -4px 0;padding:2px 5px;gap:3px;font-size:10.5px}
 .sch-spec .pb-badge.pass{color:#56d364}.sch-spec .pb-badge.warn{color:#e3b341}.sch-spec .pb-badge:is(.fail,.invalid){color:#ff7b72}
 .sch-spec:is([data-status=fail],[data-status=invalid]){border-color:#da3633!important}
@@ -10331,7 +10332,7 @@ function icDefaultEkv(){ return {n:1.35,ecrit:6.0,avt:4.0,abeta:1.5,gamma:0.67,k
 function icDefaultCorners(){ return {active:'TT',vddTol:10,tMin:-40,tMax:125,dvth:0.06,muScale:0.15,trials:200,seed:4242,goal:95,variation:'both',ageVth:0,ageMu:0}; }
 // Designs saved before the noise limit was stored were judged against 100 µVrms, so they keep it.
 function icSavedOta(s){ return {...icDefaultOta(),targetNoise:100,...s.ota}; }
-function icDefaultOta(){ return {topo:'miller',itail:100,i2:120,w1:20,l1:0.5,w2:40,l2:0.5,cl:2.0,cc:0.8,rz:1.2,targetGbw:50,targetPm:60,targetGain:60,targetPower:500,targetOffset:5,targetNoise:150,targetHead:0.05,parasitics:false}; }
+function icDefaultOta(){ return {topo:'miller',itail:100,i2:120,w1:20,l1:0.5,w2:40,l2:0.5,cl:2.0,cc:0.8,rz:1.2,targetGbw:50,targetPm:60,targetGain:60,targetPower:500,targetOffset:5,targetNoise:150,targetHead:0.05,targetSwing:0.5,parasitics:false}; }
 function icDefaultEm(){ return {jmax:[1.0,1.0,1.5,1.5,3.0],ccFactor:0.15,miller:1.5,repR:250,repCin:8,ocvPct:5}; }
 function icDefaultLdo(){ return {vin:1.8,vout:1.2,iload:50,iq:40,cout:2.2,esr:150,rpass:2.0,eaGainDb:55,eaPoleKhz:200,vbe0:680,vbeTc:-2.0,nRatio:8,r2r1:11.1,eaVosMv:1.5}; }
 function icDefaultPll(){ return {fref:25,ndiv:80,icp:100,kvco:120,fbw:500,pmTgt:55,vcoPn:-115,bits:12,csamp:2.0,ron:150,tsampNs:15,capMatchPct:0.1}; }
@@ -10360,7 +10361,7 @@ const icBlocks = {
 const icOtaLimits = {
   gainDb:['OTA open-loop gain','dB',1,'targetGain'], gbwMhz:['OTA unity-gain BW','MHz',1,'targetGbw'], pmDeg:['OTA phase margin','°',1,'targetPm'],
   sigVos3Mv:['Input-referred offset (3σ)','mV',-1,'targetOffset'], noiseUv:['Integrated noise (RMS)','µVrms',-1,'targetNoise'],
-  powerUw:['Quiescent power','µW',-1,'targetPower'], headMargin:['Saturation headroom','V',1,'targetHead']
+  powerUw:['Quiescent power','µW',-1,'targetPower'], headMargin:['Saturation headroom','V',1,'targetHead'], swingV:['Output swing','V',1,'targetSwing']
 };
 function icBlockKind(s){ return Object.hasOwn(icBlocks,s.block) ? s.block : 'ota'; }
 function icLimits(s,kind=icBlockKind(s)){
@@ -10572,6 +10573,15 @@ function icOtaBias(s,type,id,g){
 function icOtaLift(s,type,id,g){ const n=s.nominal||s; return +(icOtaBias({...n,ota:s.ota,values:{...n.values,temp:s.values.temp}},type,id,g).sat+0.06).toFixed(3); }
 // Width of M6, the transistor that supplies I2 in a Miller OTA: length L2 at the current density of the pair.
 function icOtaSinkWidth(o){ return +(2*o.w1/o.l1*o.l2*o.i2/o.itail).toPrecision(6); }
+// Output range in which the transistors at the output stay saturated. In the simulated check that is where the
+// DC gain has fallen 20 dB below its mid-supply value.
+function icOtaSwing(s){
+  const o = s.ota, vdd = s.values.vdd, half = o.itail/2, input = icOtaBias(s,'n',half,1);
+  if(o.topo==='miller') return [input.sat,vdd-icOtaBias(s,'p',o.i2,2).sat];
+  if(o.topo==='folded') return [icOtaLift(s,'n',o.i2,1)+icOtaBias(s,'n',o.i2,1).sat,vdd-icOtaLift(s,'p',o.i2+half,2)-icOtaBias(s,'p',o.i2,2).sat];
+  const tail = (vdd/2-input.gs)/(1+(icNodePresets[s.node]?.body||0));
+  return [tail+icOtaLift(s,'n',half,1)+input.sat,vdd-icOtaLift(s,'p',half,2)-icOtaBias(s,'p',half,2).sat];
+}
 function icOtaHeadroom(s){
   const o = s.ota, vdd = s.values.vdd, half = o.itail/2, mid = vdd/2, fold = o.topo==='folded', body = icNodePresets[s.node]?.body||0;
   const dev = (type,id,g) => icOtaBias(s,type,id,g);
@@ -10712,8 +10722,8 @@ function icEvaluateOta(s){
   }));
   // The channel charge terms hold up to crossover only; far above it they would add bandwidth that is not there.
   const noise = () => icOtaNoise(s,gbp,{...poles,fq1Mhz:Infinity,fq2Mhz:Infinity,fqmMhz:Infinity},pairs,stage2);
-  const [headMargin,headAt] = icOtaHeadroom(s);
-  return {av0,gainDb,gbwMhz,fp1Khz,...poles,pmDeg,srVus,powerUw,gm1,ro1,routK,sigVos3Mv:3*sigVosMv,get noiseUv(){ return noise(); },headMargin,headAt}; // noise is integrated only when read
+  const [headMargin,headAt] = icOtaHeadroom(s), [swingLo,swingHi] = icOtaSwing(s);
+  return {av0,gainDb,gbwMhz,fp1Khz,...poles,pmDeg,srVus,powerUw,gm1,ro1,routK,sigVos3Mv:3*sigVosMv,get noiseUv(){ return noise(); },headMargin,headAt,swingLo,swingHi,swingV:swingHi-swingLo}; // noise is integrated only when read
 }
 function icEvaluateNoiseMismatch(s){
   const p = s.values, ek = s.ekv;
@@ -10765,6 +10775,7 @@ function icCheckAll(s){
   const worstPm = otaCorners.reduce((a,b)=>b.r.pmDeg<a.r.pmDeg?b:a);
   const worstPwr = otaCorners.reduce((a,b)=>b.r.powerUw>a.r.powerUw?b:a);
   const worstHead = otaCorners.reduce((a,b)=>b.r.headMargin<a.r.headMargin?b:a);
+  const worstSwing = otaCorners.reduce((a,b)=>b.r.swingV<a.r.swingV?b:a);
   const nomOta = otaCorners[0].r;
   const emEv = icEvaluateEm(s);
   const checks = [];
@@ -10796,6 +10807,9 @@ function icCheckAll(s){
     worstPwr.r.powerUw>o.targetPower?'fail':worstPwr.r.powerUw>o.targetPower*0.85?'warn':'pass','ota','Reduce Itail or stage-2 bias current',spec('powerUw',worstPwr,o.targetPower,'µW',-1));
   mk('Saturation headroom',icCondition(worstHead.c),icFmt(worstHead.r.headMargin)+' V','≥ '+o.targetHead+' V',
     worstHead.r.headMargin<o.targetHead?'fail':worstHead.r.headMargin<o.targetHead+0.03?'warn':'pass','corners',worstHead.r.headAt+' has the least room. Widen devices or lower currents',spec('headMargin',worstHead,o.targetHead,'V'));
+  mk('Output swing',icCondition(worstSwing.c),icFmt(worstSwing.r.swingV)+' V','≥ '+o.targetSwing+' V',
+    worstSwing.r.swingV<o.targetSwing?'fail':worstSwing.r.swingV<o.targetSwing*1.1?'warn':'pass','corners',
+    'Output can move from '+icFmt(worstSwing.r.swingLo)+' to '+icFmt(worstSwing.r.swingHi)+' V. '+(o.topo==='miller'?'Widen devices or lower currents':'Widen devices, lower currents or switch to Miller'),spec('swingV',worstSwing,o.targetSwing,'V'));
   }
   mk('Interconnect EM (M'+s.layer+')',s.values.temp+'°C',icFmt(emEv.jDc)+' mA/µm','≤ '+icFmt(emEv.jLim)+' mA/µm',
     emEv.jDc>emEv.jLim?'fail':emEv.jDc>emEv.jLim*0.85?'warn':'pass','em','Widen M'+s.layer+' to ≥ '+icFmt(emEv.minWidthEm)+' µm or move up a metal layer');
@@ -12532,12 +12546,12 @@ function schLab(box,modelKey,back){
 
 // Spec strip above a schematic. Selecting a card shows where that spec lives in the circuit.
 function schSpecStrip(specs){
-  // Seven cards fit one row; longer lists split into two even rows.
-  const cols=specs.length>7?Math.ceil(specs.length/2):Math.max(4,specs.length);
+  // Eight cards fit one row; longer lists split into two even rows.
+  const cols=specs.length>8?Math.ceil(specs.length/2):Math.max(4,specs.length);
   return '<div class="sch-specs" style="--cols:'+cols+'" role="group" aria-label="Spec margins">'+specs.map((c,i)=>
     '<button type="button" class="sch-spec" data-sch-spec="'+i+'" data-status="'+c.status+'" aria-pressed="false">'+
     '<small>'+esc(c.name)+'</small><strong>'+esc(c.calc)+'</strong><span>'+esc(c.target)+'</span>'+
-    (c.margin==null?'':'<span>Margin '+schMargin(c)+'</span>')+(c.sim?'<span>Sim '+c.sim.scope+' '+icFmt(c.sim.value)+(c.unit==='°'?'':' ')+esc(c.unit)+'</span>':'')+schBadge(c)+'</button>').join('')+
+    (c.margin==null?'':'<span title="Margin to the limit">Δ '+schMargin(c)+'</span>')+(c.sim?'<span>Sim '+c.sim.scope+' '+icFmt(c.sim.value)+(c.unit==='°'?'':' ')+esc(c.unit)+'</span>':'')+schBadge(c)+'</button>').join('')+
     '</div><p class="sch-limit-note" data-sch-note role="status"></p>';
 }
 function schMargin(c){
