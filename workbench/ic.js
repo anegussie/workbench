@@ -710,7 +710,7 @@ function icPvtSpiceTb(s,circuit='ota'){
   const cases=icCornerList(s).map(cn=>{
     const x=deck(icApplyCorner(s,cn));
     return ['* '+cn.name+' '+cn.vdd+' V '+cn.temp+' C',
-      ...[...x.matchAll(/^\.model (\w+) \w+ \(level=1 vto=(\S+) kp=(\S+)/gm)].filter(m=>x.includes(' '+m[1]+' w=')).flatMap(m=>['altermod '+m[1]+' vto='+m[2],'altermod '+m[1]+' kp='+m[3]]),
+      ...[...x.matchAll(/^\.model (\w+) \w+ \(level=1 vto=(\S+) kp=(\S+).*/gm)].filter(m=>x.includes(' '+m[1]+' w=')).flatMap(m=>['altermod '+m[1]+' vto='+m[2],'altermod '+m[1]+' kp='+m[3],...(m[0].includes('tnom=')?['altermod '+m[1]+' tnom='+cn.temp]:[])]),
       ...[...x.matchAll(/^(V\w+) \S+ \S+ ([\d.]+|\{VDD\})$/gm)].map(m=>'alter '+m[1]+' = '+m[2]),
       'set temp = '+cn.temp,'op',...measure,
       'echo "PVT '+cn.name+' VDD='+cn.vdd+' TEMP='+cn.temp+' DESIGN='+fp+'"','destroy all'].join('\n').replaceAll('{VDD}',cn.vdd);

@@ -187,15 +187,19 @@ if command -v ngspice >/dev/null 2>&1; then
     // The estimates must describe the circuit that is drawn and exported. Rz moves the Miller
     // poles and zero, so it is swept from none to far past the useful range. Level 1 scales gm and ro by
     // 1 + lambda*VDS, which the estimates leave out: that is most of the gain and bandwidth allowance.
-    for (const topo of ["miller", "folded", "telescopic"]) for (const node of ["sky130", "gf180", "n65", "n28"]) for (const [l, l2] of [[0.5, 0.5], [1, 1], [0.3, 0.8]]) for (const rz of topo === "miller" ? [0, 1.1, 3, 6] : [1.1]) {
+    // The EKV estimate also counts channel charge delay, which level 1 does not have, so its phase margin reads lower.
+    let squeezed = 0;
+    for (const topo of ["miller", "folded", "telescopic"]) for (const node of ["sky130", "gf180", "n65", "n28"]) for (const deviceModel of ["sq", "ekv"]) for (const [l, l2] of [[0.5, 0.5], [1, 1], [0.3, 0.8]]) for (const rz of topo === "miller" ? [0, 1.1, 3, 6] : [1.1]) {
       const s = ctx.icSkyOtaPreset();
-      ctx.icApplyNode(s, node); Object.assign(s.ota, {topo, l1: l, l2, rz}); s.deviceModel = "sq";
+      ctx.icApplyNode(s, node); Object.assign(s.ota, {topo, l1: l, l2, rz}); s.deviceModel = deviceModel;
       const log = run(ctx.icOtaStbDeck(s)), tr = ctx.icParseTrace(fs.readFileSync(path.join(dir, "ic-stb.txt"), "utf8")), e = ctx.icEvaluateOta(s);
       const off = {gainDb: tr.rows[0][1] - e.gainDb, gbwPct: 100 * (tr.unity / 1e6 / e.gbwMhz - 1), pmDeg: tr.pm - e.pmDeg, powerPct: 100 * (ctx.icMeasuredPower(log) / e.powerUw - 1)};
       const triode = ctx.icParseOp(log).filter(d => Math.abs(d.vds) < Math.abs(d.vdsat)).map(d => d.name);
-      if (!(Math.abs(off.gainDb) < 6 && Math.abs(off.gbwPct) < 15 && Math.abs(off.pmDeg) < 6 && Math.abs(off.powerPct) < 6) || triode.length)
-        throw new Error([topo, node, l, l2, rz, JSON.stringify(off), "triode: " + triode].join(" "));
+      if (deviceModel === "ekv" && e.headMargin < 0) { squeezed++; continue; } // already reported as a headroom failure
+      if (!(Math.abs(off.gainDb) < 6 && Math.abs(off.gbwPct) < 15 && off.pmDeg > -6 && off.pmDeg < (deviceModel === "ekv" ? 15 : 6) && Math.abs(off.powerPct) < 6) || triode.length)
+        throw new Error([topo, node, deviceModel, l, l2, rz, JSON.stringify(off), "triode: " + triode].join(" "));
     }
+    if (squeezed > 12) throw new Error("too few designs left to compare: " + squeezed + " lack headroom");
     // Random sizes: any device the simulator finds out of saturation must already fail the headroom check.
     let seed = 7, starved = 0;
     const size = (a, b) => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return +(a * (b / a) ** ((seed + 0.5) / 2 ** 32)).toPrecision(3); };

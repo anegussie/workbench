@@ -9378,14 +9378,14 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
     check('a nominal run settles Simulate but not Verify', o.Simulate === '' && o.Verify === 'corners', JSON.stringify(o));
     await run({ pvt: 44, ugf: 80 });
     check('an incomplete sweep does not settle Verify', (await open()).Verify === 'corners');
-    check('the sweep deck alters supply, bias and both parameters of both models in every case', await page.evaluate(() => {
+    check('the sweep deck alters supply, bias and every model as a deck of that corner alone would', await page.evaluate(() => {
       const s = structuredClone(icState); s.ota.topo = 'folded';
       const cases = icPvtSpiceTb(s).split('.control\n')[1].split('destroy all').slice(0, 45), list = icCornerList(s);
       return cases.length === 45 && !/altermod \w+ \S+=\S+ \S+=/.test(cases.join('')) && cases.every((c, i) => {
         const v = icApplyCorner(s, list[i]).values, at = re => +c.match(re)?.[1], near = (a, b) => Math.abs(a - b) < 1e-3 * Math.abs(b);
         return near(at(/alter Vdd = (\S+)/), v.vdd) && near(at(/alter Vcm = (\S+)/), v.vdd / 2) && near(at(/alter Vddb = (\S+)/), v.vdd) &&
-          near(at(/altermod nch vto=(\S+)/), v.vtn) && near(at(/altermod nch kp=(\S+)/), v.kn * 1e-6) &&
-          near(at(/altermod pch vto=(\S+)/), -v.vtp) && near(at(/altermod pch kp=(\S+)/), v.kp * 1e-6) && +c.match(/set temp = (\S+)/)[1] === list[i].temp;
+          ['nch', 'nch1', 'pch', 'pch1'].every(m => ['vto', 'kp', 'tnom'].every(k =>
+            at(RegExp('altermod ' + m + ' ' + k + '=(\\S+)')) === +icReferenceDeck(icApplyCorner(s, list[i]), 'ota').match(RegExp('^\\.model ' + m + ' .*?\\b' + k + '=(\\S+)', 'm'))[1])) && +c.match(/set temp = (\S+)/)[1] === list[i].temp;
       });
     }));
     check('bandwidth and phase margin are read where the Bode curve crosses 0 dB', await page.evaluate(() => ['miller', 'folded', 'telescopic'].every(topo => [0, 1.1, 6].every(rz => {
@@ -9407,7 +9407,7 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
       return /^XM1 .* W=83\.3333 L=0\.5 m=3$/m.test(icPdkSpiceTb(s, 'ota')) && /^XM5 .* W=48 L=0\.5$/m.test(icPdkSpiceTb(s, 'ota')) && /W=83\.3333 nf=\d+ mult=3/.test(icXschemExport(s, 'ota', true));
     }));
     check('a design the optimizer calls clean passes every limit on the checklist', await page.evaluate(() =>
-      ['sky130', 'gf180'].every(node => ['miller', 'folded', 'telescopic'].every(topo => {
+      ['sky130', 'gf180', 'n65', 'n28'].every(node => ['miller', 'folded', 'telescopic'].every(topo => {
         const s = icSkyOtaPreset(); icApplyNode(s, node); Object.assign(s.ota, { topo, targetPower: 1000, targetGbw: 30 });
         const best = icOptimize(s), clean = icCheckAll({ ...s, ota: best.ota }).checks.filter(c => c.key).every(c => c.status !== 'fail');
         return (best.gap === 0) === clean;
@@ -9437,6 +9437,22 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
     check('a single PMOS uses the fitted PMOS flicker noise and mismatch', await page.evaluate(() => {
       const s = icSkyOtaPreset(), n = icEvaluateNoiseMismatch({ ...s, polarity: 'n' }), p = icEvaluateNoiseMismatch({ ...s, polarity: 'p' });
       return Math.abs(p.sv1fAt1 / n.sv1fAt1 - 0.55) < 1e-6 && Math.abs(p.sigVthMv / n.sigVthMv - 1.1) < 1e-6;
+    }));
+    check('65 nm and 28 nm sizing meets the estimated limits with realistic transconductance per current', await page.evaluate(() =>
+      ['65 nm Miller OTA 55 dB 80 MHz 60 deg 1 pF 300 uW', '28 nm Miller OTA 50 dB 100 MHz 60 deg 1 pF 250 uW'].every(spec => {
+        const s = icParseSpecPrompt(spec, icDefaults()).state, best = icOptimize(s), e = icEvaluateOta({ ...s, ota: best.ota });
+        const gmId = e.gm1 / (best.ota.itail / 2); // 1/V; weak inversion allows at most about 28
+        return s.deviceModel === 'ekv' && best.gap === 0 && gmId > 5 && gmId < 28;
+      })));
+    check('Level 1 decks carry the all-region bias of each device, and square-law decks the raw parameters', await page.evaluate(() => {
+      const s = icSkyOtaPreset(); s.ota.topo = 'folded';
+      const read = (x, m) => icReferenceDeck(x, 'ota').match(RegExp('^\\.model ' + m + ' \\w+ \\(level=1 vto=(\\S+) kp=(\\S+)', 'm')).slice(1).map(Number);
+      const fits = [['nch', 'n', s.ota.itail / 2, 1], ['nch1', 'n', s.ota.i2, 1], ['pch', 'p', s.ota.i2 + s.ota.itail / 2, 2], ['pch1', 'p', s.ota.i2, 2]].every(([m, type, id, g]) => {
+        const [vto, kp] = read(s, m), b = icOtaBias(s, type, id, g), sat = Math.sqrt(2 * id * 1e-6 * s.ota['l' + g] / (kp * s.ota['w' + g]));
+        return Math.abs(sat - b.sat) < 1e-4 && Math.abs(Math.abs(vto) + sat - b.gs) < 1e-4;
+      });
+      const raw = read({ ...s, deviceModel: 'sq' }, 'nch');
+      return fits && raw[0] === s.values.vtn && Math.abs(raw[1] * 1e6 / s.values.kn - 1) < 1e-3;
     }));
     check('a spec line sets the offset and noise limits', await page.evaluate(() => {
       const o = t => icParseSpecPrompt(t, icDefaults()).state.ota, a = o('SKY130 Folded OTA 60 dB 8 mV offset 120 uVrms noise'), b = o('OTA 50 dB offset under 7 mV, noise <= 90 µV'), d = o('OTA 50 dB');
