@@ -10573,7 +10573,7 @@ function icOtaLift(s,type,id,g){ const n=s.nominal||s; return +(icOtaBias({...n,
 function icOtaHeadroom(s){
   const o = s.ota, vdd = s.values.vdd, half = o.itail/2, mid = vdd/2, fold = o.topo==='folded', body = icNodePresets[s.node]?.body||0;
   const dev = (type,id,g) => icOtaBias(s,type,id,g);
-  const input = dev('n',half,1), tail = (mid-input.gs)/(1+body), rows = [['Itail',tail-0.1]]; // the tail transistor needs about 0.1 V
+  const input = dev('n',half,1), tail = (mid-input.gs)/(1+body), rows = [['Itail',tail-input.sat]]; // M0 runs at the current density of the pair
   if(o.topo==='miller'){
     const load = dev('p',half,1), out = dev('p',o.i2,2);
     rows.push(['M1',vdd-load.gs-tail-input.sat],['M2',vdd-out.gs-tail-input.sat],['M4',out.gs-load.sat],['M5',mid-out.sat]);
@@ -10821,14 +10821,19 @@ function icReferenceDeck(s,circuit){
     // Replica bias on its own supply, so it tracks every corner but is not counted as amplifier power.
     // Each cascode gate comes from a same-size device whose source is lifted to the VDS wanted behind the cascode.
     const pBias = (n,net,ua,lift) => 'Vs'+n+' vddb sb'+n+' '+lift+'\nIb'+n+' '+net+' 0 '+ua+'u\nMB'+n+' '+net+' '+net+' sb'+n+' vddb '+(folded?'pch1':'pch')+' w='+o.w2+'u l='+o.l2+'u\n';
-    if(o.topo==='telescopic'||o.topo==='telescope'){
+    // The tail M0 is two input devices in parallel. MB0 and MB5 copy it and the pair, so its gate voltage is set at the VDS it really gets.
+    // Vs0 is a level shift that puts the drain of MB5 near its gate, so MB5 stays saturated at any supply.
+    const tele = o.topo==='telescopic'||o.topo==='telescope', w0 = +(2*o.w1).toPrecision(6);
+    const tail = 'Ib0 vddb nb0 '+(tele?half:o.itail)+'u\nMB5 nb0 vcm ntr 0 nch w='+(tele?o.w1:w0)+'u l='+o.l1+'u\nVs0 nb0 ng0 '+Math.max(0,p.vdd/2-icOtaBias(s,'n',half,1).gs).toFixed(3)+'\nMB0 ntr ng0 0 0 nch w='+w0+'u l='+o.l1+'u\n'+
+      'M0 ntail ng0 0 0 nch w='+w0+'u l='+o.l1+'u\n';
+    if(tele){
       return hdr+'* Telescopic cascode OTA testbench\n'+
         'Vcm vcm 0 '+(p.vdd/2).toFixed(3)+'\nVin inp vcm dc 0 ac 1\nVref inn vcm dc 0\n'+
         'Vddb vddb 0 {VDD}\n'+
-        '* MB4 copies M1, so the cascode gate follows the tail node of the pair\n'+
+        '* The cascode gate follows ntr, the copy of the tail node\n'+
         'Ib3 vddb vbn '+half+'u\nMB3 vbn vbn sb3 0 nch w='+o.w1+'u l='+o.l1+'u\nVs3 sb3 ntr '+icOtaLift(s,'n',half,1)+'\n'+
-        'MB4 vddb vcm ntr 0 nch w='+o.w1+'u l='+o.l1+'u\nIb4 ntr 0 '+o.itail+'u\n'+pBias(1,'vbp',o.itail/2,icOtaLift(s,'p',o.itail/2,2))+
-        'Itail ntail 0 '+(o.itail)+'u\n'+
+        pBias(1,'vbp',o.itail/2,icOtaLift(s,'p',o.itail/2,2))+
+        tail+
         'M1 s1 inp ntail 0 nch w='+o.w1+'u l='+o.l1+'u\n'+
         'M2 s2 inn ntail 0 nch w='+o.w1+'u l='+o.l1+'u\n'+
         'M3 d1 vbn s1 0 nch w='+o.w1+'u l='+o.l1+'u\n'+
@@ -10848,7 +10853,7 @@ function icReferenceDeck(s,circuit){
         '* MB1 and MB4 copy M3 and M5, so the mirror sees the same VDS on both sides\n'+
         'Ib1 nb1 0 '+o.itail/2+'u\nIb4 vbp 0 '+o.i2+'u\nMB1 nb1 vbp vddb vddb pch w='+o.w2+'u l='+o.l2+'u\nMB4 vbp vbc nb1 vddb pch1 w='+o.w2+'u l='+o.l2+'u\n'+
         'Vs3 sb3 0 '+icOtaLift(s,'n',o.i2,1)+'\nIb3 vddb vbn '+o.i2+'u\nMB3 vbn vbn sb3 0 nch1 w='+o.w1+'u l='+o.l1+'u\n'+
-        'Itail ntail 0 '+(o.itail)+'u\n'+
+        tail+
         'M1 fn1 inp ntail 0 nch w='+o.w1+'u l='+o.l1+'u\n'+
         'M2 fn2 inn ntail 0 nch w='+o.w1+'u l='+o.l1+'u\n'+
         'M3 fn1 vbp vdd vdd pch w='+o.w2+'u l='+o.l2+'u\n'+
@@ -10864,7 +10869,7 @@ function icReferenceDeck(s,circuit){
     }
     return hdr+'* Two-stage Miller OTA testbench\n'+
       'Vcm vcm 0 '+(p.vdd/2).toFixed(3)+'\nVin inn vcm dc 0 ac 1\nVref inp vcm dc 0\n'+
-      'Itail ntail 0 '+(o.itail)+'u\n'+
+      'Vddb vddb 0 {VDD}\n'+tail+
       'M1 d1 inp ntail 0 nch w='+o.w1+'u l='+o.l1+'u\n'+
       'M2 d2 inn ntail 0 nch w='+o.w1+'u l='+o.l1+'u\n'+
       'M3 d1 d1 vdd vdd pch1 w='+o.w1+'u l='+o.l1+'u\n'+

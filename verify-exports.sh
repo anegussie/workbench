@@ -68,6 +68,7 @@ if (!pw) throw new Error("Playwright not found");
       "ic_ota_folded_stb.cir": icOtaStbDeck({...icSkyOtaPreset(), ota:{...icSkyOtaPreset().ota, topo:"folded"}}),
       "ic_ota_telescopic_stb.cir": icOtaStbDeck({...icSkyOtaPreset(), ota:{...icSkyOtaPreset().ota, topo:"telescopic"}}),
       "ic_ota_step.cir": icOtaStepDeck(icSkyOtaPreset()),
+      ...Object.fromEntries(["folded", "telescopic"].map(topo => [`ic_ota_${topo}_step.cir`, icOtaStepDeck({...icSkyOtaPreset(), ota: {...icSkyOtaPreset().ota, topo}})])),
       "ic_ota_pvt.cir": icPvtSpiceTb(icSkyOtaPreset(), "ota"),
       "ic_ota.sch": icXschemExport(icSkyOtaPreset(), "ota", false),
       "ic_ota_pdk.sch": icXschemExport(icSkyOtaPreset(), "ota", true),
@@ -153,6 +154,14 @@ if command -v ngspice >/dev/null 2>&1; then
     rm -f "$OUT/ic-stb.txt"
     (cd "$OUT" && ngspice -b "$base" >"$OUT/${base}.log" 2>&1)
     echo "  ok  ngspice -b $base"
+    case "$base" in ic_ota*_step.cir)
+      node -e '
+        const tr = require(process.argv[2] + "/scripts/ic-cli.cjs").loadIcRuntime().icParseTrace(require("fs").readFileSync(process.argv[1], "utf8"));
+        const [vin, vout] = tr.rows.at(-1).slice(1);
+        if (!tr.stepMetrics || Math.abs(vin - vout) > 0.01) throw new Error(process.argv[3] + " does not follow its input: " + vin + " V in, " + vout + " V out");
+        console.log("  ok  " + process.argv[3] + " settles within 10 mV");
+      ' "$OUT/ic-step.txt" "$ROOT" "$base"; rm -f "$OUT/ic-step.txt" ;;
+    esac
     if [ "$base" = "ic_ota_stb.cir" ] || [ "$base" = "ic_ota_folded_stb.cir" ] || [ "$base" = "ic_ota_telescopic_stb.cir" ]; then
       node -e '
         const fs = require("fs");

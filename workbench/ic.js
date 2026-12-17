@@ -688,7 +688,7 @@ function icOtaStepDeck(s){
   const base=icReferenceDeck(s,'ota'), v0=(s.values.vdd/2-0.05).toFixed(3), v1=(s.values.vdd/2+0.05).toFixed(3), s1=['folded','telescopic','telescope'].includes(s.ota.topo);
   const stim=s1?'Vin inp 0 ac 1 pulse('+v0+' '+v1+' 10n 50p 50p 1u 2u)\nVfb inn out 0':'Vin inn 0 ac 1 pulse('+v0+' '+v1+' 10n 50p 50p 1u 2u)\nVfb inp out 0';
   return '* Unity-gain OTA large-signal step settling testbench\n'+
-    base.replace(/^Vcm .*\nVin .*\nVref .*$/m,stim).replace(/\.end\s*$/,'.control\nset wr_singlescale\nset wr_vecnames\ntran 100p 200n\nlet v_in = v('+(s1?'inp':'inn')+')\nlet v_out = v(out)\nwrdata ic-step.txt v_in v_out\nnoise v(out) Vin dec 20 '+Math.max(1,s.ekv?.fmin||10)+' 10g\nsetplot noise1\nlet unity_noise = onoise_spectrum\nwrdata ic-noise.txt unity_noise\nquit\n.endc\n.end\n');
+    base.replace(/^Vin .*\nVref .*$/m,stim).replace(/\.end\s*$/,'.control\nset wr_singlescale\nset wr_vecnames\ntran 100p 200n\nlet v_in = v('+(s1?'inp':'inn')+')\nlet v_out = v(out)\nwrdata ic-step.txt v_in v_out\nnoise v(out) Vin dec 20 '+Math.max(1,s.ekv?.fmin||10)+' 10g\nsetplot noise1\nlet unity_noise = onoise_spectrum\nwrdata ic-noise.txt unity_noise\nquit\n.endc\n.end\n');
 }
 // What a corner sweep measures: row field -> [spec key, label, unit, sign of a better value].
 const icPvtMetrics={gain:['gainDb','DC gain','dB',1],ugf:['gbwMhz','UGF','MHz',1],pm:['pmDeg','Phase margin','°',1],power:['powerUw','Power','µW',-1]};
@@ -1010,7 +1010,7 @@ function icParseOp(text){
   return rows;
 }
 function icOtaDevices(s){
-  return icReferenceDeck(s,'ota').split('\n').filter(line=>/^M\d+ /.test(line)).map(line=>{
+  return icReferenceDeck(s,'ota').split('\n').filter(line=>/^M[1-9]\d* /.test(line)).map(line=>{ // M0 is drawn as Itail
     const [name,d,g,src,b,type,w,l]=line.split(' '),p=/^pch/.test(type);
     const group=s.ota.topo==='miller'?name==='M5'?2:1:p?2:1;
     return {name,d,g,src,b,p,group,w:parseFloat(w.slice(2)),l:parseFloat(l.slice(2))};
@@ -1047,7 +1047,9 @@ function icInspectorHtml(s,name,op){
   };
   if(icOtaParts[name]){
     const [key,role]=icOtaParts[name];
-    return '<h3>'+name+' · '+role+'</h3><div class="ic-size">'+input(key)+'</div>';
+    const m0=name==='Itail'&&icOpStats(op?.find(r=>r.name==='M0'));
+    return '<h3>'+name+' · '+role+'</h3><div class="ic-size">'+input(key)+'</div>'+
+      (name==='Itail'?'<small>M0, two input devices in parallel: '+icFmt(2*s.ota.w1)+'/'+s.ota.l1+' µm.'+(m0&&Number.isFinite(m0.margin)?' Simulated headroom '+icFmt(+m0.margin.toPrecision(3))+' mV.':'')+'</small>':'');
   }
   const all=icOtaDevices(s),d=all.find(a=>a.name===name)||all[0];
   const run=op?.find(r=>r.name===d.name),stats=icOpStats(run||icOpEstimate(s,d));
@@ -1090,7 +1092,7 @@ function icOtaSchematicSvg(s,op,interactive=false){
   const sink=(x,y,t)=>'<g data-part="'+t.split(' ')[0]+'">'+line('M'+x+' '+y+'v50m-10 0h20m-16 5h12m-9 5h6')+
     '<circle cx="'+x+'" cy="'+(y+25)+'" r="14" fill="#0b1219" stroke="#93afbe" stroke-width="2"/>'+
     line('M'+x+' '+(y+16)+'v17m-5 -6l5 6 5 -6')+label(x+22,y+29,t)+'</g>';
-  body+=line('M'+x0+' '+low+'h'+dx)+pin(mid,low-10,'ntail')+sink(mid,low,'Itail '+o.itail+' µA');
+  body+=line('M'+x0+' '+low+'h'+dx)+pin(mid,low-10,'ntail')+sink(mid,low,'Itail '+o.itail+' µA')+label(mid+22,low+45,'M0 '+icFmt(2*o.w1)+'/'+o.l1,'#d1e1ee');
   if(m){
     const x=vddEnd,y=(25+low)/2;
     const cx=x-dx,cy=y+31;

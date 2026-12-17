@@ -181,7 +181,7 @@ function check(name, cond, detail = '') {
         const r=runPvtSignoffAgent({node,ngspice:bin,pdkRoot:root,maxIter:1,spec:'Miller OTA 110 dB 400 MHz 80 deg 2 pF 400 uW'});
         check(node+' failed final iteration preserves simulated geometry and nested MOS probes',
           !r.allPass&&r.iterations===1&&r.history.length===1&&r.ota.w1===r.history[0].ota.w1&&
-          r.corners.length===5&&r.corners.every((c,i)=>c.devices.length===5&&c.missingDevices.length===0&&c.powerUw>0&&
+          r.corners.length===5&&r.corners.every((c,i)=>c.devices.length===6&&c.missingDevices.length===0&&c.powerUw>0&&
             c.provenance.section===sections[i]&&c.provenance.deckSha256.length===64&&c.provenance.librarySha256.length===64));
       }
     }

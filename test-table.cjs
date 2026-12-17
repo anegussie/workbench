@@ -9465,6 +9465,13 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
         const at = (name, temp) => lift(icApplyCorner(s, icCornerList(s).find(c => c.name === name && c.temp === temp)));
         return Math.abs(lift(s) - icOtaBias(s, 'n', id(s), 1).sat - 0.06) < 1e-3 && at('SS', -40) === at('FF', -40) && at('TT', -40) < lift(s) && lift(s) < at('TT', 125);
       })));
+    check('the tail is a real transistor at the current density of the pair, biased from a copy, and the drawing keeps its numbering', await page.evaluate(() =>
+      ['miller', 'folded', 'telescopic'].every(topo => {
+        const s = icSkyOtaPreset(); s.ota.topo = topo; s.ota.w1 = 30;
+        const deck = icReferenceDeck(s, 'ota');
+        return !/^Itail /m.test(deck) && /^M0 ntail ng0 0 0 nch w=60u l=0\.5u$/m.test(deck) && /^MB0 ntr ng0 0 0 nch w=60u l=0\.5u$/m.test(deck) &&
+          /^Vcm vcm /m.test(icOtaStepDeck(s)) && icOtaDevices(s)[0].name === 'M1' && icOtaSchematicSvg(s).includes('M0 60/0.5');
+      })));
     check('SKY130 telescopic sizing meets every default target', await page.evaluate(() => {
       const s = icSkyOtaPreset(); s.ota.topo = 'telescopic';
       return icOptimize(s).gap === 0;
@@ -9474,7 +9481,7 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
       const deck = icReferenceDeck(s, 'ota'), lam = m => +deck.match(new RegExp('^\\.model ' + m + ' .*lambda=(\\S+)', 'm'))[1], want = l => s.values.lambda * s.values.l / l;
       const near = (a, b) => Math.abs(a / b - 1) < 1e-3, pdk = icPdkSpiceTb(s, 'ota'), sweep = icPvtSpiceTb(s);
       return near(lam('nch'), want(0.3)) && near(lam('pch1'), want(0.3)) && near(lam('pch'), want(0.8)) &&
-        icOtaDevices(s).map(d => d.p).join() === 'false,false,true,true,true' && !/[np]ch1?\b/.test(pdk.replace(/^\*.*$/gm, '')) && (pdk.match(/^XM/gm) || []).length === 5 &&
+        icOtaDevices(s).map(d => d.p).join() === 'false,false,true,true,true' && !/[np]ch1?\b/.test(pdk.replace(/^\*.*$/gm, '')) && (pdk.match(/^XM\d/gm) || []).length === 6 && (pdk.match(/^XMB\d/gm) || []).length === 2 &&
         (sweep.match(/^altermod pch1 kp=/gm) || []).length === 45 && (icXschemExport(s, 'ota').match(/pmos4\.sym/g) || []).length === 3;
     }));
     check('a sweep log yields phase margin and power, and unstable phase stays negative', await page.evaluate(() => {
