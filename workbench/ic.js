@@ -228,37 +228,63 @@ function icSpecPowerUw(text){
   // lowercase "mw" is read as milliwatt, so "m" is milli whatever the case of the W
   return f==null?null:+(+m[1]*f*1e6).toPrecision(12);
 }
+// Reads an amplifier spec written in words. Each requirement that is understood is blanked out of the text, and whatever
+// still looks like a requirement afterwards is returned as unread, so nothing is dropped without saying so.
 function icParseSpecPrompt(text,s){
-  const t=text.toLowerCase(), applied=[];
-  const next=structuredClone(s);
-  if(/sky130|130\s*nm/.test(t)){icApplyNode(next,'sky130');applied.push('Node: SKY130');}
-  else if(/gf180|180\s*nm/.test(t)){icApplyNode(next,'gf180');applied.push('Node: GF180MCU');}
-  else if(/65\s*nm/.test(t)){icApplyNode(next,'n65');applied.push('Node: 65 nm LP');}
-  else if(/28\s*nm/.test(t)){icApplyNode(next,'n28');applied.push('Node: 28 nm Bulk');}
-  if(/folded/.test(t)){next.ota.topo='folded';applied.push('Topo: Folded-Cascode');}
-  else if(/telescop/.test(t)){next.ota.topo='telescopic';applied.push('Topo: Telescopic');}
-  else if(/miller|two[- ]?stage/.test(t)){next.ota.topo='miller';applied.push('Topo: Miller');}
-  const num=(re,scale=1)=>{const m=t.match(re);return m?+m[1]*scale:null;};
-  const g=num(/(\d+(?:\.\d+)?)\s*db/), bw=num(/(\d+(?:\.\d+)?)\s*mhz/), pm=num(/(?:pm|phase(?:\s+margin)?)\D{0,12}(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:deg|°)/);
-  const pwU=icSpecPowerUw(text), pwM=null, cl=num(/(\d+(?:\.\d+)?)\s*pf/);
-  const pmMatch=t.match(/(?:pm|phase(?:\s+margin)?)\D{0,12}(\d+(?:\.\d+)?)/)||t.match(/(\d+(?:\.\d+)?)\s*(?:deg|°)/);
-  if(g){next.ota.targetGain=g;applied.push('Gain ≥ '+g+' dB');}
-  if(bw){next.ota.targetGbw=bw;applied.push('GBW ≥ '+bw+' MHz');}
-  if(pmMatch){next.ota.targetPm=+pmMatch[1];applied.push('PM ≥ '+pmMatch[1]+'°');}
-  if(pwU||pwM){next.ota.targetPower=pwU||pwM;applied.push('Power ≤ '+(pwU||pwM)+' µW');}
-  if(cl){next.ota.cl=cl;applied.push('CL = '+cl+' pF');}
-  for(const [key,label,unit,word] of [['targetOffset','Offset','mV','offset'],['targetNoise','Noise','µVrms','noise']]){
-    const u=word==='offset'?'mv':'[uµμ]v(?:rms)?', m=t.match(RegExp('(\\d+(?:\\.\\d+)?)\\s*'+u+'\\s*'+word))||t.match(RegExp(word+'\\D{0,12}(\\d+(?:\\.\\d+)?)\\s*'+u));
-    if(m&&+m[1]>0){next.ota[key]=+m[1];applied.push(label+' ≤ '+m[1]+' '+unit);}
+  text=String(text).replace(/\bmilli-?watts?\b/gi,'mW').replace(/\bmicro-?watts?\b/gi,'uW').replace(/\u2212/g,'-');
+  let rest=text.toLowerCase();
+  // Lower case can change the length of a few letters, and snippets are cut from the original by position.
+  if(rest.length!==text.length) text=rest;
+  const applied=[],unread=[],next=structuredClone(s),N='(\\d+(?:\\.\\d+)?)';
+  const blank=m=>{ rest=rest.slice(0,m.index)+'|'.repeat(m[0].length)+rest.slice(m.index+m[0].length); return m; };
+  const take=(...patterns)=>{ for(const p of patterns){ const m=rest.match(p); if(m) return blank(m); } return null; };
+  const miss=m=>{ unread.push(text.slice(m.index,m.index+m[0].length).replace(/\s+/g,' ').trim()); blank(m); };
+  const node=[['sky130','SKY130',/\bsky130\w*|\b130\s*nm\b/],['gf180','GF180MCU',/\bgf180\w*|\b180\s*nm\b/],['n65','65 nm LP',/\b65\s*nm\b|\bn65\b/],['n28','28 nm Bulk',/\b28\s*nm\b|\bn28\b/]]
+    .find(([,,p])=>take(p));
+  if(node){ icApplyNode(next,node[0]); applied.push('Node: '+node[1]); }
+  const topo=[['folded','Folded-Cascode',/\bfolded(?:[- ]cascode)?\b/],['telescopic','Telescopic',/\btelescop\w*(?:[- ]cascode)?/],['miller','Miller',/\bmiller\b|\b(?:two|2)[- ]?stage\b/]].find(([,,p])=>take(p));
+  if(topo){ next.ota.topo=topo[0]; applied.push('Topo: '+topo[1]); if(topo[0]==='miller') take(/\b(?:two|2)[- ]?stage\b/); }
+  // A second process or topology is a conflict to settle, not a detail to skip.
+  for(let m;(m=rest.match(/\b(?:sky130\w*|gf180\w*|(?:130|180|65|28)\s*nm|folded(?:[- ]cascode)?|telescop\w*|miller|two[- ]?stage)\b/));) miss(m);
+  take(/\b45[- ]?(?:pvt[- ]?)?corners?\b/);
+  // Specs this model has no estimate for. A number after the name belongs to it, otherwise the one before does.
+  const other='(?:psrr|cmrr|supply rejection|common[- ]mode rejection|slew(?:[- ]rate)?|settling(?:[- ]time)?|thd|distortion|gain[- ]margin|area|iip3|output impedance|input capacitance|rail[- ]to[- ]rail|fully[- ]differential)';
+  const unit='\\s*(?:%|[a-zµμ°][a-zµμ°/²0-9]*)?';
+  for(let m;(m=rest.match(RegExp('\\b'+other+'\\b(?:\\s*(?:of|at least|under|below|above|over|>=?|<=?|≥|≤|=|:))*\\s*'+N+unit+'(?!\\s*(?:dc |open-loop )?gain)'))||rest.match(RegExp('(?:'+N+unit+'\\s+)?\\b'+other+'\\b')));) miss(m);
+  const tr=take(/(-?\d+)\s*(?:°\s*c|deg\s*c|c)?\s*(?:to|–|-)\s*(-?\d+)\s*(?:°\s*c|deg\s*c|c)\b/);
+  if(tr&&+tr[1]<+tr[2]){next.corners.tMin=+tr[1];next.corners.tMax=+tr[2];}
+  const volts=m=>+(m[1]*(m[2]?1e-3:1)).toPrecision(6);
+  const limit=(key,label,sign,unitText,value)=>{ if(value>0){ next.ota[key]=value; applied.push(label+' '+sign+' '+value+unitText); return true; } return false; };
+  const read=new Set();
+  const g=take(RegExp('\\bgain\\D{0,12}?'+N+'\\s*db\\b'),RegExp(N+'\\s*db\\b(?:\\s*(?:dc |open[- ]loop )?gain\\b)?'));
+  if(g&&limit('targetGain','Gain','≥',' dB',+g[1])) read.add('gain');
+  const bw=take(RegExp(N+'\\s*mhz\\b'));
+  if(bw&&limit('targetGbw','GBW','≥',' MHz',+bw[1])) read.add('bandwidth');
+  const pm=take(RegExp(N+'\\s*(?:deg(?:rees?)?|°)(?!\\s*c\\b)'),RegExp('\\b(?:pm|phase(?:\\s+margin)?)\\D{0,12}?'+N+'(?![\\d.])(?!\\s*(?:pf|db|mhz|ghz|[munµμ]?[vwa]\\b))'));
+  if(pm&&limit('targetPm','PM','≥','°',+pm[1])) read.add('phase');
+  const power=icSpecPowerUw(rest.replace(/\|/g,' '))&&icSpecPowerUw(text), pw=take(/(\d+(?:\.\d+)?)\s*([gmkuµμnp]?)w\b/);
+  if(pw&&limit('targetPower','Power','≤',' µW',power)) read.add('power');
+  const cl=take(RegExp(N+'\\s*pf\\b'));
+  if(cl&&+cl[1]>0){next.ota.cl=+cl[1];applied.push('CL = '+cl[1]+' pF');}
+  for(const [key,label,u,word,show] of [['targetOffset','Offset','mv','offset',' mV'],['targetNoise','Noise','[uµμ]v(?:rms)?','noise',' µVrms']]){
+    const m=take(RegExp(N+'\\s*'+u+'\\s*(?:input[- ]referred\\s+|integrated\\s+)?'+word+'\\b'),RegExp('\\b'+word+'\\D{0,12}?'+N+'\\s*'+u+'\\b'));
+    if(m&&limit(key,label,'≤',show,+m[1])) read.add(word);
   }
-  const sw=t.match(/(\d+(?:\.\d+)?)\s*(m?)v(?:pp)?\s*(?:output\s+)?swing/)||t.match(/swing\D{0,12}(\d+(?:\.\d+)?)\s*(m?)v/);
-  if(sw&&+sw[1]>0){next.ota.targetSwing=+(sw[1]*(sw[2]?1e-3:1)).toPrecision(6);applied.push('Swing ≥ '+next.ota.targetSwing+' V');}
-  const cm=t.match(/(\d+(?:\.\d+)?)\s*(m?)v\s*(?:icmr|input\s+(?:common[- ]mode\s+)?range)/)||t.match(/(?:icmr|input\s+(?:common[- ]mode\s+)?range)\D{0,12}(\d+(?:\.\d+)?)\s*(m?)v/);
-  if(cm&&+cm[1]>0){next.ota.targetCm=+(cm[1]*(cm[2]?1e-3:1)).toPrecision(6);applied.push('Input range ≥ '+next.ota.targetCm+' V');}
-  const tr=t.match(/(-?\d+)\s*(?:°c|c)?\s*(?:to|–|-)\s*(\d+)\s*(?:°c|c)/);
-  if(tr&&+tr[1]<+tr[2]){next.corners.tMin=+tr[1];next.corners.tMax=+tr[2];applied.push('Temp '+tr[1]+'..'+tr[2]+' °C');}
+  const range='(?:icmr|input\\s+(?:common[- ]mode\\s+)?range)';
+  const cm=take(RegExp(N+'\\s*(m?)v\\s*'+range+'\\b'),RegExp('\\b'+range+'\\D{0,12}?'+N+'\\s*(m?)v\\b'));
+  const sw=take(RegExp(N+'\\s*(m?)v(?:pp)?\\s*(?:output\\s+)?swing\\b'),RegExp('\\bswing\\D{0,12}?'+N+'\\s*(m?)v(?:pp)?\\b'));
+  if(sw&&limit('targetSwing','Swing','≥',' V',volts(sw))) read.add('swing');
+  if(cm&&limit('targetCm','Input range','≥',' V',volts(cm))) read.add('input range');
+  if(tr&&+tr[1]<+tr[2]) applied.push('Temp '+tr[1]+'..'+tr[2]+' °C');
+  // The supply comes from the process, so naming that same supply asks for nothing new.
+  const v=rest.match(RegExp(N+'\\s*v\\b(?:\\s*(?:supply|vdd|rail))?'));
+  if(v&&+v[1]===next.values.vdd) blank(v);
+  for(let m;(m=rest.match(/(?:\b(?!ota\b)[a-z][a-z-]*\s+)?[-+±]?\d+(?:\.\d+)?\s*(?:%|[a-zµμ°ω][a-zµμ°ω/²0-9]*)?/));) miss(m);
+  for(let m;(m=rest.match(/(?:\b[a-z-]+\s+){0,3}\b(?:db|[mkg]hz|[munpµμ]w|[pf]f|[munµμ]v(?:rms)?)\b/));) miss(m);
+  for(const [name,p] of [['gain',/\bgain\b/],['bandwidth',/\b(?:bandwidth|gbw|ugf)\b/],['phase',/\bphase(?:\s+margin)?\b/],['power',/\b(?:low[- ])?power\b(?!\s+supply)/],['offset',/\b(?:low[- ])?offset\b/],
+    ['noise',/\b(?:low[- ])?noise\b/],['swing',/\b(?:output\s+)?swing\b/],['input range',RegExp('\\b'+range+'\\b')]]){ const m=!read.has(name)&&rest.match(p); if(m) miss(m); }
   if(!applied.length) throw Error('No recognized IC specs found. Include values like "SKY130 Miller OTA 65 dB 40 MHz 60 deg 3 pF 300 uW".');
-  return {state:icValidate(next),applied};
+  return {state:icValidate(next),applied,unread};
 }
 function icAiBrief(s){
   const rep=icCheckAll(s), mc=icRunMonteCarlo(s), fixes=icFixAdvisor(s,rep), tr=icCurrentResults(s)?.stb||icCurrentResults(s)?.trace;
@@ -351,9 +377,12 @@ function icMarginPanel(box,s,rep){
   };
   ui('icNlApply').onclick=()=>{
     try{
-      const {state,applied}=icParseSpecPrompt(ui('icNlSpec').value,s);
+      const {state,applied,unread}=icParseSpecPrompt(ui('icNlSpec').value,s);
       icPinned=structuredClone(s); Object.assign(s,state); s.ota=icOptimize(s).ota; icSaveStorage();
-      ui('icNlStatus').textContent='Applied: '+applied.join(' · '); renderIcDashboard(box,s);
+      const typed=ui('icNlSpec').value;
+      renderIcDashboard(box,s);
+      ui('icNlSpec').closest('details').open=true; ui('icNlSpec').value=typed;
+      ui('icNlStatus').innerHTML=(unread.length?'<strong>Not understood, so not checked: '+esc(unread.join(' · '))+'.</strong> ':'')+'Applied: '+esc(applied.join(' · '));
     }catch(err){ui('icNlStatus').textContent=err.message;}
   };
   const showProposal=reply=>{

@@ -7,7 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { loadIcRuntime } = require('./ic-cli.cjs');
+const { loadIcRuntime, startState } = require('./ic-cli.cjs');
 const { resizeFromSimulation } = require('./ic-opt.cjs');
 
 function findNgspice(explicit) {
@@ -101,10 +101,7 @@ function checkOta(sim, o) {
 
 function closedLoopDesign(opts = {}) {
   const ctx = loadIcRuntime();
-  let s = opts.node === 'sky130' ? ctx.icSkyOtaPreset() : ctx.icDefaults();
-  if (opts.node && opts.node !== 'sky130' && ctx.icNodePresets[opts.node]) ctx.icApplyNode(s, opts.node);
-  if (opts.spec) s = ctx.icParseSpecPrompt(opts.spec, s).state;
-  if (opts.ota) Object.assign(s.ota, opts.ota);
+  let { state: s, notChecked } = startState(ctx, opts);
   s = ctx.icValidate(s);
 
   // Step 1: Analytical 45-corner optimization as starting point
@@ -115,7 +112,7 @@ function closedLoopDesign(opts = {}) {
   if (!ngspiceBin) {
     const rep = ctx.icCheckAll(s);
     return {
-      mode: 'analytical-only',
+      mode: 'analytical-only', ...(notChecked.length ? { notChecked } : {}),
       note: 'ngspice not found; pass --ngspice /path/to/ngspice for closed-loop SPICE verification.',
       ota: s.ota,
       analytical: ctx.icEvaluateOta(s),
@@ -150,7 +147,7 @@ function closedLoopDesign(opts = {}) {
   }
 
   return {
-    mode: 'closed-loop-ngspice',
+    mode: 'closed-loop-ngspice', ...(notChecked.length ? { notChecked } : {}),
     converged,
     iterations: history.length,
     finalOta: s.ota,

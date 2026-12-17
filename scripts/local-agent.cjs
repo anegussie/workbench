@@ -1,52 +1,10 @@
 #!/usr/bin/env node
-// Local OpenAI-compatible tool-calling hardware agent wired to all 16 verified workbench tools.
+// Local OpenAI-compatible tool-calling hardware agent wired to every workbench tool in tools.cjs.
 // Defaults to http://127.0.0.1:1235/v1/chat/completions (auto-detects active model via /v1/models).
 // Usage: node scripts/local-agent.cjs --prompt "Design a SKY130 Miller OTA for 60 dB, 40 MHz, 60 deg, 2 pF, < 400 uW"
 'use strict';
 
-const { runCommand } = require('./ic-cli.cjs');
-const { closedLoopDesign } = require('./ic-agent.cjs');
-const { runPvtSignoffAgent } = require('./ic-signoff-agent.cjs');
-const { selectTopology } = require('./ic-review.cjs');
-const { diagnoseHardwareLog } = require('./diagnose.cjs');
-const { synthesizeCircuit } = require('./studio-ai.cjs');
-const { codesignSystem } = require('./sys-agent.cjs');
-
-const TOOL_DEFS = [
-  { name: 'evaluate_ota', description: 'Evaluate nominal OTA gain, GBW, PM, power, offset, and noise.', parameters: { type: 'object', properties: { node: { type: 'string' }, spec: { type: 'string' }, ota: { type: 'object' } } } },
-  { name: 'run_pvt_45', description: 'Evaluate 45 PVT corners and return worst-case margins + sensitivity fix suggestions.', parameters: { type: 'object', properties: { node: { type: 'string' }, spec: { type: 'string' }, ota: { type: 'object' } } } },
-  { name: 'optimize_ota', description: 'Optimize 8 continuous OTA variables across 45 PVT corners and return sizing + Pareto front.', parameters: { type: 'object', properties: { node: { type: 'string' }, spec: { type: 'string' }, ota: { type: 'object' } } } },
-  { name: 'select_topology', description: 'Compare Miller vs Folded-Cascode across 45 PVT corners and check Telescopic headroom.', parameters: { type: 'object', properties: { node: { type: 'string' }, spec: { type: 'string' } } } },
-  { name: 'run_monte_carlo', description: 'Run PVT + Pelgrom mismatch Monte Carlo yield analysis.', parameters: { type: 'object', properties: { node: { type: 'string' }, spec: { type: 'string' }, trials: { type: 'number' } } } },
-  { name: 'export_spice', description: 'Export ngspice (.cir), STB, step settling, 45-corner PVT, Xschem (.sch), or Magic (.tcl).', parameters: { type: 'object', properties: { node: { type: 'string' }, spec: { type: 'string' }, circuit: { type: 'string' } } } },
-  { name: 'closed_loop_simulate_and_size', description: 'Run closed-loop ngspice STB/step sizing agent.', parameters: { type: 'object', properties: { node: { type: 'string' }, spec: { type: 'string' }, ngspice: { type: 'string' } } } },
-  { name: 'run_ngspice_pvt_signoff', description: 'Run 5-corner ngspice PVT + .op saturation sign-off agent.', parameters: { type: 'object', properties: { node: { type: 'string' }, spec: { type: 'string' }, ngspice: { type: 'string' } } } },
-  { name: 'lookup_element', description: 'Look up verified periodic-table element properties by symbol or name.', parameters: { type: 'object', required: ['symbol'], properties: { symbol: { type: 'string' } } } },
-  { name: 'silicon_and_interconnects', description: 'Compute Si bandgap, Caughey-Thomas mobility, MOS Vth, and thin-film Cu/Al/Co/Ru interconnects.', parameters: { type: 'object', properties: { node: { type: 'string' } } } },
-  { name: 'pcb_microstrip_z0', description: 'Calculate PCB microstrip Z0 and effective permittivity.', parameters: { type: 'object', properties: { w: { type: 'number' }, h: { type: 'number' }, er: { type: 'number' } } } },
-  { name: 'rf_patch_antenna', description: 'Calculate microstrip patch antenna dimensions for target fGhz and substrate.', parameters: { type: 'object', properties: { fGhz: { type: 'number' }, er: { type: 'number' }, hMm: { type: 'number' } } } },
-  { name: 'diagnose_hardware_log', description: 'Diagnose ngspice, OpenSTA, or Touchstone S11 failure logs.', parameters: { type: 'object', required: ['kind', 'text'], properties: { kind: { type: 'string', enum: ['ngspice', 'sta', 'touchstone'] }, text: { type: 'string' } } } },
-  { name: 'synthesize_circuit', description: 'Synthesize and MNA-verify a Schematic Studio circuit (filter, LDO, mirror, OTA).', parameters: { type: 'object', required: ['spec'], properties: { spec: { type: 'string' } } } },
-  { name: 'codesign_system', description: 'Co-design coupled IC AFE + ADC + AAF + PCB + RF patch system.', parameters: { type: 'object', required: ['spec'], properties: { spec: { type: 'string' } } } }
-];
-
-const CMD_MAP = {
-  evaluate_ota: 'evaluate', run_pvt_45: 'pvt', optimize_ota: 'optimize', run_monte_carlo: 'mc',
-  export_spice: 'spice', lookup_element: 'element', silicon_and_interconnects: 'silicon',
-  pcb_microstrip_z0: 'pcb-z0', rf_patch_antenna: 'rf-patch'
-};
-
-function executeTool(name, args = {}) {
-  if (name === 'closed_loop_simulate_and_size') return closedLoopDesign(args);
-  if (name === 'run_ngspice_pvt_signoff') return runPvtSignoffAgent(args);
-  if (name === 'select_topology') return selectTopology(args);
-  if (name === 'diagnose_hardware_log') return diagnoseHardwareLog(args);
-  if (name === 'synthesize_circuit') return synthesizeCircuit(args.spec);
-  if (name === 'codesign_system') return codesignSystem(args.spec);
-  const cmd = CMD_MAP[name];
-  if (!cmd) throw new Error('Unknown tool: ' + name);
-  return runCommand(cmd, args);
-}
+const { TOOLS, runTool, fitResult } = require('./tools.cjs');
 
 async function detectModel(baseUrl = 'http://127.0.0.1:1235') {
   const root = baseUrl.replace(/\/v1\/chat\/completions\/?$/, '').replace(/\/$/, '');
@@ -61,12 +19,12 @@ async function runLocalAgent(opts = {}) {
   const model = opts.model || await detectModel(url);
   const effort = opts.effort || 'low';
   const maxTurns = Math.max(1, Math.min(8, +(opts.maxTurns || 5)));
-  const tools = TOOL_DEFS.map(t => ({ type: 'function', function: t }));
+  const tools = TOOLS.map(({ name, description, parameters }) => ({ type: 'function', function: { name, description, parameters } }));
   const messages = [
-    { role: 'system', content: 'You are a grounded IC & hardware engineering agent. Always call the provided verified physics tools instead of guessing numbers. When returning a final OTA sizing, include a fenced ```json {"ota":{...}} ``` block.' },
+    { role: 'system', content: 'You are a grounded IC & hardware engineering agent. Always call the provided verified physics tools instead of guessing numbers. If a tool says part of the spec was not understood, rewrite it with a listed requirement or tell the user it was not checked. Never drop a requirement silently. When returning a final OTA sizing, include a fenced ```json {"ota":{...}} ``` block.' },
     { role: 'user', content: opts.prompt || 'Optimize a SKY130 Miller OTA for 60 dB, 40 MHz, 60 deg, 2 pF, under 400 uW.' }
   ];
-  const toolCallsLog = [];
+  const toolCallsLog = [], notChecked = new Set();
   let finalReply = '', lastOptOta = null, lastOptGap = Infinity;
 
   for (let turn = 0; turn < maxTurns; turn++) {
@@ -84,18 +42,18 @@ async function runLocalAgent(opts = {}) {
     if (Array.isArray(msg.tool_calls) && msg.tool_calls.length) {
       for (const tc of msg.tool_calls) {
         const fnName = tc.function?.name;
-        let args = {};
-        try { args = JSON.parse(tc.function?.arguments || '{}'); } catch {}
-        if (fnName === 'optimize_ota') {
+        let args = {}, broken = null;
+        try { args = JSON.parse(tc.function?.arguments || '{}'); } catch (e) { broken = `${fnName} did not run: its arguments are not valid JSON (${e.message}). Send them again.`; }
+        if (fnName === 'optimize_ota' && !broken && args && typeof args === 'object') {
           if (!args.spec && opts.prompt) args.spec = opts.prompt;
-          else if (opts.prompt && /folded/i.test(opts.prompt) && !/folded/i.test(args.spec || '')) args.spec = 'Folded ' + args.spec;
+          else if (opts.prompt && /folded/i.test(opts.prompt) && !/folded/i.test(args.spec || '')) args.spec = 'Folded ' + args.spec.replace(/\b(?:miller|two[- ]?stage|telescop\w*)\b/gi, '');
         }
         let out;
-        try { out = executeTool(fnName, args); } catch (e) { out = { error: e.message }; }
+        try { if (broken) throw new Error(broken); out = runTool(fnName, args); } catch (e) { out = { error: e.message }; }
         if (fnName === 'optimize_ota' && out?.ota && out.gap <= lastOptGap) { lastOptOta = out.ota; lastOptGap = out.gap; }
-        const text = JSON.stringify(out);
+        for (const item of out?.notChecked || []) notChecked.add(item);
         toolCallsLog.push({ turn: turn + 1, tool: fnName, args, ok: !out.error });
-        messages.push({ role: 'tool', tool_call_id: tc.id, content: text.slice(0, 12000) });
+        messages.push({ role: 'tool', tool_call_id: tc.id, content: fitResult(out) });
       }
       continue;
     }
@@ -120,7 +78,10 @@ async function runLocalAgent(opts = {}) {
     }
   }
 
-  return { model, url, turns: toolCallsLog.length + 1, toolCalls: toolCallsLog, reply: finalReply };
+  // Said here as well, because a model can leave it out of its answer.
+  if (notChecked.size) finalReply = (finalReply + '\n\nNot checked: ' + [...notChecked].join('; ') + '.').trim();
+
+  return { model, url, ...(notChecked.size ? { notChecked: [...notChecked] } : {}), turns: toolCallsLog.length + 1, toolCalls: toolCallsLog, reply: finalReply };
 }
 
 if (require.main === module) {
@@ -131,4 +92,4 @@ if (require.main === module) {
   runLocalAgent(opts).then(r => console.log(JSON.stringify(r, null, 2))).catch(e => { console.error(e.message); process.exit(1); });
 }
 
-module.exports = { runLocalAgent, detectModel, executeTool, TOOL_DEFS };
+module.exports = { runLocalAgent, detectModel };

@@ -50,30 +50,42 @@ function normalizeNode(raw) {
   return s;
 }
 
-function buildState(ctx, opts = {}) {
+// The process and spec every sizing tool starts from. A process that does not exist, or a part of the spec that was not
+// understood, stops the tool: a believable answer to a different question is worse than none.
+function startState(ctx, opts = {}) {
   const node = normalizeNode(opts.node);
-  let s = node === 'sky130' ? ctx.icSkyOtaPreset() : ctx.icDefaults();
-  if (node && node !== 'sky130' && ctx.icNodePresets[node]) ctx.icApplyNode(s, node);
-  if (opts.spec) s = ctx.icParseSpecPrompt(opts.spec, s).state;
-  if (opts.ota && typeof opts.ota === 'object') {
-    const allowed = ctx.icDefaultOta();
-    const topoAlias = opts.ota.topo ?? opts.ota.topology;
-    if (typeof topoAlias === 'string') {
-      if (/folded/i.test(topoAlias)) s.ota.topo = 'folded';
-      else if (/miller/i.test(topoAlias)) s.ota.topo = 'miller';
+  if (node && !ctx.icNodePresets[node]) throw new Error(`Unknown process "${opts.node}". Use ${Object.keys(ctx.icNodePresets).join(', ')}.`);
+  let s = node === 'sky130' ? ctx.icSkyOtaPreset() : ctx.icDefaults(), notChecked = [];
+  if (node && node !== 'sky130') ctx.icApplyNode(s, node);
+  if (opts.spec) {
+    const { state, unread } = ctx.icParseSpecPrompt(opts.spec, s);
+    if (unread.length && !(opts.allowUnread || opts['allow-unread'])) {
+      throw new Error(`Not understood in the spec: ${unread.join('; ')}. Nothing was run. Rewrite or remove it, or run with allowUnread (--allow-unread) and say that it was not checked.`);
     }
-    for (const k of Object.keys(allowed)) {
-      const v = opts.ota[k];
-      if (v === undefined || k === 'topo') continue;
-      if (k === 'parasitics' && typeof v === 'boolean') s.ota.parasitics = v;
-      else if (typeof v === 'number' && Number.isFinite(v) && v >= 0) s.ota[k] = v;
-    }
+    s = state; notChecked = unread;
   }
+  if (opts.ota !== undefined) {
+    const { topology, ...given } = opts.ota || {};
+    if (topology !== undefined && given.topo === undefined) given.topo = topology;
+    const known = ctx.icDefaultOta(), bad = Object.keys(given).filter(k => !Object.hasOwn(known, k) || typeof given[k] !== typeof known[k]);
+    if (bad.length) throw new Error(`Unknown or wrongly typed sizing values: ${bad.join(', ')}. Use ${Object.keys(known).join(', ')}.`);
+    if (given.topo !== undefined) {
+      const topo = ['folded', 'telescopic', 'miller'].find(t => given.topo.toLowerCase().includes(t));
+      if (!topo) throw new Error(`Unknown topology "${given.topo}". Use miller, folded or telescopic.`);
+      given.topo = topo;
+    }
+    Object.assign(s.ota, given);
+  }
+  return { state: s, notChecked };
+}
+
+function buildState(ctx, opts = {}) {
+  const { state: s, notChecked } = startState(ctx, opts);
   if (opts.corners && typeof opts.corners === 'object') {
     const allowed = ctx.icDefaultCorners();
     for (const k of Object.keys(allowed)) if (opts.corners[k] !== undefined) s.corners[k] = opts.corners[k];
   }
-  return ctx.icValidate(s);
+  return { s: ctx.icValidate(s), notChecked };
 }
 
 function runCommand(cmd, opts = {}) {
@@ -85,7 +97,11 @@ function runCommand(cmd, opts = {}) {
   if (cmd === 'parse-parasitics') return ctx.icParseParasitics(opts.text ?? fs.readFileSync(opts.file, 'utf8'));
   if (cmd === 'parse-model') return ctx.icParseSpiceModel(opts.text ?? fs.readFileSync(opts.file, 'utf8'));
 
-  const s = buildState(ctx, opts);
+  const { s, notChecked } = buildState(ctx, opts), result = runDesignCommand(ctx, cmd, opts, s);
+  return notChecked.length ? { notChecked, ...result } : result;
+}
+
+function runDesignCommand(ctx, cmd, opts, s) {
   if (cmd === 'evaluate') return { node: s.node, ota: s.ota, metrics: ctx.icEvaluateOta(s) };
   if (cmd === 'pvt') {
     const rep = ctx.icCheckAll(s);
@@ -200,4 +216,4 @@ if (require.main === module) {
   })();
 }
 
-module.exports = { runCommand, loadIcRuntime, runBridgeCommand };
+module.exports = { runCommand, loadIcRuntime, startState, runBridgeCommand };

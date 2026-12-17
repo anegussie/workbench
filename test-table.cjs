@@ -9636,6 +9636,28 @@ suite('branch review regressions: restore, process import, Pareto, status bar, e
       }
       return bad.length === 0 || bad.length;
     });
+    await run('every requirement in a spec line is either applied or listed as not understood', () => {
+      const read = text => { const { state: { ota, corners }, unread } = icParseSpecPrompt(text, icDefaults()); return [ota.targetGain, ota.targetGbw, ota.targetPm, ota.targetPower, ota.cl, corners.tMin, corners.tMax, unread.join(';')].join(); };
+      const d = icDefaults(), o = d.ota, rest = (g, f, p, w, c, u, t = d.corners.tMin + ',' + d.corners.tMax) => [g, f, p, w, c, t, u].join();
+      const cases = [
+        ['SKY130 Miller OTA 65 dB 40 MHz 60 deg 3 pF 350 uW -40 to 125 C', rest(65, 40, 60, 350, 3, '', '-40,125')],
+        ['OTA 61 dB \u221220 to 85\u00b0C', rest(61, o.targetGbw, o.targetPm, o.targetPower, o.cl, '', '-20,85')],
+        ['OTA 61 dB, 70 deg phase margin and 3 pF', rest(61, o.targetGbw, 70, o.targetPower, 3, '')],
+        ['80 dB PSRR, 61 dB gain', rest(61, o.targetGbw, o.targetPm, o.targetPower, o.cl, '80 dB PSRR')],
+        ['OTA 61 dB PSRR 80 dB 45 MHz', rest(61, 45, o.targetPm, o.targetPower, o.cl, 'PSRR 80 dB')],
+        ['OTA 61 dB, slew rate 20 V/us, less than half a milliwatt', rest(61, o.targetGbw, o.targetPm, o.targetPower, o.cl, 'slew rate 20 V/us;than half a mW')],
+        ['low-noise OTA 61 dB 1 GHz', rest(61, o.targetGbw, o.targetPm, o.targetPower, o.cl, '1 GHz;low-noise')],
+        ['Miller or folded OTA 61 dB', rest(61, o.targetGbw, o.targetPm, o.targetPower, o.cl, 'Miller')],
+        ['SKY130 1.8 V OTA 61 dB 0.4 milliwatts', rest(61, o.targetGbw, o.targetPm, 400, o.cl, '')]];
+      const bad = cases.filter(([text, want]) => read(text) !== want).map(([text, want]) => [text, read(text), want]);
+      return bad.length === 0 || bad;
+    });
+    await run('the spec box says what it did not understand', () => {
+      icNewBlock('ota'); icGoto('dashboard');
+      ui('icNlSpec').value = 'SKY130 Miller OTA 60 dB 40 MHz 80 dB PSRR'; ui('icNlApply').click();
+      const box = ui('icNlStatus');
+      return /Not understood, so not checked: 80 dB PSRR\./.test(box.innerText) && /Applied: Node: SKY130/.test(box.innerText) && box.checkVisibility() && icState.ota.targetGain === 60 || [box.innerHTML, icState.ota.targetGain];
+    });
     await run('a power limit is read in any case, and M still means mega', () => {
       const got = ['400 UW', '400 uW', '0.4 mW', '400000 NW', '1 MW'].map(icSpecPowerUw);
       return got.join() === '400,400,400,400,1000000000000' || got;

@@ -13,7 +13,7 @@ const ROOT = path.resolve(__dirname, '..');
 function loadStudioRuntime() {
   const ctx = loadIcRuntime();
   ctx.crypto = require('crypto');
-  const files = ['studio/parts.js', 'studio/drawing.js', 'studio/solver.js', 'studio/export.js'];
+  const files = ['studio/parts.js', 'studio/drawing.js', 'studio/solver.js', 'studio/bench.js', 'studio/export.js'];
   for (const f of files) {
     vm.runInContext(fs.readFileSync(path.join(ROOT, f), 'utf8'), ctx);
   }
@@ -21,31 +21,38 @@ function loadStudioRuntime() {
   return ctx;
 }
 
+// Numbers in a request that nothing used, so the caller can say they were not checked.
+function unusedNumbers(text, used) {
+  let rest = text;
+  for (const m of used) rest = rest.replace(m, '|');
+  return [...rest.matchAll(/(?:[a-z][a-z-]*\s+)?\d+(?:\.\d+)?\s*-?\s*[a-zµμω%°/]*/g)].map(m => m[0].trim());
+}
+
 function synthesizeCircuit(spec = 'RC low-pass filter at 10 kHz') {
   const ctx = loadStudioRuntime();
   const t = String(spec).toLowerCase();
-  const num = (re, scale = 1) => { const m = t.match(re); return m ? +m[1] * scale : null; };
+  const used = [];
+  const num = (re, scale = 1) => { const m = t.match(re); if (m) used.push(m[0]); return m ? +m[1] * scale : null; };
   const fHz = num(/(\d+(?:\.\d+)?)\s*mhz/, 1e6) || num(/(\d+(?:\.\d+)?)\s*khz/, 1e3) || num(/(\d+(?:\.\d+)?)\s*hz/) || 10000;
-  const vIn = num(/(\d+(?:\.\d+)?)\s*v\b/) || 5;
-
-  let proj, kind;
+  let proj, kind, notChecked = [];
   if (/miller|two[- ]?stage.*ota/.test(t)) {
     kind = 'ota_miller_mos';
     let s = ctx.icSkyOtaPreset();
-    try { s = ctx.icParseSpecPrompt(spec, s).state; } catch {}
+    try { const parsed = ctx.icParseSpecPrompt(spec, s); s = parsed.state; notChecked = parsed.unread; } catch {}
     proj = ctx.StudioExport.buildFromIc(s, 'ota_miller_mos');
   } else if (/5t|ota/.test(t)) {
     kind = 'ota_5t';
     let s = ctx.icSkyOtaPreset();
-    try { s = ctx.icParseSpecPrompt(spec, s).state; } catch {}
+    try { const parsed = ctx.icParseSpecPrompt(spec, s); s = parsed.state; notChecked = parsed.unread; } catch {}
     proj = ctx.StudioExport.buildFromIc(s, 'ota_5t');
   } else if (/mirror/.test(t)) {
-    kind = 'mirror';
+    kind = 'mirror'; used.length = 0;
     proj = ctx.StudioExport.buildFromIc(ctx.icSkyOtaPreset(), 'mirror');
   } else if (/ldo|regulator/.test(t)) {
     kind = 'ldo';
     const s = ctx.icDefaults();
-    s.ldo.vin = Math.max(1.8, vIn);
+    used.length = 0; // a frequency means nothing to a regulator
+    s.ldo.vin = Math.max(1.8, num(/(\d+(?:\.\d+)?)\s*v\b/) || 5);
     const vout = num(/to\s*(\d+(?:\.\d+)?)\s*v/) || +(s.ldo.vin * 0.65).toFixed(2);
     s.ldo.vout = Math.min(s.ldo.vin - 0.2, vout);
     proj = ctx.StudioExport.buildFromIc(s, 'ldo');
@@ -55,7 +62,7 @@ function synthesizeCircuit(spec = 'RC low-pass filter at 10 kHz') {
   } else {
     // Default: 1st-order RC low-pass filter synthesized directly for target cutoff frequency
     kind = 'rc_lpf';
-    const r = 1000, c = 1 / (2 * Math.PI * r * fHz);
+    const vIn = num(/(\d+(?:\.\d+)?)\s*v\b/) || 5, r = 1000, c = 1 / (2 * Math.PI * r * fHz);
     proj = {
       name: `RC Low-Pass (${(fHz >= 1e3 ? (fHz / 1e3).toFixed(2) + ' kHz' : fHz + ' Hz')})`,
       mode: 'ac', start: Math.max(1, fHz / 50), end: fHz * 50, points: 61, drive: 'V1',
@@ -73,6 +80,7 @@ function synthesizeCircuit(spec = 'RC low-pass filter at 10 kHz') {
     };
   }
 
+  if (!kind.startsWith('ota')) notChecked = unusedNumbers(t, [...used, ...(kind === 'rc_lpf' ? [/\b1st\b/] : kind === 'sallen_key_lpf' ? [/\b2nd\b/] : [])]);
   const conn = ctx.StudioParts.connect(proj);
   const sol = ctx.StudioMath.calculate(proj, conn);
   const outIdx = conn.names['J1.a'];
@@ -85,7 +93,7 @@ function synthesizeCircuit(spec = 'RC low-pass filter at 10 kHz') {
     if (i3 > 0) acFcHz = +sol.ac.f[i3].toFixed(1);
   }
   return {
-    kind,
+    kind, ...(notChecked.length ? { notChecked } : {}),
     name: proj.name,
     ercFaults: conn.faults,
     partCount: proj.parts.length,
@@ -102,4 +110,4 @@ if (require.main === module) {
   console.log(JSON.stringify(synthesizeCircuit(spec), null, 2));
 }
 
-module.exports = { synthesizeCircuit };
+module.exports = { synthesizeCircuit, unusedNumbers };

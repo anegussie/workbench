@@ -16,7 +16,8 @@ const { synthesizeCircuit } = require('./studio-ai.cjs');
 const { codesignSystem } = require('./sys-agent.cjs');
 const { runEval } = require('./llm-eval.cjs');
 const { createBridgeServer } = require('./wb-bridge.cjs');
-const { executeTool, TOOL_DEFS } = require('./local-agent.cjs');
+const { runLocalAgent } = require('./local-agent.cjs');
+const { TOOLS, runTool, fitResult } = require('./tools.cjs');
 const { mimeFor } = require('./pdf-to-ic.cjs');
 
 let passed = 0, failed = 0;
@@ -35,8 +36,12 @@ function check(name, cond, detail = '') {
   const pvt = runCommand('pvt', { spec: 'SKY130 Miller OTA 65 dB 40 MHz 60 deg 3 pF 350 uW' });
   check('ic-cli runs 45-corner PVT and Sensitivity Fix Advisor', pvt.margins.length === 7 && pvt.fixes.length >= 1);
 
-  const opt = runCommand('optimize', { node: 'GF180', spec: 'GF180 Folded OTA 60 dB 35 MHz 60 deg 2 pF 900 uW', ota: { extra_llm_field: 'ignored' } });
+  const opt = runCommand('optimize', { node: 'GF180', spec: 'GF180 Folded OTA 60 dB 35 MHz 60 deg 2 pF 900 uW'});
   check('ic-opt optimizes 8 continuous variables across 45 corners (with node normalization)', opt.gap === 0 && opt.pareto.length >= 2);
+
+  let extra = '';
+  try { runCommand('evaluate', { node: 'GF180', ota: { extra_llm_field: 1 } }); } catch (e) { extra = e.message; }
+  check('a sizing field that does not exist is refused, not ignored', /extra_llm_field/.test(extra));
 
   const cu = runCommand('element', { symbol: 'Cu' });
   const si = runCommand('silicon', { node: 'sky130' });
@@ -85,7 +90,7 @@ function check(name, cond, detail = '') {
   const mcpOut = execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'ic-mcp.cjs')], { input: mcpReq, encoding: 'utf8' })
     .trim().split('\n').map(l => JSON.parse(l));
   check('ic-mcp serves initialize, all 16 tools, and codesign_system call',
-    mcpOut.length === 3 && mcpOut[1].result.tools.length === 16 && JSON.parse(mcpOut[2].result.content[0].text).allChecksPass === true);
+    mcpOut.length === 3 && mcpOut[1].result.tools.length === TOOLS.length && TOOLS.length === 16 && mcpOut[1].result.tools.every((t, i) => t.name === TOOLS[i].name && t.inputSchema.additionalProperties === false) && JSON.parse(mcpOut[2].result.content[0].text).allChecksPass === true);
 
   // 7. Loopback local-EDA bridge (/health and /codesign)
   const srv = createBridgeServer({});
@@ -123,10 +128,59 @@ function check(name, cond, detail = '') {
   }
 
   // 8. Local tool-calling agent dispatcher & multimodal PDF/image MIME resolver
-  const tOut = executeTool('pcb_microstrip_z0', { w: 0.2, h: 0.1, er: 4.2 });
-  check('local-agent exposes 15 tool defs and executes verified physics tools',
-    TOOL_DEFS.length === 15 && tOut.z0Ohm > 40 && tOut.z0Ohm < 55 &&
+  const tOut = runTool('pcb_microstrip_z0', { w: 0.2, h: 0.1, er: 4.2 });
+  check('the shared tool list runs verified physics tools',
+    tOut.z0Ohm > 40 && tOut.z0Ohm < 55 &&
     mimeFor('datasheet.pdf') === 'application/pdf' && mimeFor('sch.png') === 'image/png');
+
+  // 8b. A requirement or argument a tool cannot use stops it, and says why
+  {
+    const refuses = (name, args) => { try { runTool(name, args); return ''; } catch (e) { return e.message; } };
+    const spec = 'SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 400 uW';
+    const sizing = ['evaluate_ota', 'run_pvt_45', 'optimize_ota', 'run_monte_carlo', 'export_spice', 'closed_loop_simulate_and_size', 'run_ngspice_pvt_signoff', 'select_topology'];
+    const silent = sizing.filter(n => !/Not understood in the spec: 80 dB PSRR/.test(refuses(n, { spec: spec + ', 80 dB PSRR' })));
+    check('every sizing tool refuses a requirement it cannot check', silent.length === 0, silent.join());
+    const anyNode = sizing.filter(n => !/Unknown process "tsmc40"/.test(refuses(n, { node: 'tsmc40' })));
+    check('every sizing tool refuses an unknown process', anyNode.length === 0, anyNode.join());
+    const told = runTool('evaluate_ota', { spec: spec + ', 80 dB PSRR', allowUnread: true });
+    check('allowUnread runs and reports what was not checked', told.notChecked.join() === '80 dB PSRR' && told.ota.targetGain === 60, JSON.stringify(told.notChecked));
+    check('bad arguments are all named and nothing runs',
+      /did not run: w must be a number, not "0.2"; width is not an argument/.test(refuses('pcb_microstrip_z0', { w: '0.2', width: 1 })) &&
+      /kind must be one of/.test(refuses('diagnose_hardware_log', { kind: 'x', text: '' })) && /symbol is required/.test(refuses('lookup_element', {})) &&
+      /ota\.w_1 is not an argument/.test(refuses('evaluate_ota', { ota: { w_1: 9 } })) && /must be at least 0/.test(refuses('evaluate_ota', { ota: { w1: -9 } })) &&
+      /arguments must be an object/.test(refuses('evaluate_ota', [])) && /Unknown tool/.test(refuses('nope', {})));
+    check('process names work in any case and a telescopic request stays telescopic',
+      runTool('evaluate_ota', { node: 'SKY130', ota: { topo: 'telescopic', w1: 33 } }).ota.topo === 'telescopic' && runTool('evaluate_ota', { node: 'GF180' }).node === 'gf180');
+    const deck = runTool('export_spice', { node: 'sky130', circuit: 'pvt' }), fitted = fitResult(deck), back = JSON.parse(fitted);
+    check('a long result is shortened as valid JSON that says so', fitted.length <= 12000 && /deck: first \d+ of \d+ characters/.test(back.shortened[0]) && deck.deck.startsWith(back.result.deck) &&
+      fitResult({ a: 1 }) === '{"a":1}' && JSON.parse(fitResult(Array.from({ length: 5000 }, (_, i) => ({ i, text: 'x'.repeat(50) })))).result.length < 50);
+    const words = ['evaluate_ota', 'run_pvt_45', 'optimize_ota'].map(n => JSON.stringify(TOOLS.find(t => t.name === n)));
+    check('the tool descriptions name output swing and input range', words.every(t => /output swing/.test(t) && /input common-mode range/.test(t)));
+    const ldo = synthesizeCircuit('LDO 5 V to 3.3 V 200 mA'), filter = synthesizeCircuit('4th-order Butterworth at 10 kHz'), plain = synthesizeCircuit('2nd-order Sallen-Key low-pass filter at 10 kHz');
+    check('a circuit request builds an LDO and lists what it did not use', ldo.kind === 'ldo' && Math.abs(ldo.verified.dcOutV - 3.3) < 0.1 && /200 ma/.test(ldo.notChecked.join()) &&
+      filter.notChecked.join() === '4th' && plain.notChecked === undefined, JSON.stringify([ldo.verified, ldo.notChecked, filter.notChecked, plain.notChecked]));
+    const sys = codesignSystem('16-bit node, 100 uW');
+    check('a system request lists its assumptions and unused limits', sys.assumed.length === 4 && sys.notChecked.join() === '100 uw', JSON.stringify([sys.assumed, sys.notChecked]));
+
+    // A model that sends broken JSON, then an unsupported limit, then runs anyway and does not mention it.
+    const replies = [{ name: 'optimize_ota', arguments: '{"spec": "SKY130' }, { name: 'evaluate_ota', arguments: JSON.stringify({ spec: spec + ', 80 dB PSRR' }) },
+      { name: 'evaluate_ota', arguments: JSON.stringify({ spec: spec + ', 80 dB PSRR', allowUnread: true }) }], seen = [];
+    const model = require('http').createServer((req, res) => {
+      let body = ''; req.on('data', d => body += d).on('end', () => {
+        seen.push(JSON.parse(body)); const call = replies[seen.length - 1];
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ choices: [{ message: call ? { role: 'assistant', tool_calls: [{ id: 'c' + seen.length, type: 'function', function: call }] } : { role: 'assistant', content: 'All limits met.' } }] }));
+      });
+    });
+    await new Promise(r => model.listen(0, '127.0.0.1', r));
+    try {
+      const run = await runLocalAgent({ url: `http://127.0.0.1:${model.address().port}/v1/chat/completions`, model: 'fake', prompt: spec + ', 80 dB PSRR' });
+      const tool = seen.at(-1).messages.filter(m => m.role === 'tool').map(m => JSON.parse(m.content));
+      check('the local agent returns errors to the model and tells the user what was not checked',
+        seen[0].tools.length === TOOLS.length && /not valid JSON/.test(tool[0].error) && /Not understood/.test(tool[1].error) && tool[2].metrics.gainDb > 0 &&
+        run.toolCalls.map(c => c.ok).join() === 'false,false,true' && /Not checked: 80 dB PSRR\./.test(run.reply), JSON.stringify([tool.map(t => t.error), run.reply]));
+    } finally { model.close(); }
+  }
 
   // 9. PDK smoke calibration & folded/telescopic STB decks
   const { runPdkSmoke, toBsim4Deck, trimPdkLib } = require('./pdk-smoke.cjs');

@@ -51,17 +51,17 @@ async function extractFromDocument(opts = {}) {
 
   // Validate extracted parameters against the workbench physics engine
   const ctx = loadIcRuntime();
-  let validated = null;
+  let validated = null, notChecked = [];
   if (mode === 'spec') {
     let s = ctx.icSkyOtaPreset();
-    if (extracted.spec) try { s = ctx.icParseSpecPrompt(extracted.spec, s).state; } catch {}
+    if (extracted.spec) try { const parsed = ctx.icParseSpecPrompt(extracted.spec, s); s = parsed.state; notChecked = parsed.unread; } catch (e) { notChecked = [extracted.spec]; }
     if (extracted.ota) Object.assign(s.ota, extracted.ota);
     validated = ctx.icValidate(s).ota;
   } else {
     const tpl = ctx.icKitTemplate(ctx.icDefaults());
     validated = { ...tpl, ...extracted, device: { ...tpl.device, ...(extracted.device || {}) } };
   }
-  return { file: opts.file, mime, model, mode, extracted, validated };
+  return { file: opts.file, mime, model, mode, ...(notChecked.length ? { notChecked } : {}), extracted, validated };
 }
 
 if (require.main === module) {

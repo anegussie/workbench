@@ -3,14 +3,12 @@
 // Compares Miller vs Folded-Cascode (and checks Telescopic headroom feasibility) for a given spec.
 'use strict';
 
-const { loadIcRuntime } = require('./ic-cli.cjs');
+const { loadIcRuntime, startState } = require('./ic-cli.cjs');
 const { optimizeContinuous } = require('./ic-opt.cjs');
 
 function selectTopology(opts = {}) {
   const ctx = loadIcRuntime();
-  let base = opts.node === 'sky130' ? ctx.icSkyOtaPreset() : ctx.icDefaults();
-  if (opts.node && opts.node !== 'sky130' && ctx.icNodePresets[opts.node]) ctx.icApplyNode(base, opts.node);
-  if (opts.spec) base = ctx.icParseSpecPrompt(opts.spec, base).state;
+  let { state: base, notChecked } = startState(ctx, opts);
   base = ctx.icValidate(base);
 
   const vMin = base.values.vdd * (1 - base.corners.vddTol / 100);
@@ -41,6 +39,7 @@ function selectTopology(opts = {}) {
 
   candidates.sort((a, b) => (a.worstGapPct - b.worstGapPct) || (a.nominalPowerUw - b.nominalPowerUw));
   return {
+    ...(notChecked.length ? { notChecked } : {}),
     node: base.node || 'custom',
     vddNomV: base.values.vdd,
     vddMinV: +vMin.toPrecision(4),

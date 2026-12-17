@@ -63,3 +63,7 @@ Register as a stdio MCP server in Antigravity, Claude Desktop, Cursor, or Codex:
 ```
 
 Exposed tools (16): `evaluate_ota`, `run_pvt_45`, `optimize_ota`, `run_monte_carlo`, `export_spice`, `parse_simulator_output`, `closed_loop_simulate_and_size`, `run_ngspice_pvt_signoff`, `select_topology`, `lookup_element`, `silicon_and_interconnects`, `pcb_microstrip_z0`, `rf_patch_antenna`, `diagnose_hardware_log`, `synthesize_circuit`, `codesign_system`.
+
+Tool names, descriptions, argument schemas and handlers live in `scripts/tools.cjs`, shared by the MCP server and `scripts/local-agent.cjs`. Add or change a tool there only.
+
+Tools refuse input they cannot use: unknown arguments, unknown processes, and any part of a `spec` they did not understand. Pass `allowUnread: true` (CLI: `--allow-unread`) to run anyway; the result then lists those parts in `notChecked`, which must be passed on to the user.
