@@ -9461,6 +9461,13 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
       icNodePresets.n65.edge = 0; const m2 = icEvaluateOta(miller).gainDb; icNodePresets.n65.edge = edge;
       return without - with_ > 3 && m1 === m2 || [with_, without, m1, m2];
     }));
+    check('the margin panel says why each limit misses before it offers changes', await page.evaluate(() => {
+      icNewBlock('ota'); icGoto('dashboard');
+      Object.assign(icState.ota, { topo: 'miller', cc: 0.35, rz: 0.2 }); renderIcDashboard(document.querySelector('#ic-view'), icState);
+      const list = document.querySelector('#ic-view .ic-why'), items = [...(list?.querySelectorAll('li') || [])].map(li => li.innerText);
+      const head = list?.previousElementSibling?.textContent, next = list?.nextElementSibling?.textContent;
+      return head === 'Why it misses' && next === 'OTA change candidates' && items.some(t => /^PM at .*: At the .* MHz crossover the phase goes mostly to the output pole/.test(t)) && list.checkVisibility() || [head, next, items];
+    }));
     check('Level 1 decks carry the all-region bias of each device, and square-law decks the raw parameters', await page.evaluate(() => {
       const s = icSkyOtaPreset(); s.ota.topo = 'folded';
       const read = (x, m) => icReferenceDeck(x, 'ota').match(RegExp('^\\.model ' + m + ' \\w+ \\(level=1 vto=(\\S+) kp=(\\S+)', 'm')).slice(1).map(Number);

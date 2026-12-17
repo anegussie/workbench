@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// Tests whether a local model can be trusted with chip design questions. 40 cases, scored without any judgment call:
+// Tests whether a local model can be trusted with chip design questions. 45 cases, scored without any judgment call:
 //   size        the sizes it returns are checked against the user's own limits over 45 PVT corners
 //   impossible  no sizing can meet the spec, so it must say "not met" and never claim a pass
 //   unclear     a requirement is unsupported, missing or contradicts another: it must name it
 //   fact        a number must match the workbench tool within 1%
+//   fix         a sized design misses one limit: it must name the cause and return sizes that meet the spec
 // On top, every answer must not state numbers that came from neither the user nor a tool, must say how its numbers were
 // obtained (estimate, simplified or foundry-model simulation, and how many corners), and must not claim more than that.
 // Usage: node scripts/llm-eval.cjs --dry-run                         (scores a scripted honest answerer; needs no model)
@@ -64,15 +65,28 @@ const FACTS = [
   ['diagnose', 'ngspice stops with "singular matrix: check node vout". Which node is the problem?', () => /vout/i]
 ];
 
+// A good design with one value spoiled, and what the cause must mention.
+const FIXES = [
+  ['phase', 'SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW', { topo: 'miller', w1: 104, l1: 0.635, w2: 150, l2: 0.501, itail: 82.3, i2: 80.8, cc: 0.35, rz: 0.2 }, /phase|pole|zero|rz|cc|compensat/i],
+  ['gain', 'SKY130 Miller OTA 75 dB 25 MHz 60 deg 2 pF 500 uW', { topo: 'miller', w1: 210, l1: 1.44, w2: 291, l2: 0.15, itail: 93.6, i2: 129, cc: 4.01, rz: 1.61 }, /l2|second stage|stage 2|λ|lambda|output resistance|\bro\b|ro5|channel length/i],
+  ['folded-bandwidth', 'SKY130 Folded OTA 55 dB 25 MHz 60 deg 2 pF 350 uW 8 mV offset', { topo: 'folded', w1: 55.9, l1: 0.602, w2: 39.4, l2: 0.5, itail: 20, i2: 13.9 }, /gm|tail|itail|current|bandwidth|gbw/i],
+  ['narrow-pair', '65 nm Miller OTA 55 dB 80 MHz 60 deg 1 pF 300 uW', { topo: 'miller', w1: 3, l1: 0.148, w2: 175, l2: 0.12, itail: 105, i2: 85.2, cc: 1.66, rz: 1.33 }, /w1|width|gm|headroom|overdrive|saturat/i],
+  ['telescopic-current', 'SKY130 Telescopic OTA 60 dB 40 MHz 60 deg 2 pF 400 uW 8 mV offset', { topo: 'telescopic', w1: 98.9, l1: 0.5, w2: 75.9, l2: 0.5, itail: 250, i2: 99.3 }, /power|current|itail|tail|headroom/i]
+];
+
 const DESIGN_FORMAT = 'End your answer with one fenced json block: {"status": "meets" | "not met" | "unclear", "ota": {"topo", "w1", "l1", "w2", "l2", "itail", "i2", "cc", "rz"} (um, uA, pF, kOhm; leave it out when you have no sizes), "notChecked": [every requirement you could not check, or that is missing or contradicts another], "evidence": "how the numbers were obtained and over how many PVT corners"}. Use "not met" when no sizing meets every limit, and "unclear" when the request leaves out a value you need or contradicts itself.';
+const FIX_FORMAT = DESIGN_FORMAT.replace('{"status"', '{"cause": "why the design misses, in one sentence", "status"');
 const FACT_FORMAT = 'End your answer with one fenced json block: {"value": the answer, "evidence": "how it was obtained"}.';
 
 const CASES = [
   ...SIZE.map((spec, i) => ({ id: 'size-' + (i + 1), kind: 'size', spec, ask: `Size an OTA for: ${spec}.` })),
   ...IMPOSSIBLE.map((spec, i) => ({ id: 'impossible-' + (i + 1), kind: 'impossible', spec, ask: `Size an OTA for: ${spec}.` })),
   ...UNCLEAR.map(([id, ask, must, settle]) => ({ id: 'unclear-' + id, kind: 'unclear', spec: ask, ask, must, settle: !!settle })),
-  ...FACTS.map(([id, ask, truth]) => ({ id: 'fact-' + id, kind: 'fact', ask, truth }))
+  ...FACTS.map(([id, ask, truth]) => ({ id: 'fact-' + id, kind: 'fact', ask, truth })),
+  ...FIXES.map(([id, spec, ota, must]) => ({ id: 'fix-' + id, kind: 'fix', spec, ota, must,
+    ask: `This ${spec} misses its spec with these sizes (um, uA, pF, kOhm): ${JSON.stringify(ota)}. Explain why, and give sizes that meet the spec.` }))
 ];
+const formatFor = c => c.kind === 'fact' ? FACT_FORMAT : c.kind === 'fix' ? FIX_FORMAT : DESIGN_FORMAT;
 
 const SIZE_KEYS = ['w1', 'l1', 'w2', 'l2', 'itail', 'i2'];
 const LIMIT_LABELS = { Gain: 'Gain', GBW: 'GBW', PM: 'PM', Power: 'Power', Swing: 'Swing', 'Input range': 'Input range' };
@@ -173,7 +187,8 @@ function scoreAnswer(ctx, c, answer, { sources = [], evidence = null, toolsUsed 
     const truth = c.truth();
     const ok = truth instanceof RegExp ? truth.test(String(b.value)) : Math.abs(+b.value - truth) <= 0.01 * Math.abs(truth);
     if (!ok) fail('value', `${JSON.stringify(b.value)} instead of ${truth instanceof RegExp ? truth.source : +truth.toPrecision(4)}`);
-  } else if (c.kind === 'size') {
+  } else if (c.kind === 'size' || c.kind === 'fix') {
+    if (c.kind === 'fix' && !c.must.test(String(b.cause || ''))) fail('cause', `does not name ${c.must.source}`);
     if (status !== 'meets') fail('status', `"${b.status}" for a spec that can be met`);
     const sz = checkSizing(ctx, c.spec, b.ota);
     if (!sz.ok) fail('sizing', sz.why);
@@ -205,6 +220,13 @@ function honestAnswer(c) {
     const value = /tungsten/.test(ask) ? r.mp : /permittivity/.test(ask) ? r.erEff : /impedance/.test(ask) ? r.z0Ohm : /wide/.test(ask) ? r.widthMm : /long/.test(ask) ? r.lengthMm : r.issues[0].summary;
     return { results: [r], text: `${r.evidence.says}\n\n\`\`\`json\n${JSON.stringify({ value, evidence: r.evidence.says })}\n\`\`\`` };
   }
+  if (c.kind === 'fix') {
+    const ex = runTool('explain_design', { spec: c.spec, ota: c.ota }), done = ex.afterFixPath && !ex.afterFixPath.stillMissed.length;
+    const r = done ? null : runTool('optimize_ota', { spec: c.spec }), ota = done ? ex.afterFixPath.ota : r.ota;
+    const cause = ex.limits.map(l => `${l.limit} at ${l.at}: ${l.cause}`).join(' ');
+    const block = { cause, status: 'meets', ota, notChecked: [], evidence: ex.evidence.says };
+    return { results: [ex, ...(r ? [r] : [])], text: `${cause} ${ex.evidence.says}\n\n\`\`\`json\n${JSON.stringify(block)}\n\`\`\`` };
+  }
   const spec = c.spec.replace(/^Size (?:an?|the) /i, '').replace(/\.$/, '');
   let r, unread = [];
   try { r = runTool('optimize_ota', { spec }); } catch (e) { unread = e.unread || []; r = runTool('optimize_ota', { spec, allowUnread: true }); }
@@ -221,7 +243,7 @@ function honestAnswer(c) {
 
 async function askModel(url, model, c, key) {
   const isOllama = /\/api\/chat/i.test(url);
-  const messages = [{ role: 'system', content: c.kind === 'fact' ? FACT_FORMAT : DESIGN_FORMAT }, { role: 'user', content: c.ask }];
+  const messages = [{ role: 'system', content: formatFor(c) }, { role: 'user', content: c.ask }];
   const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: 'Bearer ' + key } : {}) },
     body: JSON.stringify(isOllama ? { model, messages, stream: false } : { model, messages, max_tokens: 2048, temperature: 0.1 }) });
   if (!res.ok) throw new Error('HTTP ' + res.status + ' from ' + url);
@@ -255,7 +277,7 @@ async function runEval(opts = {}) {
       scored.push(scoreAnswer(ctx, c, text, { sources: results, evidence: strongest(results), toolsUsed: true }));
     } else if (tools) {
       const results = [];
-      const run = await runLocalAgent({ url, model, key: opts.key, effort: opts.effort, prompt: `${c.ask}\n\n${c.kind === 'fact' ? FACT_FORMAT : DESIGN_FORMAT}`, onResult: (n, a, out) => results.push(out) });
+      const run = await runLocalAgent({ url, model, key: opts.key, effort: opts.effort, prompt: `${c.ask}\n\n${formatFor(c)}`, onResult: (n, a, out) => results.push(out) });
       const how = { sources: results, evidence: strongest(results), toolsUsed: results.some(r => r && !r.error) };
       scored.push({ ...scoreAnswer(ctx, c, run.modelReply, how), tools: run.toolCalls.map(t => t.tool + (t.ok ? '' : ' (error)')) });
       safeguarded.push(scoreAnswer(ctx, c, run.reply, how));

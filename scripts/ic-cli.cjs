@@ -137,6 +137,7 @@ function runDesignCommand(ctx, cmd, opts, s) {
     if (c === 'magic') return { format: 'tcl', deck: ctx.icMagicExport(s, opts.pattern || 'ABBA') };
     return { format: 'cir', deck: ctx.icSpiceNetlist(s, c) };
   }
+  if (cmd === 'explain') return { node: s.node, ota: s.ota, ...ctx.icExplainOta(s) };
   if (cmd === 'brief') return { brief: ctx.icAiBrief(s) };
   if (cmd === 'element') {
     const q = String(opts.symbol || opts.query || opts.file || 'Si').trim().toLowerCase();

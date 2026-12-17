@@ -19,6 +19,7 @@ const EVIDENCE = {
   evaluate_ota: () => label('estimate', 1, 'Estimated with the workbench equations at the nominal corner only. Not simulated.'),
   run_pvt_45: () => label('estimate', 45, `Estimated with the workbench equations over ${PVT45}. Not simulated.`),
   optimize_ota: () => label('estimate', 45, `Estimated with the workbench equations over ${PVT45}, offset and noise at the nominal corner. Not simulated.`),
+  explain_design: () => label('estimate', 45, `Causes and fixes from the workbench equations over ${PVT45}, offset and noise at the nominal corner. Not simulated.`),
   run_monte_carlo: (a, r) => label('estimate', 1, `Estimated with the workbench equations over ${r.trials} random trials of process spread and mismatch. Not simulated.`),
   export_spice: () => label('not run', 0, 'A netlist, schematic or layout script only. Nothing was simulated or checked.'),
   parse_simulator_output: () => label('your file', 0, 'Read from the text you gave. The workbench did not produce or check these numbers.'),
@@ -46,7 +47,7 @@ function withEvidence(tool, args, result) {
   return Array.isArray(result) ? { evidence, result } : { evidence, ...result };
 }
 
-const CLI_TOOLS = { evaluate: 'evaluate_ota', pvt: 'run_pvt_45', optimize: 'optimize_ota', mc: 'run_monte_carlo', spice: 'export_spice',
+const CLI_TOOLS = { evaluate: 'evaluate_ota', pvt: 'run_pvt_45', optimize: 'optimize_ota', explain: 'explain_design', mc: 'run_monte_carlo', spice: 'export_spice',
   element: 'lookup_element', silicon: 'silicon_and_interconnects', 'pcb-z0': 'pcb_microstrip_z0', 'rf-patch': 'rf_patch_antenna' };
 
 module.exports = { withEvidence, CLI_TOOLS, EVIDENCE };

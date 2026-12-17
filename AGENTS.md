@@ -1,4 +1,4 @@
-# Engineering Workbench — AI Agent Guide (`AGENTS.md`)
+# Engineering Workbench - AI Agent Guide (`AGENTS.md`)
 
 This repository contains a local-first, single-file periodic table & multi-domain hardware engineering workbench (`periodic-table.html` + `workbench/` + `studio/`) with headless CLI and MCP tooling for AI agents.
 
@@ -22,6 +22,7 @@ Run verified physics & IC sizing calculations directly from Node (zero browser r
 node scripts/ic-cli.cjs evaluate --spec "SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 400 uW"
 node scripts/ic-cli.cjs pvt --spec "SKY130 Miller OTA 65 dB 40 MHz 60 deg 3 pF 350 uW"
 node scripts/ic-cli.cjs optimize --spec "GF180 Folded OTA 60 dB 35 MHz 60 deg 2 pF 900 uW"
+node scripts/ic-cli.cjs explain --spec "SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW"   # why each limit misses, and checked fixes
 node scripts/ic-cli.cjs spice --circuit stb --node sky130 --raw > ota_stb.cir
 node scripts/ic-cli.cjs element --symbol Cu
 node scripts/ic-cli.cjs silicon --node sky130
@@ -41,7 +42,7 @@ node scripts/diagnose.cjs --kind ngspice --text "doAnalyses: TRAN: Timestep too 
 node scripts/ic-bench.cjs
 node scripts/ic-dataset.cjs --count 20 --out /tmp/ic-dataset.jsonl
 node scripts/llm-eval.cjs --dry-run
-node scripts/llm-eval.cjs --url http://127.0.0.1:1235/v1/chat/completions --with-tools   # 40 cases; --only size,impossible,unclear,fact
+node scripts/llm-eval.cjs --url http://127.0.0.1:1235/v1/chat/completions --with-tools   # 45 cases; --only size,impossible,unclear,fact,fix
 node scripts/local-agent.cjs --prompt "Optimize a SKY130 Miller OTA for 60 dB, 40 MHz, 60 deg, 2 pF, under 400 uW"
 node scripts/pdf-to-ic.cjs --file datasheet.pdf --mode spec
 node scripts/wb-bridge.cjs --port 8765   # Optional loopback bridge for one-click local ngspice from browser UI
@@ -62,7 +63,7 @@ Register as a stdio MCP server in Antigravity, Claude Desktop, Cursor, or Codex:
 }
 ```
 
-Exposed tools (16): `evaluate_ota`, `run_pvt_45`, `optimize_ota`, `run_monte_carlo`, `export_spice`, `parse_simulator_output`, `closed_loop_simulate_and_size`, `run_ngspice_pvt_signoff`, `select_topology`, `lookup_element`, `silicon_and_interconnects`, `pcb_microstrip_z0`, `rf_patch_antenna`, `diagnose_hardware_log`, `synthesize_circuit`, `codesign_system`.
+Exposed tools (17): `evaluate_ota`, `run_pvt_45`, `optimize_ota`, `explain_design`, `run_monte_carlo`, `export_spice`, `parse_simulator_output`, `closed_loop_simulate_and_size`, `run_ngspice_pvt_signoff`, `select_topology`, `lookup_element`, `silicon_and_interconnects`, `pcb_microstrip_z0`, `rf_patch_antenna`, `diagnose_hardware_log`, `synthesize_circuit`, `codesign_system`.
 
 Tool names, descriptions, argument schemas and handlers live in `scripts/tools.cjs`, shared by the MCP server and `scripts/local-agent.cjs`. Add or change a tool there only.
 
@@ -70,4 +71,4 @@ Tools refuse input they cannot use: unknown arguments, unknown processes, and an
 
 Every tool result starts with `evidence`: whether its numbers are an estimate, a simplified simulation or a foundry-model simulation, and how many PVT corners they cover. Pass it on with the numbers, and never call an estimate simulated. Values a spec left out and the tool took from defaults are listed in `assumed`.
 
-`node scripts/llm-eval.cjs` scores a model on 40 cases: specs it can meet, specs nobody can meet, unclear requests and facts. It checks the sizes against the user's limits over 45 corners, and flags numbers from nowhere and claims stronger than the evidence. `--dry-run` scores a scripted honest answerer and needs no model.
+`node scripts/llm-eval.cjs` scores a model on 45 cases: specs it can meet, specs nobody can meet, unclear requests, facts, and broken designs it must explain and fix. It checks the sizes against the user's limits over 45 corners, and flags numbers from nowhere and claims stronger than the evidence. `--dry-run` scores a scripted honest answerer and needs no model.

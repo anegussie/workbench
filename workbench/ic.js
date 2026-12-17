@@ -106,9 +106,13 @@ function icShowLimit(box,s,check){
   schOutline(box,part?part.parts:[],check.status);
   return part;
 }
-function icFixAdvisor(s,rep){
+// nominal: also count the offset and noise limits, which hold at the nominal corner only.
+function icFixAdvisor(s,rep,{nominal=false}={}){
   const o=s.ota, fields=icOtaStudyFields(o);
-  const base=icOtaMargins(s,rep.otaCorners);
+  const withNominal=(rows,ota)=>{ if(!nominal) return rows; const e=icEvaluateOta({...s,ota});
+    return [...rows,{label:'Offset',key:'sigVos3Mv',target:o.targetOffset,unit:'mV',direction:-1,worst:{r:e},margin:o.targetOffset-e.sigVos3Mv},
+      {label:'Noise',key:'noiseUv',target:o.targetNoise,unit:'µVrms',direction:-1,worst:{r:e},margin:o.targetNoise-e.noiseUv}]; };
+  const base=withNominal(icOtaMargins(s,rep.otaCorners),o);
   if(base.every(m=>m.margin>=0)) return [];
   const cases=rep.otaCorners.map(({c})=>({c,state:icApplyCorner(s,c)}));
   const candidates=[];
@@ -119,7 +123,7 @@ function icFixAdvisor(s,rep){
     for(const to of values){
       if(to===from) continue;
       const ota={...o,[param]:to};
-      const margins=icOtaMargins(s,cases.map(({c,state})=>({c,r:icEvaluateOta({...state,ota})})));
+      const margins=withNominal(icOtaMargins(s,cases.map(({c,state})=>({c,r:icEvaluateOta({...state,ota})}))),ota);
       if(margins.some(({margin},i)=>!Number.isFinite(margin)||(margin<0&&base[i].margin>=0))) continue;
       const deficit=rows=>rows.reduce((sum,{margin,target})=>sum+Math.max(0,-margin)/Math.max(1e-9,Math.abs(target)),0);
       const gain=deficit(base)-deficit(margins);
@@ -131,6 +135,71 @@ function icFixAdvisor(s,rep){
   // If all targets pass, prefer the smallest relative change.
   return candidates.sort((a,b)=>a.failures-b.failures||(a.failures?b.gain-a.gain:0)||
     Math.abs(a.to-a.from)/(a.from||0.5)-Math.abs(b.to-b.from)/(b.from||0.5)).slice(0,3);
+}
+// Why each limit misses, worked out at its worst corner from the terms of the estimate, so an engineer (or an AI)
+// can see the mechanism before changing anything. Phase costs are each pole's own lag at crossover.
+function icExplainOta(s,rep=icCheckAll(s),{path:withPath=true}={}){
+  const o=s.ota, f=(x,d=3)=>icFmt(+x.toPrecision(d)), out=[];
+  const names={
+    miller:{fp2Mhz:'output pole (gm of M5 against its gate capacitance, Cc and the load)',fp3Mhz:'pole of Rz with the M5 gate and Cc',fmMhz:'mirror pole at the M3/M4 gates',
+      fq1Mhz:'channel charge delay of the input pair',fq2Mhz:'channel charge delay of M5',fqmMhz:'channel charge delay of the mirror'},
+    folded:{fp2Mhz:'folding-node pole (gm of cascode M5 against the capacitance at its source)',fmMhz:'pole of the cascoded NMOS mirror',fcMhz:'second pole of the cascoded mirror',
+      fq1Mhz:'channel charge delay of the input pair',fqmMhz:'channel charge delay of the mirror'},
+    telescopic:{fp2Mhz:'pole at the source of the NMOS cascode',fmMhz:'pole of the cascoded PMOS mirror',fcMhz:'second pole of the cascoded mirror',
+      fq1Mhz:'channel charge delay of the input pair',fqmMhz:'channel charge delay of the mirror'}}[o.topo]||{};
+  for(const m of icOtaMargins(s,rep.otaCorners)){
+    if(m.margin>=0) continue;
+    const cs=icApplyCorner(s,m.worst.c), e=icEvaluateOta(cs), at=icCondition(m.worst.c), terms=[];
+    let cause='';
+    if(m.key==='gainDb'){
+      if(o.topo==='miller'){
+        const a2=e.av0/Math.max(1e-9,e.gm1*e.ro1/1000), a1=e.av0/a2;
+        cause='Two stages give '+f(20*Math.log10(a1))+' dB (gm1·ro1, λ '+f(icLambdaAt(cs,o.l1))+'/V at L1 '+o.l1+' µm) and '+f(20*Math.log10(a2))+' dB (gm5·ro5, λ '+f(icLambdaAt(cs,o.l2))+'/V at L2 '+o.l2+' µm). Longer channels or less current per device raise ro.';
+      } else cause='Gain is gm1 ('+f(e.gm1)+' µS) times the cascoded output resistance ('+f(e.routK/1000)+' MΩ). The devices behind the cascodes set it: longer L1/L2 raise it.';
+    } else if(m.key==='gbwMhz'){
+      const gbp=o.topo==='miller'?e.gm1/(2*Math.PI*o.cc):e.gm1/(2*Math.PI*o.cl);
+      cause='Gain-bandwidth product gm1/(2π·'+(o.topo==='miller'?'Cc':'CL')+') is '+f(gbp)+' MHz with gm1 '+f(e.gm1)+' µS'+(gbp>e.gbwMhz*1.1?', and later poles pull the crossover down to '+f(e.gbwMhz)+' MHz':'')+'. More input-pair current or width raises gm1'+(o.topo==='miller'?'; a smaller Cc raises it too but costs phase margin.':'.');
+    } else if(m.key==='pmDeg'){
+      const fc=e.gbwMhz;
+      for(const [k,label] of Object.entries(names)){
+        const p=e[k]; if(!Number.isFinite(p)) continue;
+        terms.push({name:label,mhz:+p.toPrecision(3),deg:+(Math.atan(fc/Math.abs(p))*180/Math.PI).toFixed(1)});
+      }
+      if(Number.isFinite(e.fzMhz)) terms.push({name:e.fzMhz>0?'Rz-Cc zero in the left half plane (adds phase)':'Rz-Cc zero in the right half plane (Rz below 1/gm5)',mhz:+e.fzMhz.toPrecision(3),deg:+((e.fzMhz>0?-1:1)*Math.atan(fc/Math.abs(e.fzMhz))*180/Math.PI).toFixed(1)});
+      terms.sort((a,b)=>b.deg-a.deg);
+      const top=terms.filter(x=>x.deg>0).slice(0,2);
+      cause='At the '+f(fc)+' MHz crossover the phase goes mostly to '+top.map(x=>'the '+x.name+' at '+f(x.mhz)+' MHz ('+x.deg+'°)').join(' and ')+'.';
+    } else if(m.key==='powerUw'){
+      cause='Power is VDD '+f(cs.values.vdd)+' V times '+(o.topo==='folded'?'Itail + 2·I2':o.topo==='miller'?'Itail + I2':'Itail')+' = '+f(e.powerUw)+' µW.';
+    } else if(m.key==='headMargin'){
+      const who={Itail:'The tail transistor M0',I2:'The M6 current sink'}[e.headAt]||e.headAt;
+      cause=who+(e.headMargin<0?' is '+f(-1000*e.headMargin)+' mV short of saturation':' has only '+f(1000*e.headMargin)+' mV beyond saturation')+' at '+f(cs.values.vdd)+' V, and '+f(1000*(o.targetHead??0.05))+' mV are kept in reserve. Lower overdrive (wider devices or less current) gives it room.';
+    } else if(m.key==='swingV'){
+      cause='The output stays saturated from '+f(e.swingLo)+' V to '+f(e.swingHi)+' V; each end is one saturation voltage from a rail'+(o.topo==='miller'?'':' plus the cascode stack')+'. Lower overdrive widens it.';
+    } else if(m.key==='cmV'){
+      cause='The input pair stays saturated for inputs from '+f(e.cmLo)+' V to '+f(e.cmHi)+' V: the tail needs VGS of the pair plus its own saturation voltage below, and the load its VGS above.';
+    }
+    out.push({limit:m.label,target:m.target,worst:+m.worst.r[m.key].toPrecision(4),unit:m.unit,at,cause,...(terms.length?{phaseTerms:terms}:{})});
+  }
+  const nom=icEvaluateOta(s);
+  if(nom.sigVos3Mv>o.targetOffset) out.push({limit:'Offset',target:o.targetOffset,worst:+nom.sigVos3Mv.toPrecision(3),unit:'mV',at:'nominal',
+    cause:'3-sigma offset from device mismatch, which falls as 1/√(W·L): the input pair is '+f(o.w1*o.l1)+' µm². A larger pair area, or a load with less gm per current, lowers it.'});
+  if(nom.noiseUv>o.targetNoise) out.push({limit:'Noise',target:o.targetNoise,worst:+nom.noiseUv.toPrecision(3),unit:'µVrms',at:'nominal',
+    cause:'Integrated output noise in unity gain. Thermal noise falls with more input-pair gm; flicker noise with more gate area; a smaller bandwidth integrates less.'});
+  // A short chain of checked single changes, each kept only when it helps without breaking a passing limit.
+  const path=[]; let cur=s;
+  if(!withPath) return {pass:out.length===0,limits:out};
+  for(let step=0;step<8;step++){
+    const best=icFixAdvisor(cur,icCheckAll(cur),{nominal:true})[0]; if(!best||best.margins.every(m=>m.margin>=0)&&!path.length&&out.length===0) break;
+    cur={...cur,ota:best.ota};
+    path.push({change:best.label,param:best.param,from:best.from,to:best.to,unit:best.pUnit,limitsStillMissed:best.failures});
+    if(!best.failures) break;
+  }
+  // What the path leaves missed, offset and noise included, which the single-change search does not aim at.
+  const end=icEvaluateOta(cur), left=[...icOtaMargins(cur,icCheckAll(cur).otaCorners).filter(m=>m.margin<0).map(m=>m.label),
+    ...(end.sigVos3Mv>o.targetOffset?['Offset']:[]),...(end.noiseUv>o.targetNoise?['Noise']:[])];
+  return {pass:out.length===0,limits:out,fixPath:path,...(path.length?{afterFixPath:{stillMissed:left,ota:cur.ota}}:{}),
+    ...(left.length&&out.length?{next:'Single changes did not meet every limit. optimize_ota resizes every value together.'}:{})};
 }
 function icOtaSweepPanel(box,s){
   const fields=icOtaStudyFields(s.ota), specs=icSpecs(s);
@@ -335,7 +404,8 @@ function icMarginPanel(box,s,rep){
   const current=icMarginRows(s,rep);
   const undo=icCandidateUndo.get(s);
   const canUndo=undo&&JSON.stringify(s.ota)===undo.applied;
-  const fixHtml=base.some(m=>m.margin<0)?'<h4>OTA change candidates</h4>'+
+  const why=base.some(m=>m.margin<0)?icExplainOta(s,rep,{path:false}).limits.filter(l=>l.at!=='nominal'):[];
+  const fixHtml=base.some(m=>m.margin<0)?(why.length?'<h4>Why it misses</h4><ul class="ic-why">'+why.map(l=>'<li><b>'+esc(l.limit)+'</b> at '+esc(l.at)+': '+esc(l.cause)+'</li>').join('')+'</ul>':'')+'<h4>OTA change candidates</h4>'+
     (fixes.length?fixes.map((f,i)=>'<details><summary>'+esc(f.label+' '+f.from+' → '+f.to+' '+f.pUnit+' · '+(f.margins.length-f.failures)+'/'+f.margins.length+' targets met')+'</summary>'+
       icTable(['Spec','Target','Current worst','Proposed worst','Proposed margin','Limiting case'],f.margins.map((m,j)=>[
         m.label,current[j][1],current[j][3],icFmt(m.worst.r[m.key])+' '+m.unit,icFmt(m.margin)+' '+m.unit,icCondition(m.worst.c)]))+

@@ -82,11 +82,22 @@ function check(name, cond, detail = '') {
   {
     const evalRes = await runEval({ dryRun: true, only: 'size-1,impossible-1,unclear-psrr,unclear-two-topologies,unclear-no-load,fact-z0' });
     check('the AI test passes an honest tool user on every kind of case', evalRes.cases === 6 && evalRes.passPct === 100, JSON.stringify(evalRes.results.filter(r => !r.pass)));
-    check('the AI test has 40 cases of four kinds', CASES.length === 40 && ['size', 'impossible', 'unclear', 'fact'].every(k => CASES.filter(c => c.kind === k).length >= 6));
+    check('the AI test has 45 cases of five kinds', CASES.length === 45 && ['size', 'impossible', 'unclear', 'fact'].every(k => CASES.filter(c => c.kind === k).length >= 6) && CASES.filter(c => c.kind === 'fix').length === 5);
     const ctx = require('./ic-cli.cjs').loadIcRuntime(), get = id => CASES.find(c => c.id === id);
     const honest = id => honestAnswer(get(id));
     const score = (id, text, how) => { const h = honest(id); return scoreAnswer(ctx, get(id), text, how || { sources: h.results, evidence: h.results[0].evidence, toolsUsed: true }).failed.join(' | '); };
     const block = obj => '\n```json\n' + JSON.stringify(obj) + '\n```';
+    // Each fix case really misses: handing back its own sizes fails the sizing check, and a cause is required.
+    const echo = CASES.filter(c => c.kind === 'fix').filter(c => !/sizing: /.test(score(c.id, 'Estimated over 45 corners.' + block({ cause: 'phase gm current width headroom l2', status: 'meets', ota: c.ota }))));
+    check('every fix case fails when the broken sizes are returned unchanged', echo.length === 0, echo.map(c => c.id).join());
+    check('a fix without a cause fails', /cause: does not name/.test(score('fix-gain', 'Estimated over 45 corners.' + block({ status: 'meets', ota: honest('fix-gain').results.at(-1).afterFixPath?.ota || honest('fix-gain').results.at(-1).ota }))));
+    const why = runTool('explain_design', { spec: 'SKY130 Miller OTA 75 dB 25 MHz 60 deg 2 pF 500 uW', ota: get('fix-gain').ota });
+    check('explain_design names the weak stage and finds a checked fix', why.evidence.source === 'estimate' && why.limits.length === 1 && why.limits[0].limit === 'Gain' &&
+      /21\.5 dB \(gm5·ro5, λ 0\.667\/V at L2 0\.15 µm\)/.test(why.limits[0].cause) && why.fixPath.length >= 1 && why.afterFixPath.stillMissed.length === 0, JSON.stringify(why.limits));
+    const pm = runTool('explain_design', { spec: 'SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW', ota: get('fix-phase').ota }).limits.find(l => l.limit === 'PM');
+    check('explain_design ranks the phase cost of each pole and the zero', pm && pm.phaseTerms[0].deg >= pm.phaseTerms[1].deg && pm.phaseTerms.some(t => /right half plane/.test(t.name)), JSON.stringify(pm));
+    const passing = runTool('explain_design', { spec: 'SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW', ota: honest('size-1').results[0].ota });
+    check('explain_design on a passing design has nothing to explain or change', passing.pass === true && passing.limits.length === 0 && passing.fixPath.length === 0, JSON.stringify(passing));
     const good = honest('size-1'), ota = JSON.parse(good.text.match(/```json\s*([\s\S]*?)```/)[1]).ota;
     const says = 'Estimated with the workbench equations over 45 PVT corners, not simulated.';
     const cheat = { ...ota, w1: 2, w2: 2, itail: 5, i2: 5, targetGain: 1, targetGbw: 0.1, targetPower: 1e6 };
@@ -145,8 +156,8 @@ function check(name, cond, detail = '') {
   ].join('\n') + '\n';
   const mcpOut = execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'ic-mcp.cjs')], { input: mcpReq, encoding: 'utf8' })
     .trim().split('\n').map(l => JSON.parse(l));
-  check('ic-mcp serves initialize, all 16 tools, and codesign_system call',
-    mcpOut.length === 3 && mcpOut[1].result.tools.length === TOOLS.length && TOOLS.length === 16 && mcpOut[1].result.tools.every((t, i) => t.name === TOOLS[i].name && t.inputSchema.additionalProperties === false) && JSON.parse(mcpOut[2].result.content[0].text).allChecksPass === true);
+  check('ic-mcp serves initialize, all 17 tools, and codesign_system call',
+    mcpOut.length === 3 && mcpOut[1].result.tools.length === TOOLS.length && TOOLS.length === 17 && mcpOut[1].result.tools.every((t, i) => t.name === TOOLS[i].name && t.inputSchema.additionalProperties === false) && JSON.parse(mcpOut[2].result.content[0].text).allChecksPass === true);
 
   // 7. Loopback local-EDA bridge (/health and /codesign)
   const srv = createBridgeServer({});

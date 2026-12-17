@@ -36,6 +36,8 @@ const TOOLS = [
     obj({ ...design, ota }), a => runCommand('pvt', a)],
   ['optimize_ota', `Size an OTA so the estimates meet ${SPECS} over 45 PVT corners, plus nominal offset and noise. Returns sizes, margins and a power against bandwidth front. gap is 0 only when every limit is met.`,
     obj({ ...design, ota }), a => runCommand('optimize', a)],
+  ['explain_design', 'Explain why a sized OTA misses its limits: for each one, the worst corner and the cause (stage gains, the poles that cost phase margin, the transistor short of headroom, offset and noise sources). Then a chain of single changes, each checked over 45 corners, and what it still leaves missed. Pass the sizes in ota.',
+    obj({ ...design, ota }), a => runCommand('explain', a)],
   ['run_monte_carlo', 'Estimate OTA yield with process spread and device mismatch.',
     obj({ ...design, ota, trials: num('Number of trials', 10) }), a => runCommand('mc', a)],
   ['export_spice', 'Export a runnable ngspice deck, an Xschem schematic or a Magic layout script.',
