@@ -9577,6 +9577,86 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
   } finally { await browser.close(); }
 });
 
+/* Branch review findings. Each check reproduces one: a restore that dropped imported data while saying it was kept,
+   an imported process judged with the previous node's mismatch, Pareto points marked Pass that fail a spec, DSP and
+   antenna failures missing from the status bar, the example opening the engineer's own design, an upper-case power
+   limit ignored, the wrong circuit sent to Studio, and two element searches that returned nothing. */
+suite('branch review regressions: restore, process import, Pareto, status bar, example, spec text, Studio, search', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  const run = (name, fn) => page.evaluate(fn).then(r => check(name, r === true, JSON.stringify(r)), e => check(name, false, e.message.split('\n')[0]));
+  try {
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    for (const [tab, fail] of [['dsp', () => { dspState.fir.taps = 3; }], ['ant', () => { antState.patch.er = 12; antState.patch.er *= 50; }]]) {
+      const before = await page.evaluate(() => { WorkbenchHub.refreshStatusBar(true); return ui('wbStatus').innerText; });
+      await page.evaluate(fail);
+      const after = await page.evaluate(() => { WorkbenchHub.refreshStatusBar(true); return ui('wbStatus').innerText; });
+      check('a failing ' + tab + ' design shows in the status bar', /No design started/.test(before) && /\d+ failed/.test(after), before + ' -> ' + after);
+      await page.evaluate(() => { dspState = dspDefaults(); antState = antDefaults(); });
+    }
+    await run('"Open the example OTA" leaves an edited single project alone', () => {
+      const open = () => { const v = document.createElement('div'); document.body.append(v); icRenderStart(v); v.querySelector('[data-example]').click(); v.remove(); };
+      open();
+      const reused = icProjects.length === 1;
+      icState.ota.w1 = 77; icSaveStorage(); open();
+      return reused && icProjects.length === 2 && icState.ota.w1 === icDefaults().ota.w1 && icProjects.some(p => p.state.ota.w1 === 77) || [reused, icProjects.length, icState.ota.w1];
+    });
+    await run('a restore keeps imported curves, layer and kit changes it replaces', () => {
+      icNewBlock('ota'); icCheckpoint('A');
+      icState.lut = icState.lut.map(r => [r[0], r[1] * 2, r[2], r[3]]); icState.lutSource = 'measured.csv'; icState.layer = 3; icSaveStorage();
+      icDockTab = 'history'; icGoto('specs');
+      document.querySelector('#icDock [data-cmp]').click();
+      const compared = document.querySelector('[data-diff]').innerText;
+      document.querySelector('#icDock [data-restore]').click();
+      const kept = icHistory().find(h => /^Before restoring/.test(h.label));
+      return kept?.state.lutSource === 'measured.csv' && kept.state.layer === 3 && icState.layer === 1 && /measured\.csv/.test(compared) || [compared, icHistory().length];
+    });
+    await run('restoring an identical checkpoint says so and adds nothing', () => {
+      icNewBlock('ota'); icCheckpoint('Same'); icDockTab = 'history'; icGoto('specs');
+      document.querySelector('#icDock [data-restore]').click();
+      return icHistory().length === 1 && /already matches/.test(document.querySelector('#icDock [role=status]').textContent);
+    });
+    await run('an imported process drops the previous node\'s mismatch, noise and spread', () => {
+      const s = icDefaults(), d = icDefaults(); icApplyNode(s, 'sky130');
+      icInstallKit(s, { ...icKitTemplate(s), name: 'Other process' });
+      const reset = JSON.stringify(s.ekv) === JSON.stringify(d.ekv) && s.corners.dvth === d.corners.dvth && s.values.exponent === d.values.exponent;
+      s.ekv.avt = 3; icInstallKit(s, { ...icKitTemplate(s), name: 'Update' });
+      return reset && s.ekv.avt === 3 || [reset, s.ekv, s.corners.dvth];
+    });
+    await page.evaluate(() => { icNewBlock('ota'); icGoto('process'); });
+    await page.locator('#icModFile').setInputFiles({ name: 'other.lib', mimeType: 'text/plain', buffer: Buffer.from('.model nfet nmos (vth0=0.42 u0=350 toxe=4.1n)\n') });
+    await page.waitForFunction(() => icState.kit?.name === 'other.lib');
+    await run('so does an imported SPICE .model card', () => icState.values.vtn === 0.42 && icState.ekv.avt === icDefaultEkv().avt && icState.corners.dvth === icDefaultCorners().dvth || [icState.ekv.avt, icState.corners.dvth]);
+    await run('a Pareto point marked Pass meets every OTA spec', () => {
+      const s = icSkyOtaPreset(); s.ota.topo = 'folded';
+      const bad = [];
+      for (const targets of [{ targetOffset: 8, targetSwing: 1.5 }, { targetOffset: 8 }, { targetOffset: 1 }]) {
+        const t = { ...s, ota: { ...s.ota, ...targets } };
+        for (const p of icParetoOta(t).all) if (p.pass !== icCheckAll({ ...t, ota: p.ota }).checks.every(c => !icOtaLimits[c.key] || c.status !== 'fail')) bad.push(targets);
+      }
+      return bad.length === 0 || bad.length;
+    });
+    await run('a power limit is read in any case, and M still means mega', () => {
+      const got = ['400 UW', '400 uW', '0.4 mW', '400000 NW', '1 MW'].map(icSpecPowerUw);
+      return got.join() === '400,400,400,400,1000000000000' || got;
+    });
+    await run('a telescopic OTA opens in Studio as an OTA', () => {
+      const s = icSkyOtaPreset(); s.ota.topo = 'telescopic';
+      const p = StudioExport.buildFromIc(s, 'ota_telescopic');
+      return /^IC OTA/.test(p.name) && p.parts.some(x => x.t === 'O') || p.name;
+    });
+    await run('production can be searched in tonnes', () => {
+      const n = q => ELEMENTS.filter(e => matches(e, q)).length, got = ['production > 1000', 'production > 1000 tonnes', 'production > 1000 tonne', 'production > 1000 tons', 'production > 1000 t/yr', 'production > 1000 ohm'].map(n);
+      return got[0] > 20 && got.slice(0, 5).every(x => x === got[0]) && got[5] === 0 || got;
+    });
+    await run('a unit letter after a property is not an element', () => {
+      const n = q => ELEMENTS.filter(e => matches(e, q)).length, got = [n('melting point'), n('melting point in C'), n('melting point in F'), n('boiling point in K'), n('boiling point'), n('H C N O')];
+      return got[0] > 90 && got[1] === got[0] && got[2] === got[0] && got[3] === got[4] && got[5] === 4 || got;
+    });
+    check('no page errors', errs.length === 0, errs.join('; '));
+  } finally { await browser.close(); }
+});
+
 /* A new panel was added by reusing the id `subOut`, which the element-substitute panel already owned,
    and by declaring a second top-level `subReport`, which shadowed the existing one and silently broke
    that panel. Both slipped past every value test because the output still looked plausible; only the

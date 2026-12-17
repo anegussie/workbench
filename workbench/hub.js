@@ -410,7 +410,7 @@ const WorkbenchHub=(()=>{
         const fails=ps.filter(p=>p.status==='fail'||p.status==='invalid').length;
         const warns=ps.filter(p=>p.status==='warn').length;
         const other=ps.length-fails-warns;
-        counts=!['ic','cpu','ana','pcb'].some(designStarted)?'<span>No design started</span>':'<button type="button" id="wbStatusProblems" title="Open shared problems panel">'+
+        counts=!['ic','cpu','ana','pcb','dsp','ant'].some(designStarted)?'<span>No design started</span>':'<button type="button" id="wbStatusProblems" title="Open shared problems panel">'+
           (fails?'<span class="wb-bad">🔴 '+fails+' failed</span> ':warns?'<span class="wb-warn">🟡 '+warns+' marginal</span> ':'<span class="wb-ok">🟢 No failures</span> ')+
           (other?'<span class="wb-warn">'+other+' unverified/stale</span>':'')+'</button>';
         statusCache={at:now,text:counts};

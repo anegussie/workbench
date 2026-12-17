@@ -2708,7 +2708,7 @@ const WORD_FLAGS = {
    lb/ft3, BTU/h ft F, BTU/lb F, uohm cm and ft/s, and the unit converter offers W/cm K,
    g/L, inHg and cm2/s; if a spelling is missing here the number after it is taken at face
    value in the stored SI unit, which is silently wrong rather than merely unhelpful. */
-const RAW_UNITS = ['kg/m3','g/cm3','g/ml','g/cc','kj/mol','j/mol','kcal/mol','cal/mol','w/m k','w/mk','w/cm k','j/mol k','j/g k',
+const RAW_UNITS = ['t/yr','t/y','kg/m3','g/cm3','g/ml','g/cc','kj/mol','j/mol','kcal/mol','cal/mol','w/m k','w/mk','w/cm k','j/mol k','j/g k',
   'btu/h ft f','btu/lb f','lb/ft3','uohm cm','nohm m','bar abs','ft/s','mm2/s','cm2/s','m2/s','kj/kg','kcal/kg','kwh/kg',
   'cal/g k','kj/mol k','cal/mol k','kg/h','lb/h','l/mol','ml/mol','cm3/mol','ksi','inhg','inch','inches','ft',
   'ohm m','ohm cm','ohm','siemens','mho','m/s','km/s','cm/s','mph','kilograms','kilogram','grams','gram','tonnes','tonne',
@@ -2978,6 +2978,8 @@ function unitConvert(key, v, u){
   const dstKey = PROPS[key] ? normUnit(PROPS[key].unit) : null;
   const dst = dstKey ? UNIT_FACTORS[dstKey] : null;
   if(src && dst && src[0] === dst[0]) return v * src[1] / dst[1];
+  /* a production figure is per year already, so "1000 tonnes" of it means tonnes per year */
+  if(dst && dst[0] === 't/yr' && /^ton(?:ne)?s?$/.test(normUnit(u))) return v;
   /* both sides are known but measure different things (mohm against density) */
   if(src && dst && src[0] !== dst[0] && !(normUnit(u) in ENERGY_TO_EV) && !(src[0] === 'J' || src[0] === 'J/mol')) return NaN;
   /* eV <-> kJ/mol: the property itself decides which family it belongs to */
@@ -3206,8 +3208,9 @@ function parseQuery(q){
   const rawTokens = s.split(/[,/\s]+/).filter(w => w && !STOP_WORDS.has(w));
   words.push(...rawTokens.filter(w => !UNIT_WORDS.has(w) && w.length > 1));
   /* single letters are symbols too: "H C N O" is hydrogen, carbon, nitrogen, oxygen.
-     They are only read that way when every leftover token is an element. */
-  const letters = rawTokens.filter(w => w.length === 1 && ELEMENT_WORDS.has(w));
+     They are only read that way when every leftover token is an element and no property was
+     named: in "melting point in C" the letter is a unit. */
+  const letters = conds.length ? [] : rawTokens.filter(w => w.length === 1 && ELEMENT_WORDS.has(w));
   if(letters.length && words.every(w => ELEMENT_WORDS.has(w)) &&
      rawTokens.every(w => w.length > 1 ? words.includes(w) || UNIT_WORDS.has(w) : ELEMENT_WORDS.has(w))){
     conds.push(['identity', '=', letters.concat(words).map(w => ELEMENT_WORDS.get(w))]);
@@ -21965,6 +21968,8 @@ function designStarted(tab){
     if(tab==='ic') return icProjects.length>1 || !same(icValidate(structuredClone(icState)),icValidate(icDefaults()));
     if(tab==='pcb') return boardProjects.length>1 || !same(boardValidate(structuredClone(board)),boardValidate(boardDefaults()));
     if(tab==='ana') return !same(anaValidate(structuredClone(anaState)),anaValidate(anaDefaults()));
+    if(tab==='dsp') return !same(dspValidate(structuredClone(dspState)),dspValidate(dspDefaults()));
+    if(tab==='ant') return !same(antValidate(structuredClone(antState)),antValidate(antDefaults()));
     if(tab==='cpu') return !same(cpuValidateState(cpuState),cpuValidateState(cpuDefaults())) || !!projectFiles.getItem('pt.cpu.rtl.1.runs');
   }catch{}
   return false;

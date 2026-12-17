@@ -236,12 +236,21 @@ function icCheckpoint(label){
   p.history=before;
   return false;
 }
+// Every field counts, because a restore replaces them all. Long data such as curves is listed by size.
 function icDesignDiff(a,b){
-  const rows=[];
+  const rows=[], groups=['ota','ldo','pll','limits','values','corners','em','ekv'];
+  [a,b]=[a,b].map(x=>icValidate(structuredClone(x)));
   const add=(name,x,y)=>{ if(JSON.stringify(x)!==JSON.stringify(y)) rows.push([name,String(x??'-'),String(y??'-')]); };
   for(const k of ['block','node','deviceModel','profile']) add(k,a[k]||'-',b[k]||'-');
-  for(const group of ['ota','ldo','pll','limits','values','corners','em','ekv'])
+  for(const group of groups)
     for(const k of new Set([...Object.keys(a[group]||{}),...Object.keys(b[group]||{})])) add(group+'.'+k,a[group]?.[k],b[group]?.[k]);
+  for(const k of ['name','rev']) add('block '+k,a.meta[k],b.meta[k]);
+  const brief=x=>{ const text=typeof x==='string'?x:JSON.stringify(x); return !text||text==='null'?'-':text.length<60?text:Array.isArray(x)?x.length+' entries':x.name||'Edited data'; };
+  for(const k of new Set([...Object.keys(a),...Object.keys(b)])){
+    if(['version','meta','block','node','deviceModel','profile',...groups].includes(k)||JSON.stringify(a[k])===JSON.stringify(b[k])) continue;
+    const x=brief(a[k]),y=brief(b[k]);
+    rows.push([k,x,x===y?y+' (changed)':y]);
+  }
   return rows;
 }
 function icDrawHistory(body,s,history){
@@ -268,7 +277,8 @@ function icDrawHistory(body,s,history){
   body.querySelectorAll('[data-restore]').forEach(b=>b.onclick=()=>{
     const h=history[+b.dataset.restore],old=read(+b.dataset.restore); if(!old) return;
     // The current design is kept first, so a restore can itself be undone.
-    if(icDesignDiff(old,s).length&&!icCheckpoint('Before restoring '+h.label)){ say('Not restored: browser storage is full, so the current design could not be kept.'); return; }
+    if(!icDesignDiff(old,s).length){ say('The design already matches "'+h.label+'".'); return; }
+    if(!icCheckpoint('Before restoring '+h.label)){ say('Not restored: browser storage is full, so the current design could not be kept.'); return; }
     old.meta={...old.meta,id:icState.meta.id};
     icState=old; icViews.clear(); icSelDev=icSpecPick=''; icSaveStorage(); renderIC();
     say('Restored "'+h.label+'". The previous design is in this list.');
@@ -338,6 +348,11 @@ function icRenderStart(view,after){
     '<button type="button" data-import><span>Import a project<small>Open a saved project file</small></span></button></div>';
   if(after) after.after(box); else view.append(box);
   box.querySelectorAll('[data-new]').forEach(b=>b.onclick=()=>icNewBlock(b.dataset.new));
-  box.querySelector('[data-example]').onclick=()=>{ startDesign('ic'); if(icProjects.length===1) icGoto('schematics'); else icCreateProject(icDefaults); };
+  box.querySelector('[data-example]').onclick=()=>{
+    startDesign('ic');
+    // The first project starts as the example. Once edited it is the engineer's own, so the example opens beside it.
+    if(icProjects.length===1&&JSON.stringify(icValidate(structuredClone(icState)))===JSON.stringify(icValidate(icDefaults()))) icGoto('schematics');
+    else icCreateProject(icDefaults);
+  };
   box.querySelector('[data-import]').onclick=()=>{ switchTab('projects'); ui('projects-view').querySelector('[data-archive]').click(); };
 }

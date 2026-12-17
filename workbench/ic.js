@@ -224,7 +224,7 @@ function icOtaSweepPanel(box,s){
 function icSpecPowerUw(text){
   const m=String(text).match(/(\d+(?:\.\d+)?)\s*([GMkmuµμnp]?)W\b/i);
   if(!m)return null;
-  const raw=m[2],f=raw===''?1:raw==='G'?1e9:raw==='M'?1e6:raw==='k'||raw==='K'?1e3:raw==='m'?1e-3:(raw==='u'||raw==='µ'||raw==='μ')?1e-6:raw==='n'?1e-9:raw==='p'?1e-12:null;
+  const raw=m[2],f=raw===''?1:raw==='G'?1e9:raw==='M'?1e6:raw==='k'||raw==='K'?1e3:raw==='m'?1e-3:/[uµμ]/i.test(raw)?1e-6:/n/i.test(raw)?1e-9:raw==='p'?1e-12:null;
   // lowercase "mw" is read as milliwatt, so "m" is milli whatever the case of the W
   return f==null?null:+(+m[1]*f*1e6).toPrecision(12);
 }
@@ -273,7 +273,7 @@ function icAiBrief(s){
     '','```json',JSON.stringify({node:s.node,deviceModel:s.deviceModel,ota:s.ota,corners:s.corners},null,2),'```',''].join('\n');
 }
 function icParetoOta(s){
-  const o=s.ota, cases=icCornerList(s).map(c=>icApplyCorner(s,c)), minW=0.4, pts=[];
+  const o=s.ota, specs=icSpecs(s), cases=icCornerList(s).map(c=>icApplyCorner(s,c)), minW=0.4, pts=[];
   let seed=1337; const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)+0.5)/4294967296;
   const explore=o=>{
     const cands=[o];
@@ -284,13 +284,14 @@ function icParetoOta(s){
         cc:o.topo==='folded'?o.cc:+(Math.max(0.1,o.cc*f(0.5,2.2))).toPrecision(3),rz:o.topo==='folded'?o.rz:+(Math.max(0.1,o.rz*f(0.4,2.4))).toPrecision(3)});
     }
     for(const ota of cands){
-      let wGbw=Infinity, wPm=Infinity, wGain=Infinity, wPwr=0;
+      let wGbw=Infinity, wPm=Infinity, wGain=Infinity, wPwr=0, pass=true;
       for(const cs of cases){
         const r=icEvaluateOta({...cs,ota});
         if(r.gbwMhz<wGbw)wGbw=r.gbwMhz; if(r.pmDeg<wPm)wPm=r.pmDeg; if(r.gainDb<wGain)wGain=r.gainDb; if(r.powerUw>wPwr)wPwr=r.powerUw;
+        pass&&=specs.every(([,k,t,,d=1])=>d*(r[k]-t)>=0);
       }
       const nom=icEvaluateOta({...s,ota});
-      if(wPm>=o.targetPm-5&&wGain>=o.targetGain-6) pts.push({ota,power:nom.powerUw,wPwr,wGbw,wPm,wGain,noise:nom.noiseUv,pass:wPm>=o.targetPm&&wGain>=o.targetGain&&wGbw>=o.targetGbw&&wPwr<=o.targetPower});
+      if(wPm>=o.targetPm-5&&wGain>=o.targetGain-6) pts.push({ota,power:nom.powerUw,wPwr,wGbw,wPm,wGain,noise:nom.noiseUv,pass:pass&&nom.noiseUv<=o.targetNoise&&nom.sigVos3Mv<=o.targetOffset});
     }
   };
   explore(o);
@@ -601,10 +602,21 @@ function icKitTemplate(s){
     device:Object.fromEntries(['vdd','vtn','vtp','kn','kp','lambda','l'].map(k=>[k,p[k]])),
     sheet:icProfile(s).sheet,via:icProfile(s).via,jmax:s.em.jmax};
 }
+// A preset node also sets mismatch, noise, slope and corner spread. An imported process does not supply them, so it
+// falls back to the general defaults instead of being judged with data from another technology.
+function icClearNodeFit(s){
+  if(!s.node) return;
+  const {fmin,fmax}=s.ekv;
+  s.ekv={...icDefaultEkv(),fmin,fmax};
+  s.corners.dvth=icDefaultCorners().dvth;
+  s.values.exponent=icFields.exponent[2];
+  s.node='';
+}
 function icInstallKit(s,data){
   if(!data||!data.device||!Array.isArray(data.jmax)||data.jmax.length!==5||!data.jmax.every(x=>Number.isFinite(x)&&x>0)) throw Error('Use the process template with five positive current density limits.');
   const t=icKitTemplate(s),kit=Object.fromEntries(Object.keys(t).map(k=>[k,data[k]]));
   const next=structuredClone(s);
+  icClearNodeFit(next);
   for(const k of Object.keys(t.device)) next.values[k]=kit.device[k];
   Object.assign(next,{node:'',kit,profile:'custom',custom:{name:kit.name,sheet:kit.sheet,via:kit.via},curves:[],lutSource:'',lut:icDefaultLut});
   next.em.jmax=kit.jmax;
@@ -649,7 +661,7 @@ function icProcessPanel(box,s){
       if(parsed.n){ if(parsed.n.vth)s.values.vtn=+parsed.n.vth.toPrecision(4); if(parsed.n.k)s.values.kn=+parsed.n.k.toPrecision(4); if(parsed.n.lambda)s.values.lambda=+parsed.n.lambda.toPrecision(4); }
       if(parsed.p){ if(parsed.p.vth)s.values.vtp=+parsed.p.vth.toPrecision(4); if(parsed.p.k)s.values.kp=+parsed.p.k.toPrecision(4); }
       s.kit={...icKitTemplate(s),name:f.name.slice(0,50),lib:f.name,n:parsed.n?.name||'nch',p:parsed.p?.name||'pch'};
-      s.node=''; icSaveStorage(); renderIC();
+      icClearNodeFit(s); icSaveStorage(); renderIC();
     }catch(err){ ui('icMessage').textContent=err.message;e.target.value=''; }
   };
   ui('icCurves').onclick=()=>ui('icLutFile').click();
