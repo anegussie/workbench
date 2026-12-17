@@ -1557,7 +1557,7 @@ suite('IC analog circuits and comparison', async () => {
       const sr=icEvaluateSram(icState), es=icEvaluateEsd(icState), ck=icEvaluateClockTree(icState);
       const cdc=icEvaluateCdc(icState), ir=icEvaluateIrGrid(icState), md=icSignoffReportMd(icState);
       const le=icEvaluateLogEffort(icState), tw=icEvaluateThermalWafer(icState);
-      return icState.values.vdd===0.9 && icState.values.vtn===0.28 &&
+      return icState.values.vdd===0.9 && icState.values.vtn===0.31 && icState.ekv.cox===30 && icState.ekv.n===1.66 && icState.values.exponent===1.05 &&
         document.querySelector('#ic-view').textContent.includes('Multi-L gm/ID Trade-Off') &&
         mir.parts.filter(p=>p.t==='M').length===2 && !m1.faults.length && !!StudioMath.calculate(mir,m1)?.bias &&
         cmos.parts.some(p=>p.t==='F') && !m2.faults.length && !!StudioMath.calculate(cmos,m2)?.bias &&
@@ -9444,6 +9444,23 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
         const gmId = e.gm1 / (best.ota.itail / 2); // 1/V; weak inversion allows at most about 28
         return s.deviceModel === 'ekv' && best.gap === 0 && gmId > 5 && gmId < 28;
       })));
+    check('65 nm and 28 nm gain levels off with length as in the PTM models, so 90 dB is out of reach in 28 nm', await page.evaluate(() => {
+      // PTM intrinsic gain (gm/gds at 1 uA/um) stops growing above a few Lmin: 32 nm NMOS gives about 520 at 0.3 um and 680 at 1 um.
+      const n28 = icParseSpecPrompt('28 nm Miller OTA 50 dB', icDefaults()).state, gain = L => icEvaluateOta({ ...n28, ota: { ...n28.ota, l1: L, l2: L } }).gainDb;
+      const lam = L => icLambdaAt(n28, L), sky = icSkyOtaPreset(), gf = icParseSpecPrompt('GF180 OTA 60 dB', icDefaults()).state;
+      const levels = lam(0.3) / lam(1) < 1.5 && lam(0.06) / lam(0.3) > 8 && gain(2.5) - gain(0.3) < 6;
+      // The processes fitted to foundry models keep the plain 1/L rule and the old overlap.
+      const unchanged = Math.abs(icLambdaAt(sky, 1) - sky.values.lambda * sky.values.l) < 1e-12 && Math.abs(icLambdaAt(gf, 2) - gf.values.lambda * gf.values.l / 2) < 1e-12 && icOverlap(sky) === 0.2 && icOverlap(gf) === 0.2;
+      const best = icOptimize(icParseSpecPrompt('28 nm Miller OTA 90 dB 100 MHz 60 deg 1 pF 250 uW', icDefaults()).state);
+      return levels && unchanged && best.gap > 0.05 || [lam(0.06), lam(0.3), lam(1), gain(0.3), gain(2.5), unchanged, best.gap];
+    }));
+    check('a folded cascode in 65 nm loses output resistance behind its cascodes, as PTM shows', await page.evaluate(() => {
+      const s = icParseSpecPrompt('65 nm Folded OTA 50 dB', icDefaults()).state, edge = icNodePresets.n65.edge;
+      const with_ = icEvaluateOta(s).gainDb; icNodePresets.n65.edge = 0; const without = icEvaluateOta(s).gainDb; icNodePresets.n65.edge = edge;
+      const miller = icParseSpecPrompt('65 nm Miller OTA 50 dB', icDefaults()).state, m1 = icEvaluateOta(miller).gainDb;
+      icNodePresets.n65.edge = 0; const m2 = icEvaluateOta(miller).gainDb; icNodePresets.n65.edge = edge;
+      return without - with_ > 3 && m1 === m2 || [with_, without, m1, m2];
+    }));
     check('Level 1 decks carry the all-region bias of each device, and square-law decks the raw parameters', await page.evaluate(() => {
       const s = icSkyOtaPreset(); s.ota.topo = 'folded';
       const read = (x, m) => icReferenceDeck(x, 'ota').match(RegExp('^\\.model ' + m + ' \\w+ \\(level=1 vto=(\\S+) kp=(\\S+)', 'm')).slice(1).map(Number);

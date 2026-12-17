@@ -10380,15 +10380,27 @@ function icDefaults(){
     deviceModel:'sq',ekv:icDefaultEkv(),lut:icDefaultLut.map(r=>r.slice()),
     corners:icDefaultCorners(),ota:icDefaultOta(),em:icDefaultEm(),ldo:icDefaultLdo(),pll:icDefaultPll()};
 }
-// SKY130 (01v8) and GF180 (03v3) are fitted to the foundry BSIM4 models for L = 0.5 to 1 µm, -40 to 125 °C. The others are typical textbook values.
-// Optional: n slope factor, exponent mobility, dvth corner shift, tcv threshold drop per °C (NMOS, PMOS), body threshold rise per volt of source-bulk bias, cox fF/µm², avt mV·µm, abeta %·µm,
-// gamma and kf NMOS thermal and flicker noise, ef flicker slope (NMOS, PMOS), pNoise PMOS gamma and kf relative to NMOS, pAvt the same for avt.
+// SKY130 (01v8) and GF180 (03v3) are fitted to the foundry BSIM4 models for L = 0.5 to 1 µm, -40 to 125 °C.
+// 65 nm and 28 nm are fitted to the PTM predictive BSIM4 models at 27 °C, not to a foundry: 65 nm to PTM 65 nm, and 28 nm to
+// PTM 32 nm HP with its threshold lowered 0.19 V, standing in for a low-threshold device, from -40 to 125 °C. PTM has no process
+// corners, mismatch or noise data, so those stay typical values.
+// Optional: n slope factor, exponent mobility, dvth corner shift, tcv threshold drop per °C (NMOS, PMOS; a fit may make it negative), body threshold rise per volt of source-bulk bias, cox fF/µm², avt mV·µm, abeta %·µm,
+// gamma and kf NMOS thermal and flicker noise, ef flicker slope (NMOS, PMOS), pNoise PMOS gamma and kf relative to NMOS, pAvt the same for avt,
+// lamExp and lamFloor how lambda falls with length (icLambdaAt), cov gate overlap fF/µm, edge the output-resistance loss near saturation (V).
 const icNodePresets = {
   sky130:{name:'SKY130 (130 nm · 1.8 V)',vdd:1.8,vtn:0.59,vtp:0.94,kn:324,kp:62,lambda:0.2,l:0.5,ecrit:4.5,jmax:1.0,n:1.65,exponent:0.9,dvth:0.035,tcv:[0.0005,0.0017],body:0.2,gamma:1.9,kf:2,ef:[0.84,1],pNoise:[0.5,0.55],avt:8.8,abeta:0.1,pAvt:1.1},
   gf180:{name:'GF180MCU (180 nm · 3.3 V)',vdd:3.3,vtn:0.63,vtp:0.70,kn:134,kp:32,lambda:0.085,l:0.5,ecrit:5.0,jmax:1.2,n:1.65,exponent:1.2,dvth:0.12,tcv:[0.001,0.0013],body:0.35,cox:4.3,avt:8.6,abeta:0.7,gamma:0.76,kf:1.1,ef:[0.95,1.12],pNoise:[1,1.1],pAvt:0.93},
-  n65:{name:'65 nm LP (1.2 V)',vdd:1.2,vtn:0.35,vtp:0.38,kn:450,kp:180,lambda:0.18,l:0.12,ecrit:3.2,jmax:0.8,n:1.4},
-  n28:{name:'28 nm Bulk (0.9 V)',vdd:0.9,vtn:0.28,vtp:0.30,kn:680,kp:290,lambda:0.30,l:0.06,ecrit:2.5,jmax:0.6,n:1.45}
+  n65:{name:'65 nm LP (1.2 V · PTM fit)',vdd:1.2,vtn:0.413,vtp:0.352,kn:526,kp:53,lambda:0.304,l:0.12,ecrit:3.2,jmax:0.8,n:1.7,exponent:2.15,tcv:[-0.0002,0],lamExp:2.1,lamFloor:0.029,cox:20,cov:0.4,edge:0.15},
+  n28:{name:'28 nm Bulk (0.9 V · low-Vt PTM fit)',vdd:0.9,vtn:0.31,vtp:0.302,kn:615,kp:142,lambda:0.502,l:0.06,ecrit:2.5,jmax:0.6,n:1.66,exponent:1.05,tcv:[-0.0005,-0.00035],lamExp:2.3,lamFloor:0.032,cox:30,cov:0.4,edge:0.15}
 };
+// Channel-length modulation at length L (1/V). It falls as 1/L by default; a process can set how fast it falls (lamExp)
+// and the floor it settles to (lamFloor), because in short-channel devices the gain stops growing above a few Lmin.
+function icLambdaAt(s,L){
+  const p=s.values, n=icNodePresets[s.node]||{}, floor=n.lamFloor||0, k=n.lamExp||1;
+  return (p.lambda-floor)*(p.l/Math.max(0.05,L))**k+floor;
+}
+// Gate overlap and fringe capacitance per µm of width at each edge (fF/µm).
+function icOverlap(s){ return icNodePresets[s.node]?.cov||0.2; }
 function icApplyNode(s,k){
   const n=icNodePresets[k]; if(!n) return;
   Object.assign(s.values,{vdd:n.vdd,vtn:n.vtn,vtp:n.vtp,kn:n.kn,kp:n.kp,lambda:n.lambda,l:n.l});
@@ -10401,7 +10413,7 @@ function icGmIdChartSvg(s){
   const nSl=s.ekv?.n||1.35, vt=0.02585*((v.temp+273.15)/298.15), kEff=(s.polarity==='p'?v.kp:v.kn)*1e-6;
   const cox=8.5e-3; // ~8.5 fF/um^2 illustrative Cox
   const curves=lens.map(L=>{
-    const lam=v.lambda*(0.5/Math.max(0.05,L));
+    const lam=icLambdaAt(s,L);
     const pts=gids.map(g=>{
       const vov=Math.max(0.02,2/Math.max(1,g)-nSl*vt*0.4);
       const gmRo=g/Math.max(0.005,lam);
@@ -10650,7 +10662,7 @@ function icEvaluateOta(s){
   const id1 = o.itail/2; // µA per input branch
   const beta1 = kn * o.w1 / o.l1;
   const ov1 = Math.sqrt(2*id1/beta1);
-  const lam1 = p.lambda * (p.l / Math.max(0.05, o.l1)), lam2 = p.lambda * (p.l / Math.max(0.05, o.l2));
+  const lam1 = icLambdaAt(s,o.l1), lam2 = icLambdaAt(s,o.l2);
   const lut1 = s.deviceModel==='lut' && typeof icLutDevice==='function' ? icLutDevice(s,'n',id1,o.w1,o.l1) : null;
   const gm1 = lut1 ? lut1.gm : s.deviceModel==='ekv'
     ? id1 / Math.sqrt((ek.n*vt)**2 + (ov1/2)**2)
@@ -10662,6 +10674,7 @@ function icEvaluateOta(s){
   // Charge that follows the gate: about 0.27 of the gate capacitance in the SKY130 models. Level 1 has none.
   const fq = (gm,w,l) => s.deviceModel==='sq' ? Infinity : gm / (2*Math.PI * 0.27e-3*2/3*ek.cox*w*l);
   const body = 1+(icNodePresets[s.node]?.body||0); // a source is also driven through the bulk
+  const cov = icOverlap(s); // fF per µm of width at each gate edge
   let loads, stage2, av0, gbp, fp1Khz, fp2Mhz, fzMhz, fp3Mhz = Infinity, fmMhz = Infinity, fcMhz = Infinity, fq1Mhz = Infinity, fq2Mhz = Infinity, fqmMhz = Infinity, srVus, powerUw, routK;
   if(o.topo === 'folded'||o.topo==='telescopic'){
     const fold = o.topo==='folded', dev = (type,id) => {
@@ -10671,7 +10684,11 @@ function icEvaluateOta(s){
     };
     // Looking up and down from the output: cascode gain times the resistance at its source.
     const nIn = dev('n',id1), casc = dev('p',fold?o.i2:id1), src = dev('p',fold?o.i2+id1:id1), load = fold?dev('n',o.i2):nIn;
-    const up = casc.gm*casc.ro/1000*(fold?src.ro*nIn.ro/(src.ro+nIn.ro):src.ro), down = load.gm*load.ro/1000*load.ro;
+    // A device behind a cascode sits just above saturation, where short-channel devices keep only part of their
+    // output resistance. A process with an edge voltage loses it as 1 - exp(-(VDS - VDSAT)/edge).
+    const edge = icNodePresets[s.node]?.edge, keep = (type,id) => edge ? Math.max(0.02,-Math.expm1(-Math.max(0,icOtaLift(s,type,id,type==='n'?1:2)-icOtaBias(s,type,id,type==='n'?1:2).sat)/edge)) : 1;
+    const srcRo = src.ro*keep('p',fold?o.i2+id1:id1), bottomRo = load.ro*keep('n',fold?o.i2:id1);
+    const up = casc.gm*casc.ro/1000*(fold?srcRo*nIn.ro/(srcRo+nIn.ro):srcRo), down = load.gm*load.ro/1000*bottomRo;
     const roCasc = up*down/(up+down); // kΩ
     loads = fold ? [['p',src.gm,o.w2,o.l2,o.i2+id1],['n',load.gm,o.w1,o.l1,o.i2]] : [['p',src.gm,o.w2,o.l2,id1]];
     av0 = (gm1 * roCasc) / 1000;
@@ -10679,12 +10696,12 @@ function icEvaluateOta(s){
     fp1Khz = (gbp * 1000) / Math.max(1, av0);
     // Second pole at the source of the signal cascode, and the pole of the cascoded mirror (pF, MHz).
     const gate = (w,l) => 2/3*ek.cox*w*l;
-    const cp = 1e-3*(fold ? gate(o.w2,o.l2)+0.2*(o.w1+2*o.w2) : gate(o.w1,o.l1)+0.2*2*o.w1) + (o.parasitics ? 0.003*(o.w1+o.w2) : 0);
+    const cp = 1e-3*(fold ? gate(o.w2,o.l2)+cov*(o.w1+2*o.w2) : gate(o.w1,o.l1)+cov*2*o.w1) + (o.parasitics ? 0.003*(o.w1+o.w2) : 0);
     fp2Mhz = (s.deviceModel==='sq'?1:body)*(fold?casc:nIn).gm / (2*Math.PI * cp);
     const mir = fold ? [load,o.w1,o.l1] : [src,o.w2,o.l2];
     fq1Mhz = fq(gm1,o.w1,o.l1); fqmMhz = fq(mir[0].gm,mir[1],mir[2]); // for cascodes this charge is already in the source-node poles
     const ft = c => mir[0].gm / (2*Math.PI * 1e-3*c);
-    fmMhz = ft(2*gate(mir[1],mir[2]) + 0.2*4*mir[1]); fcMhz = ft(gate(mir[1],mir[2]) + 0.2*3*mir[1]);
+    fmMhz = ft(2*gate(mir[1],mir[2]) + cov*4*mir[1]); fcMhz = ft(gate(mir[1],mir[2]) + cov*3*mir[1]);
     fzMhz = Infinity;
     srVus = o.itail / clEff;
     powerUw = p.vdd * (o.itail + (o.topo==='folded'?2*o.i2:0));
@@ -10703,11 +10720,11 @@ function icEvaluateOta(s){
     gbp = gm1 / (2*Math.PI * o.cc);
     fp1Khz = (gbp * 1000) / Math.max(1, av0);
     // Gate of M5 plus the overlaps on that node (pF). It slows the second pole and, with Rz, adds a third.
-    const c1 = 1e-3*(2/3*ek.cox*o.w2*o.l2 + 0.2*(2*o.w1+o.w2));
+    const c1 = 1e-3*(2/3*ek.cox*o.w2*o.l2 + cov*(2*o.w1+o.w2));
     fp2Mhz = gm2*o.cc / (2*Math.PI * (c1*o.cc + c1*clEff + o.cc*clEff));
     fp3Mhz = 1000*(1/c1 + 1/o.cc + 1/clEff) / (2*Math.PI * o.rz);
     const betaM = kp*o.w1/o.l1, gmM = s.deviceModel==='ekv' ? id1/Math.hypot(ek.n*vt,Math.sqrt(2*id1/betaM)/2) : Math.sqrt(2*betaM*id1);
-    fmMhz = gmM / (2*Math.PI * 1e-3*(4/3*ek.cox*o.w1*o.l1 + 0.2*4*o.w1)); // two mirror gates and four overlaps
+    fmMhz = gmM / (2*Math.PI * 1e-3*(4/3*ek.cox*o.w1*o.l1 + cov*4*o.w1)); // two mirror gates and four overlaps
     loads = [['p',gmM,o.w1,o.l1,id1]]; stage2 = {gm1,gm2,gm6:gm1*2*o.i2/o.itail,c1,cc:o.cc,cl:clEff,rz:o.rz};
     fq1Mhz = fq(gm1,o.w1,o.l1); fq2Mhz = fq(gm2,o.w2,o.l2); fqmMhz = fq(gmM,o.w1,o.l1);
     const rzEff = o.rz - 1000/gm2; // kΩ (rz > 1/gm2 -> LHP zero, +MHz)
@@ -10843,9 +10860,9 @@ function icCheckAll(s){
 function icReferenceDeck(s,circuit){
   const p = s.values, o = s.ota, st = icProfile(s), lay = s.layer-1;
   // Lambda follows each OTA length as in icEvaluateOta. The Miller mirror is PMOS at L1, so it needs its own model.
-  const lam = l => circuit==='ota' ? +(p.lambda*p.l/Math.max(0.05,l)).toPrecision(4) : p.lambda;
+  const lam = l => circuit==='ota' ? +icLambdaAt(s,l).toPrecision(4) : p.lambda;
   // Without tox, level 1 assumes a 100 nm oxide and all but loses the gate capacitance.
-  const caps = ' cgso=2e-10 cgdo=2e-10 tox='+(3.453e-8/s.ekv.cox).toPrecision(4)+')\n';
+  const cov = +(icOverlap(s)*1e-9).toPrecision(4), caps = ' cgso='+cov+' cgdo='+cov+' tox='+(3.453e-8/s.ekv.cox).toPrecision(4)+')\n';
   // Level 1 has no weak inversion, so its gm runs away at low current. With the EKV model each OTA device
   // gets the kp and vto that give Level 1 the EKV gm, VGS and saturation voltage at that device's bias current.
   const fit = circuit==='ota' && s.deviceModel==='ekv';
