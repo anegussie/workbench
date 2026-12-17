@@ -185,13 +185,45 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(log)},'utf8'));`);
   const sta = eda.staScript('rv32i_core', 10);
   check('STA script falls back to older report_checks options', /-group_path_count 10/.test(sta) && /-group_count 10/.test(sta) && /read_sdc constraints\.sdc/.test(sta));
 
+  console.log('\nfanout buffering');
+  {
+    const pins = eda.libertyPins(eda.demoLiberty());
+    check('the plain buffer is found from the library, not by name', pins.buffer && pins.buffer.cell === 'BUF_X1' && pins.buffer.in === 'A' && pins.buffer.out === 'Y' &&
+      pins.outputs.get('DFF_X1').has('Q') && !pins.outputs.get('DFF_X1').has('D'));
+    const sky = eda.libertyPins('library (x) { cell (sky130_fd_sc_hd__clkbuf_16) { area : 20; pin (A) { direction : input; } pin (X) { direction : output; function : "A"; } }\n' +
+      'cell (sky130_fd_sc_hd__buf_4) { area : 7.5; pin (A) { direction : input; } pin (X) { direction : output; function : "A"; } }\n' +
+      'cell (sky130_fd_sc_hd__buf_8) { area : 15; pin (A) { direction : input; } pin (X) { direction : output; function : "(A)"; } }\n' +
+      'cell (sky130_fd_sc_hd__inv_2) { area : 3.75; pin (A) { direction : input; } pin (Y) { direction : output; function : "!A"; } } }');
+    check('clock buffers and inverters are not used; drive strength 8 is preferred', sky.buffer.cell === 'sky130_fd_sc_hd__buf_8');
+    // One net with 25 loads (one escaped name), one with 3.
+    const loads = Array.from({length: 25}, (_, i) => '  INV_X1 u' + i + ' (\n    .A(' + (i === 7 ? '\\big[0] ' : '\\big[0] ') + '),\n    .Y(o' + i + ')\n  );').join('\n');
+    const small = Array.from({length: 3}, (_, i) => '  INV_X1 s' + i + ' (\n    .A(n1),\n    .Y(p' + i + ')\n  );').join('\n');
+    const net = 'module t(input clk, output y);\n  wire n1;\n  DFF_X1 f (\n    .CK(clk),\n    .D(y),\n    .Q(\\big[0] )\n  );\n' + loads + '\n' + small + '\nendmodule\n';
+    const r = eda.bufferFanout(net, pins, 10);
+    const fan = {}; for (const m of r.netlist.matchAll(/\.(?:A|D)\(([^()]*)\)/g)) fan[m[1].trim()] = (fan[m[1].trim()] || 0) + 1;
+    check('a net with 25 loads is split under three buffers and no net keeps more than 10 loads',
+      r.buffers === 3 && r.nets === 1 && fan['\\big[0]'] === 3 && fan.n1 === 3 && Object.values(fan).every(n => n <= 10) && /\.A\(\\big\[0\] \)/.test(r.netlist), JSON.stringify(fan));
+    const wide = eda.bufferFanout(net.replace(/u(\d+)/g, 'u$1'), pins, 2);
+    const fan2 = {}; for (const m of wide.netlist.matchAll(/\.(?:A|D)\(([^()]*)\)/g)) fan2[m[1].trim()] = (fan2[m[1].trim()] || 0) + 1;
+    check('buffer trees grow levels until every net is within the limit', Object.values(fan2).every(n => n <= 2), JSON.stringify(fan2));
+    check('a netlist within the limit is returned unchanged', eda.bufferFanout(net, pins, 30).netlist === net);
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-pdk-'));
+    try {
+      const rel = 'sky130A/libs.ref/sky130_fd_sc_hd/lib/sky130_fd_sc_hd__tt_025C_1v80.lib';
+      fs.mkdirSync(path.join(root, 'sky130-abc', path.dirname(rel)), {recursive: true});
+      fs.writeFileSync(path.join(root, 'sky130-abc', rel), 'library (x) {}');
+      check('cell libraries are found in a volare-style folder per PDK version',
+        eda.findCellLibrary('sky130', [root]) === path.join(root, 'sky130-abc', rel) && eda.findCellLibrary('gf180', [root]) === null);
+    } finally { fs.rmSync(root, {recursive: true, force: true}); }
+  }
+
   console.log('\neda-flow runner with fixture tools');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-eda-test-'));
   try {
     const bins = fakeTools(dir);
     const gz = path.join(dir, 'tiny.lib.gz');
     fs.writeFileSync(gz, zlib.gzipSync('library (tiny) { cell (INVX1) { area : 1; pin (A) { direction : input; } } cell (DFFX1) { area : 4; ff (IQ,IQN) { next_state : "D"; clocked_on : "CK"; } } }'));
-    const libs = eda.discoverLibraries([gz, path.join(dir, 'missing.lib')]);
+    const libs = eda.discoverLibraries([gz, path.join(dir, 'missing.lib')], []);
     check('library discovery keeps demo first and skips missing files', libs.length === 2 && libs[0].demo && libs[1].name === 'tiny.lib');
     const env = {...bins, libraries: libs};
     const sv = 'module rv32i_core(input clk);\nendmodule\n';
@@ -410,7 +442,7 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(log)},'utf8'));`);
       !sweep.results[2].ok && /syntax error/.test(sweep.results[2].error));
     check('runDse rejects empty sweeps', (() => { try { eda.runDse({runs: []}, env); return false; } catch { return true; } })());
 
-    const srv = createBridgeServer({yosys: bins.yosys, sta: bins.sta, liberty: gz});
+    const srv = createBridgeServer({yosys: bins.yosys, sta: bins.sta, liberty: gz, pdkRoots: []});
     await new Promise(r => srv.listen(0, '127.0.0.1', r));
     try {
       const base = 'http://127.0.0.1:' + srv.address().port;

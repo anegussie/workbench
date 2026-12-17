@@ -373,7 +373,7 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 #rtStudio #rtVerify{background:var(--cyan);color:var(--bg);font-weight:700}
 .rt-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(340px,33%);gap:12px;margin:10px 0}
 .rt-split :is(aside,.rt-code){min-width:0;display:flex;flex-direction:column;gap:8px}
-#rtStudio .rt-tabs{height:37px;flex-wrap:nowrap;overflow:auto}
+#rtStudio .rt-tabs{flex-wrap:wrap;row-gap:6px}
 #rtStudio .rt-tabs button{white-space:nowrap;flex:none}
 .rt-editor{position:relative;height:var(--editor-h);border-radius:6px;border:var(--edge);background:var(--bg);overflow:hidden}
 .rt-editor:focus-within{border-color:var(--cyan)}
@@ -412,6 +412,8 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 #cpu-view .cpu-status{padding:10px 14px;background:var(--panel);border:var(--edge);border-radius:8px;margin-bottom:12px;font-size:13px}
 #cpu-view .cpu-status strong,#cpu-view output{color:var(--cyan)}
 #cpu-view [role=alert]{color:#f59e0b}
+#cpu-view .cpu-evidence{margin:0 0 10px;font-size:13px;line-height:1.45;color:var(--muted)}
+#cpu-view .cpu-unchecked{color:#f59e0b}
 #cpu-view .dg-tools{margin-bottom:10px}
 #cpu-view .dg-layout{display:flex;gap:10px;align-items:stretch}
 #cpu-view .dg-layout aside,.dg-grid{background:var(--bg2);border:var(--edge);border-radius:10px;padding:12px;min-width:0}
@@ -606,6 +608,8 @@ body:has(#cpu-view:not([style*="display: none"]) .dg-studio){overflow:hidden}
 .ic-bar label{flex:1 1 117px;min-width:0}
 .ic-bar label:first-child{flex:1.5 1 175px}
 :is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) label{display:block;color:var(--muted);font-size:12px}
+:is(#cpu-view,#rtStudio) .ic-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px 14px}
+:is(#cpu-view,#rtStudio) .ic-grid label :is(input,select){margin-top:5px}
 :is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) input:not([type=checkbox]),:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) select{width:100%;background:var(--bg);font-size:14px;padding:8px;margin-top:4px;font-variant-numeric:tabular-nums}
 :is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) select{height:36px}
 :is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) input[type=number]{min-width:0}
@@ -13508,7 +13512,7 @@ function drawSweep(metric,{prefix,task,fields,model,baseline,index,views,evaluat
    Field schema: label, unit, initial value, minimum, maximum, integer.
    Stack gaps and fabrication rules are stored in mm. User geometry displays in mm or mil. */
 const boardFields = {
-  volts:['Rail voltage','V',3.3,0.01,1000], amps:['Load current','A',2,0.001,1000],
+  volts:['Rail voltage','V',3.3,0.01,1000], amps:['Load current','A',2,1e-6,1000],
   eff:['Efficiency','%',90,1,100], inputV:['Input bus','V',12,0.01,1000],
   temp:['Copper temp.','°C',20,-100,250], rise:['Allowed rise','°C',10,2,100],
   width:['Trace width','mm',0.8,0.005,200], length:['Total path','mm',100,0.01,1e5],

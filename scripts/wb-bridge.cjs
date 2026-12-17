@@ -151,7 +151,7 @@ function createBridgeServer(opts = {}) {
   const ngspiceBin = findBin('ngspice', opts.ngspice);
   const iverilogBin = findBin('iverilog', opts.iverilog), vvpBin = findBin('vvp', opts.vvp), verilatorBin = findBin('verilator', opts.verilator);
   const yosysBin = findBin('yosys', opts.yosys), staBin = findBin('sta', opts.sta);
-  const libraries = discoverLibraries(typeof opts.liberty === 'string' ? opts.liberty.split(',') : []);
+  const libraries = discoverLibraries(typeof opts.liberty === 'string' ? opts.liberty.split(',') : [], opts.pdkRoots);
   const store = opts.storeDir || process.env.WB_STORE_DIR ? createStore(opts.storeDir || process.env.WB_STORE_DIR) : defaultStore;
 
   const shaOf = text => require('node:crypto').createHash('sha256').update(text).digest('hex');

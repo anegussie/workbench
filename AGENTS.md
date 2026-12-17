@@ -28,6 +28,7 @@ node scripts/ic-cli.cjs element --symbol Cu
 node scripts/ic-cli.cjs silicon --node sky130
 node scripts/ic-cli.cjs pcb-z0 --w 0.2 --h 0.1 --er 4.2
 node scripts/ic-cli.cjs rf-patch --fGhz 2.45 --er 4.4 --hMm 1.6
+node scripts/cpu-calibrate.cjs --out /tmp/cpu-cal --cells   # check the CPU estimate against Yosys + OpenSTA on the SKY130/GF180 cells
 ```
 
 ## Closed-Loop `ngspice` Agents, Synthesis, Co-Design, Diagnostics & Eval

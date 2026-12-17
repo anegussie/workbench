@@ -58,6 +58,9 @@ wire [31:0] quotient=b==0?32'hffffffff:((signed_op && (a[31]^b[31]))?-quot:quot)
 wire [31:0] remainder=b==0?a:((signed_op && a[31])?-remn:remn);`;
 }
 
+// Forwarding from MEM uses the ALU result, never load data: the hazard unit stalls a load's user until the load
+// reaches WB, and forwarding load data would put the data-memory read in the execute stage's timing path.
+// An edited hazard unit may not stall, so it keeps load data.
 function cpuRtl(s,arithmetic=null) {
   const u=arithmetic&&(arithmetic.alu||arithmetic.branch||arithmetic.hazard||arithmetic.fullAlu||arithmetic.immgen)?arithmetic:{alu:arithmetic};
   const edited=u.fullAlu,adder=!edited&&u.alu;
@@ -104,7 +107,7 @@ wire [8:0] xd=decode(xi);
 wire [5:0] op=xd[5:0];
 wire [4:0] xr=xd[6]?xi[11:7]:0;
 wire [4:0] ra=xi[19:15],rb=xi[24:20];
-${['a','b'].map(c=>`wire [31:0] ${c}=r${c}==0?0:${pipe&&s.forwarding?`mv && mr==r${c}?mdata:wv && wr==r${c}?wy:`:''}rf[r${c}];`).join('\n')}
+${['a','b'].map(c=>`wire [31:0] ${c}=r${c}==0?0:${pipe&&s.forwarding?`mv && mr==r${c}?${u.hazard?'mdata':'my'}:wv && wr==r${c}?wy:`:''}rf[r${c}];`).join('\n')}
 ${u.immgen?`wire [31:0] k;
 sheet_${u.immgen.s.id} imm_sheet(.p_word(xi),.p_imm(k));
 wire [31:0] v=xi[6:0]==51?b:k;

@@ -44,7 +44,84 @@ function libertyInfo(text) {
   return {name, cells: Object.keys(cells).length, sequential};
 }
 
-const GENERIC_SEQ = /^\$_(?:S?DFF|DFFE|SDFF|ALDFF|DFFSR|DLATCH|SR)|^\$(?:a?dff|sdff|dffe|adffe|sdffe|sdffce|aldff|dffsr|dlatch|ff)\b/i;
+// Output pins of every cell, and the plain buffer to use for fanout repair: one input, an output whose function is
+// that input, not a clock, delay, isolation or hold cell. Prefers drive strength 8, else the largest.
+function libertyPins(text) {
+  const outputs = new Map(), buffers = [];
+  for (const part of text.split(/\bcell\s*\(\s*/).slice(1)) {
+    const cell = (part.match(/^"?([^")\s]+)/) || [])[1];
+    if (!cell) continue;
+    const pins = [...part.matchAll(/\bpin\s*\(\s*"?(\w+)"?\s*\)\s*\{([\s\S]*?)(?=\bpin\s*\(|$)/g)].map(p => ({
+      name: p[1], dir: (p[2].match(/\bdirection\s*:\s*"?(\w+)/) || [])[1], fn: (p[2].match(/\bfunction\s*:\s*"([^"]*)"/) || [])[1]}));
+    outputs.set(cell, new Set(pins.filter(p => p.dir === 'output').map(p => p.name)));
+    const ins = pins.filter(p => p.dir === 'input'), outs = pins.filter(p => p.dir === 'output');
+    if (ins.length === 1 && outs.length === 1 && String(outs[0].fn).replace(/[\s()]/g, '') === ins[0].name &&
+        !/clk|dly|lpflow|probe|hold|iso|ant/i.test(cell))
+      buffers.push({cell, in: ins[0].name, out: outs[0].name, area: +(part.match(/\barea\s*:\s*([\d.eE+-]+)/) || [])[1] || 0});
+  }
+  const buffer = buffers.find(b => /_8$/.test(b.cell)) || buffers.sort((a, b) => b.area - a.area)[0] || null;
+  return {outputs, buffer};
+}
+
+const FANOUT_LIMIT = 10;
+
+// Split every net with more than maxFanout cell loads into a buffer tree, as placement tools do before timing.
+// Synthesis leaves high-fanout nets (pipeline registers, enables, register-file selects) on one weak driver, so
+// pre-layout timing without this reports delays no placed design would have. Works on Yosys `write_verilog -noexpr`.
+function bufferFanout(netlist, pins, maxFanout = 10) {
+  const buf = pins.buffer;
+  if (!buf) return {netlist, buffers: 0, nets: 0, cell: null};
+  const insts = [];
+  for (const m of netlist.matchAll(/^([ \t]*)([\w$]+)\s+(\\\S+|[\w$]+)\s*\(\n([\s\S]*?)\n\s*\);/gm)) {
+    const conns = [...m[4].matchAll(/\.(\w+)\(([^()]*)\)/g)].map(c => ({pin: c[1], net: c[2].trim()}));
+    insts.push({start: m.index, end: m.index + m[0].length, indent: m[1], cell: m[2], name: m[3], conns});
+  }
+  const loads = new Map();
+  insts.forEach((inst, i) => {
+    const outs = pins.outputs.get(inst.cell);
+    if (!outs) return;
+    inst.conns.forEach((c, k) => {
+      if (outs.has(c.pin) || !c.net || /^\d+'|^1'b/.test(c.net)) return;
+      if (!loads.has(c.net)) loads.set(c.net, []);
+      loads.get(c.net).push({i, k});
+    });
+  });
+  const wires = [], added = [];
+  let n = 0;
+  const fresh = () => { const w = '_wbfo' + n + '_'; wires.push(w); return {w, b: '_wbfob' + n++ + '_'}; };
+  // Each level drives at most maxFanout buffers; levels are added until the source net is within the limit.
+  const split = (net, sinks, attach) => {
+    if (sinks.length <= maxFanout) return;
+    const level = [];
+    for (let s = 0; s < sinks.length; s += maxFanout) {
+      const b = fresh();
+      sinks.slice(s, s + maxFanout).forEach(sink => attach(sink, b.w));
+      level.push(b);
+    }
+    level.forEach(b => { b.in = net; added.push(b); });
+    split(net, level, (b, w) => { b.in = w; });
+  };
+  let nets = 0;
+  for (const [net, list] of loads) if (list.length > maxFanout) {
+    nets++;
+    split(net, list, ({i, k}, w) => { insts[i].conns[k].net = w; });
+  }
+  if (!added.length) return {netlist, buffers: 0, nets: 0, cell: buf.cell};
+  const ref = net => net + (net.startsWith('\\') ? ' ' : '');
+  let out = '', pos = 0;
+  for (const inst of insts) {
+    out += netlist.slice(pos, inst.start) + inst.indent + inst.cell + ' ' + inst.name + ' (\n' +
+      inst.conns.map(c => '    .' + c.pin + '(' + ref(c.net) + ')').join(',\n') + '\n  );';
+    pos = inst.end;
+  }
+  out += netlist.slice(pos);
+  out = out.slice(0, insts[0].start) + wires.map(w => '  wire ' + w + ';\n').join('') + out.slice(insts[0].start);
+  const cells = added.map(b => '  ' + buf.cell + ' ' + b.b + ' (\n    .' + buf.in + '(' + ref(b.in) + '),\n    .' + buf.out + '(' + b.w + ')\n  );\n').join('');
+  out = out.replace(/\nendmodule\s*$/, '\n' + cells + 'endmodule\n');
+  return {netlist: out, buffers: added.length, nets, cell: buf.cell, areaUm2: added.length * buf.area};
+}
+
+const GENERIC_SEQ =/^\$_(?:S?DFF|DFFE|SDFF|ALDFF|DFFSR|DLATCH|SR)|^\$(?:a?dff|sdff|dffe|adffe|sdffe|sdffce|aldff|dffsr|dlatch|ff)\b/i;
 const statModule = m => m ? {cells: m.num_cells ?? 0, wires: m.num_wires ?? 0, memories: m.num_memories ?? 0,
   memoryBits: m.num_memory_bits ?? 0, area: m.area ?? null, types: m.num_cells_by_type || {}} : null;
 const cleanName = n => String(n).replace(/^\\/, '');
@@ -65,7 +142,7 @@ function parseStat(json, sequential) {
 // Word-level resources found before fine-grained mapping.
 function inferred(coarse) {
   const t = coarse.types || {}, sum = re => Object.entries(t).filter(([k]) => re.test(k)).reduce((n, [, v]) => n + v, 0);
-  return {adders: sum(/^\$(?:alu|add|sub|neg)$/), multipliers: sum(/^\$(?:mul|macc)$/), dividers: sum(/^\$(?:div|mod|divfloor|modfloor)$/),
+  return {adders: sum(/^\$(?:alu|add|sub|neg)$/), multipliers: sum(/^\$(?:mul|macc|macc_v2)$/), dividers: sum(/^\$(?:div|mod|divfloor|modfloor)$/),
     shifters: sum(/^\$(?:shl|shr|sshl|sshr|shift|shiftx)$/), comparators: sum(/^\$(?:lt|le|gt|ge|eq|ne|eqx|nex)$/),
     muxes: sum(/^\$(?:mux|pmux|bmux)$/), registers: sum(GENERIC_SEQ), memories: coarse.memories || sum(/^\$mem/),
     memoryBits: coarse.memoryBits || 0};
@@ -229,14 +306,15 @@ function parseTiming(log, index, periodNs, powerBasis) {
 
 // Small illustrative library so the flow runs without a foundry PDK installed.
 function demoLiberty() {
-  const t = (d, k) => '("' + d + ', ' + (d + k * 0.1).toFixed(4) + '")';
+  // Two-dimensional tables (input slew x output load): ABC rejects one-dimensional delay tables.
+  const t = (d, k) => '("' + d + ', ' + (d + k * 0.1).toFixed(4) + '", "' + (d + 0.03).toFixed(4) + ', ' + (d + k * 0.1 + 0.03).toFixed(4) + '")';
   const arc = (pin, sense, d, k, type = '', edges = ['rise', 'fall']) => 'timing () { related_pin : "' + pin + '"; ' + (sense ? 'timing_sense : ' + sense + '; ' : '') + type +
     edges.map(e => 'cell_' + e + ' (load) { values ' + t(d, k) + '; } ' + e + '_transition (load) { values ' + t(0.02, k * 1.4) + '; }').join(' ') + ' }';
   const comb = (name, area, ins, fn, sense, d, k) => 'cell (' + name + ') { area : ' + area + ';\n' +
     ins.map(i => '  pin (' + i + ') { direction : input; capacitance : 0.0018; }\n').join('') +
     '  pin (Y) { direction : output; function : "' + fn + '"; max_capacitance : 0.12;\n' +
     ins.map(i => '    ' + arc(i, sense, d, k) + '\n').join('') + '  }\n}\n';
-  const check = (type, v) => 'timing () { related_pin : "CK"; timing_type : ' + type + '; rise_constraint (scalar) { values ("' + v + '"); } fall_constraint (scalar) { values ("' + v + '"); } }';
+  const check = (type, v) => 'timing () { related_pin : "CK"; timing_type : ' + type + '; rise_constraint (check) { values ("' + v + ', ' + v + '"); } fall_constraint (check) { values ("' + v + ', ' + v + '"); } }';
   const flop = (name, area, reset) => 'cell (' + name + ') { area : ' + area + ';\n  ff (IQ, IQN) { next_state : "D"; clocked_on : "CK";' + (reset ? ' clear : "!RN";' : '') + ' }\n' +
     '  pin (CK) { direction : input; clock : true; capacitance : 0.0020; }\n' +
     '  pin (D) { direction : input; capacitance : 0.0018; ' + check('setup_rising', 0.11) + ' ' + check('hold_rising', 0.03) + ' }\n' +
@@ -249,7 +327,8 @@ function demoLiberty() {
     '  nom_process : 1; nom_voltage : 1.8; nom_temperature : 25; default_max_transition : 1.5;\n' +
     '  input_threshold_pct_rise : 50; input_threshold_pct_fall : 50; output_threshold_pct_rise : 50; output_threshold_pct_fall : 50;\n' +
     '  slew_lower_threshold_pct_rise : 20; slew_lower_threshold_pct_fall : 20; slew_upper_threshold_pct_rise : 80; slew_upper_threshold_pct_fall : 80;\n' +
-    '  lu_table_template (load) { variable_1 : total_output_net_capacitance; index_1 ("0.0, 0.1"); }\n' +
+    '  lu_table_template (load) { variable_1 : input_net_transition; variable_2 : total_output_net_capacitance; index_1 ("0.01, 0.5"); index_2 ("0.0, 0.1"); }\n' +
+    '  lu_table_template (check) { variable_1 : related_pin_transition; index_1 ("0.01, 0.5"); }\n' +
     comb('INV_X1', 1.25, ['A'], '!A', 'negative_unate', 0.025, 1.6) +
     comb('BUF_X1', 1.75, ['A'], 'A', 'positive_unate', 0.05, 1.2) +
     comb('NAND2_X1', 1.75, ['A', 'B'], '!(A&B)', 'negative_unate', 0.035, 2.0) +
@@ -263,14 +342,27 @@ function demoLiberty() {
     flop('DFF_X1', 5.0, false) + flop('DFFR_X1', 6.25, true) + '}\n';
 }
 
+// Typical-corner standard-cell libraries of the open PDKs, in PDK_ROOT or a volare/ciel download (~/.volare, one
+// folder per PDK version). GF180 at 3.3 V, the supply the CPU model uses.
+const CELL_LIBRARIES = {
+  sky130: ['sky130A/libs.ref/sky130_fd_sc_hd/lib/sky130_fd_sc_hd__tt_025C_1v80.lib'],
+  gf180: ['gf180mcuD/libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_3v30.lib',
+    'gf180mcuD/libs.ref/gf180mcu_fd_sc_mcu7t5v0/liberty/gf180mcu_fd_sc_mcu7t5v0__tt_025C_3v30.lib.gz']
+};
+function findCellLibrary(node, roots = [process.env.PDK_ROOT, path.join(os.homedir(), '.volare')]) {
+  for (const root of roots.filter(Boolean)) {
+    if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) continue;
+    const dirs = [root, ...fs.readdirSync(root).filter(d => d.startsWith(node === 'gf180' ? 'gf180' : node)).sort().reverse().map(d => path.join(root, d))];
+    for (const dir of dirs) for (const rel of CELL_LIBRARIES[node] || []) if (fs.existsSync(path.join(dir, rel))) return path.join(dir, rel);
+  }
+  return null;
+}
+
 // Libraries the bridge may use. Paths stay on this machine; the browser selects by id.
-function discoverLibraries(extra = []) {
+function discoverLibraries(extra = [], roots) {
   const libs = [{id: 'demo', name: 'Illustrative demo library (synthetic delays)', path: null, demo: true}];
-  const root = process.env.PDK_ROOT;
   const candidates = [...extra, ...String(process.env.WB_LIBERTY || '').split(path.delimiter)].filter(Boolean);
-  if (root) candidates.push(
-    path.join(root, 'sky130A/libs.ref/sky130_fd_sc_hd/lib/sky130_fd_sc_hd__tt_025C_1v80.lib'),
-    path.join(root, 'gf180mcuD/libs.ref/gf180mcu_fd_sc_mcu7t5v0/liberty/gf180mcu_fd_sc_mcu7t5v0__tt_025C_3v30.lib.gz'));
+  for (const node of Object.keys(CELL_LIBRARIES)) { const file = findCellLibrary(node, roots); if (file) candidates.push(file); }
   for (const file of new Set(candidates))
     if (fs.existsSync(file)) libs.push({id: 'lib' + libs.length, name: path.basename(file).replace(/\.gz$/, ''), path: path.resolve(file)});
   return libs;
@@ -339,6 +431,7 @@ function runFlow(req, env) {
       const text = (lib.path || '').endsWith('.gz') ? zlib.gunzipSync(raw).toString() : raw.toString();
       fs.writeFileSync(path.join(dir, 'cells.lib'), text);
       liberty = libertyInfo(text);
+      liberty.pins = libertyPins(text);
       libertySha256 = sha256(text);
     }
     const script = yosysScript(top, lib, {periodNs});
@@ -360,6 +453,12 @@ function runFlow(req, env) {
     if (lib) {
       const mapped = parseStat(read('mapped.json', Infinity), liberty.sequential);
       out.mapped = {cells: mapped.cells, flops: mapped.flops, muxes: mapped.muxes, areaUm2: mapped.area, types: mapped.types};
+      // Timing reads the netlist with high-fanout nets buffered, as a placed design would have them.
+      const fo = bufferFanout(fs.readFileSync(path.join(dir, 'mapped.v'), 'utf8'), liberty.pins, FANOUT_LIMIT);
+      if (fo.buffers) {
+        fs.writeFileSync(path.join(dir, 'mapped.v'), fo.netlist);
+        out.mapped.fanoutBuffers = {count: fo.buffers, nets: fo.nets, cell: fo.cell, maxFanout: FANOUT_LIMIT, areaUm2: fo.areaUm2};
+      }
       out.reports['mapped.v'] = read('mapped.v');
       out.reports['stat-mapped.json'] = read('mapped.json');
     }
@@ -632,5 +731,5 @@ async function runFormalAsync(req, env) {
   } finally { fs.rmSync(dir, {recursive: true, force: true}); }
 }
 
-module.exports = {runFlow, runDse, pdnProposal, runFormal, runFormalAsync, formalProperties, parseFormalLog, maskAssertions, parseFsm, discoverLibraries, demoLiberty, libertyInfo, parseStat, inferred, parseDepth, crossReference,
+module.exports = {runFlow, libertyPins, bufferFanout, findCellLibrary, runDse, pdnProposal, runFormal, runFormalAsync, formalProperties, parseFormalLog, maskAssertions, parseFsm, discoverLibraries, demoLiberty, libertyInfo, parseStat, inferred, parseDepth, crossReference,
   nameIndex, parsePaths, parseEndpoints, parseTiming, diagnostics, srcLines, yosysScript, staScript, topOf};

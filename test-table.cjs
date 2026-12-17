@@ -66,7 +66,10 @@ function suite(name, fn) {
 
 const results = { pass: 0, fail: 0, failures: [] };
 
+// A check passes on a truthy value. Checks that run in the page return `condition || [values]` so a failure shows
+// what was seen: an array is that failure report, never a pass.
 function check(label, ok, detail) {
+  if (Array.isArray(ok)) { detail = (detail ? detail + ' ' : '') + JSON.stringify(ok); ok = false; }
   if (ok) {
     results.pass++;
     console.log('  ok   ' + label);
@@ -1904,8 +1907,27 @@ suite('CPU & Digital Processor workspace', async () => {
     check('CPU dashboard renders FO4 timing SVG and PPA metrics', await page.evaluate(() => {
       const ev = cpuEvaluate(cpuState);
       return !!document.querySelector('#cpu-view svg') &&
-        ev.fmaxMhz > 100 && ev.cpi > 1 && ev.totalAreaMm2 > 0 && ev.totalMw > 0;
+        ev.fmaxMhz > 50 && ev.cpi > 1 && ev.totalAreaMm2 > 0 && ev.totalMw > 0;
     }));
+    await page.evaluate(() => cpuGo('dashboard'));
+    // Yosys + OpenSTA on sky130_fd_sc_hd (TT, buffered, before placement) gave 10.56 ns and 21.9 kGE for this core,
+    // and 44.3 ns and 17.6 kGE for the GF180 single-cycle core (scripts/cpu-calibrate.cjs).
+    check('the default SKY130 core matches synthesis of its RTL and says what that rests on', await page.evaluate(() => {
+      const ev = cpuEvaluate({...cpuState, bpred: 'none'}), line = document.querySelector('#cpu-view .cpu-evidence');
+      const gf = cpuEvaluate({...cpuDefaults(), bpred: 'none', node: 'gf180', stages: 1});
+      return Math.abs(ev.critNs / 10.56 - 1) < 0.06 && Math.abs(ev.logicKge / 21.9 - 1) < 0.05 &&
+        Math.abs(gf.critNs / 44.3 - 1) < 0.06 && Math.abs(gf.logicKge / 17.6 - 1) < 0.05 &&
+        cpuState.targetMhz === 50 && ev.timingPass && line && !line.classList.contains('cpu-unchecked') &&
+        /fitted to Yosys \+ OpenSTA runs of this RTL on sky130_fd_sc_hd/.test(line.textContent) && line.checkVisibility() || [ev.critNs, ev.logicKge, gf.critNs, line?.textContent];
+    }));
+    const keptCpu = await page.evaluate(() => { const keep = JSON.stringify(cpuState); cpuPreset('n28'); return keep; });
+    await page.waitForSelector('#cpu-view .cpu-evidence.cpu-unchecked');
+    check('a generic process or a core without RTL is marked as not checked against synthesis', await page.evaluate(() => {
+      const line = document.querySelector('#cpu-view .cpu-evidence');
+      return line.classList.contains('cpu-unchecked') && /not checked against synthesis: 28 nm HPC \(generic\) is a generic process/.test(line.textContent) &&
+        cpuEvaluate(cpuState).timingPass && /there is no RTL for RV32IMC with 5 stages/.test(cpuEvidence({...cpuDefaults(), isa: 'RV32IMC'}).says) || [line.textContent];
+    }));
+    await page.evaluate(keep => { cpuState = cpuValidateState(JSON.parse(keep)); cpuSaveState(); renderCpu(); }, keptCpu);
     check('Cache & SRAM view computes Tag/Index/Offset and AMAT', await page.evaluate(() => {
       cpuGo('cache');
       const ev = cpuEvaluate(cpuState);
@@ -3360,7 +3382,7 @@ suite('engineering correctness and project round trip',async()=>{
     await page.waitForSelector('.project-verify',{state:'attached'});
     check('project creation and archive round trip restore the full CPU configuration',await page.evaluate(()=>{
       const restored=projectFiles.parse(JSON.stringify(projectFiles.capture())).data[cpuStateKey];
-      return projectFiles.active()&&cpuState.targetMhz===900&&cpuState.isa==='RV64GC'&&
+      return projectFiles.active()&&cpuState.targetMhz===600&&cpuState.isa==='RV64GC'&&
         restored.node==='n28'&&restored.stages===7&&restored.icacheKb===32&&restored.asm==='addi x1, x0, 7';
     }));
     await visitTab(page,'ic');
@@ -3506,7 +3528,7 @@ suite('scoped requirements, review reports and revision history',async()=>{
     await page.selectOption('[data-cmp]','pt.project.v2.phase2');
     const comparison=page.locator('[data-cmpout]');
     check('CPU revision comparison recalculates estimates from each saved configuration',
-      (await comparison.locator('tr').filter({hasText:'CPU Target clock'}).innerText()).includes('900 MHz\t900 MHz\t0 MHz')&&
+      (await comparison.locator('tr').filter({hasText:'CPU Target clock'}).innerText()).includes('600 MHz\t600 MHz\t0 MHz')&&
       (await comparison.innerText()).includes('Parameter changes · 0'));
     await page.evaluate(()=>{
       const key='pt.cpu.rtl.1.synth', baseline=JSON.parse(projectFiles.getItem(key))[0];
