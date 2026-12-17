@@ -468,7 +468,7 @@ function createBridgeServer(opts = {}) {
         const body = await readJson(req);
         if (!body.state || typeof body.state !== 'object') return send(400, { error: 'Missing IC design state' });
         icRuntime ||= loadIcRuntime();
-        return send(200, runLayoutFlow(icRuntime, body.state, { pattern: body.pattern, tools: layoutTools, timeout: opts.timeout }));
+        return send(200, runLayoutFlow(icRuntime, body.state, { pattern: body.pattern, corners: body.corners === 'full' ? 'full' : 'pvt5', tools: layoutTools, timeout: opts.timeout }));
       }
       if (req.method === 'POST' && req.url === '/run-ngspice') {
         const { deck } = await readJson(req);

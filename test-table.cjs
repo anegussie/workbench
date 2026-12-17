@@ -1911,21 +1911,34 @@ suite('IC design models and workspace', async () => {
     let layoutBody=null;
     await page.route('http://127.0.0.1:8765/layout-run',route=>{
       layoutBody=route.request().postDataJSON();
-      return route.fulfill({json:{ok:true,pattern:layoutBody.pattern,cell:'matched_pair_abba',stages:[
+      return route.fulfill({json:{ok:false,pattern:layoutBody.pattern,cell:'matched_pair_abba',stages:[
         {id:'drc',status:'pass',detail:{errors:0,rules:[]}},{id:'lvs',status:'pass',detail:{match:true,detail:'Circuits match uniquely',devices:26}},
         {id:'parasitics',status:'pass',detail:{gateFf:[14.3,14.7],drainFf:[18.9,19.4],gateMismatchPct:2.9,drainMismatchPct:2.5}},
-        {id:'post',status:'pass',detail:{sims}}],evidence:{source:'foundry-model simulation',corners:1,says:'Simulated in ngspice with the SKY130 BSIM4 models.'}}});
+        {id:'post',status:'fail',detail:{sims,targets:{gainDb:60,gbwMhz:50,pmDeg:36.9,powerUw:500},layoutMisses:[{corner:'TT',vdd:1.8,temp:25,metric:'pmDeg'}],designMisses:['pmDeg'],
+          worst:{corner:'SS',vdd:1.62,temp:125,pmDeg:33.8,pmDropDeg:1.5,gbwDropPct:8.5},corners:[
+          {corner:'TT',vdd:1.8,temp:25,schematic:sims.schematic,extracted:sims.extracted,layoutMisses:['pmDeg'],misses:['pmDeg']},
+          {corner:'SS',vdd:1.62,temp:125,schematic:{gainDb:65.2,gbwMhz:77.7,pmDeg:35.1,powerUw:355},extracted:{gainDb:67.3,gbwMhz:72.3,pmDeg:33.8,powerUw:348},layoutMisses:[],misses:['pmDeg']}]}}],
+        evidence:{source:'foundry-model simulation',corners:2,says:'Simulated in ngspice with the SKY130 BSIM4 models at 2 PVT corners.'}}});
     });
     await page.click('#icLayoutRun');
     await page.waitForFunction(()=>/Extracted layout/.test(ui('icLayoutResult').textContent));
-    check('a layout run sends the design and pattern and shows every stage',layoutBody?.pattern==='ABBA'&&layoutBody.state?.ota?.w1===24&&
+    check('a layout run sends the design, pattern and corners and shows every stage',layoutBody?.pattern==='ABBA'&&layoutBody.corners==='pvt5'&&layoutBody.state?.ota?.w1===24&&
       await page.evaluate(()=>{const x=ui('icLayoutResult').textContent;
-        return /Magic DRCPass0 errors/.test(x)&&/Circuits match uniquely \(26 devices\)/.test(x)&&/2\.9% apart/.test(x)&&/92\.4 MHz/.test(x)&&/36\.4°/.test(x)&&
-          ui('icLayoutStatus').textContent==='DRC clean, LVS match, post-layout simulated';}));
+        return /Magic DRCPass0 errors/.test(x)&&/Circuits match uniquely \(26 devices\)/.test(x)&&/2\.9% apart/.test(x)&&/92\.4 MHz/.test(x)&&
+          ui('icLayoutStatus').textContent==='Failed: see the stages below';}));
+    check('corners show schematic and layout side by side and mark only the target the layout breaks',await page.evaluate(()=>{
+      const rows=[...ui('icLayoutResult').querySelectorAll('table')].at(-1).querySelectorAll('tbody tr'), miss=ui('icLayoutResult').querySelectorAll('.ic-layout-miss');
+      const x=ui('icLayoutResult').textContent;
+      return rows.length===2&&rows[0].cells[0].textContent==='TT · 1.80 V · 25 °C'&&rows[1].cells[0].textContent==='SS · 1.62 V · 125 °C'&&
+        rows[1].cells[2].textContent==='77.7 → 72.3 MHz'&&miss.length===1&&miss[0].textContent==='36.4° ✗'&&
+        /Worst phase margin 33\.8° at SS \(1\.62 V, 125 °C\)/.test(x)&&/The layout misses 1 target the schematic meets/.test(x)&&/Phase margin ≥ 36\.9°/.test(x);}));
     await page.selectOption('#icPat','ABAB');
     check('another pattern does not show the ABBA result',await page.evaluate(()=>ui('icLayoutResult').textContent===''));
     await page.selectOption('#icPat','ABBA');
     check('the ABBA result comes back with its pattern',await page.evaluate(()=>/Extracted layout/.test(ui('icLayoutResult').textContent)));
+    await page.selectOption('#icLayoutCorners','full');
+    check('a 45-corner choice does not show the 5-corner result',await page.evaluate(()=>ui('icLayoutResult').textContent===''&&ui('icLayoutCorners').value==='full'));
+    await page.selectOption('#icLayoutCorners','pvt5');
     await page.unroute('http://127.0.0.1:8765/layout-run');
     await page.route('http://127.0.0.1:8765/layout-run',route=>route.abort());
     await page.selectOption('#icPat','ABAB');
@@ -1933,7 +1946,7 @@ suite('IC design models and workspace', async () => {
     await page.waitForFunction(()=>/Local bridge offline/.test(ui('icLayoutStatus').textContent));
     check('an unreachable bridge says how to start it and leaves the button usable',await page.evaluate(()=>!ui('icLayoutRun').disabled&&ui('icLayoutResult').textContent===''));
     await page.evaluate(()=>{icApplyNode(icState,'gf180');renderIC();});
-    check('other processes disable the layout run and say why',await page.evaluate(()=>ui('icLayoutRun').disabled&&
+    check('other processes disable the layout run and say why',await page.evaluate(()=>ui('icLayoutRun').disabled&&ui('icLayoutCorners').disabled&&
       document.querySelector('.ic-unsupported')?.textContent==='Layout export needs SKY130'));
     check('IC workspace ran without exceptions',!errs.length,errs.join('; '));
   }finally{await browser.close();}

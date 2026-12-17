@@ -4,9 +4,13 @@
 // pair split into the layout's fingers, and with the extracted layout (fingers plus wiring and junction capacitance).
 // Only the input pair is laid out: every other device stays a schematic device.
 //
-//   node scripts/layout-flow.cjs --node sky130 [--spec "..."] [--pattern ABAB] [--out dir] [--require]
+//   node scripts/layout-flow.cjs --node sky130 [--spec "..."] [--pattern ABAB] [--corners full] [--out dir] [--require]
 //
-// --require exits 1 unless DRC is clean, LVS matches and all three simulations ran (verify-exports.sh uses it).
+// Corners: the schematic and the extracted layout at 5 PVT corners (TT, FF, SS, FS, SF at their supply and
+// temperature), or all 45 with --corners full, checked against the design's gain, GBW, phase margin and power.
+//
+// --require exits 1 unless DRC is clean, LVS matches, every simulation ran and the layout breaks no target the
+// schematic meets at any corner (verify-exports.sh uses it).
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -125,8 +129,34 @@ function runLayoutFlow(ctx, state, opts = {}) {
           sims[id] = { label, gainDb: m.gainDb, gbwMhz: m.gbwMhz, pmDeg: m.pmDeg, powerUw: m.powerUw };
         } catch (e) { sims[id] = { label, error: e.message.split('\n')[0] }; }
       }
-      const ran = Object.values(sims).every(x => Number.isFinite(x.gbwMhz) && Number.isFinite(x.pmDeg));
-      push('post', 'Post-layout simulation', ran ? 'pass' : 'fail', { sims });
+      // The schematic and the extracted layout at each PVT corner, against the design's own targets.
+      const o = s.ota, targets = { gainDb: o.targetGain, gbwMhz: o.targetGbw, pmDeg: o.targetPm, powerUw: o.targetPower };
+      const meets = (m, k) => Number.isFinite(m[k]) && (k === 'powerUw' ? m[k] <= targets[k] : m[k] >= targets[k]);
+      const list = opts.corners === 'full' ? ctx.icCornerList(s) : ctx.icLegacyCorners(s);
+      const corners = list.map((cn, i) => {
+        const cs = ctx.icApplyCorner(s, cn), deck = applyPdkToDeck(ctx.icOtaStbDeck(cs), 'sky130', tools.pdkRoot, cn.name);
+        const row = { corner: cn.name, vdd: cs.values.vdd, temp: cs.values.temp };
+        for (const [id, d] of [['schematic', deck], ['extracted', ctx.icPostLayoutDeck(deck, s, pattern, file(p.cell + '_pex.spice'))]]) {
+          try {
+            const m = measureOta(ctx, runNgspiceDeck(tools.ngspice, dir, 'corner-' + i + '-' + id + '.cir', d, env), cs);
+            row[id] = { gainDb: m.gainDb, gbwMhz: m.gbwMhz, pmDeg: m.pmDeg, powerUw: m.powerUw };
+          } catch (e) { row[id] = { error: e.message.split('\n')[0] }; }
+        }
+        // Targets the schematic meets and the layout misses: the failures layout causes.
+        row.layoutMisses = Object.keys(targets).filter(k => meets(row.schematic, k) && !meets(row.extracted, k));
+        row.misses = Object.keys(targets).filter(k => !meets(row.extracted, k));
+        return row;
+      });
+      const okRow = r => Number.isFinite(r.schematic.pmDeg) && Number.isFinite(r.extracted.pmDeg) && Number.isFinite(r.schematic.gbwMhz) && Number.isFinite(r.extracted.gbwMhz);
+      const ranCorners = corners.filter(okRow);
+      const worstPm = ranCorners.reduce((w, r) => !w || r.extracted.pmDeg < w.extracted.pmDeg ? r : w, null);
+      const pmDrop = ranCorners.reduce((w, r) => Math.max(w, r.schematic.pmDeg - r.extracted.pmDeg), -Infinity);
+      const gbwDropPct = ranCorners.reduce((w, r) => Math.max(w, 100 * (1 - r.extracted.gbwMhz / r.schematic.gbwMhz)), -Infinity);
+      const ran = Object.values(sims).every(x => Number.isFinite(x.gbwMhz) && Number.isFinite(x.pmDeg)) && ranCorners.length === corners.length;
+      const layoutMisses = corners.flatMap(r => r.layoutMisses.map(k => ({ corner: r.corner, vdd: r.vdd, temp: r.temp, metric: k })));
+      push('post', 'Post-layout simulation', ran && !layoutMisses.length ? 'pass' : 'fail', { sims, targets, corners, layoutMisses,
+        worst: worstPm ? { corner: worstPm.corner, vdd: worstPm.vdd, temp: worstPm.temp, pmDeg: worstPm.extracted.pmDeg, pmDropDeg: pmDrop, gbwDropPct } : null,
+        designMisses: [...new Set(corners.flatMap(r => r.misses))] });
     }
   } finally {
     if (!opts.dir) fs.rmSync(dir, { recursive: true, force: true });
@@ -138,12 +168,15 @@ function runLayoutFlow(ctx, state, opts = {}) {
 function finish(result) {
   const st = id => result.stages.find(x => x.id === id)?.status;
   result.ok = st('drc') === 'pass' && st('lvs') === 'pass' && st('post') === 'pass';
-  result.evidence = st('post') === 'pass'
-    ? { source: 'foundry-model simulation', corners: 1, says: 'Simulated in ngspice with the SKY130 BSIM4 models at the typical corner, 25 °C. ' +
+  const post = result.stages.find(x => x.id === 'post'), n = post?.detail.corners?.length || 0;
+  result.evidence = n
+    ? { source: 'foundry-model simulation', corners: n, says: 'Simulated in ngspice with the SKY130 BSIM4 models at ' + n + ' PVT corners (models, supply and temperature). ' +
         'Only the input pair is laid out and extracted (device diffusion and wiring capacitance, no wire resistance); all other devices are schematic devices.' }
     : { source: 'none', corners: 0, says: 'No post-layout simulation ran.' };
   return result;
 }
+
+const METRIC = { gainDb: 'gain', gbwMhz: 'GBW', pmDeg: 'phase margin', powerUw: 'power' };
 
 function summary(r) {
   const lines = [], fmt = (x, d = 1) => Number.isFinite(x) ? x.toFixed(d) : '-';
@@ -157,12 +190,20 @@ function summary(r) {
       lines.push(`${st.status.padEnd(7)} Post-layout simulation (SKY130 tt, 25 C):`);
       for (const x of Object.values(d.sims)) lines.push(x.error ? `          ${x.label}: ${x.error}`
         : `          ${x.label.padEnd(26)} gain ${fmt(x.gainDb)} dB, GBW ${fmt(x.gbwMhz)} MHz, PM ${fmt(x.pmDeg)} deg, ${fmt(x.powerUw, 0)} uW`);
+      if (!d.corners) continue;
+      const t = d.targets, m = x => x.error ? x.error : `${fmt(x.gainDb)} dB ${fmt(x.gbwMhz)} MHz ${fmt(x.pmDeg)} deg ${fmt(x.powerUw, 0)} uW`;
+      lines.push(`        Corners, schematic -> extracted (targets ${t.gainDb} dB, ${t.gbwMhz} MHz, ${t.pmDeg} deg, ${t.powerUw} uW):`);
+      for (const r of d.corners) lines.push(`          ${(r.corner + ' ' + fmt(r.vdd, 2) + ' V ' + fmt(r.temp, 0) + ' C').padEnd(18)} ${m(r.schematic).padEnd(30)} -> ${m(r.extracted)}` +
+        (r.layoutMisses.length ? `  layout misses ${r.layoutMisses.map(k => METRIC[k]).join(', ')}` : ''));
+      if (d.worst) lines.push(`        Worst phase margin ${fmt(d.worst.pmDeg)} deg at ${d.worst.corner}; layout costs up to ${fmt(d.worst.pmDropDeg)} deg and ${fmt(d.worst.gbwDropPct)}% GBW`);
+      lines.push(d.layoutMisses.length ? `        Layout breaks ${d.layoutMisses.length} target(s) the schematic meets`
+        : `        Layout breaks no target the schematic meets` + (d.designMisses.length ? `; the design itself misses ${d.designMisses.map(k => METRIC[k]).join(', ')}` : ''));
     }
   }
   return lines.join('\n');
 }
 
-module.exports = { runLayoutFlow, findLayoutTools, findSky130, parseDrc, parseLvs, parseParasitics, summary };
+module.exports = { METRIC, runLayoutFlow, findLayoutTools, findSky130, parseDrc, parseLvs, parseParasitics, summary };
 
 if (require.main === module) {
   const args = process.argv.slice(2), opts = {};
@@ -172,7 +213,7 @@ if (require.main === module) {
   }
   try {
     const ctx = loadIcRuntime(), { state, notChecked } = startState(ctx, { node: opts.node || 'sky130', spec: opts.spec, allowUnread: opts['allow-unread'] });
-    const r = runLayoutFlow(ctx, state, { pattern: String(opts.pattern || 'ABBA').toUpperCase(), dir: opts.out, magic: opts.magic, netgen: opts.netgen,
+    const r = runLayoutFlow(ctx, state, { pattern: String(opts.pattern || 'ABBA').toUpperCase(), dir: opts.out, corners: opts.corners, magic: opts.magic, netgen: opts.netgen,
       ngspice: opts.ngspice, pdkRoot: opts['pdk-root'] });
     if (notChecked?.length) r.notChecked = notChecked;
     console.log(opts.json ? JSON.stringify(r, null, 2) : `${r.cell} (${r.nf} fingers of ${r.w} x ${r.l} um per device)\n` + summary(r));

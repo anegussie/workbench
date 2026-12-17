@@ -1805,14 +1805,35 @@ function icLayoutResultHtml(r){
     ['Netgen LVS',mark(lvs),lvs?(lvs.detail.detail||lvs.detail.error)+(lvs.detail.devices?' ('+lvs.detail.devices+' devices)':''):'-']];
   if(par) rows.push(['Extracted capacitance',mark(par),'Gates A/B '+fmt(par.detail.gateFf[0])+' / '+fmt(par.detail.gateFf[1])+' fF ('+fmt(par.detail.gateMismatchPct)+'% apart) · drains A/B '+
     fmt(par.detail.drainFf[0])+' / '+fmt(par.detail.drainFf[1])+' fF ('+fmt(par.detail.drainMismatchPct)+'% apart)']);
-  rows.push(['Post-layout simulation',mark(post),post?.detail.sims?'SKY130 tt, 25 °C':post?.detail.error||'-']);
+  rows.push(['Post-layout simulation',mark(post),post?.detail.sims?'SKY130 typical corner at 25 °C below, then '+(post.detail.corners?.length||0)+' PVT corners'+
+    (post.detail.layoutMisses?.length?' · the layout misses '+post.detail.layoutMisses.length+' target'+(post.detail.layoutMisses.length>1?'s':'')+' the schematic meets':''):post?.detail.error||'-']);
   const sims=post?.detail.sims?icTable(['Case','Gain','GBW','Phase margin','Power'],Object.values(post.detail.sims).map(x=>x.error?[x.label,x.error,'','','']:
     [x.label,fmt(x.gainDb)+' dB',fmt(x.gbwMhz)+' MHz',fmt(x.pmDeg)+'°',fmt(x.powerUw,0)+' µW'])):'';
-  return icTable(['Stage','Status','Result'],rows)+sims+'<p class="u-mut">'+esc(r.evidence.says)+'</p>';
+  return icTable(['Stage','Status','Result'],rows)+sims+icLayoutCornersHtml(post?.detail)+'<p class="u-mut">'+esc(r.evidence.says)+'</p>';
+}
+// Schematic and extracted layout at each corner. A target the layout misses is marked, one the design misses is noted.
+function icLayoutCornersHtml(d){
+  if(!d?.corners?.length) return '';
+  const name={gainDb:'gain',gbwMhz:'GBW',pmDeg:'phase margin',powerUw:'power'}, unit={gainDb:' dB',gbwMhz:' MHz',pmDeg:'°',powerUw:' µW'};
+  const fmt=(x,k)=>Number.isFinite(x)?x.toFixed(k==='powerUw'?0:1):'-';
+  const cell=(r,k)=>{
+    const miss=r.layoutMisses.includes(k), a=fmt(r.schematic[k],k), b=fmt(r.extracted[k],k);
+    return {html:esc(a+' → ')+(miss?'<strong class="ic-layout-miss">'+esc(b+unit[k])+' ✗</strong>':esc(b+unit[k]))};
+  };
+  const t=d.targets, w=d.worst;
+  const note=(w?'Worst phase margin '+fmt(w.pmDeg,'pmDeg')+'° at '+esc(w.corner)+' ('+w.vdd.toFixed(2)+' V, '+Math.round(w.temp)+' °C). Layout costs up to '+
+      fmt(w.pmDropDeg,'pmDeg')+'° of phase margin and '+fmt(w.gbwDropPct,'')+'% of GBW. ':'')+
+    (d.layoutMisses.length?'The layout misses '+d.layoutMisses.length+' target'+(d.layoutMisses.length>1?'s':'')+' the schematic meets (marked ✗).':
+      'The layout misses no target the schematic meets.'+(d.designMisses.length?' The design itself misses its '+d.designMisses.map(k=>name[k]).join(' and ')+' target.':''));
+  return '<h4>Corners · schematic → extracted layout</h4>'+
+    icTable(['Corner','Gain ≥ '+t.gainDb+' dB','GBW ≥ '+t.gbwMhz+' MHz','Phase margin ≥ '+t.pmDeg+'°','Power ≤ '+t.powerUw+' µW'],
+      d.corners.map(r=>[r.corner+' · '+r.vdd.toFixed(2)+' V · '+Math.round(r.temp)+' °C',...['gainDb','gbwMhz','pmDeg','powerUw'].map(k=>cell(r,k))]))+
+    '<p>'+note+'</p>';
 }
 function icFloorplanPanel(box,s){
   // The same plan the Magic export draws: nf fingers of each device between two dummies.
-  const pat=box.dataset.pat||'ABBA', p=icPairPlan(s,pat), seq=p.seq, runKey=icDesignKey(s)+'|'+pat, last=icLayoutRuns.get(runKey);
+  const pat=box.dataset.pat||'ABBA', p=icPairPlan(s,pat), seq=p.seq, corners=box.dataset.corners||'pvt5';
+  const runKey=icDesignKey(s)+'|'+pat+'|'+corners, last=icLayoutRuns.get(runKey);
   const W=Math.max(520,40+seq.length*38), x0=(W-seq.length*38)/2+5;
   const rects=seq.map((tag,i)=>{
     const x=x0+i*38, col=tag==='D'?'var(--muted)':tag==='A'?'var(--cyan)':'var(--orange)';
@@ -1825,10 +1846,13 @@ function icFloorplanPanel(box,s){
     buttons.map(([id,label])=>'<button id="'+id+'"'+(p.supported?'':' disabled')+'>'+label+'</button>').join('')+'</div></div>'+
     '<div style="overflow-x:auto"><svg viewBox="0 0 '+W+' 120" role="img" aria-label="Matched transistor finger array" style="width:100%;min-width:'+Math.round(W*0.7)+'px;max-height:140px"><rect x="6" y="8" width="'+(W-12)+'" height="104" rx="8" fill="none" stroke="var(--border)" stroke-dasharray="6 4"/>'+rects+
     '<text x="'+(W/2)+'" y="108" text-anchor="middle" fill="var(--muted)" font-size="11">Substrate tap ring · D = dummy tied to S · A/B = M1/M2 fingers · L = '+icFmt(p.l)+' µm</text></svg></div>'+
-    '<div class="ic-actions"><button id="icLayoutRun"'+(p.supported?'':' disabled')+'>Run DRC, LVS and post-layout simulation</button>'+
+    '<div class="ic-actions"><select id="icLayoutCorners" aria-label="Post-layout corners" style="width:auto"'+(p.supported?'':' disabled')+'>'+
+    icOption('pvt5','5 corners (about 10 s)',box.dataset.corners||'pvt5')+icOption('full','45 corners (about 1 min)',box.dataset.corners||'pvt5')+'</select>'+
+    '<button id="icLayoutRun"'+(p.supported?'':' disabled')+'>Run DRC, LVS and post-layout simulation</button>'+
     '<span id="icLayoutStatus" class="u-mut" role="status">'+(p.supported?'Runs Magic, Netgen and ngspice through the local bridge':'')+'</span></div>'+
     '<div id="icLayoutResult">'+(last?icLayoutResultHtml(last):'')+'</div></section>');
   ui('icPat').onchange=e=>{box.dataset.pat=e.target.value;icPhysicsPanel(box,s);};
+  ui('icLayoutCorners').onchange=e=>{box.dataset.corners=e.target.value;icPhysicsPanel(box,s);};
   const cell=p.cell;
   ui('icMagicDl').onclick=()=>downloadText(cell+'.tcl',icMagicExport(s,pat),'text/plain');
   ui('icPairDl').onclick=()=>downloadText(cell+'_schematic.spice',icPairSchematic(s,pat),'text/plain');
@@ -1838,13 +1862,13 @@ function icFloorplanPanel(box,s){
   btn.onclick=async()=>{
     btn.disabled=true; status.textContent='Running Magic, Netgen and ngspice…';
     try{
-      const res=await fetch('http://127.0.0.1:8765/layout-run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({state:s,pattern:pat})});
+      const res=await fetch('http://127.0.0.1:8765/layout-run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({state:s,pattern:pat,corners})});
       const r=await res.json();
       if(!res.ok) throw Error(r.error||'Bridge error');
       icLayoutRuns.set(runKey,r);
-      if(!btn.isConnected||s!==icState||runKey!==icDesignKey(s)+'|'+pat) return;
+      if(!btn.isConnected||s!==icState||runKey!==icDesignKey(s)+'|'+pat+'|'+corners) return;
       ui('icLayoutResult').innerHTML=icLayoutResultHtml(r);
-      status.textContent=r.ok?'DRC clean, LVS match, post-layout simulated':r.stages.some(x=>x.status==='fail')?'Failed: see the stages below':'Some stages skipped: see below';
+      status.textContent=r.ok?'DRC clean, LVS match, post-layout simulated at '+r.evidence.corners+' corners':r.stages.some(x=>x.status==='fail')?'Failed: see the stages below':'Some stages skipped: see below';
     }catch(err){
       status.textContent=err instanceof TypeError?'Local bridge offline · start: node scripts/wb-bridge.cjs --port 8765':err.message;
     }finally{ if(btn.isConnected) btn.disabled=false; }

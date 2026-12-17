@@ -254,7 +254,8 @@ if command -v magic >/dev/null 2>&1 && command -v netgen >/dev/null 2>&1 && comm
     node scripts/layout-flow.cjs --node sky130 --pattern "$pat" --out "$OUT/layout-$pat" --require > "$OUT/layout-$pat.txt" ||
       { cat "$OUT/layout-$pat.txt"; echo "FAIL layout sign-off $pat"; exit 1; }
     awk -v p="$pat" '/^pass +(Magic|Netgen|Extracted)/ { sub(/^pass +/, ""); print "  ok  " p " " $0 }
-      /^ +Extracted layout/ { sub(/^ +Extracted layout +/, ""); print "  ok  " p " post-layout OTA (SKY130 tt): " $0 }' "$OUT/layout-$pat.txt"
+      /^ +Extracted layout/ { sub(/^ +Extracted layout +/, ""); print "  ok  " p " post-layout OTA (SKY130 tt): " $0 }
+      /^ +(Worst phase margin|Layout breaks)/ { sub(/^ +/, ""); print "  ok  " p " " $0 }' "$OUT/layout-$pat.txt"
   done
 else
   echo "  skip layout DRC, LVS and post-layout simulation (needs magic, netgen, ngspice and the SKY130 PDK)"
