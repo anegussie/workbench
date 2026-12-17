@@ -8,10 +8,11 @@ Always run before committing:
 
 ```sh
 sh check.sh            # Builds dist/periodic-table-standalone.html (< 1.80 MB guard), runs test_gen_data.py and full Chrome regression suite (test-table.cjs)
-bash verify-exports.sh # Extracts 33 external-tool artifacts (SPICE, Xschem, Magic, KiCad, Touchstone, SystemVerilog) and validates syntax/ngspice
+bash verify-exports.sh # Extracts the external-tool artifacts (SPICE, Xschem, Magic, KiCad, Touchstone, SystemVerilog) and validates syntax/ngspice
 ```
 
 - **Standalone bundle limit**: `dist/periodic-table-standalone.html` must remain `< 1,800,000` bytes with all executable JS uncompressed in plain `<script>` tags.
+- **Layout sign-off**: with `magic`, `netgen` and the SKY130 PDK (`PDK_ROOT` or a ciel/volare copy), `verify-exports.sh` draws the exported matched-pair layout, requires Magic DRC to be clean and Netgen LVS to match its exported schematic; without them it prints `skip`. Build Magic against Tcl 8.6 without Tk (the SKY130 device generators do not run under Tcl 9).
 - **No external runtime dependencies**: The browser app must remain 100% offline-capable; Local LLM features are strictly opt-in and dormant by default.
 
 ## Headless CLI (`scripts/ic-cli.cjs`)

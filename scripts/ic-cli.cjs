@@ -135,6 +135,8 @@ function runDesignCommand(ctx, cmd, opts, s) {
     if (c === 'pdk') return { format: 'cir', deck: ctx.icPdkSpiceTb(s, 'ota') };
     if (c === 'xschem') return { format: 'sch', deck: ctx.icXschemExport(s, 'ota', !!opts.pdk) };
     if (c === 'magic') return { format: 'tcl', deck: ctx.icMagicExport(s, opts.pattern || 'ABBA') };
+    if (c === 'pair-schematic') return { format: 'spice', deck: ctx.icPairSchematic(s, opts.pattern || 'ABBA') };
+    if (c === 'lvs') return { format: 'sh', deck: ctx.icLvsScript(s, opts.pattern || 'ABBA') };
     return { format: 'cir', deck: ctx.icSpiceNetlist(s, c) };
   }
   if (cmd === 'explain') return { node: s.node, ota: s.ota, ...ctx.icExplainOta(s) };

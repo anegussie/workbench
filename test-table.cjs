@@ -1875,8 +1875,9 @@ suite('IC design models and workspace', async () => {
         !milConn.faults.length && !!milSol?.bias && mil.parts.filter(p=>p.t==='M'||p.t==='F').length===7 &&
         pvtParsed.length===2 && pvtParsed[1].corner==='SS' && pvtParsed[1].ugf===110 &&
         modParsed.n.vth===0.42 && modParsed.n.k>200 && modParsed.p.vth===0.46 && Math.abs(modParsed.p.k-110)<1e-6 &&
-        mag.includes('magic::gencell sky130_fd_pr__nfet_01v8') && mag.includes('ext2spice lvs') &&
-        lvs.includes('netgen -batch lvs') && sh.includes('ngspice -b ota-stb.cir') &&
+        mag.includes('magic::gencell sky130::sky130_fd_pr__nfet_01v8 U$i w 2 l 0.5 nf 1') && mag.includes('set seq {D A B B A A B B A A B B A A B B A A B B A D}') &&
+        mag.includes('ext2spice -o ${cell}_extracted.spice') && lvs.includes('netgen -batch lvs') && lvs.includes('property errors') &&
+        (icPairSchematic(s,'ABBA').match(/^X[AB]\d+ /gm)||[]).length === 20 && sh.includes('ngspice -b ota-stb.cir') &&
         pdkSch.includes('sky130_fd_pr/nfet_01v8.sym') && pdkSch.includes('nf=') &&
         otaLut.gm1!==otaSq.gm1 && otaL1.ro1>otaSq.ro1 && otaPar.pmDeg<icEvaluateOta(s).pmDeg &&
         noise.noiseVrms>0 && op.length===1 && op[0].name==='M1' && op[0].id>0 &&

@@ -41,7 +41,7 @@ const TOOLS = [
   ['run_monte_carlo', 'Estimate OTA yield with process spread and device mismatch.',
     obj({ ...design, ota, trials: num('Number of trials', 10) }), a => runCommand('mc', a)],
   ['export_spice', 'Export a runnable ngspice deck, an Xschem schematic or a Magic layout script.',
-    obj({ ...design, ota, circuit: str('What to export. ota is the open-loop deck, stb measures stability, swing and input range, pvt sweeps 45 corners', ['ota', 'stb', 'step', 'pvt', 'pdk', 'xschem', 'magic', 'pair', 'mos', 'mirror', 'wire']), pdk: bool('Use foundry device names in an Xschem export') }),
+    obj({ ...design, ota, circuit: str('What to export. ota is the open-loop deck, stb measures stability, swing and input range, pvt sweeps 45 corners. magic is the SKY130 matched-pair layout script (DRC, extraction), pair-schematic its schematic and lvs the Netgen script comparing them', ['ota', 'stb', 'step', 'pvt', 'pdk', 'xschem', 'magic', 'pair-schematic', 'lvs', 'pair', 'mos', 'mirror', 'wire']), pdk: bool('Use foundry device names in an Xschem export') }),
     a => runCommand('spice', a)],
   ['parse_simulator_output', 'Read an ngspice trace, .op log or 45-corner PVT log, an OpenSTA timing report, Magic parasitics or a SPICE .model card.',
     obj({ kind: str('Kind of text', ['trace', 'op', 'pvt', 'sta', 'parasitics', 'model']), text: str('The full text') }, ['kind', 'text']), a => runCommand('parse-' + a.kind, a)],
