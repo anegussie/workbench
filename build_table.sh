@@ -21,7 +21,7 @@ OUT="${1:-$DIR/dist/periodic-table-standalone.html}"
 mkdir -p "$(dirname "$OUT")"
 
 SRC="$SRC" DATA="$DATA" OUT="$OUT" python3 - <<'PY'
-import base64, gzip, json, os, re, subprocess, sys
+import gzip, json, os, re, subprocess, sys
 
 src_path = os.environ['SRC']
 data_path = os.environ['DATA']
@@ -73,12 +73,32 @@ def compact(body):
             lines.append(line)
     return '\n'.join(lines)
 
-# Use Base85 for the three gzip data streams. Substitute HTML delimiters
-# with punctuation outside the RFC 1924 alphabet so attributes and script
-# literals can both contain the encoded bytes without escaping.
+# Base122 for the three gzip data streams: each 7 bits of gzip become one ASCII character, except the 7-bit
+# values that HTML attributes and JS string literals cannot hold raw (NUL, LF, CR, ", &, \ and <; no '<' also
+# means no '</script'). Such a value travels with the next 7 bits in one 2-byte UTF-8 character U+0080 + (index
+# << 8) + next, and index 7 marks a final chunk. About 14% over the gzip size, against 25% for Base85.
+PACK_ILLEGAL = [0, 10, 13, 34, 38, 92, 60]
 def pack(raw):
     data = gzip.compress(raw, compresslevel=9, mtime=0)
-    return base64.b85encode(data).translate(bytes.maketrans(b'&<>', b',.:')).decode()
+    chunks, acc, n = [], 0, 0
+    for b in data:
+        acc, n = (acc << 8) | b, n + 8
+        while n >= 7:
+            n -= 7
+            chunks.append((acc >> n) & 127)
+        acc &= (1 << n) - 1
+    if n:
+        chunks.append((acc << (7 - n)) & 127)
+    out, i = [], 0
+    while i < len(chunks):
+        c = chunks[i]
+        if c not in PACK_ILLEGAL:
+            out.append(chr(c)); i += 1
+        elif i + 1 < len(chunks):
+            out.append(chr(0x80 + (PACK_ILLEGAL.index(c) << 8) + chunks[i + 1])); i += 2
+        else:
+            out.append(chr(0x80 + (7 << 8) + c)); i += 1
+    return ''.join(out)
 
 # Fold only explicit statement/list boundaries. Leave line comments intact
 # and stop at the first possible multiline template (e.g. generated HDL).
@@ -219,12 +239,10 @@ raw = json.dumps(values, ensure_ascii=False, separators=(',', ':')).encode()
 encoded = pack(raw)
 data = (prefix + 'const ELEMENTS = [], $m = Object.create(null);\n'
         'const elementReady = (async()=>{'
-        'const unpack=s=>{const out=new Uint8Array(Math.floor(s.length*4/5));'
-        'for(let i=0,j=0;i<s.length;i+=5){let v=0;'
-        'for(let k=i;k<i+5;k++)v=v*85+(k<s.length?'
-        '"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%,()*+-;.=:?@^_`{|}~".indexOf(s[k]):84);'
-        'for(let b=24;b>=0;b-=8)out[j++]=v>>>b}'
-        'return new Response(new Blob([out])'
+        'const unpack=s=>{const x=[0,10,13,34,38,92,60],out=new Uint8Array(s.length*2);let a=0,n=0,j=0;'
+        'const put=v=>{a=(a<<7|v)&32767;n+=7;if(n>7){n-=8;out[j++]=a>>n}};'
+        'for(let i=0;i<s.length;i++){const o=s.charCodeAt(i);if(o<128)put(o);else{if((o>>8&7)<7)put(x[o>>8&7]);put(o&127)}}'
+        'return new Response(new Blob([out.subarray(0,j)])'
         '.stream().pipeThrough(new DecompressionStream("gzip")))};'
         'const css=typeof document!=="undefined"&&document.querySelector("style[data-gzip]");'
         'try{const [styles,rows,markup]=await Promise.all([css?unpack(css.dataset.gzip).text():null,'

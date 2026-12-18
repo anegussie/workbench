@@ -2027,7 +2027,7 @@ suite('CPU & Digital Processor workspace', async () => {
       const keep = JSON.stringify(cpuState), seen = [];
       for (const task of Object.keys(cpuTasks)) {
         cpuGo(task);
-        const bar = document.querySelectorAll('#cpu-view .cpu-config');
+        const bar = document.querySelectorAll('#cpu-view .cpu-config:not(.cpu-more)');
         seen.push(bar.length === 1 && !!bar[0].querySelector('#cpuNode') && !!bar[0].querySelector('#cpuMhz') && !!bar[0].querySelector('#cpuFwd') &&
           !!bar[0].querySelector('#cpuCfgProg') === (task !== 'sim') && !!bar[0].querySelector('#cpuCfgCache') === (task !== 'cache'));
       }
@@ -2398,6 +2398,92 @@ suite('CPU limits and review', async () => {
   } finally { await browser.close(); }
 });
 
+/* Each page says once what it needs to: IC results as one line, a missing process as one banner,
+   CPU runs behind one button and the inputs in the core bar, not on the results page. */
+suite('IC summary line, process banner and CPU controls', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  page.setDefaultTimeout(5000);
+  await page.route('http://127.0.0.1:8765/**', route => route.abort('connectionrefused'));
+  try {
+    await page.evaluate(() => icGoto('corners'));
+    check('working pages show the spec results as one closed line of counts', await page.evaluate(() => {
+      const sum = document.querySelector('#icStrip .ic-strip-sum'), chips = ui('icStripChips');
+      const rows = icWithEvidence(icState, icCheckAll(icState).checks).filter(c => c.key);
+      const n = [...chips.querySelectorAll('[data-ic-spec]')].reduce((m, b) => (m[b.dataset.status] = (m[b.dataset.status] || 0) + 1, m), {});
+      const text = sum.innerText.replace(/\s+/g, ' ').trim();
+      return chips.hidden && sum.getAttribute('aria-expanded') === 'false' && chips.querySelectorAll('[data-ic-spec]').length === rows.length &&
+        text === 'Specs ' + [['fail', 'fail'], ['warn', 'marginal'], ['pass', 'pass']].filter(([k]) => n[k]).map(([k, l]) => n[k] + ' ' + l).join(' · ') + ' ▾' || [text, n];
+    }));
+    await page.click('#icStrip .ic-strip-sum');
+    check('the line opens the chips, keeps focus and stays open on the next page', await page.evaluate(() => {
+      const open = !ui('icStripChips').hidden && document.activeElement.matches('.ic-strip-sum[aria-expanded="true"]');
+      icGoto('noise');
+      return open && !ui('icStripChips').hidden;
+    }));
+    await page.click('#icStrip .ic-strip-sum');
+    check('Overview and Specs show no strip, because they list the results in full', await page.evaluate(() => {
+      const empty = t => (icGoto(t), !ui('icStrip').childElementCount);
+      return empty('dashboard') && empty('specs') && ui('icStripChips') === null;
+    }));
+    check('with no process the header says so and one banner explains the numbers', await page.evaluate(() => {
+      icGoto('dashboard');
+      const note = document.querySelector('#icProcNote .ic-proc-note');
+      return icProcessName(icState) === null && /· No process ·/.test(ui('icContext').textContent) &&
+        /^No process chosen - estimates use generic example devices \(square-law model\)\.\s*Choose a process →$/.test(note.innerText.trim()) || [ui('icContext').textContent, note?.innerText];
+    }));
+    await page.click('[data-proc-pick]');
+    check('the banner opens Specs on the process box, which says none is chosen', await page.evaluate(() =>
+      icTask === 'specs' && document.activeElement.id === 'icSpecNode' && ui('icSpecNode').selectedOptions[0].text === 'None chosen' && !document.querySelector('.ic-proc-note')));
+    await page.selectOption('#icSpecNode', 'sky130');
+    check('picking a process names it, clears the banner and meets the review item', await page.evaluate(() => {
+      icGoto('dashboard');
+      const gate = icGates(icState).Specs.find(g => g.id === 'process');
+      return /· SKY130 ·/.test(ui('icContext').textContent) && !document.querySelector('.ic-proc-note') && gate.state === 'met' || [ui('icContext').textContent, gate];
+    }));
+    await page.evaluate(() => { icState.node = ''; icState.kit = null; icSaveStorage(); });
+
+    await page.evaluate(() => cpuGo('rtl'));
+    check('the RTL page keeps the CPU header and puts the other runs in the Verify SV menu', await page.evaluate(() => {
+      const menu = ui('rtSuite').closest('details.menu');
+      const notes = [...menu.querySelectorAll('small')].map(x => x.textContent);
+      return document.querySelector('#cpu-view>.ic-title').checkVisibility() && ui('cpuPreTiny').checkVisibility() &&
+        menu === ui('rtSignoffRun').closest('details.menu') && !menu.open && ui('rtVerify').nextElementSibling === menu &&
+        /ticked under Tests/.test(notes[0]) && /synthesis with timing and bounded formal/.test(notes[1]) && !/RTL &amp; Verification|RTL & Verification/.test(document.querySelector('.rt-top').innerHTML);
+    }));
+    check('the result tabs keep to one line', await page.evaluate(() => {
+      const tabs = [...document.querySelectorAll('#rtStudio .rt-tabs button')];
+      return new Set(tabs.map(b => Math.round(b.getBoundingClientRect().top))).size === 1;
+    }));
+    await page.setViewportSize({ width: 390, height: 844 });
+    check('on a phone the CPU tabs scroll in one row with the open tab in view', await page.evaluate(() => {
+      cpuGo('review');
+      const nav = document.querySelector('#cpu-view>.ic-tabs'), tab = nav.querySelector('[aria-pressed="true"]').getBoundingClientRect(), box = nav.getBoundingClientRect();
+      return new Set([...nav.children].map(b => Math.round(b.getBoundingClientRect().top))).size === 1 && tab.left >= box.left && tab.right <= box.right + 1 &&
+        document.documentElement.scrollWidth <= innerWidth;
+    }));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    check('the PPA page has no inputs of its own besides the limits', await page.evaluate(() => {
+      cpuGo('dashboard');
+      return !document.querySelector('#cpuBody .pb-split :is(input,select)') && !ui('cpuAlpha').checkVisibility() && ui('cpuMore').hidden &&
+        new Set([...document.querySelector('#cpu-view .cpu-config').children].map(c => Math.round(c.getBoundingClientRect().bottom))).size === 1;
+    }));
+    await page.click('#cpuMoreBtn');
+    await page.fill('#cpuAlpha', '0.24');
+    await page.keyboard.press('Tab');
+    // The redraw waits for focus to land, so wait for the redrawn bar, then check focus followed it.
+    await page.waitForFunction(() => cpuState.alpha === 0.24 && /α 0\.24/.test(ui('cpuMoreBtn').title) && document.activeElement?.dataset.field === 'adder');
+    check('More opens activity and units under the bar; Tab out of a number keeps going', await page.evaluate(() =>
+      ui('cpuMoreBtn').getAttribute('aria-expanded') === 'true' && !ui('cpuMore').hidden && /α 0\.24/.test(ui('cpuMoreBtn').title) &&
+      cpuEvaluate(cpuState).totalMw > cpuEvaluate({ ...cpuState, alpha: 0.18 }).totalMw &&
+      document.querySelector('#cpu-view .cpu-limits tbody tr:nth-child(2)').cells[2].innerText === cpuEvaluate(cpuState).totalMw.toFixed(2) + ' mW'));
+    await page.selectOption('#cpuMore [data-field="shifter"]', 'staged');
+    check('a unit choice changes the RTL and the More row stays open', await page.evaluate(() =>
+      cpuState.shifter === 'staged' && /begin:\s*shifter/.test(cpuExportCode(cpuState, 'sv_core')) && !ui('cpuMore').hidden && /Staged shifter/.test(ui('cpuMoreBtn').title)));
+    await page.evaluate(() => { cpuState.shifter = 'native'; cpuState.alpha = 0.18; cpuMoreOpen = false; cpuSaveState(); renderCpu(); });
+    check('IC summary line, process banner and CPU controls ran without exceptions', !errs.length, errs.join('; '));
+  } finally { await browser.close(); }
+});
+
 suite('CPU schematic Studio and shared simulation',async()=>{
   const {browser,page,errs}=await launch(TARGET);
   page.setDefaultTimeout(4500);
@@ -2468,7 +2554,8 @@ suite('CPU schematic Studio and shared simulation',async()=>{
 suite('CPU RTL editor and regression workbench',async()=>{
   const {browser,page,errs}=await launch(TARGET);
   page.setDefaultTimeout(4500);
-  const click=id=>page.click('#rt'+id);
+  // Run suite and Signoff run sit in the Verify SV menu, so open it first.
+  const click=async id=>{await page.evaluate(id=>{const d=ui('rt'+id)?.closest('details');if(d)d.open=true;},id);await page.click('#rt'+id);};
   const ed=page.locator('#cpuExpOut');
   // Filling the whole 7 KB core takes Playwright about 0.7 s on an idle machine (the editor's own handler, 3 ms),
   // so it gets more time than the 4.5 s for other actions.
@@ -5289,14 +5376,18 @@ suite('bundle guard', async () => {
   // Inflate the shipped stylesheet independently and compare it with the compact source.
   const packed = fs.readFileSync(file, 'utf8');
   const pool = packed.match(/unpack\("([^"]+)"\)\.json\(\)\]\);ELEMENTS\.push/);
+  // Base122, decoded here independently of the bundle's own decoder (see pack in build_table.sh).
   function inflate(src){
-    const alphabet='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%,()*+-;.=:?@^_\x60{|}~';
-    const out=Buffer.alloc(Math.ceil(src.length/5)*4);
-    for(let i=0;i<src.length;i+=5){
-      const chars=src.slice(i,i+5).padEnd(5,'~');
-      out.writeUInt32BE([...chars].reduce((n,c)=>85*n+alphabet.indexOf(c),0),i/5*4);
+    const illegal=[0,10,13,34,38,92,60],bits=[];
+    for(const ch of src){
+      const o=ch.codePointAt(0);
+      if(o<128) bits.push(o);
+      else{ const index=(o-0x80)>>8; if(index<7) bits.push(illegal[index]); bits.push((o-0x80)&127); }
     }
-    return require('node:zlib').gunzipSync(out.subarray(0,Math.floor(src.length*4/5))).toString();
+    const out=Buffer.alloc(Math.floor(bits.length*7/8));
+    let acc=0n,n=0,j=0;
+    for(const v of bits){ acc=(acc<<7n)|BigInt(v); n+=7; while(n>=8&&j<out.length){ n-=8; out[j++]=Number((acc>>BigInt(n))&255n); } acc&=(1n<<BigInt(n))-1n; }
+    return require('node:zlib').gunzipSync(out).toString();
   }
   const dataBlock = packed.match(/<script>\n<!-- elements\.js inlined[\s\S]*?\n<\/script>/)[0];
   const sourceCss = fs.readFileSync(SOURCE,'utf8').match(/<style>([\s\S]*?)<\/style>/)[1];

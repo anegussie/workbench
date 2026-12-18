@@ -116,6 +116,7 @@ function icLimitingPart(s,check){
 }
 // A spec picked through a Fix control, kept so the schematic and the designer explain the same one.
 let icSpecPick='';
+let icStripOpen=false;
 // The part the engineer last selected, shared by every stage that draws the circuit.
 let icSelDev='';
 function icFocusCheck(checks,chosen){

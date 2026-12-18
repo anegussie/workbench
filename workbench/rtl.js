@@ -189,10 +189,13 @@ const RtlStudio=(()=>{
     const tests={current:'Current program',...Object.fromEntries(Object.entries(cpuSimPrograms).map(([k,v])=>[k,v.name]))};
     for(const c of cases)tests[c.id]=c.name;
     let file=s.exportFmt||'sv_core',snapshot=null,sv='',error='',compare=false;
-    body.innerHTML='<section id="rtStudio" class="ic-box"><div class="ic-actions rt-top"><b>RTL &amp; Verification</b>'+
+    body.innerHTML='<section id="rtStudio" class="ic-box"><div class="ic-actions rt-top">'+
       '<select id="rtSource" aria-label="Active RTL source">'+options(sources,mode)+'</select>'+
       btn('Edit','Create working copy')+btn('Diff','Compare')+
-      '<small id="rtState"></small>'+btn('Verify','Verify SV')+btn('Suite','Run suite')+btn('SignoffRun',signoffBusy?'Signing off…':'Signoff run')+'</div>'+
+      '<small id="rtState"></small><span class="rt-run">'+btn('Verify','Verify SV')+
+      '<details class="menu"><summary aria-label="More runs" title="More runs"><span aria-hidden="true">▾</span></summary><div>'+
+      btn('Suite','Run suite')+'<small>Each program ticked under Tests, in Icarus and Verilator</small>'+
+      btn('SignoffRun',signoffBusy?'Signing off…':'Signoff run')+'<small>Tests, synthesis with timing and bounded formal in one pass</small></div></details></span></div>'+
       '<div class="rt-split"><div class="rt-code"><div class="ic-actions">'+
       '<select id="cpuExpFmt" aria-label="CPU export format">'+options(files,file)+'</select>'+
       '<button id="cpuExpCopy">Copy</button><button id="cpuExpDl">Download</button>'+btn('Return','Back to active file')+'</div>'+
@@ -325,6 +328,8 @@ const RtlStudio=(()=>{
       const row=runs[chosen],issues=runs.flatMap((r,i)=>diagnostics(r.stages).map(p=>({...p,i})));
       el('issues').textContent='Problems · '+issues.length;
       for(const id of ['tests','issues','coverage','history','synth','formal','fsm'])el(id).setAttribute('aria-pressed',id===view);
+      const bar=el(view).parentNode,tab=el(view);
+      if(tab.offsetLeft<bar.scrollLeft||tab.offsetLeft+tab.offsetWidth>bar.scrollLeft+bar.clientWidth)bar.scrollLeft=tab.offsetLeft-bar.offsetLeft-(bar.clientWidth-tab.offsetWidth)/2;
       const stale=row&&(sv!==row.sv||mode!==row.mode||row.config!==config(s));
       let out=stale?'<p class="rt-del">Stale · source or configuration changed</p>':'';
       if(signoff){

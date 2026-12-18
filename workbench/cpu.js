@@ -363,7 +363,9 @@ function cpuExportCode(s, fmt) {
 
 function cpuSource(s) { return s.asm ?? cpuSimPrograms[s.simProg].asm; }
 // The core every CPU page works on, set in one place above the views. Caches have their own page and are summarised.
+let cpuMoreOpen=false;
 function cpuConfigBar(s) {
+  const units=['RV32I','RV32IM'].includes(s.isa)&&[1,5].includes(s.stages);
   const fld=(label,html,title)=>'<label'+(title?' title="'+esc(title)+'"':'')+'>'+label+html+'</label>';
   const prog=cpuTask!=='sim'?fld('Program','<select id="cpuCfgProg">'+(s.asm!=null?'<option value="" selected>Custom program</option>':'')+
     Object.entries(cpuSimPrograms).map(([k,p])=>icOption(k,p.name,s.asm==null?s.simProg:'')).join('')+'</select>','The program the measured CPI, waveforms and comparisons run'):'';
@@ -377,7 +379,14 @@ function cpuConfigBar(s) {
     (s.isa==='RV32IM'?fld('Multiplier','<select data-field="multiplier">'+cpuUnitChoices.multiplier.map(v=>icOption(v,cpuUnitLabels[v]||v,s.multiplier)).join('')+'</select>',
       'Native and array finish in one cycle; two-cycle holds execute for one more cycle per multiply'):'')+
     prog+
-    (cpuTask==='cache'?'':'<div class="cpu-cfg-field"><span>Caches</span><button type="button" class="cpu-cache-link" id="cpuCfgCache" title="Edit caches in Cache &amp; SRAM">I$ '+s.icacheKb+' KB · D$ '+s.dcacheKb+' KB</button></div>')+'</section>';
+    (cpuTask==='cache'?'':'<div class="cpu-cfg-field"><span>Caches</span><button type="button" class="cpu-cache-link" id="cpuCfgCache" title="Edit caches in Cache &amp; SRAM">I$ '+s.icacheKb+' KB · D$ '+s.dcacheKb+' KB</button></div>')+
+    '<div class="cpu-cfg-field"><span>More</span><button type="button" class="cpu-cache-link" id="cpuMoreBtn" aria-expanded="'+cpuMoreOpen+'" aria-controls="cpuMore" aria-label="More core settings" title="'+
+      (cpuMoreOpen?'Hide':'Show')+' activity factor (α '+s.alpha+')'+(units?' and execution units ('+cpuUnitLabels[s.adder]+' adder, '+cpuUnitLabels[s.shifter]+' shifter)':'')+'"><span aria-hidden="true">▾</span></button></div></section>'+
+    // Inputs the core bar has no room for: power activity and the RTL execution units.
+    '<section class="cpu-config cpu-more" id="cpuMore" aria-label="More core settings"'+(cpuMoreOpen?'':' hidden')+'>'+
+      fld('Activity factor (α)','<input id="cpuAlpha" type="number" min="0.02" max="0.6" step="0.02" value="'+s.alpha+'">','Fraction of logic switching each cycle, used for the power estimate')+
+      (units?cpuFields(s,[['adder','ADD / SUB',cpuUnitChoices.adder],['shifter','Shifter',cpuUnitChoices.shifter]])+
+        '<p>The units change the generated RTL; both finish in one cycle. Synthesized clock and area assume native units, so other choices use the estimate.</p>':'')+'</section>';
 }
 function cpuBindConfig(s) {
   const bar=document.querySelector('#cpu-view .cpu-config');
@@ -386,13 +395,17 @@ function cpuBindConfig(s) {
   ui('cpuStages').onchange=e=>{ s.stages=+e.target.value; cpuSimObj=null; renderCpu(); };
   ui('cpuBpred').onchange=e=>{ s.bpred=e.target.value; cpuSimObj=null; renderCpu(); };
   ui('cpuFwd').onchange=e=>{ s.forwarding=e.target.checked; cpuSimObj=null; renderCpu(); };
-  ui('cpuMhz').onchange=e=>{ if (e.target.valueAsNumber>0) { s.targetMhz=e.target.valueAsNumber; renderCpu(); } };
+  // Number fields commit on Tab too, so redraw once focus has reached the next control.
+  ui('cpuMhz').onchange=e=>{ if (e.target.valueAsNumber>0) { s.targetMhz=e.target.valueAsNumber; setTimeout(renderCpu); } };
   if (ui('cpuCfgProg')) ui('cpuCfgProg').onchange=e=>{
     if (!e.target.value) return;
     s.simProg=e.target.value; if (s.simProg==='dot') s.isa='RV32IM'; delete s.asm; cpuSimObj=null; renderCpu();
   };
   if (ui('cpuCfgCache')) ui('cpuCfgCache').onclick=()=>cpuGo('cache');
+  ui('cpuMoreBtn').onclick=()=>{ cpuMoreOpen=!cpuMoreOpen; renderCpu(); };
+  ui('cpuAlpha').onchange=e=>{ if (e.target.valueAsNumber > 0) { s.alpha = e.target.valueAsNumber; setTimeout(renderCpu); } };
   cpuBindFields(bar,s,()=>{ cpuSimObj=null; renderCpu(); });
+  cpuBindFields(ui('cpuMore'),s,renderCpu);
 }
 // The program in the simulator, run on this core and its caches: what the CPI estimate is checked against.
 function cpuMeasuredRow(s) {
@@ -649,6 +662,10 @@ function cpuStageSvg(ev) {
 function renderCpu() {
   const v = ui('cpu-view'), s = cpuState, ev = cpuEvaluate(s), open = cpuGates(s).filter(i=>i.state==='open').length;
   rememberTask('cpu',cpuTask);
+  // A redraw replaces every control, so keep focus on the one that changed.
+  const was = v.contains(document.activeElement) ? document.activeElement : null;
+  const refocus = was?.id ? '#'+CSS.escape(was.id) : was?.dataset.field ? '#cpu-view .cpu-config [data-field="'+was.dataset.field+'"]' : was?.dataset.cputask ? '[data-cputask="'+was.dataset.cputask+'"]' : '';
+  if (refocus) queueMicrotask(() => v.querySelector(refocus)?.focus({preventScroll:true}));
   v.innerHTML = '<div class="ic-title"><h2>CPU &amp; Digital Processor Workbench</h2>' +
     '<button id="cpuPreTiny">Single-cycle RV32I</button><button id="cpuPreBal">5-stage RV32I</button><button id="cpuPre65">65 nm RV32IMC</button><button id="cpuPre28">28 nm RV64GC</button></div>' +
     '<nav class="ic-tabs" aria-label="CPU design views">' +
@@ -662,6 +679,9 @@ function renderCpu() {
   ui('cpuPre65').onclick   = () => { cpuPreset('n65'); };
   ui('cpuPre28').onclick   = () => { cpuPreset('n28'); };
   v.querySelectorAll('[data-cputask]').forEach(b => b.onclick = () => cpuGo(b.dataset.cputask));
+  // On a phone the tabs scroll in one row; keep the open one in view.
+  const nav = v.querySelector('.ic-tabs'), cur = nav.querySelector('[aria-pressed="true"]');
+  nav.scrollLeft = cur.offsetLeft - nav.offsetLeft - (nav.clientWidth - cur.offsetWidth) / 2;
   cpuBindConfig(s);
 
   const body = ui('cpuBody');
@@ -676,8 +696,7 @@ function renderCpu() {
   }
   if (cpuTask === 'dashboard') {
     body.innerHTML = cpuLimitsHtml(s, ev) + '<div class="pb-split">' +
-      '<section class="ic-box"><h3>Pipeline Stage Critical-Path Breakdown</h3>' + cpuStageSvg(ev) +
-        '<div class="cpu-controls"><label>Activity factor (α) for power<input id="cpuAlpha" type="number" min="0.02" max="0.6" step="0.02" value="'+s.alpha+'"></label></div></section>' +
+      '<section class="ic-box"><h3>Pipeline Stage Critical-Path Breakdown</h3>' + cpuStageSvg(ev) + '</section>' +
       '<section class="ic-box"><h3>Preliminary PPA</h3>' +
         cpuVerdict(s, ev) +
         '<p class="cpu-evidence'+(cpuEvidence(s).checked?'':' cpu-unchecked')+'">'+esc(cpuEvidence(s).says)+'</p>' +
@@ -694,12 +713,6 @@ function renderCpu() {
         '<p class="wb-note">Transfer estimate · '+icFmt(ev.nd.vdd)+' V · '+icFmt(+(ev.totalMw/ev.nd.vdd).toPrecision(3))+' mA. The buck action updates the Analog SMPS configuration.</p>'+
         '<div class="ic-actions" style="margin-top:8px"><button id="cpuToPwr">Size buck converter →</button><button id="cpuToPcb">Create PCB load rail →</button><button id="cpuUndoTransfer">Undo last transfer</button><button id="cpuLogSheet">Log to Design Sheet</button><span id="cpuTransferStatus" role="status"></span></div><div id="cpuTransferPreview"></div>' +
       '</section></div>';
-    if (available) {
-      const units=[['adder','ADD / SUB',cpuUnitChoices.adder],['shifter','Shifter',cpuUnitChoices.shifter]];
-      body.querySelector('.pb-split>section').insertAdjacentHTML('beforeend','<h4>RTL execution units</h4><div class="cpu-controls">'+cpuFields(s,units)+'</div><p>These choices change the generated hardware; both finish in one cycle. The clock period and area above come from synthesis with native units: other choices use the estimate, which leaves out unit-specific delays. The multiplier is set in the core bar above.</p>');
-      cpuBindFields(body,s,renderCpu);
-    }
-    ui('cpuAlpha').onchange = e => { if (e.target.valueAsNumber > 0) { s.alpha = e.target.valueAsNumber; renderCpu(); } };
     cpuBindSynth(s);
     cpuBindLimits(body,s);
     if (ui('cpuToPwr')) ui('cpuToPwr').onclick = () => WorkbenchHub.previewTransfer('smps',ui('cpuTransferPreview'));

@@ -52,23 +52,39 @@ function icBindFrame(v){
   const bar=v.querySelector('.ic-stages'),tab=bar.querySelector('[aria-current]');
   bar.scrollLeft=tab.offsetLeft-bar.offsetLeft-(bar.clientWidth-tab.offsetWidth)/2;
 }
+// The process the numbers come from: a node preset, an imported kit or custom routing. Null means generic example devices.
+function icProcessName(s){ return icNodePresets[s.node]?.name.split(' (')[0]||s.kit?.name||(s.profile==='custom'?s.custom?.name||'Custom':null); }
 // Runs after every save, so the header, strip and panel follow edits made on any page.
 function icRefreshFrame(){
   if(state.tab!=='ic'||!ui('icContext')) return;
   const s=icState,v=s.values;
   ui('icBlockTitle').textContent=s.meta.name;
-  ui('icContext').textContent=[s.meta.rev,icBlocks[icBlockKind(s)].label,icNodePresets[s.node]?.name.split(' (')[0]||icProfile(s).name,
-    icFmt(v.vdd)+' V · '+icFmt(v.temp)+' °C',{sq:'Square-law',ekv:'EKV',lut:'gm/ID table'}[s.deviceModel]].join(' · ');
-  const strip=ui('icStrip'),stage=icStageOf(icTask).group;
+  const model={sq:'Square-law',ekv:'EKV',lut:'gm/ID table'}[s.deviceModel],proc=icProcessName(s),stage=icStageOf(icTask).group;
+  ui('icContext').textContent=[s.meta.rev,icBlocks[icBlockKind(s)].label,proc||'No process',icFmt(v.vdd)+' V · '+icFmt(v.temp)+' °C',model].join(' · ');
+  // Until a process is picked every number comes from generic example devices, so say so once, above the page.
+  const note=ui('icProcNote');
+  if(proc||stage==='Specs'||stage==='Reference') note.replaceChildren();
+  else{
+    note.innerHTML='<div class="ic-proc-note" role="note"><span><b>No process chosen</b> - estimates use generic example devices ('+model.toLowerCase().replace('gm/id','gm/ID')+' model).</span><button type="button" data-proc-pick>Choose a process →</button></div>';
+    note.querySelector('[data-proc-pick]').onclick=()=>{ icGoto('specs'); ui('icSpecNode').focus(); };
+  }
+  const strip=ui('icStrip');
   // Specs lists the same rows in full, and the schematic draws larger cards of its own.
-  // Each chip shows the worst value, then its margin to the limit, so a margin is never read as the value.
+  // Elsewhere one line counts the results and opens the chips. Each chip shows the worst value,
+  // then its margin to the limit, so a margin is never read as the value.
   if(stage==='Overview'||stage==='Specs'||stage==='Reference'||icTask==='schematics') strip.replaceChildren();
   else{
     const rows=icWithEvidence(s,icCheckAll(s).checks).filter(c=>c.key);
-    strip.innerHTML='<div class="ic-strip" role="group" aria-label="Spec margins">'+rows.map((c,i)=>
-      '<button type="button" data-ic-spec="'+i+'" data-status="'+(schSimulated(c)?c.sim.margin<0?'fail':'pass':c.status)+'" title="'+esc((schSimulated(c)?'Simulated '+icFmt(c.sim.value)+' '+c.unit+', estimated ':'Estimated ')+c.calc+' vs '+c.target+' at '+c.corner)+'"><small>'+esc(c.name.replace(/^OTA (.)/,(_,a)=>a.toUpperCase()))+
+    const status=c=>schSimulated(c)?c.sim.margin<0?'fail':'pass':c.status;
+    const count=k=>rows.filter(c=>status(c)===k).length;
+    const sum=[['fail','fail'],['warn','marginal'],['pass','pass']].filter(([k])=>count(k)).map(([k,l])=>'<span data-status="'+k+'">'+count(k)+' '+l+'</span>').join(' · ');
+    strip.innerHTML='<button type="button" class="ic-strip-sum" aria-expanded="'+icStripOpen+'" aria-controls="icStripChips" title="'+(icStripOpen?'Hide':'Show')+' each spec\'s worst value and margin">'+
+      '<b>Specs</b> '+sum+'<span class="ic-strip-caret" aria-hidden="true">▾</span></button>'+
+      '<div class="ic-strip" id="icStripChips" role="group" aria-label="Spec margins"'+(icStripOpen?'':' hidden')+'>'+rows.map((c,i)=>
+      '<button type="button" data-ic-spec="'+i+'" data-status="'+status(c)+'" title="'+esc((schSimulated(c)?'Simulated '+icFmt(c.sim.value)+' '+c.unit+', estimated ':'Estimated ')+c.calc+' vs '+c.target+' at '+c.corner)+'"><small>'+esc(c.name.replace(/^OTA (.)/,(_,a)=>a.toUpperCase()))+
       '</small><b>'+esc(schSimulated(c)?icFmt(c.sim.value)+(c.unit==='°'?'':' ')+c.unit:c.calc)+'</b><small>'+schMargin(schSimulated(c)?{...c,margin:c.sim.margin}:c)+' margin</small>'+schBadge(c)+'</button>').join('')+'</div>'+
       (icBlockKind(s)!=='ota'&&['corners','noise','ota','spice'].includes(icTask)?'<p class="sch-limit-note">This page works on the OTA model. The '+esc(icBlocks[icBlockKind(s)].label)+' limits above are already judged across every corner.</p>':'');
+    strip.querySelector('.ic-strip-sum').onclick=()=>{ icStripOpen=!icStripOpen; icRefreshFrame(); ui('icStrip').querySelector('.ic-strip-sum').focus({preventScroll:true}); };
     strip.querySelectorAll('[data-ic-spec]').forEach(b=>b.onclick=()=>{
       icSpecPick=rows[+b.dataset.icSpec].key; icSelDev=''; icGoto('schematics');
     });
@@ -92,7 +108,7 @@ function icGates(s){
   const sim=icSimValues(s),corner=sim.gainDb?.[1]==='PVT',key=icGateKey(s);
   const gates=Object.fromEntries(icFlow.map(k=>[k,[]]));
   const add=(stage,id,text,ok,detail,task,spec='')=>gates[stage].push({id,text,ok:!!ok,detail:ok&&!/^(Estimated|\d)/.test(detail)?'':detail,task,spec});   // advice is for open items
-  add('Specs','process','Process chosen',s.node||s.kit||s.profile==='custom','Pick a process so limits, supply and device models agree.','specs');
+  add('Specs','process','Process chosen',!!icProcessName(s),'Pick a process so limits, supply and device models agree.','specs');
   add('Specs','limits','Limits confirmed',p?.limitsKey===icLimitsKey(s),p?.limitsKey?'A limit or condition changed since it was confirmed.':'The starting limits are placeholders. Check them against your block requirements.','specs');
   const misses=keyed.filter(c=>c.status==='fail');
   if(!misses.length) add('Design','specs','Every estimated spec met at its worst case',true,keyed.length+' specs','schematics');
@@ -311,7 +327,7 @@ function renderIcSpecs(box,s){
   box.innerHTML='<section class="ic-box"><div class="ic-title"><h3>Block specification</h3><button type="button" class="primary" data-next>Confirm limits and continue →</button></div>'+
     '<div class="ic-specs-head"><label>Block type<select id="icSpecBlock">'+Object.entries(icBlocks).map(([k,b])=>icOption(k,b.label,kind)).join('')+'</select></label>'+
       (kind==='ota'?'<label>Topology<select id="icSpecTopo">'+[['miller','Two-stage Miller'],['folded','Folded cascode'],['telescopic','Telescopic']].map(([k,l])=>icOption(k,l,s.ota.topo)).join('')+'</select></label>':'')+
-      '<label>Process<select id="icSpecNode">'+icOption('','Custom / current',s.node||'')+Object.entries(icNodePresets).map(([k,n])=>icOption(k,n.name,s.node||'')).join('')+'</select></label>'+
+      '<label>Process<select id="icSpecNode">'+icOption('',icProcessName(s)?'Custom / current':'None chosen',s.node||'')+Object.entries(icNodePresets).map(([k,n])=>icOption(k,n.name,s.node||'')).join('')+'</select></label>'+
       cond('icSpecVdd','Supply','V',v.vdd,icFields.vdd[3],icFields.vdd[4])+cond('icSpecTol','Supply tolerance','±%',c.vddTol,0,30)+
       cond('icSpecTmin','Coldest','°C',c.tMin,-55,25)+cond('icSpecTmax','Hottest','°C',c.tMax,25,175)+'</div>'+
     '<div class="scroll-x"><table class="pb-table ic-spec-table"><thead><tr><th>Spec</th><th>Limit</th><th class="num">Worst estimate</th><th class="num">Margin</th><th>Limiting condition</th><th class="num">Simulated</th><th>Status</th></tr></thead><tbody>'+
