@@ -375,7 +375,7 @@ function icDescribedNote(box,s){
   if(d.key!==icDescribedKey(s)){ icDescribed.delete(s.meta.id); return; }
   const note=document.createElement('p');
   note.className='ic-described';
-  note.innerHTML=(d.unread.length?'<strong>Not understood, so not checked: '+esc(d.unread.join(' · '))+'.</strong> ':'')+
+  note.innerHTML=icUnreadHtml(d)+
     'Set from your description: '+esc(d.applied.join(' · '))+'. The OTA was sized against these limits at '+d.corners+' corners. '+
     '<button type="button" data-ic-to="specs">Check the limits on Specs →</button>';
   note.querySelector('[data-ic-to]').onclick=()=>icGoto('specs');
@@ -385,7 +385,7 @@ function icDescribedNote(box,s){
 // anything the words held that no check reads is named before any result.
 function icStartFromWords(text,status){
   const s=icSkyOtaPreset();
-  const {state,applied,unread}=icParseSpecPrompt(text,s);
+  const {state,applied,unread,conflicts}=icParseSpecPrompt(text,s);
   if(!applied.some(a=>/[≥≤=]/.test(a))) throw Error('No limit was read from that. Name the specs with numbers and units, for example: SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 400 uW.');
   Object.assign(s,state);
   s.meta={...s.meta,name:'Described OTA'};
@@ -393,7 +393,7 @@ function icStartFromWords(text,status){
   s.ota=icOptimize(s).ota;
   startDesign('ic');
   icCreateProject(()=>s);
-  icDescribed.set(icState.meta.id,{applied,unread,key:icDescribedKey(icState),corners:icCheckAll(icState).otaCorners.length});
+  icDescribed.set(icState.meta.id,{applied,unread,conflicts,key:icDescribedKey(icState),corners:icCheckAll(icState).otaCorners.length});
   icGoto('dashboard');
 }
 function icRenderStart(view,after,inBlock=false){

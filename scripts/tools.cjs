@@ -83,7 +83,7 @@ const TOOLS = [
     obj({ ...design, ota, ngspice, maxIter }), closedLoopDesign],
   ['run_ngspice_pvt_signoff', `Size an OTA and check ${SPECS} with ngspice over PVT corners, resizing after a miss. Runs 5 corners unless sweep is full, which runs all 45.`,
     obj({ ...design, ngspice, maxIter, sweep: str('full runs all 45 corners', ['fast', 'full']) }), runPvtSignoffAgent],
-  ['select_topology', 'Compare Miller and folded-cascode OTAs over 45 PVT corners for one spec, with a telescopic headroom check.',
+  ['select_topology', 'Compare Miller and folded-cascode OTAs over 45 PVT corners for one spec, with a telescopic headroom check. For a user who left the topology open or asked for a comparison. If they named two topologies for one amplifier, show both and ask which they want.',
     obj({ node: design.node, spec: design.spec, allowUnread: design.allowUnread }), selectTopology],
   ['lookup_element', 'Look up physical, thermal, electrical and mechanical properties of an element.',
     obj({ symbol: str('Symbol, name or atomic number') }, ['symbol']), a => runCommand('element', a)],

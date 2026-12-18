@@ -10489,6 +10489,11 @@ suite('branch review regressions: restore, process import, Pareto, status bar, e
       const box = ui('icNlStatus');
       return /Not understood, so not checked: 80 dB PSRR\./.test(box.innerText) && /Applied: Node: SKY130/.test(box.innerText) && box.checkVisibility() && icState.ota.targetGain === 60 || [box.innerHTML, icState.ota.targetGain];
     });
+    await run('the spec box asks which of two values was meant, apart from what it did not understand', () => {
+      ui('icNlSpec').value = 'SKY130 Miller or folded OTA 60 dB 40 MHz 2 pF 80 dB PSRR'; ui('icNlApply').click();
+      const t = ui('icNlStatus').innerText;
+      return /Given twice, so check which you meant: topology Folded-Cascode \(used\) or Miller\./.test(t) && /Not understood, so not checked: 80 dB PSRR\./.test(t) || t;
+    });
     await run('a power limit is read in any case, and M still means mega', () => {
       const got = ['400 UW', '400 uW', '0.4 mW', '400000 NW', '1 MW'].map(icSpecPowerUw);
       return got.join() === '400,400,400,400,1000000000000' || got;

@@ -325,6 +325,24 @@ function icSpecPowerUw(text){
 }
 // Reads an amplifier spec written in words. Each requirement that is understood is blanked out of the text, and whatever
 // still looks like a requirement afterwards is returned as unread, so nothing is dropped without saying so.
+// Requirements given twice with different values: [{what, used, other, item}], item as it stands in unread. The first is
+// in use, but only the person who wrote the spec can say which one they meant.
+function icSpecConflicts(unread,used){
+  const topo=t=>/fold/i.test(t)?'Folded-Cascode':/telescop/i.test(t)?'Telescopic':/miller|stage/i.test(t)?'Miller':'';
+  const node=t=>/130/.test(t)?'SKY130':/180/.test(t)?'GF180MCU':/65/.test(t)?'65 nm LP':'28 nm Bulk';
+  return unread.flatMap(item=>{
+    const n=/^(?:(?:at least|above|over|min(?:imum)?|gain|and|or)\D{0,12}?\s*)?(\d+(?:\.\d+)?)\s*(db|mhz|deg(?:rees?)?|°|[munµμ]?w|pf)(?:\s+(?:dc |open[- ]loop )?gain)?$/i.exec(item), u=n?.[2].toLowerCase();
+    const [what,other]=/^(?:folded|telescop|miller|two|2[- ]?stage)/i.test(item)?['topology',topo(item)]:/^(?:sky130|gf180|\d+\s*nm$)/i.test(item)?['process',node(item)]:
+      !n?[]:u==='db'?['gain',+n[1]+' dB']:u==='mhz'?['bandwidth',+n[1]+' MHz']:u==='pf'?['load',+n[1]+' pF']:u.endsWith('w')?['power',icSpecPowerUw(item)+' µW']:['phase margin',+n[1]+'°'];
+    return what&&used[what]&&used[what]!==other?[{what,used:used[what],other,item}]:[];
+  });
+}
+// What a described spec left open, for the page: what was given twice, then what was not understood.
+function icUnreadHtml({unread,conflicts=[]}){
+  const rest=unread.filter(u=>!conflicts.some(c=>c.item===u));
+  return (conflicts.length?'<strong>Given twice, so check which you meant: '+esc(conflicts.map(c=>c.what+' '+c.used+' (used) or '+c.other).join(' · '))+'.</strong> ':'')+
+    (rest.length?'<strong>Not understood, so not checked: '+esc(rest.join(' · '))+'.</strong> ':'');
+}
 function icParseSpecPrompt(text,s){
   text=String(text).replace(/\bmilli-?watts?\b/gi,'mW').replace(/\bmicro-?watts?\b/gi,'uW').replace(/\u2212/g,'-');
   let rest=text.toLowerCase();
@@ -381,7 +399,8 @@ function icParseSpecPrompt(text,s){
   for(const [name,p] of [['gain',/\bgain\b/],['bandwidth',/\b(?:bandwidth|gbw|ugf)\b/],['phase',/\bphase(?:\s+margin)?\b/],['power',/\b(?:low[- ])?power\b(?!\s+supply)/],['offset',/\b(?:low[- ])?offset\b/],
     ['noise',/\b(?:low[- ])?noise\b/],['swing',/\b(?:output\s+)?swing\b/],['input range',RegExp('\\b'+range+'\\b')]]){ const m=!read.has(name)&&rest.match(p); if(m) miss(m); }
   if(!applied.length) throw Error('No recognized IC specs found. Include values like "SKY130 Miller OTA 65 dB 40 MHz 60 deg 3 pF 300 uW".');
-  return {state:icValidate(next),applied,unread};
+  const conflicts=icSpecConflicts(unread,{topology:topo?.[1],process:node?.[1],gain:g&&+g[1]+' dB',bandwidth:bw&&+bw[1]+' MHz','phase margin':pm&&+pm[1]+'°',power:pw&&power+' µW',load:cl&&+cl[1]+' pF'});
+  return {state:icValidate(next),applied,unread,conflicts};
 }
 function icAiBrief(s){
   const rep=icCheckAll(s), mc=icRunMonteCarlo(s), fixes=icFixAdvisor(s,rep), tr=icCurrentResults(s)?.stb||icCurrentResults(s)?.trace;
@@ -476,12 +495,12 @@ function icMarginPanel(box,s,rep){
   };
   ui('icNlApply').onclick=()=>{
     try{
-      const {state,applied,unread}=icParseSpecPrompt(ui('icNlSpec').value,s);
+      const {state,applied,unread,conflicts}=icParseSpecPrompt(ui('icNlSpec').value,s);
       icPinned=structuredClone(s); Object.assign(s,state); s.ota=icOptimize(s).ota; icSaveStorage();
       const typed=ui('icNlSpec').value;
       renderIcDashboard(box,s);
       ui('icNlSpec').closest('details').open=true; ui('icNlSpec').value=typed;
-      ui('icNlStatus').innerHTML=(unread.length?'<strong>Not understood, so not checked: '+esc(unread.join(' · '))+'.</strong> ':'')+'Applied: '+esc(applied.join(' · '));
+      ui('icNlStatus').innerHTML=icUnreadHtml({unread,conflicts})+'Applied: '+esc(applied.join(' · '));
     }catch(err){ui('icNlStatus').textContent=err.message;}
   };
   ui('icAskAssistant').onclick=()=>asstOpen(true);
