@@ -23,13 +23,20 @@ function optimizeContinuous(ctx, s) {
     return out;
   };
 
-  function score(ota) {
+  // A caller that only asks whether a candidate beats `limit` gets null as soon as it cannot. A miss only grows from
+  // corner to corner, so this never changes the answer, and the corner that showed it goes first for the next one.
+  const dropped = limit => limit * (1 + 1e-12);
+  function score(ota, limit = Infinity) {
     const nom = ctx.icEvaluateOta({ ...s, ota }), worst = specs.map(() => 0);
-    for (const cs of cases) {
-      const r = ctx.icEvaluateOta({ ...cs, ota });
+    const offset = Math.max(0, nom.sigVos3Mv / (o.targetOffset || 5) - 1);
+    if (limit < 1e6 && (nom.powerUw > dropped(limit) || offset > 0)) return null;
+    for (let c = 0; c < cases.length; c++) {
+      const r = ctx.icEvaluateOta({ ...cases[c], ota });
       specs.forEach(([, k, t, , d = 1], i) => { worst[i] = Math.max(worst[i], d * (t - r[k]) / Math.max(0.1, t)); });
+      const so = worst.reduce((a, b) => a + b) + offset;
+      if (so > 0 && 1e6 * (1 + so) > dropped(limit)) { cases.unshift(...cases.splice(c, 1)); return null; }
     }
-    worst.push(Math.max(0, nom.noiseUv / (o.targetNoise || 100) - 1), Math.max(0, nom.sigVos3Mv / (o.targetOffset || 5) - 1));
+    worst.push(Math.max(0, nom.noiseUv / (o.targetNoise || 100) - 1), offset); // noise takes longest, so it comes last
     const totalGap = Math.max(...worst), miss = worst.reduce((a, b) => a + b);
     // Objective: remove every spec miss (summed, so progress on one counts while another is worse), then minimize power.
     const obj = miss > 0 ? 1e6 * (1 + miss) : nom.powerUw; // any miss ranks below every passing design
@@ -44,7 +51,7 @@ function optimizeContinuous(ctx, s) {
 
   let seed = 20261214;
   const rand = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) + 0.5) / 4294967296;
-  const pool = [best];
+  const LAST = 12, pool = [best]; // the polish starts from places 0, 4 and 12, so only the best 13 are kept
   for (let i = 0; i < 320; i++) {
     const vec = keys.map(k => {
       const [lo, hi] = bounds[k].map(Math.log);
@@ -53,14 +60,16 @@ function optimizeContinuous(ctx, s) {
       const b = Math.log(clamp(k, best.ota[k]));
       return Math.max(lo, Math.min(hi, b + (rand() - 0.5) * 1.4));
     });
-    const cand = score(fromVec(vec));
+    const cand = score(fromVec(vec), pool[LAST]?.obj);
+    if (!cand) continue;
     pool.push(cand);
+    pool.sort((a, b) => a.obj - b.obj);
+    pool.length = Math.min(pool.length, LAST + 1);
     if (cand.obj < best.obj) best = cand;
   }
 
   // Stage 2: Nelder-Mead simplex polish from top 3 distinct seeds
-  pool.sort((a, b) => a.obj - b.obj);
-  const starts = [pool[0], pool[Math.min(4, pool.length - 1)], pool[Math.min(12, pool.length - 1)]];
+  const starts = [pool[0], pool[Math.min(4, pool.length - 1)], pool[Math.min(LAST, pool.length - 1)]];
   const n = keys.length;
 
   for (const st of starts) {
@@ -78,16 +87,17 @@ function optimizeContinuous(ctx, s) {
       for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) centroid[j] += simplex[i].x[j] / n;
       const worst = simplex[n];
       const reflect = centroid.map((c, j) => c + (c - worst.x[j]));
-      const rEval = { x: reflect, ...score(fromVec(reflect)) };
+      const tryAt = (x, limit) => { const r = score(fromVec(x), limit); return r ? { x, ...r } : { obj: Infinity }; };
+      const rEval = tryAt(reflect, simplex[n - 1].obj);
       if (rEval.obj < simplex[0].obj) {
         const expand = centroid.map((c, j) => c + 2 * (reflect[j] - c));
-        const eEval = { x: expand, ...score(fromVec(expand)) };
+        const eEval = tryAt(expand, rEval.obj);
         simplex[n] = eEval.obj < rEval.obj ? eEval : rEval;
       } else if (rEval.obj < simplex[n - 1].obj) {
         simplex[n] = rEval;
       } else {
         const contract = centroid.map((c, j) => c + 0.5 * (worst.x[j] - c));
-        const cEval = { x: contract, ...score(fromVec(contract)) };
+        const cEval = tryAt(contract, worst.obj);
         if (cEval.obj < worst.obj) simplex[n] = cEval;
         else {
           for (let i = 1; i <= n; i++) {

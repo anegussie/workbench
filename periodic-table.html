@@ -10566,6 +10566,20 @@ function icApplyCorner(s,corner){
 // its gate node (fm) and, in a cascoded mirror, the two cascode source nodes (fc).
 // Part of each channel's charge follows its gate, so a drain current is gm(1 - jf/fq): more magnitude, less phase.
 // fq1 is the input pair, fq2 the Miller second stage, fqm the output side of the mirror.
+// The same response without angles, for the two loops that run most: the square of its size, and for the noise, whose
+// channel charge terms are left out, its real and imaginary parts.
+function icOtaSize2(e,fMhz){
+  const re=1-fMhz*fMhz/(e.fp2Mhz*e.fp3Mhz), im=fMhz/e.fp2Mhz, z=fMhz/e.fzMhz, m=fMhz/e.fmMhz, c=fMhz/e.fcMhz;
+  const q1=fMhz/e.fq1Mhz, q2=fMhz/e.fq2Mhz, q=fMhz/e.fqmMhz;
+  const a=1-m*c, dr=a-m*c, di=m+a*c, d=dr*dr+di*di, hr=(1+(dr-q*di)/d)/2, hi=-(di+q*dr)/d/2;
+  return (1+z*z)*(1+q1*q1)*(1+q2*q2)*(hr*hr+hi*hi)/(re*re+im*im);
+}
+function icOtaReIm(e,fMhz){
+  const re=1-fMhz*fMhz/(e.fp2Mhz*e.fp3Mhz), im=fMhz/e.fp2Mhz, z=fMhz/e.fzMhz, m=fMhz/e.fmMhz, c=fMhz/e.fcMhz;
+  const a=1-m*c, dr=a-m*c, di=m+a*c, d=dr*dr+di*di, hr=(1+dr/d)/2, hi=-di/d/2;
+  const nr=hr-z*hi, ni=hi+z*hr, b=re*re+im*im; // (1 + jz)(1 + H)/2 over re + j im
+  return [(nr*re+ni*im)/b,(ni*re-nr*im)/b];
+}
 function icOtaShape(e,fMhz){
   const re=1-fMhz*fMhz/(e.fp2Mhz*e.fp3Mhz), im=fMhz/e.fp2Mhz, z=fMhz/e.fzMhz, m=fMhz/e.fmMhz, c=fMhz/e.fcMhz;
   const q1=fMhz/e.fq1Mhz, q2=fMhz/e.fq2Mhz, q=fMhz/e.fqmMhz;
@@ -10638,8 +10652,8 @@ function icOtaNoise(s,gbp,poles,pairs,miller){
   const fLo = Math.max(1,ek.fmin)/1e6, n = 120, step = Math.log(Math.max(10,100*gbp/fLo))/n;
   let white = 0, out = 0, rzn = 0; const slow = [0,0]; // MHz, MHz, MHz^(1-ef)
   for(let i=0;i<n;i++){
-    const f = fLo*Math.exp((i+0.5)*step), [m,ph] = icOtaShape(poles,f), t = gbp/f*m, a = (ph-90)*Math.PI/180;
-    const df = f*step*t*t/(1+2*t*Math.cos(a)+t*t);
+    const f = fLo*Math.exp((i+0.5)*step), [x,y] = icOtaReIm(poles,f), g = gbp/f, t2 = g*g*(x*x+y*y); // loop gain g(x + jy)/j
+    const df = f*step*t2/(1+2*g*y+t2);
     white += df;
     if(miller){ const [o,r] = icMillerNoiseGain(miller,f); out += f*step*o; rzn += f*step*r; }
     slow[0] += df/f**ef[0]; slow[1] += df/f**ef[1];
@@ -10735,7 +10749,7 @@ function icEvaluateOta(s){
   // and the phase margin is taken there.
   const poles = {fp2Mhz,fp3Mhz,fzMhz,fmMhz,fcMhz,fq1Mhz,fq2Mhz,fqmMhz};
   let lo = gbp*1e-3, hi = gbp*1e3;
-  for(let i=0;i<40;i++){ const f = Math.sqrt(lo*hi); if(gbp*icOtaShape(poles,f)[0] > f) lo = f; else hi = f; }
+  for(let i=0;i<40;i++){ const f = Math.sqrt(lo*hi); if(gbp*gbp*icOtaSize2(poles,f) > f*f) lo = f; else hi = f; }
   const gbwMhz = Math.sqrt(lo*hi), pmAt = f => 180 - Math.atan(f*1000/fp1Khz)*180/Math.PI + icOtaShape(poles,f)[1];
   let pmDeg = pmAt(gbwMhz);
   // A cascode OTA whose mirror pole falls below crossover dips in phase first. Simulation does not show
@@ -10748,7 +10762,7 @@ function icEvaluateOta(s){
     return [gm/gm1*ek.avt*(type==='p'?pAvt:1)*k, ek.abeta/100*k*id/gm1*1000];
   }));
   // The channel charge terms hold up to crossover only; far above it they would add bandwidth that is not there.
-  const noise = () => icOtaNoise(s,gbp,{...poles,fq1Mhz:Infinity,fq2Mhz:Infinity,fqmMhz:Infinity},pairs,stage2);
+  const noise = () => icOtaNoise(s,gbp,poles,pairs,stage2);
   const [headMargin,headAt] = icOtaHeadroom(s), [swingLo,swingHi] = icOtaSwing(s), [cmLo,cmHi] = icOtaInputRange(s);
   return {av0,gainDb,gbwMhz,fp1Khz,...poles,pmDeg,srVus,powerUw,gm1,ro1,routK,sigVos3Mv:3*sigVosMv,get noiseUv(){ return noise(); },headMargin,headAt,swingLo,swingHi,swingV:swingHi-swingLo,cmLo,cmHi,cmV:Math.max(0,cmHi-cmLo)}; // noise is integrated only when read
 }

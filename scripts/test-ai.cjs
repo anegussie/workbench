@@ -77,6 +77,25 @@ function check(name, cond, detail = '') {
   check('sys-agent co-designs all 5 domains with allChecksPass',
     sys.allChecksPass && sys.checks.length === 5 && Math.abs(sys.pcbTrace.z0Ohm - 50) < 0.5);
 
+  // 4b. The optimizer's shortcuts: the fast response formulas agree with the full one, and dropping a beaten candidate
+  // early gives the sizes that scoring every candidate in full gave before the shortcuts existed.
+  {
+    const ctx = require('./ic-cli.cjs').loadIcRuntime(), { optimizeContinuous } = require('./ic-opt.cjs');
+    let off = 0;
+    for (const topo of ['miller', 'folded', 'telescopic']) for (const rz of [0, 1, 4]) {
+      const s = ctx.icSkyOtaPreset(); Object.assign(s.ota, { topo, rz });
+      const e = ctx.icEvaluateOta(s), quiet = { ...e, fq1Mhz: Infinity, fq2Mhz: Infinity, fqmMhz: Infinity };
+      for (let f = 0.01; f < 1e4; f *= 3) {
+        const [m] = ctx.icOtaShape(e, f), [q, ph] = ctx.icOtaShape(quiet, f), [x, y] = ctx.icOtaReIm(quiet, f), r = ph * Math.PI / 180;
+        off = Math.max(off, Math.abs(ctx.icOtaSize2(e, f) / (m * m) - 1), Math.hypot(x - q * Math.cos(r), y - q * Math.sin(r)) / q);
+      }
+    }
+    check('the fast amplifier response formulas agree with the full one', off < 1e-9, String(off));
+    const sized = spec => { const r = optimizeContinuous(ctx, ctx.icParseSpecPrompt(spec, ctx.icDefaults()).state).ota; return [r.w1, r.l1, r.w2, r.l2, r.itail, r.i2, r.cc, r.rz].join(); };
+    const got = [sized('SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW'), sized('SKY130 Folded OTA 55 dB 50 MHz 60 deg 2 pF 600 uW 8 mV offset')];
+    check('dropping beaten candidates early keeps the optimizer\'s answers', got[0] === '104.2,0.6352,150.4,0.5009,82.25,80.75,2.483,1.888' && got[1] === '65.44,0.5,65.99,0.5,85.41,22.62,0.8,1.2', got.join(' | '));
+  }
+
   // 5. LLM eval harness (dry-run baseline)
   // 5b. The AI test: an honest answer passes every kind of case, and each way of being wrong is caught
   {

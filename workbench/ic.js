@@ -554,13 +554,13 @@ function icOptimize(s){
   // A candidate already worse than limit is dropped, and the corner that showed it is tried first on the next one.
   const evalCand=(ota,limit=Infinity)=>{
     const nom=icEvaluateOta({...s,ota}), worst=specs.map(()=>0), sum=a=>a.reduce((x,y)=>x+y,0);
-    const tail=[Math.max(0,nom.noiseUv/(o.targetNoise||100)-1),Math.max(0,nom.sigVos3Mv/(o.targetOffset||5)-1)];
+    const offset=Math.max(0,nom.sigVos3Mv/(o.targetOffset||5)-1);
     for(let i=0;i<cases.length;i++){
       const r=icEvaluateOta({...cases[i],ota});
       specs.forEach(([,k,t,,d=1],n)=>{ worst[n]=Math.max(worst[n],d*(t-r[k])/Math.max(.1,t)); });
-      if(sum(worst)+sum(tail)>limit){ cases.unshift(...cases.splice(i,1)); return null; }
+      if(sum(worst)+offset>limit){ cases.unshift(...cases.splice(i,1)); return null; }
     }
-    worst.push(...tail);
+    worst.push(Math.max(0,nom.noiseUv/(o.targetNoise||100)-1),offset); // noise takes longest, so it comes last
     return {ota,gap:Math.max(...worst),miss:sum(worst),power:nom.powerUw};
   };
   const better=(a,b)=>a&&(!b||a.miss<b.miss||(a.miss===b.miss&&a.power<b.power));
