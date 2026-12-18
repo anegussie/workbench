@@ -408,7 +408,8 @@ and successful quick checks are saved in local browser storage when available.
 | `build_table.sh` | Bundles the element data, styles and all local scripts into the standalone HTML. |
 | `test-table.cjs` | Regression suite (Playwright + Chrome). |
 | `test_gen_data.py` | Offline tests for the data pipeline: redirect stubs, thermal rules. |
-| `check.sh` | Build + test in one command. |
+| `check.sh` | Build + test in one command, or one part of it (`ai`, `models`, `browser 2/4`). |
+| `scripts/ci-run.cjs` | Runs a command in CI and puts its failed checks on the run page. |
 | `scripts/probe-calc.cjs` | Headless smoke probe for the calculators. |
 | `archive/` | One-off audit/QA scripts and artifacts from earlier sessions. |
 
@@ -419,7 +420,9 @@ but are unrelated; their files are at the root and in `REVIEW.md` / `todo.md`.
 
 ```sh
 sh check.sh                    # build bundle + generator tests + full suite
+sh check.sh browser 2/4        # one part, as the parallel CI jobs run it (also: ai, models)
 node test-table.cjs            # regression suite only (source file)
+TEST_SHOTS=tmp/shots node test-table.cjs   # ...and save a screenshot at each failed check
 node test-table.cjs --bundle   # ...and re-check the built bundle in a browser
 bash build_table.sh            # rebuild dist/periodic-table-standalone.html
 python3 test_gen_data.py       # data pipeline tests (no network needed)

@@ -4,6 +4,8 @@
  *   node test-table.cjs              # test the source file
  *   node test-table.cjs --bundle     # also test dist/periodic-table-standalone.html
  *   node test-table.cjs --only csv   # run suites whose name matches
+ *   node test-table.cjs --shard 2/4  # run the second of four parts, for parallel jobs
+ *   TEST_SHOTS=dir node test-table.cjs  # save a screenshot at each failed check and at the end of a failed suite
  *
  * Exits non-zero on any failure. Every check here exists because a real bug was found
  * in this file at some point; the comments name the bug so the check is not deleted as
@@ -45,12 +47,18 @@ const BUNDLE = path.join(ROOT, 'dist', 'periodic-table-standalone.html');
 /* ---------------------------------------------------------------- harness --- */
 
 const suites = [];
-let only = null;
+let only = null, shard = null;
 for (let i = 2; i < process.argv.length; i++) {
   const a = process.argv[i];
   if (a === '--bundle') continue;
   if (a === '--only') { only = process.argv[++i]; continue; }
   if (a.startsWith('--only=')) { only = a.slice(7); continue; }
+  if (a === '--shard') {
+    const m = /^([1-9]\d*)\/([1-9]\d*)$/.exec(process.argv[++i] || '');
+    if (!m || +m[1] > +m[2]) { console.error('--shard takes a part and a count, such as 2/4'); process.exit(2); }
+    shard = { part: +m[1], of: +m[2] };
+    continue;
+  }
 }
 const WANT_BUNDLE = process.argv.includes('--bundle');
 /* Every behaviour suite runs against TARGET, so --bundle re-checks the whole suite
@@ -66,6 +74,26 @@ function suite(name, fn) {
 
 const results = { pass: 0, fail: 0, failures: [] };
 
+/* With TEST_SHOTS set, a failed check saves what each open page shows, and a page is also pictured as it closes, which
+   is kept only if its suite failed: a suite that throws closes its page before the runner hears of it. */
+const SHOTS = process.env.TEST_SHOTS || '';
+const shots = { pages: new Set(), closing: [], saving: [], suite: '', n: 0 };
+function saveShot(take) {
+  const name = shots.suite.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 60) + '-' + (++shots.n) + '.png';
+  shots.saving.push(Promise.resolve(take).then(png => { if (png) { fs.mkdirSync(SHOTS, { recursive: true }); fs.writeFileSync(path.join(SHOTS, name), png); } }, () => {}));
+}
+function trackPage(page) {
+  if (!SHOTS) return page;
+  const close = page.close.bind(page), picture = () => page.screenshot({ timeout: 10000 }).catch(() => null);
+  shots.pages.add(picture);
+  page.close = async (...args) => {
+    await Promise.all(shots.saving);
+    if (shots.pages.delete(picture)) shots.closing.push(await picture());
+    return close(...args);
+  };
+  return page;
+}
+
 // A check passes on a truthy value. Checks that run in the page return `condition || [values]` so a failure shows
 // what was seen: an array is that failure report, never a pass.
 function check(label, ok, detail) {
@@ -76,6 +104,7 @@ function check(label, ok, detail) {
   } else {
     results.fail++;
     results.failures.push(label + (detail ? ' -- ' + detail : ''));
+    for (const picture of shots.pages) saveShot(picture());
     console.log('  FAIL ' + label + (detail ? '\n         ' + String(detail).slice(0, 400) : ''));
   }
 }
@@ -108,7 +137,7 @@ function watch(page) {
 let SHARED_BROWSER = null;
 async function launch(target) {
   if (!SHARED_BROWSER) SHARED_BROWSER = await pw.chromium.launch({ channel: 'chrome' });
-  const page = await SHARED_BROWSER.newPage({ viewport: { width: 1440, height: 1000 } });
+  const page = trackPage(await SHARED_BROWSER.newPage({ viewport: { width: 1440, height: 1000 } }));
   const errs = watch(page);
   try {
     // The app opens on Home; most suites start from the periodic table.
@@ -118,7 +147,7 @@ async function launch(target) {
     await page.close();
     throw e;
   }
-  return { browser: { close: () => page.close(), newPage: opts => SHARED_BROWSER.newPage(opts) }, page, errs };
+  return { browser: { close: () => page.close(), newPage: async opts => trackPage(await SHARED_BROWSER.newPage(opts)) }, page, errs };
 }
 // A standalone document can fire load before its compressed data and CSS
 // are ready. The table is built even for deep links to another workspace.
@@ -8635,8 +8664,13 @@ async function runAll() {
   console.log('target: ' + (WANT_BUNDLE ? 'dist/periodic-table-standalone.html (--bundle)' : 'periodic-table.html (source)'));
   console.log('');
 
-  for (const s of suites) {
+  // Every nth suite, so the long workspace suites, which sit together in the file, spread over the parts.
+  const mine = shard ? suites.filter((_, i) => i % shard.of === shard.part - 1) : suites;
+  if (shard) console.log('part ' + shard.part + ' of ' + shard.of + ': ' + mine.length + ' of ' + suites.length + ' suites');
+  for (const s of mine) {
     console.log('\n' + s.name);
+    const failed = results.fail;
+    Object.assign(shots, { suite: s.name, closing: [] });
     try {
       await s.fn();
     } catch (e) {
@@ -8644,8 +8678,10 @@ async function runAll() {
       results.failures.push(s.name + ' threw: ' + e.message);
       console.log('  FAIL suite threw: ' + e.message);
     }
+    if (results.fail > failed) shots.closing.forEach(saveShot);
   }
 
+  await Promise.all(shots.saving);
   await closeSharedBrowser();
   console.log('\n' + '-'.repeat(60));
   console.log(results.pass + ' passed, ' + results.fail + ' failed');

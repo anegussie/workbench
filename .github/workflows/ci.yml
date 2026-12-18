@@ -6,25 +6,74 @@ on:
   pull_request:
     branches: [main]
 
-jobs:
-  verify:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+# A new push to a pull request replaces the run it makes out of date. Runs on main always finish.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
-      - uses: actions/setup-node@v4
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    name: Browser tests ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
+      - name: Install browser tools
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chrome
+      - name: Run this part of the browser suite
+        env:
+          TEST_SHOTS: ${{ runner.temp }}/shots
+        run: node scripts/ci-run.cjs "Browser tests ${{ matrix.part }}" sh check.sh browser ${{ matrix.part }}/4
+      - name: Keep screenshots of failed checks
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshots-${{ matrix.part }}
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore
+          retention-days: 14
 
+  tools:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: AI tests, run: sh check.sh ai }
+          - { name: Generator and model tests, run: sh check.sh models }
+          - { name: External-tool exports, run: bash verify-exports.sh }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
       - name: Install EDA & browser tools
         run: |
           sudo apt-get update
           sudo apt-get install -y ngspice verilator iverilog
           npm install --no-save playwright
           npx playwright install --with-deps chrome
+      - name: ${{ matrix.name }}
+        run: node scripts/ci-run.cjs "${{ matrix.name }}" ${{ matrix.run }}
 
-      - name: Run build, generator, AI/MCP, and browser regression suite
-        run: sh check.sh
-
-      - name: Verify all 44 external-tool exports (SPICE, KiCad, SystemVerilog, Python, CPU RTL)
-        run: bash verify-exports.sh
+  # One result for the whole run, under the name the single job had.
+  verify:
+    needs: [browser, tools]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.browser.result }} ${{ needs.tools.result }}" = "success success"
