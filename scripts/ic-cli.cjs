@@ -113,14 +113,32 @@ function runCommand(cmd, opts = {}) {
   return { ...(notChecked.length ? { notChecked } : {}), ...(assumed.length ? { assumed } : {}), ...result };
 }
 
+// The margin table with its columns named, so nobody reads the margin as the result.
+// Offset and noise are judged at the nominal corner, so the 45-corner report does not hold them. A list of limits
+// without them reads as "all met" when one of them fails.
+function nominalRows(ctx, s) {
+  const nom = ctx.icEvaluateOta(s), num = v => +v.toPrecision(4);
+  return [['Offset', nom.sigVos3Mv, s.ota.targetOffset || 5, 'mV'], ['Noise', nom.noiseUv, s.ota.targetNoise || 100, 'µVrms']].map(([limit, v, max, unit]) => ({
+    limit, target: `≤ ${max} ${unit}`, nominal: `${num(v)} ${unit}`, worst: `${num(v)} ${unit}`, margin: `${num(max - v)} ${unit}`, meets: v <= max * (1 + 1e-6), corner: 'nominal' }));
+}
+function marginRows(ctx, s, rep) {
+  const raw = ctx.icOtaMargins(s, rep.otaCorners);
+  return [...ctx.icMarginRows(s, rep, null).map(([limit, target, nominal, worst, margin, corner], i) => ({ limit, target, nominal, worst, margin, meets: raw[i].margin > -1e-6, corner })), ...nominalRows(ctx, s)];
+}
+
 function runDesignCommand(ctx, cmd, opts, s) {
   if (cmd === 'evaluate') return { node: s.node, ota: s.ota, metrics: ctx.icEvaluateOta(s) };
   if (cmd === 'pvt') {
     const rep = ctx.icCheckAll(s);
     return {
       node: s.node, ota: s.ota, summary: rep.summary,
-      margins: ctx.icMarginRows(s, rep),
-      fixes: ctx.icFixAdvisor(s, rep).map(({ ota, ...rest }) => rest)
+      margins: marginRows(ctx, s, rep),
+      // Each fix says what it changes and where every limit ends up, not the estimator's raw numbers at each corner.
+      fixes: ctx.icFixAdvisor(s, rep).map(f => {
+        const rows = [...f.margins.map(m => [m.label, +m.worst.r[m.key].toPrecision(4) + ' ' + m.unit, m.margin > -1e-6]), ...nominalRows(ctx, { ...s, ota: f.ota }).map(r => [r.limit, r.worst, r.meets])];
+        return { change: f.label, param: f.param, from: f.from, to: f.to, unit: f.pUnit, limitsStillMissed: rows.filter(r => !r[2]).length,
+          worst: Object.fromEntries(rows.map(([limit, worst, meets]) => [limit, worst + (meets ? '' : ' (misses)')])) };
+      })
     };
   }
   if (cmd === 'optimize') {
@@ -129,7 +147,7 @@ function runDesignCommand(ctx, cmd, opts, s) {
     const next = { ...s, ota: best.ota };
     const rep = ctx.icCheckAll(next);
     const pareto = ctx.icParetoOta(next).front.map(({ ota, ...rest }) => rest);
-    return { gap: best.gap, powerUw: best.power, ota: best.ota, margins: ctx.icMarginRows(next, rep), pareto };
+    return { gap: best.gap, powerUw: best.power, ota: best.ota, margins: marginRows(ctx, next, rep), pareto };
   }
   if (cmd === 'mc') {
     if (opts.trials) s.corners.trials = +opts.trials;
@@ -232,4 +250,4 @@ if (require.main === module) {
   })();
 }
 
-module.exports = { runCommand, loadIcRuntime, startState, runBridgeCommand };
+module.exports = { runCommand, loadIcRuntime, startState, marginRows, runBridgeCommand };

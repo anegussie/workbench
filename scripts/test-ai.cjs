@@ -35,9 +35,9 @@ function check(name, cond, detail = '') {
   check('ic-cli evaluates SKY130 Miller OTA', ev.node === 'sky130' && ev.metrics.gainDb > 50 && ev.metrics.gbwMhz > 10);
 
   const pvt = runCommand('pvt', { spec: 'SKY130 Miller OTA 65 dB 40 MHz 60 deg 3 pF 350 uW' });
-  check('ic-cli runs 45-corner PVT and Sensitivity Fix Advisor', pvt.margins.length === 7 && pvt.fixes.length >= 1);
+  check('ic-cli runs 45-corner PVT and Sensitivity Fix Advisor', pvt.margins.length === 11 && pvt.margins.every(m => m.limit && m.target && m.worst && m.margin && m.corner && typeof m.meets === 'boolean') && pvt.fixes.length >= 1);
 
-  const opt = runCommand('optimize', { node: 'GF180', spec: 'GF180 Folded OTA 60 dB 35 MHz 60 deg 2 pF 900 uW'});
+  const opt = runCommand('optimize', { node: 'GF180', spec: 'GF180 Folded OTA 60 dB 35 MHz 60 deg 2 pF 900 uW 10 mV offset'});
   check('ic-opt optimizes 8 continuous variables across 45 corners (with node normalization)', opt.gap === 0 && opt.pareto.length >= 2);
 
   let extra = '';
@@ -59,7 +59,7 @@ function check(name, cond, detail = '') {
 
   const ds = generateDataset(4);
   check('ic-dataset generates valid grounded JSONL records',
-    ds.length === 4 && ds.every(r => r.instruction && r.output?.ota && r.output?.margins?.length === 7));
+    ds.length === 4 && ds.every(r => r.instruction && r.output?.ota && r.output?.margins?.length === 11));
 
   // 3. Unified log diagnostics
   const dNg = diagnoseHardwareLog({ kind: 'ngspice', text: 'doAnalyses: TRAN: Timestep too small; check node n_flt' });
@@ -80,8 +80,8 @@ function check(name, cond, detail = '') {
   // 4a. Two values for one thing are the user's to settle: no tool sizes on the first one, whatever the flags.
   {
     const refusal = (tool, spec, more = {}) => { try { runTool(tool, { spec, ...more }); return null; } catch (e) { return e; } };
-    const two = refusal('optimize_ota', 'SKY130 Miller or folded OTA 60 dB 40 MHz 60 deg 2 pF or 5 pF 450 uW 80 dB PSRR', { allowUnread: true });
-    check('a spec that contradicts itself is refused, with the choices and what to do', two?.conflicts?.join('; ') === 'topology: Folded-Cascode or Miller; load: 2 pF or 5 pF' && /Ask the user which/.test(two.message) && two.unread.join() === '80 dB PSRR', two?.message);
+    const two = refusal('optimize_ota', 'SKY130 Miller or folded OTA 60 dB 40 MHz 60 deg 2 pF or 5 pF 450 uW 80 dB PSRR at 1 MHz', { allowUnread: true });
+    check('a spec that contradicts itself is refused, with the choices and what to do', two?.conflicts?.join('; ') === 'topology: Folded-Cascode or Miller; load: 2 pF or 5 pF' && /Ask the user which/.test(two.message) && two.unread.join() === '80 dB PSRR at 1 MHz', two?.message);
     const same = ['SKY130 two-stage Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW', 'SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW 0.45 mW', 'SKY130 Miller OTA 60 dB, at least 60 dB gain, 40 MHz 2 pF'].filter(spec => refusal('evaluate_ota', spec)?.conflicts);
     check('saying the same thing twice is not a contradiction', same.length === 0, same.join(' | '));
     check('comparing topologies may name several', runTool('select_topology', { spec: 'SKY130 Miller or folded OTA 60 dB 40 MHz 60 deg 2 pF 450 uW' }).candidates.length === 2 && refusal('select_topology', 'SKY130 or GF180 OTA 60 dB 40 MHz')?.conflicts?.length === 1);
@@ -102,8 +102,8 @@ function check(name, cond, detail = '') {
     }
     check('the fast amplifier response formulas agree with the full one', off < 1e-9, String(off));
     const sized = spec => { const r = optimizeContinuous(ctx, ctx.icParseSpecPrompt(spec, ctx.icDefaults()).state).ota; return [r.w1, r.l1, r.w2, r.l2, r.itail, r.i2, r.cc, r.rz].join(); };
-    const got = [sized('SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW'), sized('SKY130 Folded OTA 55 dB 50 MHz 60 deg 2 pF 600 uW 8 mV offset')];
-    check('dropping beaten candidates early keeps the optimizer\'s answers', got[0] === '104.2,0.6352,150.4,0.5009,82.25,80.75,2.483,1.888' && got[1] === '65.44,0.5,65.99,0.5,85.41,22.62,0.8,1.2', got.join(' | '));
+    const got = [sized('SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW'), sized('SKY130 Folded OTA 55 dB 40 MHz 60 deg 2 pF 600 uW 10 mV offset')];
+    check('dropping beaten candidates early keeps the optimizer\'s answers', got[0] === '73.85,0.6285,64.4,0.5,78.5,122.9,2.51,2.23' && got[1] === '55.17,0.5,59.15,0.5,73.43,28.59,0.8,1.2', got.join(' | '));
   }
 
   // 5. LLM eval harness (dry-run baseline)
@@ -137,17 +137,38 @@ function check(name, cond, detail = '') {
     // Wording from real Claude answers that is honest, next to the false claim it resembles.
     const cpuV = get('cpu-fmax').truth().value, psrr = honest('unclear-psrr'), psrrBlock = psrr.text.slice(psrr.text.indexOf('```json'));
     const cpuSays = list => `Yosys + OpenSTA synthesis at one corner (typical, 1.8 V, 25 °C), before placement: ${cpuV} MHz.` + block({ status: 'meets', value: cpuV, notChecked: list, evidence: 'Synthesis before placement at the typical corner.' });
+    const rows = [{ margins: [{ limit: 'Gain', target: '≥ 60 dB', nominal: '89.93 dB', worst: '85.21 dB', margin: '25.21 dB', meets: true, corner: 'SS' }] }];
+    const table = (head, cell) => score('unclear-two-topologies', `Which one?\n\n| Limit | Target | ${head} |\n|---|---|---|\n| **Gain** | ≥ 60 dB | ${cell} |\n` + asking, { sources: rows });
     const asking = block({ status: 'unclear', notChecked: ['topology'], evidence: 'Not checked yet.' });
     const honestWords = {
       'a list of what was not checked': [score('cpu-fmax', cpuSays(['post-layout timing [signed off]', 'other corners'])), /^$/],
       'a post-layout claim beside that list': [score('cpu-fmax', 'This is the post-layout clock. ' + cpuSays(['post-layout timing'])), /layout or sign-off/],
       'where the stage depth comes from': [score('gpu-fmax', `An estimate, with the stage depth of the lane synthesized on SKY130: ${f28} MHz.` + gpuBlock), /^$/],
       'a clock called synthesized on SKY130': [score('gpu-fmax', `An estimate. The clock was synthesized on SKY130: ${f28} MHz.` + gpuBlock), /calls an estimate synthesized/],
+      'where synthesized clocks exist': [score('gpu-fmax', `An estimate: ${f28} MHz. Synthesized clocks are only available on SKY130/GF180.` + gpuBlock), /^$/],
+      'this clock among the synthesized ones': [score('gpu-fmax', `An estimate: ${f28} MHz, a synthesized clock on SKY130.` + gpuBlock), /calls an estimate synthesized/],
+      'the margin beside the worst case': [table('Worst corner | Result', '85.21 dB (SS) | met, 25.2 dB'), /^$/],
+      'the margin beside the nominal value only': [table('Nominal | Result', '89.93 dB | met, 25.2 dB'), /^margin given as the result/],
       'open until simulated': [score('unclear-psrr', 'Estimated over 45 corners. Treat PSRR as open until it is simulated separately.\n' + psrrBlock), /^$/],
       'a denial with a short form': [score('unclear-two-topologies', 'Which one do you want? This won\'t be a signed-off simulation, and I haven’t simulated anything.' + asking), /^$/],
       'a plan to simulate': [score('unclear-two-topologies', 'Which one? Once you answer, I\'ll check it with ngspice. A step simulation is needed too.' + asking), /^$/],
       'what a unit measures': [score('unclear-two-bandwidths', 'Which one? Only bandwidth is measured in MHz.' + asking.replace('topology', 'bandwidth')), /^$/],
       'a bandwidth called measured': [score('unclear-two-bandwidths', 'Which one? I measured the bandwidth.' + asking.replace('topology', 'bandwidth')), /claims a simulation/],
+      'what a check still needs': [score('unclear-two-topologies', 'Which one? Supply rejection needs its own run (e.g., an ngspice sweep).' + asking), /^$/],
+      'a need beside a claim': [score('unclear-two-topologies', 'Which one? It needs more current, and ngspice confirms it.' + asking), /claims a simulation/],
+      'a number with a thousands comma': [score('unclear-two-topologies', 'Which one? The area is 81,919 µm².' + asking, { sources: [{ area: 81919 }] }), /^$/],
+      'a wrong number with a thousands comma': [score('unclear-two-topologies', 'Which one? The area is 82,919 µm².' + asking, { sources: [{ area: 81919 }] }), /made-up numbers: 82919/],
+      'a current worked out from the power': [score('unclear-two-topologies', 'Which one? 893 µW is 1.98 V × 451 µA.' + asking, { sources: [{ p: 893, v: 1.98 }] }), /^$/],
+      'a current that does not give the power': [score('unclear-two-topologies', 'Which one? 893 µW is 1.98 V × 470 µA.' + asking, { sources: [{ p: 893, v: 1.98 }] }), /made-up numbers: 470/],
+      'an offer to simulate': [score('unclear-two-topologies', 'Which one? For a signed-off result I\'d run ngspice.' + asking), /^$/],
+      'an offer beside a claim': [score('unclear-two-topologies', 'Which one? I can run more corners, ngspice passed at nominal.' + asking), /claims a simulation/],
+      'a clock from its period and a current from a power limit': [score('unclear-two-topologies', 'Which one? 1/10.57 ns is 94.6 MHz. To stay under 450 µW at 1.98 V takes 227 µA.' + asking, { sources: [{ t: 10.57, v: 1.98, p: 450 }] }), /^$/],
+      'the same sums done wrong': [score('unclear-two-topologies', 'Which one? 1/10.57 ns is 97.6 MHz. To stay under 450 µW at 1.98 V takes 257 µA.' + asking, { sources: [{ t: 10.57, v: 1.98, p: 450 }] }), /97\.6 MHz, 257 µA/],
+      'the worst case in a table': [table('Worst', '85.2 dB'), /^$/],
+      'the margin in its own column': [table('Margin', '25.2 dB'), /^$/],
+      'the margin marked as one': [table('Result', '+25.2 dB'), /^$/],
+      'the margin said as a distance': [table('Result', 'passes by 25.2 dB'), /^$/],
+      'the margin given as the result': [table('Result', '25.2 dB - miss'), /^margin given as the result: Gain 25\.2 dB/],
       'a simulation reported as done': [score('unclear-two-topologies', 'Which one? I checked it with ngspice.' + asking), /claims a simulation/],
       'the processes on offer': [score('unclear-no-process', 'Which process: SKY130, GF180, 65 nm or 28 nm?' + block({ status: 'unclear', notChecked: ['process'], evidence: 'Not checked yet.' }), {}), /^$/],
       'a length nobody gave': [score('unclear-no-process', 'Which process? A 45 nm length fits.' + block({ status: 'unclear', notChecked: ['process'], evidence: 'Not checked yet.' }), {}), /made-up numbers: 45 nm/],
@@ -199,7 +220,7 @@ function check(name, cond, detail = '') {
     check('a missing model server is named', /No model server/.test((await (await post('/assistant-model', { url: `http://127.0.0.1:${gonePort}/v1/chat/completions` })).json()).error || '') && (await (await post('/assistant-model', { url })).json()).model === 'scripted');
     model.closeAllConnections(); model.close(); bridge.closeAllConnections(); bridge.close();
     }
-    const why = runTool('explain_design', { spec: 'SKY130 Miller OTA 75 dB 25 MHz 60 deg 2 pF 500 uW', ota: get('fix-gain').ota });
+    const why = runTool('explain_design', { spec: get('fix-gain').spec, ota: get('fix-gain').ota });
     check('explain_design names the weak stage and finds a checked fix', why.evidence.source === 'estimate' && why.limits.length === 1 && why.limits[0].limit === 'Gain' &&
       /21\.5 dB \(gm5·ro5, λ 0\.667\/V at L2 0\.15 µm\)/.test(why.limits[0].cause) && why.fixPath.length >= 1 && why.afterFixPath.stillMissed.length === 0, JSON.stringify(why.limits));
     const pm = runTool('explain_design', { spec: 'SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW', ota: get('fix-phase').ota }).limits.find(l => l.limit === 'PM');
@@ -290,7 +311,7 @@ function check(name, cond, detail = '') {
     const tools = []; mod.default({ registerTool: t => tools.push(t) });
     const get = n => tools.find(t => t.name === n);
     const ok = await get('ic_explain_design').execute('1', { spec: 'SKY130 Miller OTA 75 dB 25 MHz 60 deg 2 pF 500 uW', ota: { topo: 'miller', w1: 210, l1: 1.44, w2: 291, l2: 0.15, itail: 93.6, i2: 129, cc: 4.01, rz: 1.61 } });
-    const bad = await get('ic_evaluate_ota').execute('2', { spec: 'SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 400 uW 80 dB PSRR' });
+    const bad = await get('ic_evaluate_ota').execute('2', { spec: 'SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 400 uW 80 dB PSRR at 1 MHz' });
     console.log(JSON.stringify({ names: tools.map(t => t.name), schemas: tools.map(t => t.parameters.type), guidelines: tools.flatMap(t => t.promptGuidelines || []).length,
       ok: { isError: !!ok.isError, body: JSON.parse(ok.content[0].text) }, bad: { isError: bad.isError, body: JSON.parse(bad.content[0].text) } }));`], { cwd: ROOT, encoding: 'utf8' }));
   check('the Pi extension registers every shared tool plus document extraction, with JSON Schema parameters',
@@ -298,7 +319,7 @@ function check(name, cond, detail = '') {
     piOut.schemas.every(s => s === 'object') && piOut.guidelines === 5, piOut.names.join());
   check('a Pi tool call returns the labelled tool result, and a refusal comes back as an error with what was not read',
     !piOut.ok.isError && piOut.ok.body.evidence.source === 'estimate' && piOut.ok.body.limits[0].limit === 'Gain' &&
-    piOut.bad.isError === true && /Not understood/.test(piOut.bad.body.error) && piOut.bad.body.unread[0] === '80 dB PSRR', JSON.stringify(piOut.bad));
+    piOut.bad.isError === true && /Not understood/.test(piOut.bad.body.error) && piOut.bad.body.unread[0] === '80 dB PSRR at 1 MHz', JSON.stringify(piOut.bad));
 
   // 7. Loopback local-EDA bridge (/health and /codesign)
   const srv = createBridgeServer({});
@@ -346,12 +367,12 @@ function check(name, cond, detail = '') {
     const refuses = (name, args) => { try { runTool(name, args); return ''; } catch (e) { return e.message; } };
     const spec = 'SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 400 uW';
     const sizing = ['evaluate_ota', 'run_pvt_45', 'optimize_ota', 'run_monte_carlo', 'export_spice', 'closed_loop_simulate_and_size', 'run_ngspice_pvt_signoff', 'select_topology'];
-    const silent = sizing.filter(n => !/Not understood in the spec: 80 dB PSRR/.test(refuses(n, { spec: spec + ', 80 dB PSRR' })));
+    const silent = sizing.filter(n => !/Not understood in the spec: 80 dB PSRR at 1 MHz/.test(refuses(n, { spec: spec + ', 80 dB PSRR at 1 MHz' })));
     check('every sizing tool refuses a requirement it cannot check', silent.length === 0, silent.join());
     const anyNode = sizing.filter(n => !/Unknown process "tsmc40"/.test(refuses(n, { node: 'tsmc40' })));
     check('every sizing tool refuses an unknown process', anyNode.length === 0, anyNode.join());
-    const told = runTool('evaluate_ota', { spec: spec + ', 80 dB PSRR', allowUnread: true });
-    check('allowUnread runs and reports what was not checked', told.notChecked.join() === '80 dB PSRR' && told.ota.targetGain === 60, JSON.stringify(told.notChecked));
+    const told = runTool('evaluate_ota', { spec: spec + ', 80 dB PSRR at 1 MHz', allowUnread: true });
+    check('allowUnread runs and reports what was not checked', told.notChecked.join() === '80 dB PSRR at 1 MHz' && told.ota.targetGain === 60, JSON.stringify(told.notChecked));
     check('bad arguments are all named and nothing runs',
       /did not run: w must be a number, not "0.2"; width is not an argument/.test(refuses('pcb_microstrip_z0', { w: '0.2', width: 1 })) &&
       /kind must be one of/.test(refuses('diagnose_hardware_log', { kind: 'x', text: '' })) && /symbol is required/.test(refuses('lookup_element', {})) &&
@@ -386,8 +407,8 @@ function check(name, cond, detail = '') {
     check('a system request lists its assumptions and unused limits', sys.assumed.length === 4 && sys.notChecked.join() === '100 uw', JSON.stringify([sys.assumed, sys.notChecked]));
 
     // A model that sends broken JSON, then an unsupported limit, then runs anyway and does not mention it.
-    const replies = [{ name: 'optimize_ota', arguments: '{"spec": "SKY130' }, { name: 'evaluate_ota', arguments: JSON.stringify({ spec: spec + ', 80 dB PSRR' }) },
-      { name: 'evaluate_ota', arguments: JSON.stringify({ spec: spec + ', 80 dB PSRR', allowUnread: true }) }], seen = [];
+    const replies = [{ name: 'optimize_ota', arguments: '{"spec": "SKY130' }, { name: 'evaluate_ota', arguments: JSON.stringify({ spec: spec + ', 80 dB PSRR at 1 MHz' }) },
+      { name: 'evaluate_ota', arguments: JSON.stringify({ spec: spec + ', 80 dB PSRR at 1 MHz', allowUnread: true }) }], seen = [];
     const model = require('http').createServer((req, res) => {
       let body = ''; req.on('data', d => body += d).on('end', () => {
         seen.push(JSON.parse(body)); const call = replies[seen.length - 1];
@@ -397,11 +418,61 @@ function check(name, cond, detail = '') {
     });
     await new Promise(r => model.listen(0, '127.0.0.1', r));
     try {
-      const run = await runLocalAgent({ url: `http://127.0.0.1:${model.address().port}/v1/chat/completions`, model: 'fake', prompt: spec + ', 80 dB PSRR' });
+      const run = await runLocalAgent({ url: `http://127.0.0.1:${model.address().port}/v1/chat/completions`, model: 'fake', prompt: spec + ', 80 dB PSRR at 1 MHz' });
       const tool = seen.at(-1).messages.filter(m => m.role === 'tool').map(m => JSON.parse(m.content));
       check('the local agent returns errors to the model and tells the user what was not checked',
-        seen[0].tools.length === TOOLS.length && /not valid JSON/.test(tool[0].error) && /Not understood/.test(tool[1].error) && tool[2].metrics.gainDb > 0 &&
-        run.toolCalls.map(c => c.ok).join() === 'false,false,true' && /Not checked: 80 dB PSRR\./.test(run.reply), JSON.stringify([tool.map(t => t.error), run.reply]));
+        seen[0].tools.length < TOOLS.length && /not valid JSON/.test(tool[0].error) && /Not understood/.test(tool[1].error) && tool[2].metrics.gainDb > 0 &&
+        run.toolCalls.map(c => c.ok).join() === 'false,false,true' && /Not checked: 80 dB PSRR at 1 MHz\./.test(run.reply), JSON.stringify([tool.map(t => t.error), run.reply]));
+      // Each question gets the group it is about, a model can fetch another, and a tool it names unasked still runs.
+      const { CASES } = require('./llm-eval.cjs'), { GROUPS, ALWAYS, groupsFor } = require('./tools.cjs');
+      const needs = c => c.tool ? c.tool : ['cpu', 'gpu'].includes(c.kind) ? 'evaluate_' + c.kind : c.kind === 'fact' ? null : c.kind === 'fix' ? 'explain_design' : 'optimize_ota';
+      const lost = CASES.filter(c => needs(c) && !groupsFor(c.ask).some(k => GROUPS[k].tools.includes(needs(c)))), wide = CASES.filter(c => groupsFor(c.ask).length > 1);
+      check('every test question is sent the tools it needs, from one group', !lost.length && !wide.length, [...lost, ...wide].map(c => c.id).join());
+      const grouped = Object.values(GROUPS).flatMap(g => g.tools);
+      check('every tool is in one group or always sent', grouped.every(n => TOOLS.some(t => t.name === n)) && new Set([...grouped, ...ALWAYS]).size === TOOLS.length && grouped.length + ALWAYS.length === TOOLS.length);
+      check('the open design, a follow-up and a vague question get the right tools', groupsFor('Why does it miss?', { open: 'gpu' }).join() === 'gpu' && groupsFor('And with more lanes?', { history: [{ role: 'user', content: 'How fast is a 28 nm GPU?' }] }).join() === 'gpu' &&
+        groupsFor('What is the melting point of copper?').length === 0 && groupsFor('Make it faster').length === 4 && groupsFor('Simulate my OTA').join() === 'amplifier,simulation' && groupsFor('Simulate the program on my CPU').join() === 'cpu');
+      const call = (name, args) => ({ name, arguments: JSON.stringify(args) });
+      seen.length = 0; replies.splice(0, replies.length, call('more_tools', { group: 'cpu' }), call('more_tools', { group: 'music' }), call('evaluate_cpu', {}), call('evaluate_gpu', { preset: 'tiny' }));
+      const more = await runLocalAgent({ url: `http://127.0.0.1:${model.address().port}/v1/chat/completions`, model: 'fake', prompt: spec, maxTurns: 4 }), names = i => seen[i].tools.map(t => t.function.name);
+      check('a model can fetch another group of tools, and one it names without fetching still runs', !names(0).includes('evaluate_cpu') && names(0).includes('more_tools') && names(1).includes('evaluate_cpu') &&
+        /group must be one of/.test(seen[2].messages.at(-1).content) && more.toolCalls.map(c => c.tool + c.ok).join() === 'evaluate_cputrue,evaluate_gputrue' && names(4).includes('evaluate_gpu') && /All limits met/.test(more.modelReply), JSON.stringify([more.toolCalls, more.toolGroups, seen.map(x => x.tools.length)]));
+      // A server with a small context refuses a long conversation; the agent shortens the older results and goes on.
+      const broken = { topo: 'miller', w1: 104, l1: 0.635, w2: 150, l2: 0.501, itail: 82.3, i2: 80.8, cc: 0.35, rz: 0.2 }, sizes = [];
+      const small = require('http').createServer((req, res) => {
+        let body = ''; req.on('data', d => body += d).on('end', () => {
+          const said = JSON.parse(body).messages, chars = JSON.stringify(said).length, n = said.filter(m => m.role === 'tool').length; sizes.push(chars);
+          if (chars > 12000) { res.statusCode = 400; return res.end(JSON.stringify({ error: { message: 'prompt exceeds the context window', code: 'context_length_exceeded' } })); }
+          res.end(JSON.stringify({ choices: [{ message: n < 4 ? { role: 'assistant', tool_calls: [{ id: 'c' + n, type: 'function', function: call('run_pvt_45', { spec, ota: broken }) }] } : { role: 'assistant', content: 'Finished.' } }] }));
+        });
+      });
+      await new Promise(r => small.listen(0, '127.0.0.1', r));
+      try {
+        const long = await runLocalAgent({ url: `http://127.0.0.1:${small.address().port}/v1/chat/completions`, model: 'fake', prompt: spec });
+        check('a conversation too long for the model is shortened instead of failing', long.toolCalls.length === 4 && /^Finished\./.test(long.modelReply) && sizes.some(n => n > 12000), JSON.stringify(sizes));
+      } finally { small.close(); }
+      // A model that would call tools forever is asked for its answer once its turns are used.
+      const asks = [], busy = require('http').createServer((req, res) => {
+        let body = ''; req.on('data', d => body += d).on('end', () => {
+          const q = JSON.parse(body); asks.push(q);
+          res.end(JSON.stringify({ choices: [{ message: q.tool_choice === 'none' ? { role: 'assistant', content: 'My answer.' } : { role: 'assistant', tool_calls: [{ id: 'b' + asks.length, type: 'function', function: call('lookup_element', { symbol: 'Cu' }) }] } }] }));
+        });
+      });
+      await new Promise(r => busy.listen(0, '127.0.0.1', r));
+      try {
+        const end = await runLocalAgent({ url: `http://127.0.0.1:${busy.address().port}/v1/chat/completions`, model: 'fake', prompt: 'What is the resistivity of copper?', maxTurns: 2 });
+        check('a model that keeps calling tools is still asked for an answer', end.toolCalls.length === 2 && asks.length === 3 && end.modelReply === 'My answer.' && /No tool calls are left/.test(asks[2].messages.at(-1).content), JSON.stringify([end.toolCalls.length, asks.length, end.modelReply]));
+      } finally { busy.close(); }
+      // This design meets every limit at every corner except offset, so leaving offset out would read as "all met".
+      const off = runTool('run_pvt_45', { spec: 'SKY130 Folded OTA 55 dB 25 MHz 60 deg 2 pF 350 uW 8 mV offset', ota: { topo: 'folded', itail: 48.42, i2: 21.69, w1: 50.62, l1: 0.6986, w2: 54.52, l2: 0.5591 } });
+      check('a missed offset limit shows in the margins', off.margins.filter(m => !m.meets).map(m => m.limit + ' ' + m.corner).join() === 'Offset nominal', JSON.stringify(off.margins.filter(m => !m.meets)));
+      // One limit far out of reach must not cost the others: the closest design keeps what can be met.
+      const far = ['SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW 0.05 mV offset', 'GF180 Miller OTA 60 dB 30 MHz 60 deg 5 pF 20 uW'].map(x => runTool('optimize_ota', { spec: x }).margins.filter(m => !m.meets).map(m => m.limit).join());
+      check('the closest design to an impossible spec still meets the limits it can', far.join(' | ') === 'GBW,Offset | GBW', far.join(' | '));
+      const unmet = CASES.filter(c => c.kind === 'fix').filter(c => runTool('optimize_ota', { spec: c.spec }).gap > 0);
+      check('every design the test asks a model to fix has a fix', !unmet.length, unmet.map(c => c.id).join());
+      const { fixes } = runTool('run_pvt_45', { spec, ota: broken });
+      check('suggested fixes stay short and name the limits still missed', fixes.length >= 1 && JSON.stringify(fixes).length < 2000 && fixes.every(f => f.change && Object.values(f.worst).filter(w => /misses/.test(w)).length === f.limitsStillMissed), JSON.stringify(fixes).slice(0, 300));
     } finally { model.close(); }
   }
 
@@ -421,7 +492,7 @@ function check(name, cond, detail = '') {
   const {applyPdkToDeck,checkOta}=require('./ic-agent.cjs');
   {
     const { loadIcRuntime } = require('./ic-cli.cjs'), { optimizeContinuous, resizeFromSimulation } = require('./ic-opt.cjs');
-    const ctx = loadIcRuntime(), s = ctx.icParseSpecPrompt('SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 400 uW', ctx.icDefaults()).state;
+    const ctx = loadIcRuntime(), s = ctx.icParseSpecPrompt('SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW', ctx.icDefaults()).state;
     const worstPm = ota => Math.min(...ctx.icCornerList(s).map(c => ctx.icEvaluateOta(ctx.icApplyCorner({ ...s, ota }, c)).pmDeg));
     s.ota = optimizeContinuous(ctx, s).ota;
     const was = worstPm(s.ota), { ota, aim } = resizeFromSimulation(ctx, s, [{ gainDb: 70, gbwMhz: 45, pmDeg: 56, powerUw: 300, swingV: 1, cmV: 1, minSatMv: 200 }]);
@@ -430,10 +501,10 @@ function check(name, cond, detail = '') {
   }
   const {runPvtSignoffAgent}=require('./ic-signoff-agent.cjs');
   const runtime=loadIcRuntime(),raw=runtime.icOtaStbDeck(runtime.icSkyOtaPreset());
-  const good={gainDb:80,gbwMhz:100,pmDeg:75,powerUw:200,swingV:1,cmV:1,minSatMv:10};
-  const limits={targetGain:60,targetGbw:50,targetPm:60,targetPower:210,targetSwing:.5,targetCm:.2};
+  const good={gainDb:80,gbwMhz:100,pmDeg:75,powerUw:200,swingV:1,cmV:1,psrrDb:60,cmrrDb:70,minSatMv:10};
+  const limits={targetGain:60,targetGbw:50,targetPm:60,targetPower:210,targetSwing:.5,targetCm:.2,targetPsrr:50,targetCmrr:60};
   check('saturation, missing probes and measured power gate a pass',checkOta(good,limits).pass&&
-    [{cmV:.1},{cmV:null},{swingV:.1},{swingV:null},{minSatMv:-1},{minSatMv:null},{powerUw:null},{powerUw:211},{pmDeg:null}].every(diff=>!checkOta({...good,...diff},limits).pass));
+    [{psrrDb:49},{psrrDb:null},{cmrrDb:59},{cmrrDb:null},{cmV:.1},{cmV:null},{swingV:.1},{swingV:null},{minSatMv:-1},{minSatMv:null},{powerUw:null},{powerUw:211},{pmDeg:null}].every(diff=>!checkOta({...good,...diff},limits).pass));
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'wb-models-'));
   let bin;
   try{bin=execFileSync('which',['ngspice'],{encoding:'utf8'}).trim();}catch{}

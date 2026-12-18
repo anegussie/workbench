@@ -4,7 +4,7 @@
 'use strict';
 
 const fs = require('fs');
-const { loadIcRuntime } = require('./ic-cli.cjs');
+const { loadIcRuntime, marginRows } = require('./ic-cli.cjs');
 const { optimizeContinuous } = require('./ic-opt.cjs');
 
 function generateDataset(count = 12) {
@@ -39,7 +39,7 @@ function generateDataset(count = 12) {
         worstGapPct: +(100 * best.gap).toFixed(2),
         ota: best.ota,
         nominal: { gainDb: +nom.gainDb.toFixed(2), gbwMhz: +nom.gbwMhz.toFixed(2), pmDeg: +nom.pmDeg.toFixed(2), powerUw: +nom.powerUw.toFixed(1), noiseUv: +nom.noiseUv.toFixed(1) },
-        margins: ctx.icMarginRows(next, rep)
+        margins: marginRows(ctx, next, rep)
       }
     });
   }

@@ -36,10 +36,11 @@ Amplifier (OTA) tools take `spec` (requirements in words, e.g. `SKY130 Miller OT
 - Every result starts with `evidence`: an estimate, a simplified simulation or a foundry-model simulation, and how many PVT corners. Say which with the numbers, and never call an estimate simulated.
 - A CPU clock is at most `synthesis before placement`: never call it post-layout, routed or signed off. A CPI is measured only when `ic_simulate_cpu_program` ran; otherwise it is an estimate.
 - A GPU clock on SKY130 or GF180 is the synthesized lane `synthesis before placement`; on other processes, and for a 64-lane CU, it is an estimate. Read `clock.source`. GPU area and power are always estimates. Never call any of them post-layout, signed off or measured on silicon. GPU throughput is measured only as the warp scheduler's cycle simulation of one CU.
-- Pass on every value listed in `assumed` (taken from defaults because the request left it out) and in `notChecked`.
+- Pass on every value listed in `assumed` (taken from defaults because the request left it out) and in `notChecked`. Defaults are no reason to withhold the verdict: say whether the limits the user gave are met, then list the defaults. Ask first only when the process or load is missing or the request contradicts itself.
 - A spec with two values for one thing (two topologies, processes, gains, bandwidths, loads) is refused. Ask the user which they want; never pick one or drop one.
 - Tools refuse arguments they do not know, unknown processes, and any part of a spec they did not understand. Tell the user what was not read. Pass `allowUnread: true` only when the user agrees, and then list those parts as not checked.
 - Only state numbers that a tool returned or the user gave.
+- In `margins`, `worst` is the result at the worst corner and `margin` is its distance from the target. Never quote `margin` as the result; `meets` says whether the limit is met.
 - When a design misses a limit, call `ic_explain_design` and give its cause before proposing a change. If its single changes do not meet every limit, use `ic_optimize_ota`.
 
 ## CLI

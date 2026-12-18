@@ -107,7 +107,7 @@ function icSnapshotSummary(result) {
       cornersPass: result.corners.filter(c => c.pass).length, cornersTotal: result.corners.length,
       corners: result.corners.map(c => ({corner: c.corner, pass: !!c.pass, gainDb: numOrNull(c.gainDb), gbwMhz: numOrNull(c.gbwMhz), pmDeg: numOrNull(c.pmDeg)}))};
   }
-  const margins = (result.margins || []).map(row => ({metric: row[0], worst: row[3], margin: parseFloat(String(row[4]).replace(',', '')) || null, corner: row[5]}));
+  const margins = (result.margins || []).map(row => ({metric: row.limit, worst: row.worst, margin: numOrNull(parseFloat(String(row.margin).replace(/,/g, ''))), corner: row.corner}));
   const byLabel = l => margins.find(m => String(m.metric).includes(l))?.margin ?? null;
   return {...base, ok: margins.every(m => m.margin == null || m.margin >= 0),
     worstGainDb: null, worstGbwMhz: null, worstPmDeg: null, cornersPass: null, cornersTotal: null, margins};

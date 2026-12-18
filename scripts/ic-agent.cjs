@@ -7,7 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { loadIcRuntime, startState } = require('./ic-cli.cjs');
+const { loadIcRuntime, startState, marginRows } = require('./ic-cli.cjs');
 const { resizeFromSimulation } = require('./ic-opt.cjs');
 
 function findNgspice(explicit) {
@@ -88,13 +88,17 @@ function measureOta(ctx, run, state) {
     return {name,mv:d && Number.isFinite(d.vds) && Number.isFinite(d.vdsat)?(Math.abs(d.vds)-Math.abs(d.vdsat))*1000:null};
   });
   const missingDevices=margins.filter(d=>d.mv==null).map(d=>d.name);
+  // The simulated transistors match perfectly, so the estimated 3-sigma mismatch is added to what was simulated.
+  const nom=ctx.icMeasuredRejection(run.log), est=ctx.icEvaluateOta(state), level=db=>10**(-db/20);
+  const withMismatch=(sim,k)=>sim==null?null:-20*Math.log10(level(sim)+level(est[k+'Db'])-level(est[k+'NomDb']));
   return {gainDb:stb?.rows[0][1]??null,gbwMhz:stb?.unity?stb.unity/1e6:null,pmDeg:stb?.pm??null,
-    powerUw:ctx.icMeasuredPower(run.log),swingV:ctx.icMeasuredSwing(run.log),cmV:ctx.icMeasuredCm(run.log),minSatMv:missingDevices.length?null:Math.min(...margins.map(d=>d.mv)),
+    powerUw:ctx.icMeasuredPower(run.log),swingV:ctx.icMeasuredSwing(run.log),cmV:ctx.icMeasuredCm(run.log),
+    psrrDb:withMismatch(nom.psrr,'psrr'),cmrrDb:withMismatch(nom.cmrr,'cmrr'),psrrNomDb:nom.psrr,cmrrNomDb:nom.cmrr,minSatMv:missingDevices.length?null:Math.min(...margins.map(d=>d.mv)),
     triodeDevices:margins.filter(d=>d.mv!=null&&d.mv<0).map(d=>d.name),missingDevices,devices,provenance:run.provenance};
 }
 
 function checkOta(sim, o) {
-  const checks=[['gainDb',o.targetGain],['gbwMhz',o.targetGbw],['pmDeg',o.targetPm],['powerUw',o.targetPower],['swingV',o.targetSwing],['cmV',o.targetCm],['minSatMv',0]];
+  const checks=[['gainDb',o.targetGain],['gbwMhz',o.targetGbw],['pmDeg',o.targetPm],['powerUw',o.targetPower],['swingV',o.targetSwing],['cmV',o.targetCm],['psrrDb',o.targetPsrr],['cmrrDb',o.targetCmrr],['minSatMv',0]];
   const missing=checks.filter(([k])=>!Number.isFinite(sim[k])).map(([k])=>k);
   const failed=checks.filter(([k,v])=>Number.isFinite(sim[k])&&(k==='powerUw'?sim[k]>v:sim[k]<v)).map(([k])=>k);
   return {pass:!missing.length&&!failed.length,missing,failed};
@@ -117,7 +121,7 @@ function closedLoopDesign(opts = {}) {
       note: 'ngspice not found; pass --ngspice /path/to/ngspice for closed-loop SPICE verification.',
       ota: s.ota,
       analytical: ctx.icEvaluateOta(s),
-      margins: ctx.icMarginRows(s, rep)
+      margins: marginRows(ctx, s, rep)
     };
   }
 
@@ -137,7 +141,7 @@ function closedLoopDesign(opts = {}) {
         slewVus:step?.stepMetrics?.slewVus??null,overshootPct:step?.stepMetrics?.overshootPct??null,
         settleNs:step?.stepMetrics?.settleNs??null};
       const {pass,missing,failed} = checkOta(sim,s.ota);
-      history.push({ iter, ota: { ...s.ota }, analytical: { gainDb: an.gainDb, gbwMhz: an.gbwMhz, pmDeg: an.pmDeg, powerUw: an.powerUw, swingV: an.swingV, cmV: an.cmV }, simulated: sim, pass, missing, failed });
+      history.push({ iter, ota: { ...s.ota }, analytical: { gainDb: an.gainDb, gbwMhz: an.gbwMhz, pmDeg: an.pmDeg, powerUw: an.powerUw, swingV: an.swingV, cmV: an.cmV, psrrDb: an.psrrDb, cmrrDb: an.cmrrDb }, simulated: sim, pass, missing, failed });
       if (pass) { converged = true; break; }
       if (iter===maxIter || missing.length) break;
 

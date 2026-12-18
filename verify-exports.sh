@@ -200,19 +200,27 @@ if command -v ngspice >/dev/null 2>&1; then
     // 1 + lambda*VDS, which the estimates leave out: that is most of the gain and bandwidth allowance.
     // The EKV estimate also counts channel charge delay, which level 1 does not have, so its phase margin reads lower.
     // That delay grows with gate capacitance, which is largest in 28 nm; against the PTM models it is within a few degrees.
-    let squeezed = 0;
+    let squeezed = 0, worstOver = 0, worstLow = 0;
     for (const topo of ["miller", "folded", "telescopic"]) for (const node of ["sky130", "gf180", "n65", "n28"]) for (const deviceModel of ["sq", "ekv"]) for (const [l, l2] of [[0.5, 0.5], [1, 1], [0.3, 0.8]]) for (const rz of topo === "miller" ? [0, 1.1, 3, 6] : [1.1]) {
       const s = ctx.icSkyOtaPreset();
-      ctx.icApplyNode(s, node); Object.assign(s.ota, {topo, l1: l, l2, rz}); s.deviceModel = deviceModel;
+      ctx.icApplyNode(s, node); Object.assign(s.ota, {topo, l1: l, l2, rz, parasitics: false}); s.deviceModel = deviceModel;
       // Level 1 keeps its output resistance up to saturation, so the loss near saturation (edge) is left out of this comparison.
-      const edge = ctx.icNodePresets[node].edge; ctx.icNodePresets[node].edge = 0;
-      const log = run(ctx.icOtaStbDeck(s)), tr = ctx.icParseTrace(fs.readFileSync(path.join(dir, "ic-stb.txt"), "utf8")), e = ctx.icEvaluateOta(s);
-      ctx.icNodePresets[node].edge = edge;
+      const preset = ctx.icNodePresets[node], {edge, near} = preset; preset.edge = preset.near = 0;
+      const log = run(ctx.icOtaStbDeck(s)), tr = ctx.icParseTrace(fs.readFileSync(path.join(dir, "ic-stb.txt"), "utf8")), e = {...ctx.icEvaluateOta(s)};
+      Object.assign(preset, {edge, near});
       const off = {gainDb: tr.rows[0][1] - e.gainDb, gbwPct: 100 * (tr.unity / 1e6 / e.gbwMhz - 1), pmDeg: tr.pm - e.pmDeg, powerPct: 100 * (ctx.icMeasuredPower(log) / e.powerUw - 1), swingV: ctx.icMeasuredSwing(log) - e.swingV, cmV: ctx.icMeasuredCm(log) - e.cmV};
+      // Both leave mismatch out. The estimate may be cautious, but not much better than the simulator. Above 100 dB the numbers hang on cancellation.
+      const rej = ctx.icMeasuredRejection(log), over = ["psrr", "cmrr"].map(k => e[k + "NomDb"] - rej[k]), low = ["psrr", "cmrr"].map(k => Math.min(100, rej[k]) - e[k + "NomDb"]);
       const triode = ctx.icParseOp(log).filter(d => Math.abs(d.vds) < Math.abs(d.vdsat)).map(d => d.name);
       if (e.headMargin < 0) { squeezed++; continue; } // already reported as a headroom failure
+      worstOver = Math.max(worstOver, ...over); worstLow = Math.max(worstLow, ...low);
       if (!(Math.abs(off.gainDb) < 6 && Math.abs(off.gbwPct) < 15 && off.pmDeg > -6 && off.pmDeg < (deviceModel === "ekv" ? 18 : 7) && Math.abs(off.powerPct) < 6) || (deviceModel === "ekv" && !(off.swingV > -0.35 && off.swingV < 0.35 && off.cmV < 0.35 && off.cmV > -0.35 * e.cmV - 0.1)) || triode.length)
         throw new Error([topo, node, deviceModel, l, l2, rz, JSON.stringify(off), "triode: " + triode].join(" "));
+      // Layout capacitance must move the simulated bandwidth and phase margin as far as it moves the estimate.
+      const laid = {...s, ota: {...s.ota, parasitics: true}}; run(ctx.icOtaStbDeck(laid));
+      const tl = ctx.icParseTrace(fs.readFileSync(path.join(dir, "ic-stb.txt"), "utf8")), el = ctx.icEvaluateOta(laid);
+      const gbw = 100 * (tl.unity / tr.unity - el.gbwMhz / ctx.icEvaluateOta(s).gbwMhz), pm = tl.pm - tr.pm - (el.pmDeg - ctx.icEvaluateOta(s).pmDeg);
+      if (!(Math.abs(gbw) < 4 && Math.abs(pm) < 4.5 && tl.unity < tr.unity)) throw new Error([topo, node, deviceModel, l, l2, rz, "layout shift differs by", gbw, "% GBW and", pm, "deg"].join(" "));
     }
     // Of the 144 designs, the fixed sizes leave some 28 nm ones without headroom at its realistic threshold.
     if (squeezed > 20) throw new Error("too few designs left to compare: " + squeezed + " lack headroom");
@@ -230,7 +238,9 @@ if command -v ngspice >/dev/null 2>&1; then
     }
     if (starved < 5) throw new Error("the random designs no longer exercise the headroom check: " + starved);
     console.log("  ok  headroom estimate catches all " + starved + " of 90 random designs that leave saturation");
-    console.log("  ok  Miller, folded and telescopic estimates agree with ngspice on four processes");
+    if (worstOver > 9 || worstLow > 9) throw new Error("rejection estimates differ from ngspice: " + worstOver + " dB better, " + worstLow + " dB worse");
+    console.log("  ok  rejection estimates, without mismatch, are at most " + worstOver.toFixed(1) + " dB better and " + worstLow.toFixed(1) + " dB worse than ngspice");
+    console.log("  ok  Miller, folded and telescopic estimates agree with ngspice on four processes, and so does the effect of layout capacitance");
   ' "$OUT" "$ROOT"
 else
   echo "  skip ngspice (not installed)"

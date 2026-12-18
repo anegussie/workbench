@@ -3,7 +3,7 @@
 // Compares Miller vs Folded-Cascode (and checks Telescopic headroom feasibility) for a given spec.
 'use strict';
 
-const { loadIcRuntime, startState } = require('./ic-cli.cjs');
+const { loadIcRuntime, startState, marginRows } = require('./ic-cli.cjs');
 const { optimizeContinuous } = require('./ic-opt.cjs');
 
 function selectTopology(opts = {}) {
@@ -33,7 +33,7 @@ function selectTopology(opts = {}) {
       fomMhzPfPerMw: +fom.toFixed(1),
       noiseUv: +nom.noiseUv.toFixed(1),
       ota: best.ota,
-      margins: ctx.icMarginRows(next, rep)
+      margins: marginRows(ctx, next, rep)
     };
   });
 

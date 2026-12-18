@@ -64,6 +64,7 @@ async function runAssistant(req, emit) {
   const design = req.design && ['ic', 'cpu', 'gpu'].includes(req.design.kind) && req.design.args ? req.design : null;
   const history = (Array.isArray(req.history) ? req.history : []).filter(m => ['user', 'assistant'].includes(m?.role) && typeof m.content === 'string').slice(-6);
   const r = await runLocalAgent({ url: req.url, model: req.model, key: req.key, effort: req.effort, maxTurns: 8, prompt: String(req.prompt || ''), history, context: contextOf(design),
+    open: design && { ic: 'amplifier', cpu: 'cpu', gpu: 'gpu' }[design.kind],
     prepare: (tool, args) => fillFromDesign(tool, args, design),
     onCall: (tool, args) => emit({ type: 'call', tool, args }),
     onResult: (tool, args, out) => emit({ type: 'result', tool, ok: !out?.error, ...(out?.error ? { error: out.error } : {}), evidence: out?.evidence?.says || '', proposals: proposalsOf(tool, args, out) }) });
