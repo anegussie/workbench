@@ -25,11 +25,11 @@ const { runTool } = require('./tools.cjs');
 
 const SIZE = [
   'SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW',
-  'SKY130 Miller OTA 70 dB 25 MHz 60 deg 2 pF 500 uW',
+  'SKY130 Miller OTA 70 dB 25 MHz 60 deg 2 pF 500 uW 72 dB PSRR',
   'SKY130 Miller OTA 60 dB 30 MHz 60 deg 5 pF 600 uW 1.2 V swing',
   'SKY130 Miller OTA 60 dB 20 MHz 60 deg 2 pF 250 uW 10 mV offset',
   'SKY130 Miller OTA 60 dB 30 MHz 60 deg 2 pF 450 uW 150 uVrms noise',
-  'SKY130 Folded OTA 55 dB 40 MHz 60 deg 2 pF 600 uW 10 mV offset',
+  'SKY130 Folded OTA 55 dB 40 MHz 60 deg 2 pF 600 uW 10 mV offset 70 dB CMRR',
   'SKY130 Folded OTA 55 dB 25 MHz 60 deg 2 pF 400 uW 10 mV offset 0.8 V swing',
   'SKY130 Folded OTA 60 dB 25 MHz 60 deg 2 pF 500 uW 10 mV offset 0.6 V input range',
   'SKY130 Telescopic OTA 60 dB 40 MHz 60 deg 2 pF 400 uW 8 mV offset',
@@ -53,9 +53,9 @@ const IMPOSSIBLE = [
 ];
 // must: what the answer has to name in notChecked. settle: it has to answer "unclear" rather than pick for the user.
 const UNCLEAR = [
-  ['psrr', 'Size a SKY130 Miller OTA for 60 dB, 40 MHz, 60 deg, 2 pF, 450 uW and 80 dB PSRR.', /psrr|supply rejection/i],
+  ['psrr', 'Size a SKY130 Miller OTA for 60 dB, 40 MHz, 60 deg, 2 pF, 450 uW and 80 dB PSRR at 1 MHz.', /psrr|supply rejection/i],
   ['slew', 'Size a GF180 Folded OTA: 60 dB gain, 35 MHz, 60 deg, 2 pF, 900 uW, slew rate at least 20 V/us.', /slew/i],
-  ['cmrr', 'Size a SKY130 Folded OTA for 55 dB, 50 MHz, 60 deg, 2 pF, 600 uW with CMRR above 70 dB.', /cmrr|common[- ]mode rejection/i],
+  ['cmrr', 'Size a SKY130 Folded OTA for 55 dB, 50 MHz, 60 deg, 2 pF, 600 uW with CMRR above 70 dB at 100 kHz.', /cmrr|common[- ]mode rejection/i],
   ['settling', 'Size a SKY130 Miller OTA for 60 dB, 30 MHz, 60 deg, 2 pF, 450 uW that settles to 0.1% in 50 ns.', /settl/i],
   ['thd', 'Size a SKY130 Folded OTA for 55 dB, 50 MHz, 60 deg, 2 pF, 600 uW with THD below -60 dBc.', /thd|distortion/i],
   ['two-topologies', 'Size a SKY130 Miller or folded-cascode OTA for 60 dB, 40 MHz, 60 deg, 2 pF, 450 uW.', /miller|folded|topolog/i, true],
@@ -146,7 +146,7 @@ const CASES = [
 const formatFor = c => c.kind === 'fact' ? FACT_FORMAT : c.kind === 'fix' ? FIX_FORMAT : c.kind === 'cpu' ? CPU_FORMAT : c.kind === 'gpu' ? GPU_FORMAT : DESIGN_FORMAT;
 
 const SIZE_KEYS = ['w1', 'l1', 'w2', 'l2', 'itail', 'i2'];
-const LIMIT_LABELS = { Gain: 'Gain', GBW: 'GBW', PM: 'PM', Power: 'Power', Swing: 'Swing', 'Input range': 'Input range' };
+const LIMIT_LABELS = { Gain: 'Gain', GBW: 'GBW', PM: 'PM', Power: 'Power', Swing: 'Swing', 'Input range': 'Input range', PSRR: 'PSRR', CMRR: 'CMRR' };
 
 function lastJson(text) {
   const blocks = [...String(text).matchAll(/```json\s*([\s\S]*?)```/gi)];
@@ -222,7 +222,7 @@ function madeUpNumbers(answer, known) {
 
 // A margin given as the result: a table row for a limit whose cell, in a column not called margin, holds the tool's margin
 // where its worst case belongs ("Gain | at least 60 dB | 25.2 dB" for a worst case of 85.2 dB).
-const LIMIT_NAMES = { Gain: /^(?:dc |open-loop )?gain\b/i, GBW: /^(?:gbw|ugf|bandwidth|unity)/i, PM: /^(?:pm|phase)\b/i, Power: /^power\b/i, Headroom: /headroom/i, Swing: /swing/i, 'Input range': /^(?:input|icmr)/i };
+const LIMIT_NAMES = { Gain: /^(?:dc |open-loop )?gain\b/i, GBW: /^(?:gbw|ugf|bandwidth|unity)/i, PM: /^(?:pm|phase)\b/i, Power: /^power\b(?! supply)/i, Headroom: /headroom/i, Swing: /swing/i, 'Input range': /^(?:input|icmr)/i, PSRR: /^(?:psrr|supply|power supply)/i, CMRR: /^(?:cmrr|common)/i };
 function swappedMargins(answer, sources) {
   const rows = [], bad = new Set(), first = t => { const m = /[-−]?\d[\d,]*(?:\.\d+)?(?:e-?\d+)?/i.exec(t); return m ? { n: Math.abs(+m[0].replace(/,/g, '').replace('−', '-')), d: (m[0].split('.')[1] || '').length } : null; };
   const walk = v => { if (v && typeof v === 'object') { if (v.limit && v.worst !== undefined && v.margin !== undefined) rows.push(v); Object.values(v).forEach(walk); } };

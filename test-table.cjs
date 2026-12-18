@@ -1935,7 +1935,7 @@ suite('IC design models and workspace', async () => {
       icLoadCurves(sLut,'type,l,vds,vsb,temp,gmid,idw,gmgds,ft\nn,0.18,0.9,0,25,10,30,30,30\nn,0.18,0.9,0,25,16,5,55,10\nn,0.5,0.9,0,25,10,12,70,12\nn,0.5,0.9,0,25,16,2,110,4\n','multi.csv');
       const surMid=icLutDevice(sLut,'n',50,10,0.34), surLo=icLutDevice(sLut,'n',50,10,0.18), surHi=icLutDevice(sLut,'n',50,10,0.5);
       return parsed.state.node==='sky130' && parsed.state.ota.targetGain===65 && parsed.state.ota.cl===3 &&
-        fixes.length>=1 && fixes.every(f=>f.gain>0 && f.margins.length===7) &&
+        fixes.length>=1 && fixes.every(f=>f.gain>0 && f.margins.length===9) &&
         brief.includes('IC Engineering Design Brief') && brief.includes('45-Corner PVT Margins') &&
         pareto.front.length>=2 && surMid.ro>surLo.ro && surMid.ro<surHi.ro;
     }));
@@ -9810,6 +9810,11 @@ suite('workspace first view: schematic with margins, remembered task, Fix routin
       return bad;
     });
     check('every suggested lever improves its spec and is drawn, in all three topologies', lever.length === 0, lever.join('; '));
+    const strip = () => page.evaluate(() => { const c = [...ui('icCustom').querySelectorAll('[data-sch-spec]')], m = ui('icCustom').querySelector('[data-sch-more]');
+      return { shown: c.filter(x => x.checkVisibility()).length, open: c.filter(x => x.dataset.status !== 'pass').every(x => x.checkVisibility()), all: c.length, label: m.innerText }; });
+    const folded = await strip(); await page.click('#icCustom [data-sch-more]'); const opened = await strip();
+    check('the schematic shows the specs that fail or are close, and one button opens the rest', folded.open && folded.shown < folded.all && folded.label === 'Show ' + (folded.all - folded.shown) + ' more that pass' &&
+      opened.shown === opened.all && opened.label === 'Show less', JSON.stringify([folded, opened]));
     await page.click('#icCustom [data-sch-spec="5"]');
     check('selecting another spec moves the outline', await page.evaluate(() => {
       const c = icCheckAll(icState).checks.filter(c => c.key)[5];
@@ -9916,6 +9921,7 @@ suite('IC schematic inspector: shared selection, honest estimates, live sizing',
       await page.locator('#icCustom [data-sch-row]').filter({ hasText: new RegExp('^' + name) }).first().press('Enter');
       check(name + ' is editable from the keyboard', (await insp()).startsWith(name) && await page.locator('#icInspector [data-linked]').count() === 1);
     }
+    if (await page.locator('#icCustom [data-sch-more][aria-expanded=false]').count()) await page.click('#icCustom [data-sch-more]');
     await page.click('#icCustom [data-sch-spec="0"]');
     check('choosing a spec inspects its limiting part', await page.evaluate(() =>
       ui('icInspector').textContent.startsWith(icLimitingPart(icState, icCheckAll(icState).checks.filter(c => c.key)[0]).parts[0])));
@@ -10003,7 +10009,7 @@ suite('chip design flow: start screen, stages, specs, evidence, history', async 
     await page.evaluate(() => icGoto('schematics'));
     await page.locator('#icCustom [data-sch-row]').nth(1).press('Enter');
     await page.click('[data-ic-stage="Verify"]');
-    check('every working stage shows the spec strip and the panel', await page.locator('[data-ic-spec]').count() === 9 && await page.isVisible('#icDock [data-ic-dock="history"]'));
+    check('every working stage shows the spec strip and the panel', await page.locator('[data-ic-spec]').count() === 11 && await page.isVisible('#icDock [data-ic-dock="history"]'));
     await page.click('[data-ic-stage="Design"]');
     check('the selected device survives a stage change', (await page.innerText('#icInspector')).startsWith('M2'));
     await page.evaluate(() => icGoto('ota'));
@@ -10325,9 +10331,21 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
       const keep = [icState, icTask], s = icSkyOtaPreset();
       icState = s; icGoto('dashboard');
       const { checks, otaCorners } = icCheckAll(s), margins = icOtaMargins(s, otaCorners), cards = [...document.querySelectorAll('.ic-margin-cards>div')];
-      const ok = cards.length === 7 && cards.every((c, i) => c.querySelector('.pb-status').classList.contains(checks.find(x => x.key === margins[i].key).status));
+      const ok = cards.length === 9 && cards.every((c, i) => c.querySelector('.pb-status').classList.contains(checks.find(x => x.key === margins[i].key).status));
       icState = keep[0]; icGoto(keep[1]);
       return ok;
+    }));
+    check('supply and common-mode rejection are estimated with mismatch, can be asked for, and only at low frequency', await page.evaluate(() => {
+      const s = icSkyOtaPreset(), ev = o => icEvaluateOta({ ...s, ota: { ...s.ota, ...o } }), ask = t => { const r = icParseSpecPrompt(t, s); return [r.state.ota.targetGain, r.state.ota.targetPsrr, r.state.ota.targetCmrr, r.unread.length].join(); };
+      const big = ev({ topo: 'folded', w1: s.ota.w1 * 4, w2: s.ota.w2 * 4 }), small = ev({ topo: 'folded' });
+      const got = [ask('OTA 60 dB 70 dB PSRR 80 dB CMRR'), ask('OTA 60 dB, PSRR 70 dB, CMRR above 80 dB'), ask('70 dB PSRR 61 dB gain OTA'), ask('OTA 61 dB 80 dB PSRR at 1 MHz 75 dB CMRR')].join(' ');
+      return ['miller', 'folded', 'telescopic'].every(topo => { const e = ev({ topo }); return e.psrrDb > 30 && e.psrrDb < e.psrrNomDb && e.cmrrDb > 30 && e.cmrrDb < e.cmrrNomDb; }) &&
+        big.cmrrNomDb - big.cmrrDb < small.cmrrNomDb - small.cmrrDb + 12 && got === '60,70,80,0 60,70,80,0 61,70,40,0 61,40,75,1' || [got, small.cmrrDb, big.cmrrDb];
+    }));
+    check('a corner sweep reads rejection, and one without it still counts', await page.evaluate(() => {
+      const s = icSkyOtaPreset(), rows = icParsePvt('dc_gain = 70\nugf = 4e7\nphase_ugf = -110\npower_uw = 300\nswing_low = 0.2\nswing_high = 1.4\ncm_mid = 0.1\ncm_low = 0.7\ncm_high = 1.2\nrej_diff = 1000\nrej_vdd = 1\nrej_cm = 0.1\nPVT TT VDD=1.8 TEMP=25\n');
+      const without = icCornerList(s).map(c => ({ corner: c.name, vdd: c.vdd, temp: c.temp, gain: 70, ugf: 40, pm: 60, power: 300, swing: 1, cm: 0.5 }));
+      return Math.abs(rows[0].psrr - 60) < 1e-6 && Math.abs(rows[0].cmrr - 80) < 1e-6 && icPvtCoverage(s, without).completed === without.length;
     }));
     check('input range is estimated, measured outward from mid-supply, and can be asked for in the spec line', await page.evaluate(() => {
       const s = icSkyOtaPreset(), ev = topo => icEvaluateOta({ ...s, ota: { ...s.ota, topo } }), e = ev('miller'), f = ev('folded'), vdd = s.values.vdd;
@@ -10397,7 +10415,7 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
     check('table headers keep the case of their units', await page.evaluate(() => {
       icGoto('results');
       const th = [...document.querySelectorAll('#icPvtBox th')].at(-1);
-      return [...document.querySelectorAll('#icPvtBox th')].some(x => x.innerText === 'Power (µW)') && th.innerText === 'Input range (V)' && getComputedStyle(th).textTransform === 'none';
+      return [...document.querySelectorAll('#icPvtBox th')].some(x => x.innerText === 'Power (µW)') && th.innerText === 'CMRR without mismatch (dB)' && getComputedStyle(th).textTransform === 'none';
     }));
     check('one bad corner of phase margin or power keeps Verify open', (await open()).Verify === 'pvt-pmDeg,pvt-powerUw', (await open()).Verify);
     await run({ pvt: 45, ugf: 20 });
@@ -10500,8 +10518,8 @@ suite('branch review regressions: restore, process import, Pareto, status bar, e
         ['SKY130 Miller OTA 65 dB 40 MHz 60 deg 3 pF 350 uW -40 to 125 C', rest(65, 40, 60, 350, 3, '', '-40,125')],
         ['OTA 61 dB \u221220 to 85\u00b0C', rest(61, o.targetGbw, o.targetPm, o.targetPower, o.cl, '', '-20,85')],
         ['OTA 61 dB, 70 deg phase margin and 3 pF', rest(61, o.targetGbw, 70, o.targetPower, 3, '')],
-        ['80 dB PSRR, 61 dB gain', rest(61, o.targetGbw, o.targetPm, o.targetPower, o.cl, '80 dB PSRR')],
-        ['OTA 61 dB PSRR 80 dB 45 MHz', rest(61, 45, o.targetPm, o.targetPower, o.cl, 'PSRR 80 dB')],
+        ['80 dB PSRR at 1 MHz, 61 dB gain', rest(61, o.targetGbw, o.targetPm, o.targetPower, o.cl, '80 dB PSRR at 1 MHz')],
+        ['OTA 61 dB PSRR 80 dB at 10 kHz 45 MHz', rest(61, 45, o.targetPm, o.targetPower, o.cl, 'PSRR 80 dB at 10 kHz')],
         ['OTA 61 dB, slew rate 20 V/us, less than half a milliwatt', rest(61, o.targetGbw, o.targetPm, o.targetPower, o.cl, 'slew rate 20 V/us;than half a mW')],
         ['low-noise OTA 61 dB 1 GHz', rest(61, o.targetGbw, o.targetPm, o.targetPower, o.cl, '1 GHz;low-noise')],
         ['Miller or folded OTA 61 dB', rest(61, o.targetGbw, o.targetPm, o.targetPower, o.cl, 'Miller')],
@@ -10511,14 +10529,14 @@ suite('branch review regressions: restore, process import, Pareto, status bar, e
     });
     await run('the spec box says what it did not understand', () => {
       icNewBlock('ota'); icGoto('dashboard');
-      ui('icNlSpec').value = 'SKY130 Miller OTA 60 dB 40 MHz 80 dB PSRR'; ui('icNlApply').click();
+      ui('icNlSpec').value = 'SKY130 Miller OTA 60 dB 40 MHz 80 dB PSRR at 1 MHz'; ui('icNlApply').click();
       const box = ui('icNlStatus');
-      return /Not understood, so not checked: 80 dB PSRR\./.test(box.innerText) && /Applied: Node: SKY130/.test(box.innerText) && box.checkVisibility() && icState.ota.targetGain === 60 || [box.innerHTML, icState.ota.targetGain];
+      return /Not understood, so not checked: 80 dB PSRR at 1 MHz\./.test(box.innerText) && /Applied: Node: SKY130/.test(box.innerText) && box.checkVisibility() && icState.ota.targetGain === 60 || [box.innerHTML, icState.ota.targetGain];
     });
     await run('the spec box asks which of two values was meant, apart from what it did not understand', () => {
-      ui('icNlSpec').value = 'SKY130 Miller or folded OTA 60 dB 40 MHz 2 pF 80 dB PSRR'; ui('icNlApply').click();
+      ui('icNlSpec').value = 'SKY130 Miller or folded OTA 60 dB 40 MHz 2 pF 80 dB PSRR at 1 MHz'; ui('icNlApply').click();
       const t = ui('icNlStatus').innerText;
-      return /Given twice, so check which you meant: topology Folded-Cascode \(used\) or Miller\./.test(t) && /Not understood, so not checked: 80 dB PSRR\./.test(t) || t;
+      return /Given twice, so check which you meant: topology Folded-Cascode \(used\) or Miller\./.test(t) && /Not understood, so not checked: 80 dB PSRR at 1 MHz\./.test(t) || t;
     });
     await run('a power limit is read in any case, and M still means mega', () => {
       const got = ['400 UW', '400 uW', '0.4 mW', '400000 NW', '1 MW'].map(icSpecPowerUw);

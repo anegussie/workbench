@@ -1038,6 +1038,8 @@ body:has(#cpu-view:not([style*="display: none"]) .dg-studio){overflow:hidden}
 .sch-spec{display:flex;flex-direction:column;align-items:flex-start;gap:3px;padding:8px 7px;text-align:left;white-space:normal;background:var(--bg);border:var(--edge);border-radius:8px;font-variant-numeric:tabular-nums}
 .sch-spec :is(small,span){color:var(--muted);font-size:11.5px;line-height:1.35}
 .sch-spec small{min-height:2.7em}
+.sch-spec[hidden]{display:none}
+.sch-spec.sch-more{align-items:center;justify-content:center;color:var(--muted);font-size:12px;text-align:center}
 .sch-spec strong{color:var(--text);font-size:15px}
 @media(min-width:1331px) and (max-width:1560px){.sch-spec strong{font-size:13.5px}.sch-spec{padding-inline:6px}}
 .sch-spec .pb-badge{margin:auto -4px 0;padding:2px 5px;gap:3px;font-size:10.5px}
@@ -10323,7 +10325,7 @@ function icDefaultEkv(){ return {n:1.35,ecrit:6.0,avt:4.0,abeta:1.5,gamma:0.67,k
 function icDefaultCorners(){ return {active:'TT',vddTol:10,tMin:-40,tMax:125,dvth:0.06,muScale:0.15,trials:200,seed:4242,goal:95,variation:'both',ageVth:0,ageMu:0}; }
 // Designs saved before these fields were stored were judged against 100 µVrms and without layout, so they keep both.
 function icSavedOta(s){ return {...icDefaultOta(),targetNoise:100,parasitics:false,...s.ota}; }
-function icDefaultOta(){ return {topo:'miller',itail:100,i2:120,w1:20,l1:0.5,w2:40,l2:0.5,cl:2.0,cc:0.8,rz:1.2,targetGbw:40,targetPm:60,targetGain:60,targetPower:500,targetOffset:5,targetNoise:150,targetHead:0.05,targetSwing:0.5,targetCm:0.2,parasitics:true}; }
+function icDefaultOta(){ return {topo:'miller',itail:100,i2:120,w1:20,l1:0.5,w2:40,l2:0.5,cl:2.0,cc:0.8,rz:1.2,targetGbw:40,targetPm:60,targetGain:60,targetPower:500,targetOffset:5,targetNoise:150,targetHead:0.05,targetSwing:0.5,targetCm:0.2,targetPsrr:40,targetCmrr:40,parasitics:true}; }
 function icDefaultEm(){ return {jmax:[1.0,1.0,1.5,1.5,3.0],ccFactor:0.15,miller:1.5,repR:250,repCin:8,ocvPct:5}; }
 function icDefaultLdo(){ return {vin:1.8,vout:1.2,iload:50,iq:40,cout:2.2,esr:150,rpass:2.0,eaGainDb:55,eaPoleKhz:200,vbe0:680,vbeTc:-2.0,nRatio:8,r2r1:11.1,eaVosMv:1.5}; }
 function icDefaultPll(){ return {fref:25,ndiv:80,icp:100,kvco:120,fbw:500,pmTgt:55,vcoPn:-115,bits:12,csamp:2.0,ron:150,tsampNs:15,capMatchPct:0.1}; }
@@ -10353,7 +10355,8 @@ const icOtaLimits = {
   gainDb:['OTA open-loop gain','dB',1,'targetGain'], gbwMhz:['OTA unity-gain BW','MHz',1,'targetGbw'], pmDeg:['OTA phase margin','°',1,'targetPm'],
   sigVos3Mv:['Input-referred offset (3σ)','mV',-1,'targetOffset'], noiseUv:['Integrated noise (RMS)','µVrms',-1,'targetNoise'],
   powerUw:['Quiescent power','µW',-1,'targetPower'], headMargin:['Saturation headroom','V',1,'targetHead'], swingV:['Output swing','V',1,'targetSwing'],
-  cmV:['Input common-mode range','V',1,'targetCm']
+  cmV:['Input common-mode range','V',1,'targetCm'],
+  psrrDb:['Supply rejection (PSRR, 3σ)','dB',1,'targetPsrr'], cmrrDb:['Common-mode rejection (CMRR, 3σ)','dB',1,'targetCmrr']
 };
 function icBlockKind(s){ return Object.hasOwn(icBlocks,s.block) ? s.block : 'ota'; }
 function icLimits(s,kind=icBlockKind(s)){
@@ -10375,8 +10378,8 @@ function icDefaults(){
 // gamma and kf NMOS thermal and flicker noise, ef flicker slope (NMOS, PMOS), pNoise PMOS gamma and kf relative to NMOS, pAvt the same for avt,
 // lamExp and lamFloor how lambda falls with length (icLambdaAt), cov gate overlap fF/µm, edge the output-resistance loss near saturation (V).
 const icNodePresets = {
-  sky130:{name:'SKY130 (130 nm · 1.8 V)',vdd:1.8,vtn:0.59,vtp:0.94,kn:324,kp:62,lambda:0.2,l:0.5,ecrit:4.5,jmax:1.0,n:1.65,exponent:0.9,dvth:0.035,tcv:[0.0005,0.0017],body:0.2,gamma:1.9,kf:2,ef:[0.84,1],pNoise:[0.5,0.55],cj:[0.32,0.26],avt:8.8,abeta:0.1,pAvt:1.1},
-  gf180:{name:'GF180MCU (180 nm · 3.3 V)',vdd:3.3,vtn:0.63,vtp:0.70,kn:134,kp:32,lambda:0.085,l:0.5,ecrit:5.0,jmax:1.2,n:1.65,exponent:1.2,dvth:0.12,tcv:[0.001,0.0013],body:0.35,cox:4.3,avt:8.6,abeta:0.7,gamma:0.76,kf:1.1,ef:[0.95,1.12],pNoise:[1,1.1],cj:[0.48,0.47],pAvt:0.93},
+  sky130:{near:0.27,name:'SKY130 (130 nm · 1.8 V)',vdd:1.8,vtn:0.59,vtp:0.94,kn:324,kp:62,lambda:0.2,l:0.5,ecrit:4.5,jmax:1.0,n:1.65,exponent:0.9,dvth:0.035,tcv:[0.0005,0.0017],body:0.2,gamma:1.9,kf:2,ef:[0.84,1],pNoise:[0.5,0.55],cj:[0.32,0.26],avt:8.8,abeta:0.1,pAvt:1.1},
+  gf180:{near:0.27,name:'GF180MCU (180 nm · 3.3 V)',vdd:3.3,vtn:0.63,vtp:0.70,kn:134,kp:32,lambda:0.085,l:0.5,ecrit:5.0,jmax:1.2,n:1.65,exponent:1.2,dvth:0.12,tcv:[0.001,0.0013],body:0.35,cox:4.3,avt:8.6,abeta:0.7,gamma:0.76,kf:1.1,ef:[0.95,1.12],pNoise:[1,1.1],cj:[0.48,0.47],pAvt:0.93},
   n65:{name:'65 nm LP (1.2 V · PTM fit)',vdd:1.2,vtn:0.413,vtp:0.352,kn:526,kp:53,lambda:0.304,l:0.12,ecrit:3.2,jmax:0.8,n:1.7,exponent:2.15,tcv:[-0.0002,0],lamExp:2.1,lamFloor:0.029,cox:20,cov:0.4,edge:0.15},
   n28:{name:'28 nm Bulk (0.9 V · low-Vt PTM fit)',vdd:0.9,vtn:0.31,vtp:0.302,kn:615,kp:142,lambda:0.502,l:0.06,ecrit:2.5,jmax:0.6,n:1.66,exponent:1.05,tcv:[-0.0005,-0.00035],lamExp:2.3,lamFloor:0.032,cox:30,cov:0.4,edge:0.15}
 };
@@ -10778,7 +10781,93 @@ function icEvaluateOta(s){
   // The channel charge terms hold up to crossover only; far above it they would add bandwidth that is not there.
   const noise = () => icOtaNoise(s,gbp,poles,pairs,stage2);
   const [headMargin,headAt] = icOtaHeadroom(s), [swingLo,swingHi] = icOtaSwing(s), [cmLo,cmHi] = icOtaInputRange(s);
-  return {av0,gainDb,gbwMhz,fp1Khz,...poles,pmDeg,srVus,powerUw,gm1,ro1,routK,sigVos3Mv:3*sigVosMv,get noiseUv(){ return noise(); },headMargin,headAt,swingLo,swingHi,swingV:swingHi-swingLo,cmLo,cmHi,cmV:Math.max(0,cmHi-cmLo)}; // noise is integrated only when read
+  let rej; const rejection = k => (rej ||= icOtaRejection(s))[k];
+  return {av0,gainDb,gbwMhz,fp1Khz,...poles,pmDeg,srVus,powerUw,gm1,ro1,routK,sigVos3Mv:3*sigVosMv,get noiseUv(){ return noise(); },headMargin,headAt,swingLo,swingHi,swingV:swingHi-swingLo,cmLo,cmHi,cmV:Math.max(0,cmHi-cmLo),
+    get psrrDb(){ return rejection('psrrDb'); },get cmrrDb(){ return rejection('cmrrDb'); },get psrrNomDb(){ return rejection('psrrNomDb'); },get cmrrNomDb(){ return rejection('cmrrNomDb'); }}; // noise and rejection are worked out only when read
+}
+// Low-frequency supply and common-mode rejection, from the small-signal network of the drawn circuit and its bias
+// branches: differential gain over the gain from the supply, or from both inputs together. A perfectly matched
+// amplifier rejects more than any real one, so psrrDb and cmrrDb add 3 sigma of random mismatch to the built-in
+// error; the Nom values leave it out, as a simulation of matched transistors does.
+function icOtaRejection(s){
+  const o = s.ota, p = s.values, ek = s.ekv, K = 273.15+p.temp, nvt = ek.n*KB*K/QE, scale = (K/298.15)**(-p.exponent), half = o.itail/2, pre = icNodePresets[s.node]||{};
+  const weak = s.deviceModel!=='sq', body = weak ? pre.body||0 : 0, miller = o.topo==='miller', fold = o.topo==='folded', edge = pre.near??pre.edge, devs = [];
+  // Near saturation a transistor keeps only part of its output resistance, and how much depends on its VDS. The node
+  // voltages here give each device its VDS beyond saturation.
+  const at = (type,id) => icOtaBias(s,type,id,type==='n'?1:2), lift = (type,id) => icOtaLift(s,type,id,type==='n'?1:2), input = at('n',half), sat = input.sat, tail = (p.vdd/2-input.gs)/(1+(pre.body||0)), top = o.i2+half;
+  // Devices take currents in µA and conductances in µS. bias: a device the two halves share.
+  const add = (type,d,g,src,id,w,l,bias,room) => {
+    const ov = Math.sqrt(2*id*l/((type==='n'?p.kn:p.kp)*scale*w)), lut = s.deviceModel==='lut' && typeof icLutDevice==='function' ? icLutDevice(s,type,id,w,l) : null;
+    const keep = edge ? Math.max(0.02,-Math.expm1(-Math.max(0,room)/edge)) : 1, gds = (lut?1000/lut.ro:icLambdaAt(s,l)*id)/keep;
+    devs.push({type,d,g,s:src,id:type==='n'?id:-id,gm:lut?lut.gm:weak?id/Math.hypot(nvt,ov/2):2*id/ov,gds,bend:edge?(1-keep)/keep/edge*id/gds:0,w,l,bias,wi:weak?nvt*nvt/(nvt*nvt+ov*ov/4):0});
+  };
+  const n = (d,g,src,id,room=9,bias=0) => add('n',d,g,src,id,o.w1,o.l1,bias,room), pp = (d,g,src,id,room=9,bias=0) => add('p',d,g,src,id,o.w2,o.l2,bias,room);
+  const own = miller||fold ? o.itail : half; // current of the tail's replica
+  add('n','nb0','cm','ntr',own,own/half*o.w1,o.l1,1,9); add('n','ntr','nb0','0',own,2*o.w1,o.l1,1,tail-sat); add('n','ntail','nb0','0',o.itail,2*o.w1,o.l1,1,tail-sat);
+  if(miller){
+    const load = icOtaBias(s,'p',half,1), x = p.vdd-load.gs-tail-sat;
+    n('d1','inp','ntail',half,x); n('d2','inn','ntail',half,x);
+    add('p','d1','d1','vdd',half,o.w1,o.l1,0,load.gs-load.sat); add('p','d2','d1','vdd',half,o.w1,o.l1,0,load.gs-load.sat);
+    pp('out','d2','vdd',o.i2,9,1); add('n','out','0','0',o.i2,icOtaSinkWidth(o),o.l2,1,9);
+  } else if(fold){
+    const up = lift('p',top), low = lift('n',o.i2), d1 = at('n',o.i2).gs, x = p.vdd-up-tail-sat, src = up-at('p',top).sat, casc = p.vdd-up-d1-at('p',o.i2).sat, bot = low-at('n',o.i2).sat, nc = d1-low-at('n',o.i2).sat;
+    pp('vbc','vbc','vdd',o.i2,9,1); pp('nb1','vbp','vdd',top,src,1); pp('vbp','vbc','nb1',o.i2,9,1);
+    n('fn1','inp','ntail',half,x); n('fn2','inn','ntail',half,x); pp('fn1','vbp','vdd',top,src); pp('fn2','vbp','vdd',top,src);
+    pp('d1','vbc','fn1',o.i2,casc); pp('out','vbc','fn2',o.i2,casc); n('mn1','d1','0',o.i2,bot); n('mn2','d1','0',o.i2,bot); n('d1','0','mn1',o.i2,nc); n('out','0','mn2',o.i2,nc);
+  } else {
+    const low = lift('n',half), up = lift('p',half), load = at('p',half), x = p.vdd-load.gs-tail-low-sat, pc = load.gs-up-load.sat;
+    pp('vbp','vbp','vdd',half,9,1); n('vbn','vbn','ntr',half,9,1);
+    n('s1','inp','ntail',half,low-sat); n('s2','inn','ntail',half,low-sat); n('d1','vbn','s1',half,x); n('out','vbn','s2',half,x);
+    pp('d1','vbp','p1',half,pc); pp('out','vbp','p2',half,pc); pp('p1','d1','vdd',half,up-load.sat); pp('p2','d1','vdd',half,up-load.sat);
+  }
+  // Nodes 0 to N-1 are solved. The rest are driven: a half-signal on each input, the supply, or every input together.
+  const ix = {}; let N = 0;
+  for(const d of devs) if(!(d.d in ix)) ix[d.d] = N++;
+  const [zero,vdd,inp,inn,cm] = [N,N+1,N+2,N+3,N+4]; Object.assign(ix,{0:zero,vdd,inp,inn,cm});
+  const drive = [[inp,0.5],[inn,-0.5]], size = N+5, A = Array.from({length:N},(_,i)=>{ const r = new Float64Array(2*N); r[N+i] = 1; return r; }), B = [0,1,2].map(()=>new Float64Array(N));
+  const ex = [drive,[[vdd,1]],[[inp,1],[inn,1],[cm,1]]].map(list=>{ const v = new Float64Array(size); for(const [i,x] of list) v[i] = x; return v; });
+  for(const d of devs){
+    Object.assign(d,{D:ix[d.d],G:ix[d.g],S:ix[d.s],B:d.type==='n'?zero:vdd});
+    const at = [[d.G,d.gm],[d.D,d.gds],[d.B,body*d.gm],[d.S,-d.gm-d.gds-body*d.gm]];
+    for(const [r,sign] of [[d.D,1],[d.S,-1]]) if(r<N) for(const [c,g] of at){ if(c<N) A[r][c] += sign*g; else for(let k=0;k<3;k++) B[k][r] -= sign*g*ex[k][c]; }
+  }
+  for(let i=0;i<N;i++){
+    let q = i; for(let j=i+1;j<N;j++) if(Math.abs(A[j][i])>Math.abs(A[q][i])) q = j;
+    [A[i],A[q]] = [A[q],A[i]]; const r = A[i], f = 1/r[i]; for(let k=0;k<2*N;k++) r[k] *= f;
+    for(let j=0;j<N;j++) if(j!==i&&A[j][i]){ const row = A[j], m = row[i]; for(let k=i;k<2*N;k++) row[k] -= m*r[k]; }
+  }
+  // The response of every node to the three drives.
+  const v = B.map((b,k)=>{ const x = ex[k].slice(); for(let i=0;i<N;i++) for(let j=0;j<N;j++) x[i] += A[i][N+j]*b[j]; return x; }), out = ix.out, hold = miller?ix.d2:out, gain = v[0][out];
+  // A bias shift y changes gm and gds of each device, which turns part of a supply or common-mode signal into output.
+  // P and Q are the output that a doubled gm or gds would add, for each of the two signals.
+  const live = devs.filter(d=>!(miller&&d.D===out));
+  for(const d of live){
+    const into = (d.S<N?A[out][N+d.S]:0)-(d.D<N?A[out][N+d.D]:0), part = k => { const x = v[k]; return [into*d.gm*(x[d.G]-x[d.S]+body*(x[d.B]-x[d.S])),into*d.gds*(x[d.D]-x[d.S])]; };
+    [d.P,d.Q] = part(1); [d.P2,d.Q2] = part(2); d.mix = (1+d.wi)/2;
+  }
+  const change = y => {
+    let sup = 0, com = 0;
+    for(const d of live){
+      const a = d.gm*(y[d.G]-y[d.S]-body*y[d.S])/d.id, b = d.gds*(y[d.D]-y[d.S])/d.id, g = a*d.mix+b, q = a-d.bend*b;
+      sup += g*d.P+q*d.Q; com += g*d.P2+q*d.Q2;
+    }
+    return [sup,com];
+  };
+  // Built in: the mirrored side rests at a gate voltage, the other where the next stage or mid-supply puts it.
+  const gs = (type,id,g) => icOtaBias(s,type,id,g).gs;
+  const rest = (miller ? gs('p',half,1)-gs('p',o.i2,2) : p.vdd/2-(fold ? gs('n',o.i2,1) : p.vdd-gs('p',half,2)))/v[0][hold];
+  const sys = change(v[0].map(x=>x*rest)), spread = [0,0];
+  // Random: each matched transistor in turn, its error corrected at the input by the loop.
+  for(const d of devs){
+    if(d.bias) continue;
+    const y = new Float64Array(size); for(let i=0;i<N;i++) y[i] = d.id*((d.S<N?A[i][N+d.S]:0)-(d.D<N?A[i][N+d.D]:0));
+    const fix = -y[hold]/v[0][hold]; for(let i=0;i<size;i++) y[i] += fix*v[0][i];
+    const all = change(y), sv = d.gm/Math.abs(d.id)*ek.avt*1e-3*(d.type==='p'?pre.pAvt||1:1), sb = ek.abeta/100;
+    // A threshold error acts like a gate voltage; a size error scales both conductances.
+    [[d.P,d.Q],[d.P2,d.Q2]].forEach(([P,Q],k)=>{ spread[k] += (((all[k]+d.mix*P+Q)*sv)**2+((all[k]+P+Q)*sb)**2)/(2*d.w*d.l); });
+  }
+  const db = x => { const y = 20*Math.log10(Math.abs(gain)/Math.max(1e-12,x)); return Number.isFinite(y) ? y : 0; }, err = [0,1].map(k=>Math.abs(v[k+1][out]+sys[k])), rnd = spread.map(x=>3*Math.sqrt(x));
+  return {psrrDb:db(err[0]+rnd[0]),cmrrDb:db(err[1]+rnd[1]),psrrNomDb:db(err[0]),cmrrNomDb:db(err[1])};
 }
 function icEvaluateNoiseMismatch(s){
   const p = s.values, ek = s.ekv;
@@ -10870,6 +10959,11 @@ function icCheckAll(s){
     worstCm.r.cmV<o.targetCm?'fail':worstCm.r.cmV<o.targetCm*1.1?'warn':'pass','corners',
     (worstCm.r.cmV>0?'Inputs can sit from '+icFmt(worstCm.r.cmLo)+' to '+icFmt(worstCm.r.cmHi)+' V. ':'No input voltage keeps every device saturated. ')+
       (o.topo==='folded'?'Widen devices or lower currents':'Widen devices, lower currents or switch to folded cascode'),spec('cmV',worstCm,o.targetCm,'V'));
+  for(const [key,source] of [['psrrDb','supply'],['cmrrDb','common-mode']]){
+    const worst = otaCorners.reduce((a,b)=>b.r[key]<a.r[key]?b:a), [name,,,target] = icOtaLimits[key], limit = o[target], nom = worst.r[key.replace('Db','NomDb')];
+    mk(name,icCondition(worst.c),icFmt(worst.r[key])+' dB','≥ '+limit+' dB',worst.r[key]<limit?'fail':worst.r[key]<limit+3?'warn':'pass','ota',
+      'At low frequency. Perfectly matched transistors would give '+icFmt(nom)+' dB. '+(nom-worst.r[key]>6?'Widen or lengthen the matched pairs':'Lengthen the channels for more gain against '+source+' signals'),spec(key,worst,limit,'dB'));
+  }
   }
   mk('Interconnect EM (M'+s.layer+')',s.values.temp+'°C',icFmt(emEv.jDc)+' mA/µm','≤ '+icFmt(emEv.jLim)+' mA/µm',
     emEv.jDc>emEv.jLim?'fail':emEv.jDc>emEv.jLim*0.85?'warn':'pass','em','Widen M'+s.layer+' to ≥ '+icFmt(emEv.minWidthEm)+' µm or move up a metal layer');
@@ -12582,14 +12676,36 @@ function schLab(box,modelKey,back){
 
 // Spec strip above a schematic. Selecting a card shows where that spec lives in the circuit.
 function schSpecStrip(specs){
-  // Nine cards fit one row; longer lists split into two even rows. Three digits are enough to read at a glance.
+  // Nine cards fit one row. A longer list shows what fails or is close, and one button opens the rest. Three digits
+  // are enough to read at a glance.
   const short=text=>text.replace(/^-?\d+\.\d+(?![\d.e])/,n=>icFmt(+(+n).toPrecision(3)));
-  const cols=specs.length>9?Math.ceil(specs.length/2):Math.max(4,specs.length);
-  return '<div class="sch-specs" style="--cols:'+cols+'" role="group" aria-label="Spec margins">'+specs.map((c,i)=>
-    '<button type="button" class="sch-spec" data-sch-spec="'+i+'" data-status="'+c.status+'" aria-pressed="false">'+
+  const fold=specs.length>9, shut=c=>fold&&!schAllSpecs&&c.status==='pass', left=specs.filter(shut).length;
+  return '<div class="sch-specs" style="--cols:'+schSpecCols(specs.length-left+fold)+'" role="group" aria-label="Spec margins">'+specs.map((c,i)=>
+    '<button type="button" class="sch-spec" data-sch-spec="'+i+'" data-status="'+c.status+'" aria-pressed="false"'+(shut(c)?' hidden':'')+'>'+
     '<small>'+esc(c.name)+'</small><strong title="'+esc(c.calc)+'">'+esc(short(c.calc))+'</strong><span>'+esc(c.target)+'</span>'+
     (c.margin==null?'':'<span title="Margin to the limit">Δ '+schMargin(c)+'</span>')+(c.sim?'<span>Sim '+c.sim.scope+' '+icFmt(c.sim.value)+(c.unit==='°'?'':' ')+esc(c.unit)+'</span>':'')+schBadge(c)+'</button>').join('')+
+    (fold?'<button type="button" class="sch-spec sch-more" data-sch-more aria-expanded="'+schAllSpecs+'">'+schMoreLabel(left)+'</button>':'')+
     '</div><p class="sch-limit-note" data-sch-note role="status"></p>';
+}
+let schAllSpecs=false;
+function schSpecCols(n){ return n>9?Math.ceil(n/2):Math.max(4,n); }
+function schMoreLabel(left){ return left?'Show '+left+' more that pass':'Show less'; }
+// Fits the row to the cards on show.
+function schFitSpecs(row){
+  const more=row.querySelector('[data-sch-more]'); if(!more) return;
+  row.style.setProperty('--cols',schSpecCols(row.querySelectorAll('.sch-spec:not([hidden])').length));
+  more.innerHTML=schMoreLabel(row.querySelectorAll('.sch-spec[hidden]').length);
+}
+// Marks the spec the note below explains. It is never left hidden.
+function schPressSpec(box,specs,check){
+  for(const b of box.querySelectorAll('[data-sch-spec]')){ const on=specs[+b.dataset.schSpec]===check; b.setAttribute('aria-pressed',String(on)); if(on) b.hidden=false; }
+  schFitSpecs(box.querySelector('.sch-specs'));
+}
+function schToggleSpecs(more){
+  const row=more.parentNode, hidden=row.querySelectorAll('.sch-spec[hidden]').length;
+  schAllSpecs=hidden>0; more.setAttribute('aria-expanded',String(schAllSpecs));
+  row.querySelectorAll('[data-sch-spec]').forEach(b=>{ b.hidden=!schAllSpecs&&b.dataset.status==='pass'&&b.getAttribute('aria-pressed')!=='true'; });
+  schFitSpecs(row);
 }
 function schMargin(c){
   const m=+c.margin.toPrecision(3);
@@ -12663,6 +12779,7 @@ function schRenderStage(opts){
 }
 
 function schBindCanvas(box, fileBase, onThemeToggle,lab=false,selectionView=fileBase,onSelect){
+  const more=box.querySelector('[data-sch-more]'); if(more) more.onclick=()=>schToggleSpecs(more);
   schFull(box);
   if(!lab)box.querySelector('[data-sch-lab]').onclick=()=>schLab(box,schDefaultModel(fileBase),onThemeToggle);
   const stage = box.querySelector('[data-sch-stage]');
@@ -13062,7 +13179,7 @@ function renderIcSchematics(box,s){
     const focus = check => {
       limit = icShowLimit(box,shown,check);
       if(shown!==s) box.querySelector('[data-sch-note]').append(' Preview only: the saved design is '+(kind==='ota'?'the '+({miller:'Miller',folded:'folded-cascode',telescopic:'telescopic'}[s.ota.topo])+' topology.':'a different block ('+icBlocks[kind].label+').'));
-      box.querySelectorAll('[data-sch-spec]').forEach(b=>b.setAttribute('aria-pressed',String(specs[+b.dataset.schSpec]===check)));
+      schPressSpec(box,specs,check);
     };
     box.querySelectorAll('[data-sch-spec]').forEach(b=>b.onclick=()=>{ const c=specs[+b.dataset.schSpec]; box.dataset.spec=c.key; focus(c); select(limit?.parts[0]||'M1'); });
     focus(icFocusCheck(specs,box.dataset.spec));
@@ -13074,7 +13191,7 @@ function renderIcSchematics(box,s){
     const open = specs.find(c=>c.key===icSpecPick)||specs.find(c=>c.status==='fail')||specs.find(c=>c.status==='warn');
     const explain = c => {
       box.querySelector('[data-sch-note]').textContent = c ? c.name+(c.margin<0?' misses its limit by ':' has a margin of ')+icFmt(Math.abs(+c.margin.toPrecision(3)))+' '+c.unit+' at '+c.corner+'.'+(c.status==='pass'?'':' '+c.hint+'.') : 'Every estimated spec is met at its worst corner.';
-      box.querySelectorAll('[data-sch-spec]').forEach(b=>b.setAttribute('aria-pressed',String(specs[+b.dataset.schSpec]===c)));
+      schPressSpec(box,specs,c);
     };
     box.querySelectorAll('[data-sch-spec]').forEach(b=>b.onclick=()=>explain(specs[+b.dataset.schSpec]));
     explain(open);

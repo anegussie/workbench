@@ -120,7 +120,8 @@ function resizeFromSimulation(ctx, s, sims, aim = {}) {
   for (const [key, est, sim, guard, sign] of [
     ['targetGain', 'gainDb', 'gainDb', 0.5, 1], ['targetGbw', 'gbwMhz', 'gbwMhz', 0.02 * o.targetGbw, 1],
     ['targetPm', 'pmDeg', 'pmDeg', 1, 1], ['targetPower', 'powerUw', 'powerUw', 0.01 * o.targetPower, -1],
-    ['targetSwing', 'swingV', 'swingV', 0.02, 1], ['targetCm', 'cmV', 'cmV', 0.02, 1], ['targetHead', 'headMargin', 'minSatMv', 0.01, 1]]) {
+    ['targetSwing', 'swingV', 'swingV', 0.02, 1], ['targetCm', 'cmV', 'cmV', 0.02, 1],
+    ['targetPsrr', 'psrrDb', 'psrrDb', 0.5, 1], ['targetCmrr', 'cmrrDb', 'cmrrDb', 0.5, 1], ['targetHead', 'headMargin', 'minSatMv', 0.01, 1]]) {
     const scale = sim === 'minSatMv' ? 1e-3 : 1, limit = sim === 'minSatMv' ? 0 : o[key];
     const seen = sims.map(r => r[sim]).filter(Number.isFinite).map(x => sign * (limit - x * scale));
     const miss = Math.max(...seen);

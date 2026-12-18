@@ -6,6 +6,7 @@ Date: 2026-12-16. Branch: `schematic-first-workspaces` at `6e17796`, pushed to G
 - **Step 1:** done. The branch was merged into `main` in pull request 3, and the checks on `main` pass.
 - **Step 2:** done. New amplifiers count junction and wiring capacitance in the estimate, the simulation files and sign-off. The wiring figure comes from the extracted SKY130 pair in step 3.
 - **Step 3:** partly done. The SKY130 input pair is drawn, checked with Magic and Netgen, and simulated after extraction. The rest of the amplifier is not laid out.
+- **Step 4:** done at low frequency. PSRR and CMRR have limits, estimates with mismatch, and simulation checks. The spec row shows the limits that fail or are close, and one button opens the rest.
 - The notes below are as written on 2026-12-16.
 
 Merge this branch first, then make the amplifier results account for layout. The second step is the biggest gap between what the app says and what a real chip would do.

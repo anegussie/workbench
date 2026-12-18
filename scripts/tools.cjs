@@ -20,17 +20,17 @@ const bool = description => ({ type: 'boolean', description });
 const obj = (properties, required = []) => ({ type: 'object', properties, ...(required.length ? { required } : {}), additionalProperties: false });
 
 const OTA_UNITS = { itail: 'µA', i2: 'µA', w1: 'µm', l1: 'µm', w2: 'µm', l2: 'µm', cl: 'pF', cc: 'pF', rz: 'kΩ', targetGbw: 'MHz', targetPm: 'deg', targetGain: 'dB',
-  targetPower: 'µW', targetOffset: 'mV, 3 sigma', targetNoise: 'µVrms', targetHead: 'V, saturation headroom', targetSwing: 'V, output swing', targetCm: 'V, input common-mode range' };
+  targetPower: 'µW', targetOffset: 'mV, 3 sigma', targetNoise: 'µVrms', targetHead: 'V, saturation headroom', targetSwing: 'V, output swing', targetCm: 'V, input common-mode range', targetPsrr: 'dB, low-frequency supply rejection', targetCmrr: 'dB, low-frequency common-mode rejection' };
 const ota = { ...obj({ topo: str('Topology', ['miller', 'folded', 'telescopic']),
   ...Object.fromEntries(Object.entries(OTA_UNITS).map(([k, unit]) => [k, num(unit)])), parasitics: bool('Include estimated layout parasitics') }), description: 'Sizes and limits that override the spec' };
 const design = {
   node: str('Process: sky130, gf180, n65 or n28'),
-  spec: str('Amplifier requirements in words: process, topology, gain dB, bandwidth MHz, phase margin deg, load pF, power uW, offset mV, noise uVrms, output swing V, input range V, temperature range. Example: "SKY130 Folded OTA 60 dB 40 MHz 60 deg 2 pF 500 uW 8 mV offset 1 V swing 0.7 V input range"'),
+  spec: str('Amplifier requirements in words: process, topology, gain dB, bandwidth MHz, phase margin deg, load pF, power uW, offset mV, noise uVrms, output swing V, input range V, PSRR dB and CMRR dB (both at low frequency only), temperature range. Example: "SKY130 Folded OTA 60 dB 40 MHz 60 deg 2 pF 500 uW 8 mV offset 1 V swing 0.7 V input range"'),
   allowUnread: bool('Run even though part of the spec was not understood. Set it only after telling the user which requirements will not be checked.')
 };
 const ngspice = str('Path to ngspice when it is not on PATH');
 const maxIter = num('Most sizing rounds', 1);
-const SPECS = 'gain, bandwidth, phase margin, power, saturation headroom, output swing and input common-mode range';
+const SPECS = 'gain, bandwidth, phase margin, power, saturation headroom, output swing, input common-mode range, PSRR and CMRR';
 
 // The CPU core, as on the CPU dashboard. Values left out take the dashboard defaults (SKY130, RV32I, 5 stages, forwarding).
 // The GPU, as on the GPU page. Values left out take the preset's (default: the Edge GPU, 28 nm, 8 CUs, LPDDR5).
@@ -64,7 +64,7 @@ const core = {
 };
 
 const TOOLS = [
-  ['evaluate_ota', 'Estimate OTA gain, bandwidth, phase margin, slew rate, power, offset, noise, output swing and input common-mode range at the nominal corner.',
+  ['evaluate_ota', 'Estimate OTA gain, bandwidth, phase margin, slew rate, power, offset, noise, output swing, input common-mode range, PSRR and CMRR at the nominal corner.',
     obj({ ...design, ota }), a => runCommand('evaluate', a)],
   ['run_pvt_45', `Estimate ${SPECS} over 45 PVT corners (5 processes x 3 supplies x 3 temperatures). Returns worst-case margins and suggested fixes.`,
     obj({ ...design, ota }), a => runCommand('pvt', a)],

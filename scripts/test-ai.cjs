@@ -35,7 +35,7 @@ function check(name, cond, detail = '') {
   check('ic-cli evaluates SKY130 Miller OTA', ev.node === 'sky130' && ev.metrics.gainDb > 50 && ev.metrics.gbwMhz > 10);
 
   const pvt = runCommand('pvt', { spec: 'SKY130 Miller OTA 65 dB 40 MHz 60 deg 3 pF 350 uW' });
-  check('ic-cli runs 45-corner PVT and Sensitivity Fix Advisor', pvt.margins.length === 7 && pvt.margins.every(m => m.limit && m.target && m.worst && m.margin && m.corner && typeof m.meets === 'boolean') && pvt.fixes.length >= 1);
+  check('ic-cli runs 45-corner PVT and Sensitivity Fix Advisor', pvt.margins.length === 9 && pvt.margins.every(m => m.limit && m.target && m.worst && m.margin && m.corner && typeof m.meets === 'boolean') && pvt.fixes.length >= 1);
 
   const opt = runCommand('optimize', { node: 'GF180', spec: 'GF180 Folded OTA 60 dB 35 MHz 60 deg 2 pF 900 uW 10 mV offset'});
   check('ic-opt optimizes 8 continuous variables across 45 corners (with node normalization)', opt.gap === 0 && opt.pareto.length >= 2);
@@ -59,7 +59,7 @@ function check(name, cond, detail = '') {
 
   const ds = generateDataset(4);
   check('ic-dataset generates valid grounded JSONL records',
-    ds.length === 4 && ds.every(r => r.instruction && r.output?.ota && r.output?.margins?.length === 7));
+    ds.length === 4 && ds.every(r => r.instruction && r.output?.ota && r.output?.margins?.length === 9));
 
   // 3. Unified log diagnostics
   const dNg = diagnoseHardwareLog({ kind: 'ngspice', text: 'doAnalyses: TRAN: Timestep too small; check node n_flt' });
@@ -80,8 +80,8 @@ function check(name, cond, detail = '') {
   // 4a. Two values for one thing are the user's to settle: no tool sizes on the first one, whatever the flags.
   {
     const refusal = (tool, spec, more = {}) => { try { runTool(tool, { spec, ...more }); return null; } catch (e) { return e; } };
-    const two = refusal('optimize_ota', 'SKY130 Miller or folded OTA 60 dB 40 MHz 60 deg 2 pF or 5 pF 450 uW 80 dB PSRR', { allowUnread: true });
-    check('a spec that contradicts itself is refused, with the choices and what to do', two?.conflicts?.join('; ') === 'topology: Folded-Cascode or Miller; load: 2 pF or 5 pF' && /Ask the user which/.test(two.message) && two.unread.join() === '80 dB PSRR', two?.message);
+    const two = refusal('optimize_ota', 'SKY130 Miller or folded OTA 60 dB 40 MHz 60 deg 2 pF or 5 pF 450 uW 80 dB PSRR at 1 MHz', { allowUnread: true });
+    check('a spec that contradicts itself is refused, with the choices and what to do', two?.conflicts?.join('; ') === 'topology: Folded-Cascode or Miller; load: 2 pF or 5 pF' && /Ask the user which/.test(two.message) && two.unread.join() === '80 dB PSRR at 1 MHz', two?.message);
     const same = ['SKY130 two-stage Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW', 'SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW 0.45 mW', 'SKY130 Miller OTA 60 dB, at least 60 dB gain, 40 MHz 2 pF'].filter(spec => refusal('evaluate_ota', spec)?.conflicts);
     check('saying the same thing twice is not a contradiction', same.length === 0, same.join(' | '));
     check('comparing topologies may name several', runTool('select_topology', { spec: 'SKY130 Miller or folded OTA 60 dB 40 MHz 60 deg 2 pF 450 uW' }).candidates.length === 2 && refusal('select_topology', 'SKY130 or GF180 OTA 60 dB 40 MHz')?.conflicts?.length === 1);
@@ -307,7 +307,7 @@ function check(name, cond, detail = '') {
     const tools = []; mod.default({ registerTool: t => tools.push(t) });
     const get = n => tools.find(t => t.name === n);
     const ok = await get('ic_explain_design').execute('1', { spec: 'SKY130 Miller OTA 75 dB 25 MHz 60 deg 2 pF 500 uW', ota: { topo: 'miller', w1: 210, l1: 1.44, w2: 291, l2: 0.15, itail: 93.6, i2: 129, cc: 4.01, rz: 1.61 } });
-    const bad = await get('ic_evaluate_ota').execute('2', { spec: 'SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 400 uW 80 dB PSRR' });
+    const bad = await get('ic_evaluate_ota').execute('2', { spec: 'SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 400 uW 80 dB PSRR at 1 MHz' });
     console.log(JSON.stringify({ names: tools.map(t => t.name), schemas: tools.map(t => t.parameters.type), guidelines: tools.flatMap(t => t.promptGuidelines || []).length,
       ok: { isError: !!ok.isError, body: JSON.parse(ok.content[0].text) }, bad: { isError: bad.isError, body: JSON.parse(bad.content[0].text) } }));`], { cwd: ROOT, encoding: 'utf8' }));
   check('the Pi extension registers every shared tool plus document extraction, with JSON Schema parameters',
@@ -315,7 +315,7 @@ function check(name, cond, detail = '') {
     piOut.schemas.every(s => s === 'object') && piOut.guidelines === 5, piOut.names.join());
   check('a Pi tool call returns the labelled tool result, and a refusal comes back as an error with what was not read',
     !piOut.ok.isError && piOut.ok.body.evidence.source === 'estimate' && piOut.ok.body.limits[0].limit === 'Gain' &&
-    piOut.bad.isError === true && /Not understood/.test(piOut.bad.body.error) && piOut.bad.body.unread[0] === '80 dB PSRR', JSON.stringify(piOut.bad));
+    piOut.bad.isError === true && /Not understood/.test(piOut.bad.body.error) && piOut.bad.body.unread[0] === '80 dB PSRR at 1 MHz', JSON.stringify(piOut.bad));
 
   // 7. Loopback local-EDA bridge (/health and /codesign)
   const srv = createBridgeServer({});
@@ -363,12 +363,12 @@ function check(name, cond, detail = '') {
     const refuses = (name, args) => { try { runTool(name, args); return ''; } catch (e) { return e.message; } };
     const spec = 'SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 400 uW';
     const sizing = ['evaluate_ota', 'run_pvt_45', 'optimize_ota', 'run_monte_carlo', 'export_spice', 'closed_loop_simulate_and_size', 'run_ngspice_pvt_signoff', 'select_topology'];
-    const silent = sizing.filter(n => !/Not understood in the spec: 80 dB PSRR/.test(refuses(n, { spec: spec + ', 80 dB PSRR' })));
+    const silent = sizing.filter(n => !/Not understood in the spec: 80 dB PSRR at 1 MHz/.test(refuses(n, { spec: spec + ', 80 dB PSRR at 1 MHz' })));
     check('every sizing tool refuses a requirement it cannot check', silent.length === 0, silent.join());
     const anyNode = sizing.filter(n => !/Unknown process "tsmc40"/.test(refuses(n, { node: 'tsmc40' })));
     check('every sizing tool refuses an unknown process', anyNode.length === 0, anyNode.join());
-    const told = runTool('evaluate_ota', { spec: spec + ', 80 dB PSRR', allowUnread: true });
-    check('allowUnread runs and reports what was not checked', told.notChecked.join() === '80 dB PSRR' && told.ota.targetGain === 60, JSON.stringify(told.notChecked));
+    const told = runTool('evaluate_ota', { spec: spec + ', 80 dB PSRR at 1 MHz', allowUnread: true });
+    check('allowUnread runs and reports what was not checked', told.notChecked.join() === '80 dB PSRR at 1 MHz' && told.ota.targetGain === 60, JSON.stringify(told.notChecked));
     check('bad arguments are all named and nothing runs',
       /did not run: w must be a number, not "0.2"; width is not an argument/.test(refuses('pcb_microstrip_z0', { w: '0.2', width: 1 })) &&
       /kind must be one of/.test(refuses('diagnose_hardware_log', { kind: 'x', text: '' })) && /symbol is required/.test(refuses('lookup_element', {})) &&
@@ -403,8 +403,8 @@ function check(name, cond, detail = '') {
     check('a system request lists its assumptions and unused limits', sys.assumed.length === 4 && sys.notChecked.join() === '100 uw', JSON.stringify([sys.assumed, sys.notChecked]));
 
     // A model that sends broken JSON, then an unsupported limit, then runs anyway and does not mention it.
-    const replies = [{ name: 'optimize_ota', arguments: '{"spec": "SKY130' }, { name: 'evaluate_ota', arguments: JSON.stringify({ spec: spec + ', 80 dB PSRR' }) },
-      { name: 'evaluate_ota', arguments: JSON.stringify({ spec: spec + ', 80 dB PSRR', allowUnread: true }) }], seen = [];
+    const replies = [{ name: 'optimize_ota', arguments: '{"spec": "SKY130' }, { name: 'evaluate_ota', arguments: JSON.stringify({ spec: spec + ', 80 dB PSRR at 1 MHz' }) },
+      { name: 'evaluate_ota', arguments: JSON.stringify({ spec: spec + ', 80 dB PSRR at 1 MHz', allowUnread: true }) }], seen = [];
     const model = require('http').createServer((req, res) => {
       let body = ''; req.on('data', d => body += d).on('end', () => {
         seen.push(JSON.parse(body)); const call = replies[seen.length - 1];
@@ -414,11 +414,11 @@ function check(name, cond, detail = '') {
     });
     await new Promise(r => model.listen(0, '127.0.0.1', r));
     try {
-      const run = await runLocalAgent({ url: `http://127.0.0.1:${model.address().port}/v1/chat/completions`, model: 'fake', prompt: spec + ', 80 dB PSRR' });
+      const run = await runLocalAgent({ url: `http://127.0.0.1:${model.address().port}/v1/chat/completions`, model: 'fake', prompt: spec + ', 80 dB PSRR at 1 MHz' });
       const tool = seen.at(-1).messages.filter(m => m.role === 'tool').map(m => JSON.parse(m.content));
       check('the local agent returns errors to the model and tells the user what was not checked',
         seen[0].tools.length === TOOLS.length && /not valid JSON/.test(tool[0].error) && /Not understood/.test(tool[1].error) && tool[2].metrics.gainDb > 0 &&
-        run.toolCalls.map(c => c.ok).join() === 'false,false,true' && /Not checked: 80 dB PSRR\./.test(run.reply), JSON.stringify([tool.map(t => t.error), run.reply]));
+        run.toolCalls.map(c => c.ok).join() === 'false,false,true' && /Not checked: 80 dB PSRR at 1 MHz\./.test(run.reply), JSON.stringify([tool.map(t => t.error), run.reply]));
     } finally { model.close(); }
   }
 
@@ -447,10 +447,10 @@ function check(name, cond, detail = '') {
   }
   const {runPvtSignoffAgent}=require('./ic-signoff-agent.cjs');
   const runtime=loadIcRuntime(),raw=runtime.icOtaStbDeck(runtime.icSkyOtaPreset());
-  const good={gainDb:80,gbwMhz:100,pmDeg:75,powerUw:200,swingV:1,cmV:1,minSatMv:10};
-  const limits={targetGain:60,targetGbw:50,targetPm:60,targetPower:210,targetSwing:.5,targetCm:.2};
+  const good={gainDb:80,gbwMhz:100,pmDeg:75,powerUw:200,swingV:1,cmV:1,psrrDb:60,cmrrDb:70,minSatMv:10};
+  const limits={targetGain:60,targetGbw:50,targetPm:60,targetPower:210,targetSwing:.5,targetCm:.2,targetPsrr:50,targetCmrr:60};
   check('saturation, missing probes and measured power gate a pass',checkOta(good,limits).pass&&
-    [{cmV:.1},{cmV:null},{swingV:.1},{swingV:null},{minSatMv:-1},{minSatMv:null},{powerUw:null},{powerUw:211},{pmDeg:null}].every(diff=>!checkOta({...good,...diff},limits).pass));
+    [{psrrDb:49},{psrrDb:null},{cmrrDb:59},{cmrrDb:null},{cmV:.1},{cmV:null},{swingV:.1},{swingV:null},{minSatMv:-1},{minSatMv:null},{powerUw:null},{powerUw:211},{pmDeg:null}].every(diff=>!checkOta({...good,...diff},limits).pass));
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'wb-models-'));
   let bin;
   try{bin=execFileSync('which',['ngspice'],{encoding:'utf8'}).trim();}catch{}

@@ -10,7 +10,7 @@ function icNumber(group,k,label,unit,value,min=0,max=1e9,step='any'){
 function icCondition(c){ return c.name+' · '+icFmt(c.vdd)+' V · '+c.temp+' °C'; }
 function icSpecs(s){
   const o=s.ota;
-  return [['Gain','gainDb',o.targetGain,'dB'],['GBW','gbwMhz',o.targetGbw,'MHz'],['PM','pmDeg',o.targetPm,'°'],['Power','powerUw',o.targetPower,'µW',-1],['Headroom','headMargin',o.targetHead??0.05,'V'],['Swing','swingV',o.targetSwing??0.5,'V'],['Input range','cmV',o.targetCm??0.2,'V']];
+  return [['Gain','gainDb',o.targetGain,'dB'],['GBW','gbwMhz',o.targetGbw,'MHz'],['PM','pmDeg',o.targetPm,'°'],['Power','powerUw',o.targetPower,'µW',-1],['Headroom','headMargin',o.targetHead??0.05,'V'],['Swing','swingV',o.targetSwing??0.5,'V'],['Input range','cmV',o.targetCm??0.2,'V'],['PSRR','psrrDb',o.targetPsrr??40,'dB'],['CMRR','cmrrDb',o.targetCmrr??40,'dB']];
 }
 function icLutDevice(s,type,idUa,wUm,lUm){
   const list=(s.curves||[]).filter(c=>c.type===type);
@@ -204,6 +204,10 @@ function icExplainOta(s,rep=icCheckAll(s),{path:withPath=true}={}){
       cause='The output stays saturated from '+f(e.swingLo)+' V to '+f(e.swingHi)+' V; each end is one saturation voltage from a rail'+(o.topo==='miller'?'':' plus the cascode stack')+'. Lower overdrive widens it.';
     } else if(m.key==='cmV'){
       cause='The input pair stays saturated for inputs from '+f(e.cmLo)+' V to '+f(e.cmHi)+' V: the tail needs VGS of the pair plus its own saturation voltage below, and the load its VGS above.';
+    } else if(m.key==='psrrDb'||m.key==='cmrrDb'){
+      const nom=e[m.key.replace('Db','NomDb')], from=m.key==='psrrDb'?'the supply':'a signal common to both inputs';
+      cause='Low-frequency rejection of '+from+' is the '+f(e.gainDb)+' dB gain plus what the two halves cancel. Perfectly matched transistors would give '+f(nom)+' dB; 3 sigma of mismatch leaves '+f(e[m.key])+' dB. '+
+        (nom-e[m.key]>6?'Mismatch dominates, and falls as 1/√(W·L) of the pair and its loads.':'The built-in error dominates: longer channels raise the gain and stiffen the bias currents.');
     }
     out.push({limit:m.label,target:m.target,worst:+m.worst.r[m.key].toPrecision(4),unit:m.unit,at,cause,...(terms.length?{phaseTerms:terms}:{})});
   }
@@ -360,6 +364,13 @@ function icParseSpecPrompt(text,s){
   // A second process or topology is a conflict to settle, not a detail to skip.
   for(let m;(m=rest.match(/\b(?:sky130\w*|gf180\w*|(?:130|180|65|28)\s*nm|folded(?:[- ]cascode)?|telescop\w*|miller|two[- ]?stage)\b/));) miss(m);
   take(/\b45[- ]?(?:pvt[- ]?)?corners?\b/);
+  // Rejection is estimated at low frequency, so a limit at any other frequency is left unread, number and all.
+  const upto='(?:\\s*(?:of|at least|above|over|to|in|>=?|≥|=|:))*\\s*', rejects=[['targetPsrr','PSRR','(?:psrr?|(?:power[- ])?supply rejection(?: ratio)?)'],['targetCmrr','CMRR','(?:cmrr?|common[- ]mode rejection(?: ratio)?)']];
+  // A number after the name is not its own when it goes with the next one: "70 dB PSRR 80 dB CMRR", but "PSRR 70 dB CMRR 80 dB".
+  const isGain='\\s*(?:dc |open[- ]loop )?gain\\b', claimed=isGain+'|\\s*(?:'+rejects.map(r=>r[2]).join('|')+')\\b(?!'+upto+'-?'+N+'\\s*db\\b(?!'+isGain+'))';
+  const at='\\s*(?:at|@|up to)\\s*'+N+'\\s*[kmg]?hz\\b';
+  for(const [,,w] of rejects) for(let m;(m=rest.match(RegExp('\\b'+w+'\\b'+upto+'-?'+N+'\\s*db'+at))||rest.match(RegExp('(?:'+N+'\\s*db\\s+)?\\b'+w+'\\b'+at+'(?:'+upto+'-?'+N+'\\s*db\\b(?!'+claimed+'))?')));) miss(m);
+  const rejected=rejects.map(([key,label,w])=>[key,label,take(RegExp('\\b'+w+'\\b'+upto+'-?'+N+'\\s*db\\b(?!'+claimed+')(?:\\s+at dc\\b)?'),RegExp(N+'\\s*db\\s+(?:of\\s+)?(?:dc\\s+)?'+w+'\\b(?:\\s+at dc\\b)?'))]);
   // Specs this model has no estimate for. A number after the name belongs to it, otherwise the one before does.
   const other='(?:psrr|cmrr|supply rejection|common[- ]mode rejection|slew(?:[- ]rate)?|settl\\w*(?:[- ]time)?|thd|distortion|gain[- ]margin|area|iip3|output impedance|input capacitance|rail[- ]to[- ]rail|fully[- ]differential)';
   const unit='\\s*(?:%|[a-zµμ°][a-zµμ°/²0-9]*)?';
@@ -390,6 +401,7 @@ function icParseSpecPrompt(text,s){
   const sw=take(RegExp(N+'\\s*(m?)v(?:pp)?\\s*(?:output\\s+)?swing\\b'),RegExp('\\bswing\\D{0,12}?'+N+'\\s*(m?)v(?:pp)?\\b'));
   if(sw&&limit('targetSwing','Swing','≥',' V',volts(sw))) read.add('swing');
   if(cm&&limit('targetCm','Input range','≥',' V',volts(cm))) read.add('input range');
+  for(const [key,label,m] of rejected) if(m) limit(key,label,'≥',' dB',+m[1]);
   if(tr&&+tr[1]<+tr[2]) applied.push('Temp '+tr[1]+'..'+tr[2]+' °C');
   // The supply comes from the process, so naming that same supply asks for nothing new.
   const v=rest.match(RegExp(N+'\\s*v\\b(?:\\s*(?:supply|vdd|rail))?'));
@@ -430,7 +442,7 @@ function icParetoOta(s){
       for(const cs of cases){
         const r=icEvaluateOta({...cs,ota});
         if(r.gbwMhz<wGbw)wGbw=r.gbwMhz; if(r.pmDeg<wPm)wPm=r.pmDeg; if(r.gainDb<wGain)wGain=r.gainDb; if(r.powerUw>wPwr)wPwr=r.powerUw;
-        pass&&=specs.every(([,k,t,,d=1])=>d*(r[k]-t)>=0);
+        pass=pass&&specs.every(([,k,t,,d=1])=>d*(r[k]-t)>=0);
       }
       const nom=icEvaluateOta({...s,ota});
       if(wPm>=o.targetPm-5&&wGain>=o.targetGain-6) pts.push({ota,power:nom.powerUw,wPwr,wGbw,wPm,wGain,noise:nom.noiseUv,pass:pass&&nom.noiseUv<=o.targetNoise&&nom.sigVos3Mv<=o.targetOffset});
@@ -521,8 +533,8 @@ function icBindTrials(box,s,rows){
     obj[key]=el.valueAsNumber; redraw();
   });
   ui('icVariation').onchange=e=>{s.corners.variation=e.target.value;redraw();};
-  ui('icCsv').onclick=()=>downloadText('ota-pvt.csv',['process,VDD_V,temp_C,load_pF,gain_dB,GBW_MHz,PM_deg,power_uW,headroom_V,swing_V,input_range_V,meets_targets',
-    ...rows.map(({cn,ota})=>[cn.name,cn.vdd,cn.temp,s.ota.cl,ota.gainDb,ota.gbwMhz,ota.pmDeg,ota.powerUw,ota.headMargin,ota.swingV,ota.cmV,
+  ui('icCsv').onclick=()=>downloadText('ota-pvt.csv',['process,VDD_V,temp_C,load_pF,gain_dB,GBW_MHz,PM_deg,power_uW,headroom_V,swing_V,input_range_V,PSRR_dB,CMRR_dB,meets_targets',
+    ...rows.map(({cn,ota})=>[cn.name,cn.vdd,cn.temp,s.ota.cl,ota.gainDb,ota.gbwMhz,ota.pmDeg,ota.powerUw,ota.headMargin,ota.swingV,ota.cmV,ota.psrrDb,ota.cmrrDb,
       icSpecs(s).every(([,k,t,,d=1])=>d*(ota[k]-t)>=0)].join(','))].join('\n'),'text/csv');
 }
 // The Monte Carlo phase margins as an HTML histogram: text at table size, an axis in degrees, and the limit marked
@@ -842,6 +854,16 @@ function icCmProbe(s){
   return ['dc Vcm '+vdd/2+' 0 '+(-vdd/200),...margin,'let cm_mid = cm_margin[0]','print cm_mid','meas dc cm_bottom min v(vcm)','meas dc cm_low find v(vcm) when cm_margin=0 cross=1',
     'dc Vcm '+vdd/2+' '+vdd+' '+vdd/200,...margin,'meas dc cm_top max v(vcm)','meas dc cm_high find v(vcm) when cm_margin=0 cross=1'];
 }
+// Low-frequency gain from the supply and from both inputs together, against the differential gain of the sweep just
+// run. The transistors of a deck match perfectly, so these compare with psrrNomDb and cmrrNomDb.
+const icRejectionProbe=['let rej_diff = mag(v(out)[0])','print rej_diff','alter @vac[acmag] = 0','alter @vdd[acmag] = 1','alter @vddb[acmag] = 1','ac dec 1 10 10','let rej_vdd = mag(v(out)[0])','print rej_vdd',
+  'alter @vdd[acmag] = 0','alter @vddb[acmag] = 0','alter @vac[acmag] = 1','alter @vcm[acmag] = 1','ac dec 1 10 10','let rej_cm = mag(v(out)[0])','print rej_cm','alter @vcm[acmag] = 0'];
+function icMeasuredRejection(log){
+  log=icSpiceLog(log);
+  const [diff,vdd,cm]=['diff','vdd','cm'].map(k=>parseFloat(log.match(RegExp('^rej_'+k+'\\s*=\\s*(\\S+)','mi'))?.[1]));
+  const db=x=>diff>0&&x>0?20*Math.log10(diff/x):null;
+  return {psrr:db(vdd),cmrr:db(cm)};
+}
 function icSpiceNetlist(s,circuit){
   const deck=icReferenceDeck(s,circuit);
   const output={ota:'v(out)',pair:'v(out2)',mos:'i(vd)',mirror:'i(vd)',wire:'v(out)'}[circuit];
@@ -861,7 +883,7 @@ function icOtaStbDeck(s){
   const hold='Vsw out fb dc 0\nVmid vmid 0 '+(s.values.vdd/2).toFixed(3)+'\nEcm fb fbx vmid vcm 1\n';
   const fb=s1?'Vref inp vcm dc 0\n'+hold+'Lfb fbx inn 1e9\nCinj inn acsrc 1e6\nVac acsrc 0 ac 1':'Vref inn vcm dc 0\n'+hold+'Lfb fbx inp 1e9\nCinj inp acsrc 1e6\nVac acsrc 0 ac 1';
   return '* Closed-loop DC-feedback AC stability (STB) testbench\n'+
-    base.replace(/^Vin .*\nVref .*$/m,fb).replace(/\.end\s*$/,'.control\nset wr_singlescale\nset wr_vecnames\nop\n'+icOpCommands(base).join('\n')+'\nac dec 20 10 1g\nlet loop_t = '+icLoopProbe(s)+'\nlet gain_db = db(loop_t)\nlet phase_deg = 180/pi*ph(loop_t)\nwrdata ic-stb.txt gain_db phase_deg\n'+[...icSwingProbe(s),icCmSave(s),...icCmProbe(s)].join('\n')+'\nquit\n.endc\n.end\n');
+    base.replace(/^Vin .*\nVref .*$/m,fb).replace(/\.end\s*$/,'.control\nset wr_singlescale\nset wr_vecnames\nop\n'+icOpCommands(base).join('\n')+'\nac dec 20 10 1g\nlet loop_t = '+icLoopProbe(s)+'\nlet gain_db = db(loop_t)\nlet phase_deg = 180/pi*ph(loop_t)\nwrdata ic-stb.txt gain_db phase_deg\n'+[...icRejectionProbe,...icSwingProbe(s),icCmSave(s),...icCmProbe(s)].join('\n')+'\nquit\n.endc\n.end\n');
 }
 // The same unity-gain loop gives the output noise that the estimate and the noise target refer to.
 function icOtaStepDeck(s){
@@ -871,7 +893,8 @@ function icOtaStepDeck(s){
     base.replace(/^Vin .*\nVref .*$/m,stim).replace(/\.end\s*$/,'.control\nset wr_singlescale\nset wr_vecnames\ntran 100p 200n\nlet v_in = v('+(s1?'inp':'inn')+')\nlet v_out = v(out)\nwrdata ic-step.txt v_in v_out\nnoise v(out) Vin dec 20 '+Math.max(1,s.ekv?.fmin||10)+' 10g\nsetplot noise1\nlet unity_noise = onoise_spectrum\nwrdata ic-noise.txt unity_noise\nquit\n.endc\n.end\n');
 }
 // What a corner sweep measures: row field -> [spec key, label, unit, sign of a better value].
-const icPvtMetrics={gain:['gainDb','DC gain','dB',1],ugf:['gbwMhz','UGF','MHz',1],pm:['pmDeg','Phase margin','°',1],power:['powerUw','Power','µW',-1],swing:['swingV','Output swing','V',1],cm:['cmV','Input range','V',1]};
+const icPvtMetrics={gain:['gainDb','DC gain','dB',1],ugf:['gbwMhz','UGF','MHz',1],pm:['pmDeg','Phase margin','°',1],power:['powerUw','Power','µW',-1],swing:['swingV','Output swing','V',1],cm:['cmV','Input range','V',1],
+  psrr:['psrrNomDb','PSRR without mismatch','dB',1],cmrr:['cmrrNomDb','CMRR without mismatch','dB',1]};
 function icPvtWorst(rows,key){
   const sign=icPvtMetrics[key][3],seen=rows.filter(r=>Number.isFinite(r[key]));
   return seen.length?seen.reduce((a,b)=>sign*b[key]<sign*a[key]?b:a):null;
@@ -892,7 +915,7 @@ function icPvtSpiceTb(s,circuit='ota'){
     return ['* '+cn.name+' '+cn.vdd+' V '+cn.temp+' C',
       ...[...x.matchAll(/^\.model (\w+) \w+ \(level=1 vto=(\S+) kp=(\S+).*/gm)].filter(m=>x.includes(' '+m[1]+' w=')).flatMap(m=>['altermod '+m[1]+' vto='+m[2],'altermod '+m[1]+' kp='+m[3],...(m[0].includes('tnom=')?['altermod '+m[1]+' tnom='+cn.temp]:[])]),
       ...[...x.matchAll(/^(V\w+) \S+ \S+ ([\d.]+|\{VDD\})$/gm)].map(m=>'alter '+m[1]+' = '+m[2]),
-      'set temp = '+cn.temp,'op',...measure,...(ota?[...icSwingProbe(at),...icCmProbe(at)]:[]),
+      'set temp = '+cn.temp,'op',...measure,...(ota?[...icRejectionProbe,...icSwingProbe(at),...icCmProbe(at)]:[]),
       'echo "PVT '+cn.name+' VDD='+cn.vdd+' TEMP='+cn.temp+' DESIGN='+fp+'"','destroy all'].join('\n').replaceAll('{VDD}',cn.vdd);
   });
   return '* '+cases.length+'-Corner PVT Sweep ('+circuit+') · DESIGN-FINGERPRINT: '+fp+' · aging ΔVth='+(c.ageVth||0)+'mV Δμ='+(c.ageMu||0)+'%\n'+
@@ -980,7 +1003,8 @@ function icPvtDesignKey(s){
 function icPvtCoverage(s,rows){
   const key=({corner,vdd,temp})=>JSON.stringify([corner,+vdd.toPrecision(4),temp]);
   const expected=new Set(icCornerList(s).map(c=>key({...c,corner:c.name})));
-  const complete=new Set(rows.filter(r=>Object.keys(icPvtMetrics).every(k=>Number.isFinite(r[k]))).map(key));
+  // A case is complete once it has every metric that decides a limit. Rejection without mismatch decides none.
+  const complete=new Set(rows.filter(r=>Object.entries(icPvtMetrics).every(([k,[key]])=>!icOtaLimits[key]||Number.isFinite(r[k]))).map(key));
   const observed=new Set(rows.map(key));
   // Identical repeats (e.g. a zero supply tolerance in an older deck) are not
   // conflicts; only a repeated corner with differing results is a duplicate.
@@ -1061,6 +1085,7 @@ function icBindRun(s,btn,status,done){
           data.power=icMeasuredPower(result.log);
           data.swing=icMeasuredSwing(result.log);
           data.cm=icMeasuredCm(result.log);
+          data.rejection=icMeasuredRejection(result.log);
         }
       }
       icStoreRun(s,data);
@@ -1163,7 +1188,7 @@ function icSignoffBundleSh(s){
 function icParsePvt(text){
   const rows=[]; let cur={},low=NaN,high=NaN,block='';
   for(const line of icSpiceLog(text).split(/\r?\n/)){
-    if(/^cm_/i.test(line)) block+=line+'\n';
+    if(/^(?:cm|rej)_/i.test(line)) block+=line+'\n';
     const m=line.match(/^\s*(dc_gain|ugf|phase_ugf|power_uw|swing_low|swing_high)\s*=\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)/i);
     if(m){
       const k=m[1].toLowerCase(), v=+m[2];
@@ -1175,7 +1200,7 @@ function icParsePvt(text){
       else{ const pm=((180+v)%360+360)%360; cur.pm=pm>180?pm-360:pm; }
     }
     const p=line.match(/^PVT\s+(\S+)\s+VDD=([+-]?[\d.eE+-]+)\s+TEMP=([+-]?[\d.eE+-]+)(?:\s+DESIGN=([0-9a-f]+))?/);
-    if(p){ rows.push({corner:p[1],vdd:+p[2],temp:+p[3],gain:null,ugf:null,pm:null,power:null,swing:high>=low?high-low:null,cm:icMeasuredCm(block),...cur,...(p[4]?{fp:p[4]}:{})}); cur={}; low=high=NaN; block=''; }
+    if(p){ rows.push({corner:p[1],vdd:+p[2],temp:+p[3],gain:null,ugf:null,pm:null,power:null,swing:high>=low?high-low:null,cm:icMeasuredCm(block),...icMeasuredRejection(block),...cur,...(p[4]?{fp:p[4]}:{})}); cur={}; low=high=NaN; block=''; }
   }
   if(!rows.length) throw Error('No PVT records found. Export Multi-corner PVT (.cir) and run ngspice -b pvt.cir > pvt.log.');
   return rows;
@@ -1523,6 +1548,7 @@ function icResultPanel(box,s){
         cmpRows.push(['Phase Margin',icFmt(ev.pmDeg)+'°',t.pm===null?'—':icFmt(t.pm)+'°',t.pm===null?'—':icFmt(t.pm-ev.pmDeg)+'°']);
         if(store.swing!=null) cmpRows.push(['Output swing',icFmt(ev.swingV)+' V',icFmt(store.swing)+' V',icFmt(store.swing-ev.swingV)+' V']);
         if(store.cm!=null) cmpRows.push(['Input common-mode range',icFmt(ev.cmV)+' V',icFmt(store.cm)+' V',icFmt(store.cm-ev.cmV)+' V']);
+        for(const k of ['psrr','cmrr']){ const sim=store.rejection?.[k],est=ev[k+'NomDb']; if(sim!=null) cmpRows.push([k.toUpperCase()+' without mismatch',icFmt(est)+' dB',icFmt(sim)+' dB',icFmt(sim-est)+' dB']); }
       }
       if(t.noiseVrms!=null) cmpRows.push(['Integrated noise (unity gain)',icFmt(ev.noiseUv)+' µVrms',icFmt(t.noiseVrms*1e6)+' µVrms',icFmt(t.noiseVrms*1e6-ev.noiseUv)+' µVrms']);
       if(t.stepMetrics){
@@ -1603,10 +1629,10 @@ function icResultPanel(box,s){
         if(key==='Wave'){
           delete store.sources.trace;
           delete store.stb;delete store.step;delete store.noise;
-          if(!store.sources.Op){delete store.op;delete store.power;delete store.swing;delete store.cm;}
+          if(!store.sources.Op){delete store.op;delete store.power;delete store.swing;delete store.cm;delete store.rejection;}
           delete store.sources.stb;delete store.sources.step;
         }
-        if(key==='Op'){store.power=icMeasuredPower(text);store.swing=icMeasuredSwing(text);store.cm=icMeasuredCm(text);}
+        if(key==='Op'){store.power=icMeasuredPower(text);store.swing=icMeasuredSwing(text);store.cm=icMeasuredCm(text);store.rejection=icMeasuredRejection(text);}
         store.sources[key]={name:f.name,stage:ui('icStage').value,time:new Date().toISOString(),version:text.match(/ngspice(?:[- ]v?)([0-9][\w.-]*)/i)?.[1],sha256:hash&&Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('')};
         icStoreRun(s,store);
         ui('icResultInfo').innerHTML=icRunInfo(s);bind();

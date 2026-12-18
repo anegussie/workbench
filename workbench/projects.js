@@ -273,6 +273,8 @@ const projectFiles=(()=>{
     otaPower:['ic','ota','OTA worst-case power','µW','powerUw','power'],
     otaSwing:['ic','ota','OTA worst-case output swing','V','swingV','swing'],
     otaCm:['ic','ota','OTA worst-case input common-mode range','V','cmV','cm'],
+    otaPsrr:['ic','ota','OTA worst-case PSRR (3σ)','dB','psrrDb'],
+    otaCmrr:['ic','ota','OTA worst-case CMRR (3σ)','dB','cmrrDb'],
     cpuClock:['cpu','dashboard','CPU clock limit','MHz',m=>m.cpu?.fmaxMhz],
     cpuPower:['cpu','dashboard','CPU power','mW',m=>m.cpu?.totalMw],
     cpuArea:['cpu','dashboard','CPU area','mm²',m=>m.cpu?.totalAreaMm2],
@@ -485,11 +487,11 @@ const projectFiles=(()=>{
     if(!pvt) return '';
     const rows=[['OTA PVT coverage',pvt.status,pvt.detail]];
     if(pvt.cases) for(const [key,[,label,unit]] of Object.entries(icPvtMetrics)){
-      const worst=icPvtWorst(pvt.cases,key);
+      const worst=icPvtWorst(pvt.cases,key); if(!worst) continue;
       rows.push(['PVT worst '+label,pvt.status,icFmt(worst[key])+' '+unit+' · '+icCondition({...worst,name:worst.corner})]);
     }
     return icTable(['Simulation evidence','Status','Coverage, result or provenance'],rows.concat(pvt.runs))+
-      '<p>Imported PVT logs are associated with the configuration at import. Supported PVT measurements are DC gain, unity-gain frequency, phase margin, power, output swing and input common-mode range.</p>';
+      '<p>Imported PVT logs are associated with the configuration at import. Supported PVT measurements are DC gain, unity-gain frequency, phase margin, power, output swing, input common-mode range, and PSRR and CMRR without mismatch.</p>';
   }
   function verificationTable(checks,links=false,offset=0){
     const rows=checks.map(({tab,task,name,calc,target,status,basis},i)=>{

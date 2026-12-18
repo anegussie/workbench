@@ -18,7 +18,7 @@ function icSimValues(s){
   if(Array.isArray(run.pvt)&&(run.pvtFp??icPvtFingerprint(run.pvt))===icFingerprint(s)){
     const {completed,expected,unexpected,duplicates}=icPvtCoverage(s,run.pvt);
     if(completed===expected&&!unexpected&&!duplicates){
-      for(const [k,[key]] of Object.entries(icPvtMetrics)) out[key]=[icPvtWorst(run.pvt,k)[k],'PVT'];
+      for(const [k,[key]] of Object.entries(icPvtMetrics)) if(icOtaLimits[key]) out[key]=[icPvtWorst(run.pvt,k)[k],'PVT'];
     }
   }
   return out;
@@ -117,7 +117,7 @@ function icGates(s){
   if(kind==='ota'){
     add('Simulate','nominal','Simulation matches this design',Object.keys(sim).length,stale?'The design changed after the last simulation.':'Run ngspice from the OTA Designer, or import a log.','ota');
     for(const c of keyed) if(c.sim?.scope==='TT'&&c.sim.margin<0) add('Simulate','sim-'+c.key,c.name+' meets its limit in simulation',false,'Simulated '+icFmt(c.sim.value)+' '+c.unit+' vs '+c.target+'.','schematics',c.key);
-    add('Verify','corners','Gain, bandwidth, phase margin and power simulated at every corner',corner,corner?'Estimated only: offset, noise and headroom.':stale?'The design changed after the last sweep.':'Export the PVT deck, run it, then import the log.',corner?'results':'spice');
+    add('Verify','corners','Gain, bandwidth, phase margin and power simulated at every corner',corner,corner?'Estimated only: offset, noise, headroom, and PSRR and CMRR with mismatch.':stale?'The design changed after the last sweep.':'Export the PVT deck, run it, then import the log.',corner?'results':'spice');
     for(const c of keyed) if(c.sim?.scope==='PVT'&&c.sim.margin<0) add('Verify','pvt-'+c.key,c.name+' meets its limit at every corner',false,'Simulated worst '+icFmt(c.sim.value)+' '+c.unit+' vs '+c.target+'.','schematics',c.key);
     add('Physical','parasitics','Layout parasitics included',s.ota.parasitics,'Switch on "Include layout parasitics" in the OTA Designer.','ota');
   } else {
