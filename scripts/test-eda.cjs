@@ -508,11 +508,11 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(log)},'utf8'));`);
       check('post-layout runs the five PVT corners at their supply and temperature',
         cs.length === 5 && cs.map(c => c.corner).join() === 'TT,FF,SS,FS,SF' && cs.every(c => c.extracted.gbwMhz < c.schematic.gbwMhz) &&
         r.evidence.corners === 5 && st('post').detail.layoutMisses.length === 0 && st('post').detail.designMisses.includes('pmDeg'));
-      // A phase-margin target between the schematic (37.3 deg at TT) and the extracted layout (36.4 deg) is one the layout breaks.
-      const tight = icCtx.icSkyOtaPreset(); tight.ota.targetPm = 36.9;
+      // A bandwidth target between the schematic (93.2 MHz at TT) and the extracted layout (87.7 MHz) is one the layout breaks.
+      const tight = icCtx.icSkyOtaPreset(); tight.ota.targetGbw = 90;
       const rt = lf.runLayoutFlow(icCtx, tight, {tools}), pt = rt.stages.find(s => s.id === 'post').detail;
       check('a target the schematic meets and the layout misses fails the sign-off and names the corner',
-        !rt.ok && pt.layoutMisses.some(m => m.corner === 'TT' && m.metric === 'pmDeg') && /Layout breaks \d+ target/.test(lf.summary(rt)), JSON.stringify(pt.layoutMisses));
+        !rt.ok && pt.layoutMisses.some(m => m.corner === 'TT' && m.metric === 'gbwMhz') && /Layout breaks \d+ target/.test(lf.summary(rt)), JSON.stringify(pt.layoutMisses));
     } else console.log('  skip real Magic/Netgen layout sign-off (needs magic, netgen, ngspice and the SKY130 PDK)');
 
     // Real tools, when installed, must accept the generated scripts and demo library.

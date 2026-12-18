@@ -195,7 +195,7 @@ function summary(r) {
       lines.push(`        Corners, schematic -> extracted (targets ${t.gainDb} dB, ${t.gbwMhz} MHz, ${t.pmDeg} deg, ${t.powerUw} uW):`);
       for (const r of d.corners) lines.push(`          ${(r.corner + ' ' + fmt(r.vdd, 2) + ' V ' + fmt(r.temp, 0) + ' C').padEnd(18)} ${m(r.schematic).padEnd(30)} -> ${m(r.extracted)}` +
         (r.layoutMisses.length ? `  layout misses ${r.layoutMisses.map(k => METRIC[k]).join(', ')}` : ''));
-      if (d.worst) lines.push(`        Worst phase margin ${fmt(d.worst.pmDeg)} deg at ${d.worst.corner}; layout costs up to ${fmt(d.worst.pmDropDeg)} deg and ${fmt(d.worst.gbwDropPct)}% GBW`);
+      if (d.worst) lines.push(`        Worst phase margin ${fmt(d.worst.pmDeg)} deg at ${d.worst.corner}; the drawn pair costs ${d.worst.pmDropDeg > 0 ? 'up to ' + fmt(d.worst.pmDropDeg) + ' deg' : 'no phase margin'} and up to ${fmt(d.worst.gbwDropPct)}% GBW`);
       lines.push(d.layoutMisses.length ? `        Layout breaks ${d.layoutMisses.length} target(s) the schematic meets`
         : `        Layout breaks no target the schematic meets` + (d.designMisses.length ? `; the design itself misses ${d.designMisses.map(k => METRIC[k]).join(', ')}` : ''));
     }

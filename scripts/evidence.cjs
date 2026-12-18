@@ -64,7 +64,10 @@ const EVIDENCE = {
 function withEvidence(tool, args, result) {
   const make = EVIDENCE[tool];
   if (!make || result === null || typeof result !== 'object') return result;
-  const evidence = make(args || {}, result);
+  const evidence = make(args || {}, result), ota = result.ota || result.candidates?.[0]?.ota;
+  // An amplifier number says whether layout was counted, since it moves bandwidth and phase margin by 10% or more.
+  if (typeof ota?.parasitics === 'boolean' && /estimate|simulation/.test(evidence.source)) evidence.says += ota.parasitics
+    ? ' Includes estimated layout capacitance (junctions and wiring), not an extracted layout.' : ' Layout capacitance is left out.';
   return Array.isArray(result) ? { evidence, result } : { evidence, ...result };
 }
 

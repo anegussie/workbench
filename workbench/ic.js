@@ -925,7 +925,7 @@ function icXschemExport(s,circuit,pdkMode=false){
   const nfBase=Math.max(1,icLayoutPlan(s).nf||1);
   let idx=0,pin=0;
   for(const row of icReferenceDeck(s,circuit).replaceAll('{VDD}',String(s.values.vdd)).split('\n')){
-    if(!row||row.startsWith('*')||row==='.end') continue;
+    if(!row||/^\*|^CwM|^\.end$/.test(row)) continue; // a schematic holds no layout estimates
     if(row.startsWith('.')){code.push(row);continue;}
     const [id,...args]=row.split(/\s+/),mos=id[0]==='M',p=/^pch/.test(args[4]);
     const x=180+idx%4*360,y=140+Math.floor(idx/4)*220;
@@ -1313,8 +1313,8 @@ function icOtaDesk(box,s){
     '<div class="ic-actions" id="icDeskTools"><label for="icOtaTopo">Topology<select id="icOtaTopo" aria-label="OTA topology">'+
       icOption('miller','Two-Stage Miller OTA',s.ota.topo)+icOption('folded','Folded-Cascode OTA',s.ota.topo)+icOption('telescopic','Telescopic OTA',s.ota.topo)+'</select></label>'+
       '<button id="icSimOta">Run local ngspice</button>'+
-      '<label class="ic-check"><input id="icOtaPar" type="checkbox"'+(s.ota.parasitics?' checked':'')+'>Include layout parasitics</label>'+
-      (icOtaStudyFields(s.ota).cc?'<button id="icOtaAuto" title="CC near 0.35 CL for about 60° of phase margin, RZ to cancel the right-half-plane zero">Estimate CC &amp; RZ</button>':'')+'</div>'+
+      '<label class="ic-check" title="Adds the junction and wiring capacitance of every transistor to the estimate and the simulation files"><input id="icOtaPar" type="checkbox"'+(s.ota.parasitics?' checked':'')+'>Include layout parasitics</label>'+
+      (icOtaStudyFields(s.ota).cc?'<button id="icOtaAuto" title="The smallest CC that reaches the phase margin target at the nominal corner, and RZ to cancel the second pole">Estimate CC &amp; RZ</button>':'')+'</div>'+
     '<div role="status" id="icDeskStatus"></div>'+icRunInfo(s)+'<p class="sch-limit-note" data-sch-note></p>'+
     '<div class="ic-desk-body"><div class="ic-tree"><h3>Devices</h3>'+all.map(d=>pick(d.name,d.p?'P':'N')).join('')+
       '<h3>Parts</h3>'+icOtaPartNames(s.ota).map(n=>{ const key=icOtaParts[n][0]; return pick(n,icFmt(s.ota[key])+' '+{itail:'µA',i2:'µA',cc:'pF',rz:'kΩ',cl:'pF'}[key]); }).join('')+'</div>'+
@@ -1821,7 +1821,7 @@ function icPostLayoutDeck(deck,s,pattern='ABBA',netlist){
     return '* M1 and M2 are the '+pattern+' pair layout: '+p.nf+' fingers of '+p.w+' x '+p.l+' um each\n.include "'+file+'"\nXpair 0 inp inn '+d1+' '+d2+' ntail '+p.cell;
   });
   if(!found) throw Error('No foundry-model input pair XM1/XM2 on inp/inn and ntail in this deck');
-  return out;
+  return out.replace(/^CwM[12][dsg] .*\n/gm,''); // the drawn pair brings its own capacitance
 }
 // The schematic the layout must match: every unit and dummy, as drawn.
 function icPairSchematic(s,pattern='ABBA'){
@@ -1872,8 +1872,8 @@ function icLayoutCornersHtml(d){
     return {html:esc(a+' → ')+(miss?'<strong class="ic-layout-miss">'+esc(b+unit[k])+' ✗</strong>':esc(b+unit[k]))};
   };
   const t=d.targets, w=d.worst;
-  const note=(w?'Worst phase margin '+fmt(w.pmDeg,'pmDeg')+'° at '+esc(w.corner)+' ('+w.vdd.toFixed(2)+' V, '+Math.round(w.temp)+' °C). Layout costs up to '+
-      fmt(w.pmDropDeg,'pmDeg')+'° of phase margin and '+fmt(w.gbwDropPct,'')+'% of GBW. ':'')+
+  const note=(w?'Worst phase margin '+fmt(w.pmDeg,'pmDeg')+'° at '+esc(w.corner)+' ('+w.vdd.toFixed(2)+' V, '+Math.round(w.temp)+' °C). The drawn pair costs '+
+      (w.pmDropDeg>0?'up to '+fmt(w.pmDropDeg,'pmDeg')+'°':'no')+' phase margin and up to '+fmt(w.gbwDropPct,'')+'% of GBW'+'. ':'')+
     (d.layoutMisses.length?'The layout misses '+d.layoutMisses.length+' target'+(d.layoutMisses.length>1?'s':'')+' the schematic meets (marked ✗).':
       'The layout misses no target the schematic meets.'+(d.designMisses.length?' The design itself misses its '+d.designMisses.map(k=>name[k]).join(' and ')+' target.':''));
   return '<h4>Corners · schematic → extracted layout</h4>'+

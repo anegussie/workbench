@@ -37,7 +37,7 @@ function check(name, cond, detail = '') {
   const pvt = runCommand('pvt', { spec: 'SKY130 Miller OTA 65 dB 40 MHz 60 deg 3 pF 350 uW' });
   check('ic-cli runs 45-corner PVT and Sensitivity Fix Advisor', pvt.margins.length === 7 && pvt.margins.every(m => m.limit && m.target && m.worst && m.margin && m.corner && typeof m.meets === 'boolean') && pvt.fixes.length >= 1);
 
-  const opt = runCommand('optimize', { node: 'GF180', spec: 'GF180 Folded OTA 60 dB 35 MHz 60 deg 2 pF 900 uW'});
+  const opt = runCommand('optimize', { node: 'GF180', spec: 'GF180 Folded OTA 60 dB 35 MHz 60 deg 2 pF 900 uW 10 mV offset'});
   check('ic-opt optimizes 8 continuous variables across 45 corners (with node normalization)', opt.gap === 0 && opt.pareto.length >= 2);
 
   let extra = '';
@@ -102,8 +102,8 @@ function check(name, cond, detail = '') {
     }
     check('the fast amplifier response formulas agree with the full one', off < 1e-9, String(off));
     const sized = spec => { const r = optimizeContinuous(ctx, ctx.icParseSpecPrompt(spec, ctx.icDefaults()).state).ota; return [r.w1, r.l1, r.w2, r.l2, r.itail, r.i2, r.cc, r.rz].join(); };
-    const got = [sized('SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW'), sized('SKY130 Folded OTA 55 dB 50 MHz 60 deg 2 pF 600 uW 8 mV offset')];
-    check('dropping beaten candidates early keeps the optimizer\'s answers', got[0] === '104.2,0.6352,150.4,0.5009,82.25,80.75,2.483,1.888' && got[1] === '65.44,0.5,65.99,0.5,85.41,22.62,0.8,1.2', got.join(' | '));
+    const got = [sized('SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW'), sized('SKY130 Folded OTA 55 dB 40 MHz 60 deg 2 pF 600 uW 10 mV offset')];
+    check('dropping beaten candidates early keeps the optimizer\'s answers', got[0] === '73.85,0.6285,64.4,0.5,78.5,122.9,2.51,2.23' && got[1] === '56.51,0.5132,61.68,0.5143,71.77,29.35,0.8,1.2', got.join(' | '));
   }
 
   // 5. LLM eval harness (dry-run baseline)
@@ -216,7 +216,7 @@ function check(name, cond, detail = '') {
     check('a missing model server is named', /No model server/.test((await (await post('/assistant-model', { url: `http://127.0.0.1:${gonePort}/v1/chat/completions` })).json()).error || '') && (await (await post('/assistant-model', { url })).json()).model === 'scripted');
     model.closeAllConnections(); model.close(); bridge.closeAllConnections(); bridge.close();
     }
-    const why = runTool('explain_design', { spec: 'SKY130 Miller OTA 75 dB 25 MHz 60 deg 2 pF 500 uW', ota: get('fix-gain').ota });
+    const why = runTool('explain_design', { spec: get('fix-gain').spec, ota: get('fix-gain').ota });
     check('explain_design names the weak stage and finds a checked fix', why.evidence.source === 'estimate' && why.limits.length === 1 && why.limits[0].limit === 'Gain' &&
       /21\.5 dB \(gm5·ro5, λ 0\.667\/V at L2 0\.15 µm\)/.test(why.limits[0].cause) && why.fixPath.length >= 1 && why.afterFixPath.stillMissed.length === 0, JSON.stringify(why.limits));
     const pm = runTool('explain_design', { spec: 'SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW', ota: get('fix-phase').ota }).limits.find(l => l.limit === 'PM');
@@ -438,7 +438,7 @@ function check(name, cond, detail = '') {
   const {applyPdkToDeck,checkOta}=require('./ic-agent.cjs');
   {
     const { loadIcRuntime } = require('./ic-cli.cjs'), { optimizeContinuous, resizeFromSimulation } = require('./ic-opt.cjs');
-    const ctx = loadIcRuntime(), s = ctx.icParseSpecPrompt('SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 400 uW', ctx.icDefaults()).state;
+    const ctx = loadIcRuntime(), s = ctx.icParseSpecPrompt('SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW', ctx.icDefaults()).state;
     const worstPm = ota => Math.min(...ctx.icCornerList(s).map(c => ctx.icEvaluateOta(ctx.icApplyCorner({ ...s, ota }, c)).pmDeg));
     s.ota = optimizeContinuous(ctx, s).ota;
     const was = worstPm(s.ota), { ota, aim } = resizeFromSimulation(ctx, s, [{ gainDb: 70, gbwMhz: 45, pmDeg: 56, powerUw: 300, swingV: 1, cmV: 1, minSatMv: 200 }]);

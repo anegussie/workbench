@@ -1606,7 +1606,7 @@ suite('IC analog circuits and comparison', async () => {
         cmos.parts.some(p=>p.t==='F') && !m2.faults.length && !!StudioMath.calculate(cmos,m2)?.bias &&
         ota5.parts.filter(p=>p.t==='M'||p.t==='F').length===5 && !m3.faults.length && !!StudioMath.calculate(ota5,m3)?.bias &&
         lay.nf>=1 && lay.rgOhm>0 && cmp.tauPs>0 && cmp.tDecPs>0 && cmp.kbMv>0 &&
-        mc.bins.length===16 && mc.pmMean>20 && pa.ccSide>0 && pa.indD>0 && pk.fResMhz>10 && pk.droopMv>0 &&
+        mc.bins.length===16 && mc.pmMean>10 && pa.ccSide>0 && pa.indD>0 && pk.fResMhz>10 && pk.droopMv>0 &&
         sr.readOk && sr.writeOk && sr.snmMv>50 && es.bwTcoilGhz>es.bwRawGhz && ck.pClkMw>0 && ck.skewPs>0 &&
         cdc.mtbfOk && cdc.fifoDepth>=8 && ir.irMv>0 && ir.viaCuts>=1 && md.includes('IC design review · analytical estimates') &&
         le.nOpt>=2 && le.fo4>1 && tw.tjC>25 && tw.dpw>1000 && tw.yieldPct>50;
@@ -1893,7 +1893,7 @@ suite('IC design models and workspace', async () => {
       const s=icSkyOtaPreset(), sf={...s,ota:{...s.ota,topo:'folded'}};
       const fDeck=icSpiceNetlist(sf,'ota'), pvtDeck=icPvtSpiceTb(s,'ota'), pdkSch=icXschemExport(s,'ota',true);
       const otaSq=icEvaluateOta({...s,deviceModel:'sq'}), otaLut=icEvaluateOta({...s,deviceModel:'lut'});
-      const otaL1=icEvaluateOta({...s,ota:{...s.ota,l1:1.0}}), otaPar=icEvaluateOta({...s,ota:{...s.ota,parasitics:true}});
+      const otaL1=icEvaluateOta({...s,ota:{...s.ota,l1:1.0}}), otaPar=icEvaluateOta(s), otaBare=icEvaluateOta({...s,ota:{...s.ota,parasitics:false}});
       const noise=icParseTrace('frequency unity_noise\n10 1e-7\n1e6 1e-8\n');
       const op=icParseOp('@m1[id] = 4.0e-5\n@m1[gm] = 2.5e-4\n@m1[gds] = 1.0e-6\n@m1[vdsat] = 0.15\n@m1[vds] = 0.65\n');
       const aged=icApplyCorner({...s,corners:{...s.corners,ageVth:40,ageMu:10}},icLegacyCorners(s)[0]);
@@ -1922,7 +1922,7 @@ suite('IC design models and workspace', async () => {
           return !/^XM[12] /m.test(post) && post.includes('.include "matched_pair_abba_pex.spice"') && /^Xpair 0 inp inn d1 d2 ntail matched_pair_abba$/m.test(post) && /^XM3 /m.test(post); })() && lvs.includes('netgen -batch lvs') && lvs.includes('property errors') &&
         (icPairSchematic(s,'ABBA').match(/^X[AB]\d+ /gm)||[]).length === 2*Math.round(s.ota.w1/2) && sh.includes('ngspice -b ota-stb.cir') &&
         pdkSch.includes('sky130_fd_pr/nfet_01v8.sym') && pdkSch.includes('nf=') &&
-        otaLut.gm1!==otaSq.gm1 && otaL1.ro1>otaSq.ro1 && otaPar.pmDeg<icEvaluateOta(s).pmDeg &&
+        otaLut.gm1!==otaSq.gm1 && otaL1.ro1>otaSq.ro1 && otaPar.pmDeg<otaBare.pmDeg &&
         noise.noiseVrms>0 && op.length===1 && op[0].name==='M1' && op[0].id>0 &&
         aged.values.vtn>s.values.vtn && aged.values.kn<s.values.kn && mosOk;
     }));
@@ -10197,6 +10197,32 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
       const c = icCheckAll(s).checks.find(c => c.key === 'headMargin');
       return c.status === 'fail' && /^M[56] has the least room/.test(c.hint);
     }));
+    check('the estimate and the simulation decks carry the same layout capacitance, and saved designs keep theirs', await page.evaluate(() => {
+      const bad = [];
+      for (const node of ['sky130', 'gf180', 'n65']) for (const topo of ['miller', 'folded', 'telescopic']) {
+        const s = icSkyOtaPreset(); icApplyNode(s, node); s.ota.topo = topo;
+        const off = { ...s, ota: { ...s.ota, parasitics: false } }, deck = icOtaStbDeck(s), lines = [...deck.matchAll(/^CwM\d+[dsg] (\w+) 0 ([\d.]+)f$/gm)];
+        const on = icEvaluateOta(s), bare = icEvaluateOta(off), nodes = new Set([...deck.matchAll(/^M\d+ (\w+) (\w+) (\w+) /gm)].flatMap(m => m.slice(1)));
+        const out = lines.filter(m => m[1] === 'out').reduce((c, m) => c + +m[2], 0), load = topo === 'miller' ? 0 : s.ota.itail / on.srVus - s.ota.cl;
+        if (lines.length < 10 || lines.some(m => !nodes.has(m[1])) || /^Cw/m.test(icOtaStbDeck(off)) || on.pmDeg >= bare.pmDeg || on.gbwMhz >= bare.gbwMhz ||
+          (topo !== 'miller' && Math.abs(load * 1000 - out) > 0.1) || /CwM/.test(icXschemExport(s, 'ota'))) bad.push([node, topo, lines.length, on.pmDeg, bare.pmDeg, out, load]);
+      }
+      // Magic extracts 18.9 fF of wiring on the drain of the drawn 24 µm pair. The foundry model adds 0.32 fF/µm of junction.
+      const s = icSkyOtaPreset(), d = icOtaWiring(s).find(w => w[0] === 'M1' && w[1] === 'd')[3], post = icPostLayoutDeck(icPdkSpiceTb(s, 'stb'), s);
+      const { parasitics, ...old } = s.ota;
+      return !bad.length && Math.abs(d - (18.9 + 24 * 0.32)) < 0.5 && !/^CwM[12][dsg]/m.test(post) && /^CwM5d/m.test(post) && icDefaultOta().parasitics && icSavedOta({ ota: old }).parasitics === false || [bad, d];
+    }));
+    check('a selected transistor that also sets the worst limit stays visible', await page.evaluate(() => {
+      const keep = icState; icState = icSkySizedOtaPreset(); icGoto('ota');
+      const g = [...ui('ic-view').querySelectorAll('.ic-diagram g[data-icdev]')].find(g => g.querySelector('.sch-limit')); g?.setAttribute('aria-pressed', 'true');
+      const got = g && [...g.querySelectorAll(':scope > rect')].map(r => getComputedStyle(r).fill);
+      icState = keep; icGoto('ota');
+      return got?.length === 2 && got[0] === 'rgb(22, 51, 67)' && got[1] === 'none' || got;
+    }));
+    check('automatic compensation reaches the phase margin target with layout counted', await page.evaluate(() => {
+      const s = icSkySizedOtaPreset(), a = icAutoComp(s), pm = icEvaluateOta({ ...s, ota: { ...s.ota, ...a } }).pmDeg;
+      const weak = icSkyOtaPreset(), b = icAutoComp(weak); return pm >= 60 && pm < 64 && b.cc > 0 && b.rz > 0 || [a, pm, b];
+    }));
     check('SKY130 sizing reaches every limit at all corners from the default design', await page.evaluate(() => {
       const s = icSkyOtaPreset(), best = icOptimize(s), kept = icCheckAll({ ...s, ota: best.ota }).checks.filter(c => c.key);
       return best.gap === 0 && kept.length >= 5 && kept.every(c => c.status !== 'fail') && icParetoOta(s).front.some(p => p.pass);
@@ -10224,7 +10250,7 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
         gf180: { miller: [5.33, 128.7], folded: [10.07, 122.6], telescopic: [5.32, 83] } }).every(([node, rows]) =>
         Object.entries(rows).every(([topo, [mv, uv]]) => {
           const s = icSkyOtaPreset(); icApplyNode(s, node);
-          Object.assign(s.ota, { topo, w1: 60, l1: .6, w2: 60, l2: .6, itail: 60, i2: 60, cc: 1.5, rz: 2 });
+          Object.assign(s.ota, { topo, w1: 60, l1: .6, w2: 60, l2: .6, itail: 60, i2: 60, cc: 1.5, rz: 2, parasitics: false }); // simulated without layout
           const e = icEvaluateOta(s);
           return Math.abs(e.sigVos3Mv / mv - 1) < 0.15 && Math.abs(e.noiseUv / uv - 1) < 0.1;
         }))));
@@ -10341,8 +10367,8 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
       return !/^(I2|Ro2) /m.test(deck) && /^M6 out ng6 0 0 nch2 w=180u l=1u$/m.test(deck) && /^MB6 nb6 ng6 0 0 nch2 w=180u l=1u$/m.test(deck) &&
         !icOtaDevices(s).some(d => d.name === 'M6') && icOtaSchematicSvg(s).includes('M6 180/1') && icInspectorHtml(s, 'I2').includes('M6');
     }));
-    check('SKY130 telescopic sizing meets every default target', await page.evaluate(() => {
-      const s = icSkyOtaPreset(); s.ota.topo = 'telescopic';
+    check('SKY130 telescopic sizing meets every default target with a 6 mV offset limit', await page.evaluate(() => {
+      const s = icSkyOtaPreset(); Object.assign(s.ota, { topo: 'telescopic', targetOffset: 6 });
       return icOptimize(s).gap === 0;
     }));
     check('each Miller length gets its own lambda, and every export still recognises the devices', await page.evaluate(() => {

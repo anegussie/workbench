@@ -4,6 +4,7 @@ Date: 2026-12-16. Branch: `schematic-first-workspaces` at `6e17796`, pushed to G
 
 **Update, 2026-12-18:**
 - **Step 1:** done. The branch was merged into `main` in pull request 3, and the checks on `main` pass.
+- **Step 2:** done. New amplifiers count junction and wiring capacitance in the estimate, the simulation files and sign-off. The wiring figure comes from the extracted SKY130 pair in step 3.
 - **Step 3:** partly done. The SKY130 input pair is drawn, checked with Magic and Netgen, and simulated after extraction. The rest of the amplifier is not laid out.
 - The notes below are as written on 2026-12-16.
 

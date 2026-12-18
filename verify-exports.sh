@@ -203,7 +203,7 @@ if command -v ngspice >/dev/null 2>&1; then
     let squeezed = 0;
     for (const topo of ["miller", "folded", "telescopic"]) for (const node of ["sky130", "gf180", "n65", "n28"]) for (const deviceModel of ["sq", "ekv"]) for (const [l, l2] of [[0.5, 0.5], [1, 1], [0.3, 0.8]]) for (const rz of topo === "miller" ? [0, 1.1, 3, 6] : [1.1]) {
       const s = ctx.icSkyOtaPreset();
-      ctx.icApplyNode(s, node); Object.assign(s.ota, {topo, l1: l, l2, rz}); s.deviceModel = deviceModel;
+      ctx.icApplyNode(s, node); Object.assign(s.ota, {topo, l1: l, l2, rz, parasitics: false}); s.deviceModel = deviceModel;
       // Level 1 keeps its output resistance up to saturation, so the loss near saturation (edge) is left out of this comparison.
       const edge = ctx.icNodePresets[node].edge; ctx.icNodePresets[node].edge = 0;
       const log = run(ctx.icOtaStbDeck(s)), tr = ctx.icParseTrace(fs.readFileSync(path.join(dir, "ic-stb.txt"), "utf8")), e = ctx.icEvaluateOta(s);
@@ -213,6 +213,11 @@ if command -v ngspice >/dev/null 2>&1; then
       if (e.headMargin < 0) { squeezed++; continue; } // already reported as a headroom failure
       if (!(Math.abs(off.gainDb) < 6 && Math.abs(off.gbwPct) < 15 && off.pmDeg > -6 && off.pmDeg < (deviceModel === "ekv" ? 18 : 7) && Math.abs(off.powerPct) < 6) || (deviceModel === "ekv" && !(off.swingV > -0.35 && off.swingV < 0.35 && off.cmV < 0.35 && off.cmV > -0.35 * e.cmV - 0.1)) || triode.length)
         throw new Error([topo, node, deviceModel, l, l2, rz, JSON.stringify(off), "triode: " + triode].join(" "));
+      // Layout capacitance must move the simulated bandwidth and phase margin as far as it moves the estimate.
+      const laid = {...s, ota: {...s.ota, parasitics: true}}; run(ctx.icOtaStbDeck(laid));
+      const tl = ctx.icParseTrace(fs.readFileSync(path.join(dir, "ic-stb.txt"), "utf8")), el = ctx.icEvaluateOta(laid);
+      const gbw = 100 * (tl.unity / tr.unity - el.gbwMhz / ctx.icEvaluateOta(s).gbwMhz), pm = tl.pm - tr.pm - (el.pmDeg - ctx.icEvaluateOta(s).pmDeg);
+      if (!(Math.abs(gbw) < 4 && Math.abs(pm) < 4.5 && tl.unity < tr.unity)) throw new Error([topo, node, deviceModel, l, l2, rz, "layout shift differs by", gbw, "% GBW and", pm, "deg"].join(" "));
     }
     // Of the 144 designs, the fixed sizes leave some 28 nm ones without headroom at its realistic threshold.
     if (squeezed > 20) throw new Error("too few designs left to compare: " + squeezed + " lack headroom");
@@ -230,7 +235,7 @@ if command -v ngspice >/dev/null 2>&1; then
     }
     if (starved < 5) throw new Error("the random designs no longer exercise the headroom check: " + starved);
     console.log("  ok  headroom estimate catches all " + starved + " of 90 random designs that leave saturation");
-    console.log("  ok  Miller, folded and telescopic estimates agree with ngspice on four processes");
+    console.log("  ok  Miller, folded and telescopic estimates agree with ngspice on four processes, and so does the effect of layout capacitance");
   ' "$OUT" "$ROOT"
 else
   echo "  skip ngspice (not installed)"

@@ -839,7 +839,7 @@ body:has(#cpu-view:not([style*="display: none"]) .dg-studio){overflow:hidden}
 #ic-view .ic-desk .ic-check{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
 #ic-view #icDeskTools{align-items:flex-end}
 .ic-tree h3+button{margin-top:0}.ic-tree button+h3{margin-top:8px}
-.ic-diagram g:is(:hover,[aria-pressed=true],:focus-visible)>rect{stroke:#53e0cf;stroke-width:2;fill:#163343}
+.ic-diagram g:is(:hover,[aria-pressed=true],:focus-visible)>rect:not(.sch-limit){stroke:#53e0cf;stroke-width:2;fill:#163343}
 #icInspector{font-size:13px;min-width:0}
 #icInspector dl,.ic-size{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}
 #icInspector dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
@@ -10321,9 +10321,9 @@ const icDefaultLut = [
 ];
 function icDefaultEkv(){ return {n:1.35,ecrit:6.0,avt:4.0,abeta:1.5,gamma:0.67,kf:10,cox:8.5,fmin:10,fmax:1e7}; }
 function icDefaultCorners(){ return {active:'TT',vddTol:10,tMin:-40,tMax:125,dvth:0.06,muScale:0.15,trials:200,seed:4242,goal:95,variation:'both',ageVth:0,ageMu:0}; }
-// Designs saved before the noise limit was stored were judged against 100 µVrms, so they keep it.
-function icSavedOta(s){ return {...icDefaultOta(),targetNoise:100,...s.ota}; }
-function icDefaultOta(){ return {topo:'miller',itail:100,i2:120,w1:20,l1:0.5,w2:40,l2:0.5,cl:2.0,cc:0.8,rz:1.2,targetGbw:50,targetPm:60,targetGain:60,targetPower:500,targetOffset:5,targetNoise:150,targetHead:0.05,targetSwing:0.5,targetCm:0.2,parasitics:false}; }
+// Designs saved before these fields were stored were judged against 100 µVrms and without layout, so they keep both.
+function icSavedOta(s){ return {...icDefaultOta(),targetNoise:100,parasitics:false,...s.ota}; }
+function icDefaultOta(){ return {topo:'miller',itail:100,i2:120,w1:20,l1:0.5,w2:40,l2:0.5,cl:2.0,cc:0.8,rz:1.2,targetGbw:40,targetPm:60,targetGain:60,targetPower:500,targetOffset:5,targetNoise:150,targetHead:0.05,targetSwing:0.5,targetCm:0.2,parasitics:true}; }
 function icDefaultEm(){ return {jmax:[1.0,1.0,1.5,1.5,3.0],ccFactor:0.15,miller:1.5,repR:250,repCin:8,ocvPct:5}; }
 function icDefaultLdo(){ return {vin:1.8,vout:1.2,iload:50,iq:40,cout:2.2,esr:150,rpass:2.0,eaGainDb:55,eaPoleKhz:200,vbe0:680,vbeTc:-2.0,nRatio:8,r2r1:11.1,eaVosMv:1.5}; }
 function icDefaultPll(){ return {fref:25,ndiv:80,icp:100,kvco:120,fbw:500,pmTgt:55,vcoPn:-115,bits:12,csamp:2.0,ron:150,tsampNs:15,capMatchPct:0.1}; }
@@ -10375,8 +10375,8 @@ function icDefaults(){
 // gamma and kf NMOS thermal and flicker noise, ef flicker slope (NMOS, PMOS), pNoise PMOS gamma and kf relative to NMOS, pAvt the same for avt,
 // lamExp and lamFloor how lambda falls with length (icLambdaAt), cov gate overlap fF/µm, edge the output-resistance loss near saturation (V).
 const icNodePresets = {
-  sky130:{name:'SKY130 (130 nm · 1.8 V)',vdd:1.8,vtn:0.59,vtp:0.94,kn:324,kp:62,lambda:0.2,l:0.5,ecrit:4.5,jmax:1.0,n:1.65,exponent:0.9,dvth:0.035,tcv:[0.0005,0.0017],body:0.2,gamma:1.9,kf:2,ef:[0.84,1],pNoise:[0.5,0.55],avt:8.8,abeta:0.1,pAvt:1.1},
-  gf180:{name:'GF180MCU (180 nm · 3.3 V)',vdd:3.3,vtn:0.63,vtp:0.70,kn:134,kp:32,lambda:0.085,l:0.5,ecrit:5.0,jmax:1.2,n:1.65,exponent:1.2,dvth:0.12,tcv:[0.001,0.0013],body:0.35,cox:4.3,avt:8.6,abeta:0.7,gamma:0.76,kf:1.1,ef:[0.95,1.12],pNoise:[1,1.1],pAvt:0.93},
+  sky130:{name:'SKY130 (130 nm · 1.8 V)',vdd:1.8,vtn:0.59,vtp:0.94,kn:324,kp:62,lambda:0.2,l:0.5,ecrit:4.5,jmax:1.0,n:1.65,exponent:0.9,dvth:0.035,tcv:[0.0005,0.0017],body:0.2,gamma:1.9,kf:2,ef:[0.84,1],pNoise:[0.5,0.55],cj:[0.32,0.26],avt:8.8,abeta:0.1,pAvt:1.1},
+  gf180:{name:'GF180MCU (180 nm · 3.3 V)',vdd:3.3,vtn:0.63,vtp:0.70,kn:134,kp:32,lambda:0.085,l:0.5,ecrit:5.0,jmax:1.2,n:1.65,exponent:1.2,dvth:0.12,tcv:[0.001,0.0013],body:0.35,cox:4.3,avt:8.6,abeta:0.7,gamma:0.76,kf:1.1,ef:[0.95,1.12],pNoise:[1,1.1],cj:[0.48,0.47],pAvt:0.93},
   n65:{name:'65 nm LP (1.2 V · PTM fit)',vdd:1.2,vtn:0.413,vtp:0.352,kn:526,kp:53,lambda:0.304,l:0.12,ecrit:3.2,jmax:0.8,n:1.7,exponent:2.15,tcv:[-0.0002,0],lamExp:2.1,lamFloor:0.029,cox:20,cov:0.4,edge:0.15},
   n28:{name:'28 nm Bulk (0.9 V · low-Vt PTM fit)',vdd:0.9,vtn:0.31,vtp:0.302,kn:615,kp:142,lambda:0.502,l:0.06,ecrit:2.5,jmax:0.6,n:1.66,exponent:1.05,tcv:[-0.0005,-0.00035],lamExp:2.3,lamFloor:0.032,cox:30,cov:0.4,edge:0.15}
 };
@@ -10388,6 +10388,20 @@ function icLambdaAt(s,L){
 }
 // Gate overlap and fringe capacitance per µm of width at each edge (fF/µm).
 function icOverlap(s){ return icNodePresets[s.node]?.cov||0.2; }
+// Layout capacitance from each transistor terminal to ground: [device, d/s/g, node, fF]. Supplies, inputs and bias nodes
+// are left out. Wiring is what Magic extracts from the matched pair this app draws on SKY130 (10 to 300 µm wide), used for
+// every device and process; junctions (cj, fF/µm) are the foundry models' for its 2 µm fingers, 0.4 where there are none.
+// The estimate and every simulation deck use this one list.
+function icOtaWiring(s){
+  const o=s.ota, n=['n',o.w1,o.l1], p=['p',o.w2,o.l2], cj=icNodePresets[s.node]?.cj||[0.4,0.4];
+  const at={miller:[['M1',n,'d1','ntail'],['M2',n,'d2','ntail'],['M3',['p',o.w1,o.l1],'d1',0,'d1'],['M4',['p',o.w1,o.l1],'d2',0,'d1'],['M5',p,'out',0,'d2'],['M6',['n',icOtaSinkWidth(o),o.l2],'out']],
+    folded:[['M1',n,'fn1','ntail'],['M2',n,'fn2','ntail'],['M3',p,'fn1'],['M4',p,'fn2'],['M5',p,'d1','fn1'],['M6',p,'out','fn2'],['M7',n,'mn1',0,'d1'],['M8',n,'mn2',0,'d1'],['M9',n,'d1','mn1'],['M10',n,'out','mn2']],
+    telescopic:[['M1',n,'s1','ntail'],['M2',n,'s2','ntail'],['M3',n,'d1','s1'],['M4',n,'out','s2'],['M5',p,'d1','p1'],['M6',p,'out','p2'],['M7',p,'p1',0,'d1'],['M8',p,'p2',0,'d1']]}[o.topo];
+  return [['M0',['n',2*o.w1,o.l1],'ntail'],...at].flatMap(([id,[type,w,l],d,src,g])=>{
+    const diff=w*(0.8+cj[type==='p'?1:0]);
+    return [[id,'d',d,diff],...(src?[[id,'s',src,diff]]:[]),...(g?[[id,'g',g,w*(0.42+0.33*l)]]:[])];
+  });
+}
 function icApplyNode(s,k){
   const n=icNodePresets[k]; if(!n) return;
   Object.assign(s.values,{vdd:n.vdd,vtn:n.vtn,vtp:n.vtp,kn:n.kn,kp:n.kp,lambda:n.lambda,l:n.l});
@@ -10436,17 +10450,17 @@ function icSkyOtaPreset(){
   icApplyNode(s,'sky130'); s.profile = 'sky'; s.deviceModel = 'ekv';
   s.values.vdd = 1.8; s.values.temp = 25; s.values.w = 20; s.values.l = 0.5;
   s.values.current = 1.15; s.values.width = 1.0; s.values.length = 120;
-  s.ota = {...icDefaultOta(),topo:'miller',itail:80,i2:140,w1:24,l1:0.5,w2:48,l2:0.5,cl:2.0,cc:0.75,rz:1.1,targetGbw:50,targetPm:60,targetGain:60,targetPower:500};
+  s.ota = {...icDefaultOta(),topo:'miller',itail:80,i2:140,w1:24,l1:0.5,w2:48,l2:0.5,cl:2.0,cc:0.75,rz:1.1,targetGbw:40,targetPm:60,targetGain:60,targetPower:500};
   return icValidate(s);
 }
-// The same block sized to meet every limit at all 45 corners with the EKV model: the smallest margin is about 3%
-// (gain, bandwidth, noise, power and headroom stay marginal), which is as much as these limits leave on SKY130.
+// The same block sized to meet every limit at all 45 corners with the EKV model and layout capacitance: the smallest
+// margin is about 2% (gain), and bandwidth and phase margin keep 5%.
 // The routing check uses a 1.4 µm wire, which carries the 1.15 mA within the M1 limit.
 function icSkySizedOtaPreset(){
   const s = icSkyOtaPreset();
   s.meta = {...s.meta,name:'SKY130 1.8V Miller OTA (sized)'};
   s.values.width = 1.4;
-  Object.assign(s.ota,{itail:98,i2:142,w1:138,l1:0.87,w2:64.5,l2:0.43,cc:2.24,rz:1.96});
+  Object.assign(s.ota,{itail:108,i2:127,w1:93.1,l1:0.556,w2:122,l2:0.5,cc:3.04,rz:1.44});
   return icValidate(s);
 }
 function icProfile(s){ return s.profile === 'custom' ? s.custom : icProfiles[s.profile]; }
@@ -10680,8 +10694,8 @@ function icEvaluateOta(s){
     : Math.sqrt(2*beta1*id1); // µS
   const ro1 = lut1 ? lut1.ro/2 : 1000 / Math.max(1e-6, lam1 * id1 * 2); // kΩ (NMOS || PMOS active load)
   const av1 = (gm1 * ro1) / 1000;
-  const cParOut = o.parasitics ? (0.0015*(o.w1+o.w2) + (ek.cox*1e-3)*o.w2*o.l2*0.25) : 0; // pF estimated drain+wire
-  const clEff = o.cl + cParOut;
+  const wires = o.parasitics ? icOtaWiring(s) : [], wire = node => wires.reduce((c,w)=>w[2]===node?c+w[3]:c,0); // fF of layout on a node
+  const clEff = o.cl + 1e-3*wire('out');
   // Charge that follows the gate: about 0.27 of the gate capacitance in the SKY130 models. Level 1 has none.
   const fq = (gm,w,l) => s.deviceModel==='sq' ? Infinity : gm / (2*Math.PI * 0.27e-3*2/3*ek.cox*w*l);
   const body = 1+(icNodePresets[s.node]?.body||0); // a source is also driven through the bulk
@@ -10707,12 +10721,12 @@ function icEvaluateOta(s){
     fp1Khz = (gbp * 1000) / Math.max(1, av0);
     // Second pole at the source of the signal cascode, and the pole of the cascoded mirror (pF, MHz).
     const gate = (w,l) => 2/3*ek.cox*w*l;
-    const cp = 1e-3*(fold ? gate(o.w2,o.l2)+cov*(o.w1+2*o.w2) : gate(o.w1,o.l1)+cov*2*o.w1) + (o.parasitics ? 0.003*(o.w1+o.w2) : 0);
+    const cp = 1e-3*(fold ? gate(o.w2,o.l2)+cov*(o.w1+2*o.w2) : gate(o.w1,o.l1)+cov*2*o.w1) + 1e-3*wire(fold?'fn2':'s2');
     fp2Mhz = (s.deviceModel==='sq'?1:body)*(fold?casc:nIn).gm / (2*Math.PI * cp);
     const mir = fold ? [load,o.w1,o.l1] : [src,o.w2,o.l2];
     fq1Mhz = fq(gm1,o.w1,o.l1); fqmMhz = fq(mir[0].gm,mir[1],mir[2]); // for cascodes this charge is already in the source-node poles
     const ft = c => mir[0].gm / (2*Math.PI * 1e-3*c);
-    fmMhz = ft(2*gate(mir[1],mir[2]) + cov*4*mir[1]); fcMhz = ft(gate(mir[1],mir[2]) + cov*3*mir[1]);
+    fmMhz = ft(2*gate(mir[1],mir[2]) + cov*4*mir[1] + wire('d1')); fcMhz = ft(gate(mir[1],mir[2]) + cov*3*mir[1] + wire(fold?'mn1':'p1'));
     fzMhz = Infinity;
     srVus = o.itail / clEff;
     powerUw = p.vdd * (o.itail + (o.topo==='folded'?2*o.i2:0));
@@ -10731,11 +10745,11 @@ function icEvaluateOta(s){
     gbp = gm1 / (2*Math.PI * o.cc);
     fp1Khz = (gbp * 1000) / Math.max(1, av0);
     // Gate of M5 plus the overlaps on that node (pF). It slows the second pole and, with Rz, adds a third.
-    const c1 = 1e-3*(2/3*ek.cox*o.w2*o.l2 + cov*(2*o.w1+o.w2));
+    const c1 = 1e-3*(2/3*ek.cox*o.w2*o.l2 + cov*(2*o.w1+o.w2) + wire('d2'));
     fp2Mhz = gm2*o.cc / (2*Math.PI * (c1*o.cc + c1*clEff + o.cc*clEff));
     fp3Mhz = 1000*(1/c1 + 1/o.cc + 1/clEff) / (2*Math.PI * o.rz);
     const betaM = kp*o.w1/o.l1, gmM = s.deviceModel==='ekv' ? id1/Math.hypot(ek.n*vt,Math.sqrt(2*id1/betaM)/2) : Math.sqrt(2*betaM*id1);
-    fmMhz = gmM / (2*Math.PI * 1e-3*(4/3*ek.cox*o.w1*o.l1 + cov*4*o.w1)); // two mirror gates and four overlaps
+    fmMhz = gmM / (2*Math.PI * 1e-3*(4/3*ek.cox*o.w1*o.l1 + cov*4*o.w1 + wire('d1'))); // two mirror gates and four overlaps
     loads = [['p',gmM,o.w1,o.l1,id1]]; stage2 = {gm1,gm2,gm6:gm1*2*o.i2/o.itail,c1,cc:o.cc,cl:clEff,rz:o.rz};
     fq1Mhz = fq(gm1,o.w1,o.l1); fq2Mhz = fq(gm2,o.w2,o.l2); fqmMhz = fq(gmM,o.w1,o.l1);
     const rzEff = o.rz - 1000/gm2; // kΩ (rz > 1/gm2 -> LHP zero, +MHz)
@@ -10890,6 +10904,7 @@ function icReferenceDeck(s,circuit){
     model('pch','p',folded?o.i2+half:miller?o.i2:half,2)+(folded?model('pch1','p',o.i2,2):miller?model('pch1','p',half,1):'')+
     'Vdd vdd 0 {VDD}\n.temp '+p.temp+'\n\n';
   if(circuit==='ota'){
+    const layout = o.parasitics ? '* Estimated layout capacitance (drain and source junctions, wiring), one line per transistor terminal\n'+icOtaWiring(s).map(([id,pin,node,ff])=>'Cw'+id+pin+' '+node+' 0 '+ff.toFixed(3)+'f\n').join('') : '';
     // Replica bias on its own supply, so it tracks every corner but is not counted as amplifier power.
     // Each cascode gate comes from a same-size device whose source is lifted to the VDS wanted behind the cascode.
     const pBias = (n,net,ua,lift) => 'Vs'+n+' vddb sb'+n+' '+lift+'\nIb'+n+' '+net+' 0 '+ua+'u\nMB'+n+' '+net+' '+net+' sb'+n+' vddb '+(folded?'pch1':'pch')+' w='+o.w2+'u l='+o.l2+'u\n';
@@ -10915,7 +10930,7 @@ function icReferenceDeck(s,circuit){
         'M6 out vbp p2 vdd pch w='+o.w2+'u l='+o.l2+'u\n'+
         'M7 p1 d1 vdd vdd pch w='+o.w2+'u l='+o.l2+'u\n'+
         'M8 p2 d1 vdd vdd pch w='+o.w2+'u l='+o.l2+'u\n'+
-        'Cl out 0 '+o.cl+'p\n\n'+
+        'Cl out 0 '+o.cl+'p\n'+layout+'\n'+
         '.op\n.ac dec 20 10 1g\n.noise v(out) Vin dec 20 10 100meg\n.end\n';
     }
     if(o.topo==='folded'){
@@ -10937,7 +10952,7 @@ function icReferenceDeck(s,circuit){
         'M8 mn2 d1 0 0 nch1 w='+o.w1+'u l='+o.l1+'u\n'+
         'M9 d1 vbn mn1 0 nch1 w='+o.w1+'u l='+o.l1+'u\n'+
         'M10 out vbn mn2 0 nch1 w='+o.w1+'u l='+o.l1+'u\n'+
-        'Cl out 0 '+o.cl+'p\n\n'+
+        'Cl out 0 '+o.cl+'p\n'+layout+'\n'+
         '.op\n.ac dec 20 10 1g\n.noise v(out) Vin dec 20 10 100meg\n.end\n';
     }
     return hdr+'* Two-stage Miller OTA testbench\n'+
@@ -10951,7 +10966,7 @@ function icReferenceDeck(s,circuit){
       '* M6 supplies I2. It has the length of M5 and the current density of the pair, and its copy MB6 sees mid-supply too.\n* Cb6 is the usual gate decoupling: without it the noise of MB6 adds to M6\n'+
       'Ib6 vddb nb6 '+o.i2+'u\nVs6 nb6 ng6 '+shift+'\nCb6 ng6 0 1n\nMB6 nb6 ng6 0 0 nch2 w='+w6+'u l='+o.l2+'u\nM6 out ng6 0 0 nch2 w='+w6+'u l='+o.l2+'u\n'+
       '* Rz is never exported as zero, which ngspice cannot solve\n'+
-      'Rz d2 nz '+Math.max(1e-4,o.rz)+'k\nCc nz out '+o.cc+'p\nCl out 0 '+o.cl+'p\n\n'+
+      'Rz d2 nz '+Math.max(1e-4,o.rz)+'k\nCc nz out '+o.cc+'p\nCl out 0 '+o.cl+'p\n'+layout+'\n'+
       '.op\n.ac dec 20 10 1g\n.noise v(out) Vin dec 20 10 100meg\n.end\n';
   }
   if(circuit==='mirror'){
@@ -11678,15 +11693,23 @@ function renderIcOta(box,s){
   ui('icOtaTopo').onchange=e=>{ s.ota.topo=e.target.value; icSaveStorage(); renderIcOta(box,s); };
   ui('icOtaPar').onchange=e=>{ s.ota.parasitics=e.target.checked; icSaveStorage(); renderIcOta(box,s); };
   if(ui('icOtaAuto')) ui('icOtaAuto').onclick=()=>{
-    // Size CC ~ 0.35 * CL for 60 deg PM, and RZ = (1/gm2)*(1 + CL/CC) to cancel non-dominant pole
-    s.ota.cc = +(Math.max(0.2, s.ota.cl * 0.35)).toPrecision(3);
-    const gm2 = Math.sqrt(2 * s.values.kp * (s.ota.w2/s.ota.l2) * s.ota.i2); // µS
-    s.ota.rz = +((1000/gm2) * (1 + s.ota.cl / s.ota.cc)).toPrecision(3);
-    icSaveStorage(); renderIcOta(box,s);
+    Object.assign(s.ota,icAutoComp(s)); icSaveStorage(); renderIcOta(box,s);
   };
   icBindSvgDl(box);
 }
 
+// The smallest CC that reaches the phase margin target at the nominal corner, with RZ = (1/gm2)*(1 + CL/CC) to cancel the
+// second pole. A load or layout too heavy for these transistors gets the CC with the most phase margin instead.
+function icAutoComp(s){
+  const o = s.ota, rz1 = 1000/Math.sqrt(2 * s.values.kp * (o.w2/o.l2) * o.i2); // kΩ, 1/gm2
+  let best = null;
+  for(let cc = Math.max(0.2, o.cl*0.35); cc <= Math.max(2, o.cl*4); cc *= 1.05){
+    const comp = {cc:+cc.toPrecision(3), rz:+(rz1*(1 + o.cl/cc)).toPrecision(3)}, pm = icEvaluateOta({...s,ota:{...o,...comp}}).pmDeg;
+    if(!best||pm>best.pm) best = {comp,pm};
+    if(pm >= o.targetPm) break;
+  }
+  return best.comp;
+}
 function renderIcEm(box,s){
   const em = s.em, ev = icEvaluateEm(s);
   const emOk = ev.jDc <= ev.jLim;
