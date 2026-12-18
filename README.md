@@ -343,6 +343,10 @@ keeps your limits.
 - **PPA & Roofline** judges throughput, power and area against your limits,
   says why a limit misses and what to change, and plots every kernel on the
   roofline. Leave a limit empty to skip it.
+- **Size buck converter** and **Create PCB load rail** on PPA & Roofline send
+  the core voltage and current to Board Analog and PCB Design. DRAM transfers
+  are left out, because they draw from the memory supply. The GPU and CPU keep
+  separate PCB rails; the regulator is sized for the chip that sent last.
 - **Design Search** looks for GPUs that meet the limits: the most throughput,
   the lowest power, the smallest die and the best efficiency. Choose what it
   may change, then **Use** a design or go back to the one before the search.

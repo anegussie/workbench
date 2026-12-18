@@ -384,6 +384,10 @@ function gpuMeasure(s) {
 // The evaluation with power, energy and time at the measured throughput, so they belong to the number the limits judge.
 function gpuResult(s, m = gpuMeasure(s)) { const ev = gpuEvaluate(s); return m.warps ? { ...ev, ...gpuPowerAt(s, ev, m.gflops) } : ev; }
 
+// What the core supply delivers while the kernel runs: [target MHz, V, mW, A]. DRAM transfers draw from the memory's
+// own supply, so they are left out.
+function gpuSupply(s) { const ev = gpuResult(s), w = ev.powerW - ev.power.dram; return [s.targetMhz, ev.nd.vdd, w * 1000, w / ev.nd.vdd]; }
+
 // What the numbers rest on, in the terms the other workbenches use.
 function gpuEvidence(s) {
   const nd = gpuNodes[s.node], synth = gpuLaneSynth[s.node]?.[s.fmaDepth], rest = ' Area and power are estimates; throughput comes from the roofline, ' +

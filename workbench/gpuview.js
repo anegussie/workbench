@@ -267,7 +267,14 @@ function gpuDashboard(body, s, ev, m, rows) {
         ['Die area', gpuSig(ev.areaMm2) + ' mm²', cpuBasis('Estimate', area.map(([n, a]) => n + ' ' + gpuSig(a, 2)).join(' · '))],
         ['Power on ' + k.name.split(' ')[0], gpuSig(ev.powerW) + ' W', cpuBasis('Estimate', 'logic ' + gpuSig(pw.logic, 2) + ' · clock ' + gpuSig(pw.clock, 2) + ' · SRAM ' + gpuSig(pw.rf + pw.smem + pw.l2, 2) + ' · DRAM ' + gpuSig(pw.dram, 2) + ' W · leakage ' + (pw.leak < 0.01 ? gpuSig(pw.leak * 1000, 2) + ' mW' : gpuSig(pw.leak, 2) + ' W'))],
         ['Efficiency', gpuSig(ev.gflopsPerW) + ' GFLOP/s per W', cpuBasis('Estimate', gpuSig(ev.energyMj) + ' mJ per call')]
-      ]) + '</section></div>';
+      ]) + (ev.occ.blocks ? '<p class="wb-note">Core supply running ' + esc(k.name.split(' ')[0]) + ' · ' + icFmt(ev.nd.vdd) + ' V · ' + gpuSig(gpuSupply(s)[3]) + ' A. DRAM transfers (' + gpuSig(pw.dram, 2) + ' W) are left out: they draw from the memory supply. Other kernels can draw more.</p>' +
+        '<div class="ic-actions"><button type="button" id="gpuToPwr">Size buck converter →</button><button type="button" id="gpuToPcb">Create PCB load rail →</button><button type="button" id="gpuUndoTransfer">Undo last transfer</button><span id="gpuTransferStatus" role="status"></span></div><div id="gpuTransferPreview"></div>'
+        : '<p class="wb-note">The kernel does not launch, so there is no supply current to send. Change the launch on Occupancy.</p>') + '</section></div>';
+  if (ev.occ.blocks) {
+    ui('gpuToPwr').onclick = () => WorkbenchHub.previewTransfer('smps', ui('gpuTransferPreview'), 'gpu');
+    ui('gpuToPcb').onclick = () => WorkbenchHub.previewTransfer('rail', ui('gpuTransferPreview'), 'gpu');
+    ui('gpuUndoTransfer').onclick = () => { ui('gpuTransferStatus').textContent = WorkbenchHub.undoTransfer(); };
+  }
   gpuBindLimits(body, s);
   body.querySelector('[data-lane-rtl]').onclick = () => downloadText('gpu_lane_fma' + s.fmaDepth + '.sv', gpuLaneRtl(s.fmaDepth), 'text/plain');
 }

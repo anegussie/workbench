@@ -1,16 +1,30 @@
-// Cross-domain hardware handoffs (CPU -> Power/PCB, Elements -> PCB/RF) and opt-in local ngspice bridge.
+// Cross-domain hardware handoffs (CPU and GPU -> Power/PCB, Elements -> PCB/RF) and opt-in local ngspice bridge.
 const WorkbenchHub=(()=>{
   const transferKey='pt.handoffs.v1';
   // Currents below 1 A read in mA (a small core draws well under 1 mA).
   const amp=a=>Math.abs(a)>=1||!a?icFmt(+(+a).toPrecision(4))+' A':icFmt(+(a*1000).toPrecision(3))+' mA';
+  const phaseA=40;   // a usual most for one phase of a low-voltage buck
   let transferUndo=null;
   function readHandoffs(){
     try{return JSON.parse(projectFiles.getItem(transferKey))||{};}catch{return {};}
   }
-  function cpuEstimate(){
-    const ev=cpuEvaluate(cpuState);
-    return [cpuState.targetMhz,ev.nd.vdd,ev.totalMw,ev.totalMw/(ev.nd.vdd*1000)];
-  }
+  // The chips that send their supply: [clock MHz, V, mW, A] now or from saved project data, the record of their PCB
+  // rail, and where their page shows a message. They share the one regulator design; each keeps a PCB rail of its own.
+  const chips={
+    cpu:{label:'CPU',rail:'rail',status:'cpuTransferStatus',estimate(data){
+      const saved=data?.['pt.cpu.estimate'], vdd=cpuNodes[data?.[cpuStateKey]?.node]?.vdd;
+      if(data) return saved&&vdd?[saved.targetMhz,vdd,saved.totalMw,saved.totalMw/(vdd*1000)]:null;
+      const ev=cpuEvaluate(cpuState);
+      return [cpuState.targetMhz,ev.nd.vdd,ev.totalMw,ev.totalMw/(ev.nd.vdd*1000)];
+    }},
+    gpu:{label:'GPU',rail:'gpuRail',status:'gpuTransferStatus',estimate(data){
+      const s=data?data[gpuStateKey]&&gpuValidateState(data[gpuStateKey]):gpuState;
+      return s?gpuSupply(s):null;
+    }}
+  };
+  const sourceOf=chip=>chips[chip].label+' power estimate';
+  const chipOf=record=>record?.source===sourceOf('gpu')?'gpu':'cpu';
+  const isRail=key=>key==='rail'||key==='gpuRail';
   function handoffEntry(key,source,input,description,{destination='',location,received,railId}){
     return {[transferKey]:{...readHandoffs(),[key]:
       {source,input,description,destination,location,received,railId,revision:projectFiles.meta().rev,at:new Date().toISOString(),acceptedAt:null}}};
@@ -18,6 +32,7 @@ const WorkbenchHub=(()=>{
   const handoffDependentsMap={
     smps:['Analog signal-chain power rail','Analog verification dashboard','Projects verification (Analog)'],
     rail:['PCB rail inspector','Power tree','Manufacturing review (DRC-Elec)','Projects verification (PCB)'],
+    gpuRail:['PCB rail inspector','Power tree','Manufacturing review (DRC-Elec)','Projects verification (PCB)'],
     trace:['PCB trace DRC','Rail inspector conductor losses','Projects verification (PCB)']
   };
   function handoffDependents(key){ return handoffDependentsMap[key]||[]; }
@@ -27,7 +42,7 @@ const WorkbenchHub=(()=>{
     try{
       if(key==='smps') received=smpsInputs(anaState.smps);
       else if(board.meta.id===r.destination){
-        if(key==='rail'){ const rail=board.rails.find(row=>row.transferId===r.location); if(rail) received=[rail.volts,rail.amps]; }
+        if(isRail(key)){ const rail=board.rails.find(row=>row.transferId===r.location); if(rail) received=[rail.volts,rail.amps]; }
         else if(key==='trace'){ const rail=board.rails.findIndex(row=>row.transferId===r.railId);
           if(rail>=0&&board.stack[r.location]) received=traceDestination(board,r.location,rail); }
       }
@@ -38,30 +53,30 @@ const WorkbenchHub=(()=>{
     try{ if(state.tab==='ana') renderAna(); else if(state.tab==='pcb') renderBoard(); }catch{}
     return true;
   }
-  function status(message){
-    const el=ui('cpuTransferStatus');
+  function status(chip,message){
+    const el=ui(chips[chip].status);
     if(el) el.textContent=message;
   }
   function smpsInputs(smps){
     return [smps.topo,smps.vinV,smps.voutV,smps.ioutA];
   }
-  function proposedSmps(){
-    const [,vdd,,amps]=cpuEstimate();
+  function proposedSmps(chip='cpu'){
+    const [,vdd,,amps]=chips[chip].estimate();
     const previous=anaState.smps;
     return {...previous,topo:'buck',vinV:previous.vinV>vdd?previous.vinV:Math.max(3.3,Math.ceil(vdd*2)),voutV:vdd,ioutA:amps};
   }
-  function cpuToPowerAlternative(){
-    const input=cpuEstimate(), smps=proposedSmps();
+  function toPowerAlternative(chip='cpu'){
+    const input=chips[chip].estimate(), smps=proposedSmps(chip);
     try{
-      const alt={...structuredClone(anaState),smps,meta:{...anaState.meta,name:anaState.meta.name+' (CPU alt)'}};
+      const alt={...structuredClone(anaState),smps,meta:{...anaState.meta,name:anaState.meta.name+' ('+chips[chip].label+' alt)'}};
       const result=anaEvaluateSmps(alt);
       if(result.status==='invalid') throw Error(result.message);
       let list=[]; try{list=JSON.parse(localStorage.getItem('pt.ana.alternatives.v1')||'[]');}catch{}
-      list.push({id:'alt-'+Date.now().toString(36),created:new Date().toISOString(),source:'CPU power estimate',input,state:alt});
+      list.push({id:'alt-'+Date.now().toString(36),created:new Date().toISOString(),source:sourceOf(chip),input,state:alt});
       localStorage.setItem('pt.ana.alternatives.v1',JSON.stringify(list.slice(-20)));
-      status('Alternative created ('+alt.meta.name+'). Current Analog design unchanged. Open it from the transfer preview alternatives list.');
+      status(chip,'Alternative created ('+alt.meta.name+'). Current Analog design unchanged. Open it from the transfer preview alternatives list.');
       return list.at(-1);
-    }catch(error){status(error.message);}
+    }catch(error){status(chip,error.message);}
   }
   function openAnaAlternative(id){
     let list=[]; try{list=JSON.parse(localStorage.getItem('pt.ana.alternatives.v1')||'[]');}catch{}
@@ -72,32 +87,33 @@ const WorkbenchHub=(()=>{
     try{localStorage.setItem('pt.ana.alternatives.v1',JSON.stringify(list));}catch{}
     anaState=anaValidate(alt.state); anaSaveStorage(); anaGoto('smps');
   }
-  function cpuToPower(){
-    const input=cpuEstimate(), [,vdd,,amps]=input;
-    const smps=proposedSmps();
+  function toPower(chip='cpu'){
+    const input=chips[chip].estimate(), [,vdd,,amps]=input;
+    const smps=proposedSmps(chip);
     try{
       const next={...anaState,smps}, result=anaEvaluateSmps(next);
       if(result.status==='invalid') throw Error(result.message);
       const before=structuredClone(anaState), records=readHandoffs();
-      const entry=handoffEntry('smps','CPU power estimate',input,
+      const entry=handoffEntry('smps',sourceOf(chip),input,
         icFmt(vdd)+' V · '+amp(amps)+' to Analog SMPS',{received:smpsInputs(smps)});
       projectFiles.setItems({'pt.ana.v1':next,...entry});
       anaState=next;
       transferUndo={kind:'smps',before,after:JSON.stringify(next),records,applied:JSON.stringify(entry[transferKey]),project:sessionStorage.getItem('pt.active.v2')};
       anaGoto('smps');
-    }catch(error){status(error.message);}
+    }catch(error){status(chip,error.message);}
   }
-  function cpuToPcb(alternative=false){
-    const input=cpuEstimate(), [clock,vdd,,amps]=input;
+  function toPcb(chip='cpu',alternative=false){
+    const {label,rail:key}=chips[chip], railName=label+' estimate';
+    const input=chips[chip].estimate(), [clock,vdd,,amps]=input;
     const next=structuredClone(board);
-    if(alternative){ next.meta={...next.meta,id:'proj-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,5),name:(next.meta.name||'Board')+' (CPU alt)'}; }
-    const previous=readHandoffs().rail;
+    if(alternative){ next.meta={...next.meta,id:'proj-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,5),name:(next.meta.name||'Board')+' ('+label+' alt)'}; }
+    const previous=readHandoffs()[key];
     let index=previous?.destination===next.meta.id?
-      next.rails.findIndex(r=>previous.location?r.transferId===previous.location:r.name==='CPU estimate'):-1;
+      next.rails.findIndex(r=>previous.location?r.transferId===previous.location:r.name===railName):-1;
     if(index<0){
-      if(next.rails.length>=20){status('PCB Design already has 20 rails.');return;}
+      if(next.rails.length>=20){status(chip,'PCB Design already has 20 rails.');return;}
       index=next.rails.length;
-      next.rails.push(boardHydrateRail({name:'CPU estimate',volts:vdd,amps,eff:90}));
+      next.rails.push(boardHydrateRail({name:railName,volts:vdd,amps,eff:90}));
     }
     const rail=next.rails[index];
     rail.transferId ||= crypto.randomUUID();
@@ -106,7 +122,7 @@ const WorkbenchHub=(()=>{
     const original=board, records=readHandoffs();
     try{
       board=boardValidate(next);
-      const entry=handoffEntry('rail','CPU power estimate',input,
+      const entry=handoffEntry(key,sourceOf(chip),input,
         icFmt(clock)+' MHz · '+icFmt(vdd)+' V · '+amp(amps)+' to PCB rail',
         {destination:board.meta.id,location:rail.transferId,received:[vdd,amps]});
       if(alternative){
@@ -116,7 +132,7 @@ const WorkbenchHub=(()=>{
       if(!boardSaveStorage(entry)) throw Error('Could not save transferred PCB inputs.');
       transferUndo={kind:'rail',before:structuredClone(original),after:JSON.stringify(board),records,applied:JSON.stringify(entry[transferKey]),project:sessionStorage.getItem('pt.active.v2'),boardId:boardActiveProjId};
       boardGo('power');
-    }catch(error){board=original;status(error.message);}
+    }catch(error){board=original;status(chip,error.message);}
   }
   function undoTransfer(){
     const undo=transferUndo;
@@ -142,26 +158,27 @@ const WorkbenchHub=(()=>{
       return 'Transfer undone.';
     }catch(error){return error.message;}
   }
-  function previewTransfer(kind,host){
-    const [,vdd,,amps]=cpuEstimate();
-    const prior=readHandoffs().rail;
+  function previewTransfer(kind,host,chip='cpu'){
+    const {label,rail:key}=chips[chip], railName=label+' estimate rail';
+    const [,vdd,,amps]=chips[chip].estimate();
+    const prior=readHandoffs()[key];
     const rail=prior?.destination===board.meta.id?board.rails.find(r=>r.transferId===prior.location):null;
     const current=kind==='smps'?anaState.smps:rail;
     let proposedMode='Existing model';
     if(kind==='smps'){
-      const r=anaEvaluateSmps({...anaState,smps:proposedSmps()});
+      const r=anaEvaluateSmps({...anaState,smps:proposedSmps(chip)});
       proposedMode=r.status==='invalid'?'Invalid':r.status==='unverified'?'Requires verification ('+(r.message||'')+')':r.ccm?'Estimated CCM':'Requires verification';
     }
     const rows=[
-      ['Source revision',projectFiles.meta().rev,projectFiles.meta().rev+' (CPU estimate)'],
-      ['Destination',kind==='smps'?'Analog SMPS':rail?'CPU estimate rail':'New PCB rail',kind==='smps'?'Analog SMPS':'CPU estimate rail'],
+      ['Source revision',projectFiles.meta().rev,projectFiles.meta().rev+' ('+label+' estimate)'],
+      ['Destination',kind==='smps'?'Analog SMPS':rail?railName:'New PCB rail',kind==='smps'?'Analog SMPS':railName],
       ['Voltage',current?icFmt(kind==='smps'?current.voutV:current.volts)+' V':'-',icFmt(vdd)+' V'],
       ['Current',current?amp(kind==='smps'?current.ioutA:current.amps):'-',amp(amps)],
       ['Operating mode','Existing',proposedMode]
     ];
     if(kind==='smps'){
       rows.push(['Topology',current.topo,'buck']);
-      rows.push(['Input voltage',icFmt(current.vinV)+' V',icFmt(proposedSmps().vinV)+' V']);
+      rows.push(['Input voltage',icFmt(current.vinV)+' V',icFmt(proposedSmps(chip).vinV)+' V']);
     }
     let alts='';
     if(kind==='smps'){
@@ -169,18 +186,19 @@ const WorkbenchHub=(()=>{
       if(list.length) alts='<div><h5>Saved alternatives</h5><ul>'+list.map(a=>'<li>'+esc(a.state.meta.name)+' · '+esc(a.created)+
         ' <button type="button" data-alt-open="'+esc(a.id)+'">Open alternative</button></li>').join('')+'</ul><p>Opening an alternative preserves the current design as an alternative.</p></div>';
     }
-    host.innerHTML='<h4>Transfer preview</h4>'+icTable(['Parameter','Current','Proposed'],rows)+alts+
-      '<button type="button" data-transfer-apply>Update existing design</button> '+
+    host.innerHTML='<h4>Transfer preview</h4>'+icTable(['Parameter','Current','Proposed'],rows)+
+      (kind==='smps'&&amps>phaseA?'<p class="wb-note">'+amp(amps)+' is more than one buck phase usually carries (about '+phaseA+' A). Analog models one phase: size it for '+amp(amps/Math.ceil(amps/phaseA))+' and use '+Math.ceil(amps/phaseA)+' in parallel.</p>':'')+alts+
+      '<div class="ic-actions" style="margin-top:10px"><button type="button" data-transfer-apply>Update existing design</button> '+
       '<button type="button" data-transfer-alt>Create alternative</button> '+
       '<button type="button" data-transfer-cancel>Cancel</button> '+
-      '<span role="status" data-transfer-msg></span>';
+      '<span role="status" data-transfer-msg></span></div>';
     host.querySelector('[data-transfer-apply]').onclick=()=>{
       host.replaceChildren();
-      if(kind==='smps') cpuToPower(); else cpuToPcb(false);
+      if(kind==='smps') toPower(chip); else toPcb(chip);
     };
     host.querySelector('[data-transfer-alt]').onclick=()=>{
-      if(kind==='smps'){ cpuToPowerAlternative(); const m=host.querySelector('[data-transfer-msg]'); if(m) m.textContent='Alternative created. Current design unchanged.'; }
-      else { host.replaceChildren(); cpuToPcb(true); }
+      if(kind==='smps'){ toPowerAlternative(chip); const m=host.querySelector('[data-transfer-msg]'); if(m) m.textContent='Alternative created. Current design unchanged.'; }
+      else { host.replaceChildren(); toPcb(chip,true); }
     };
     host.querySelector('[data-transfer-cancel]').onclick=()=>host.replaceChildren();
     host.querySelectorAll('[data-alt-open]').forEach(b=>b.onclick=()=>{host.replaceChildren();openAnaAlternative(b.dataset.altOpen);});
@@ -201,15 +219,12 @@ const WorkbenchHub=(()=>{
   }
   function handoffStates(records=readHandoffs(),data=null){
     return Object.entries(records).map(([key,r])=>{
-      const cpu=data?.['pt.cpu.estimate'], pcb=data?.[boardKey]||board;
-      const cpuConfig=data?.[cpuStateKey];
-      const vdd=cpuConfig&&cpuNodes[cpuConfig.node]?.vdd;
-      const input=key==='trace'?traceInputs(data?(data[TOOLS_KEY]||{}):tools):cpu&&vdd?
-        [cpu.targetMhz,vdd,cpu.totalMw,cpu.totalMw/(vdd*1000)]:data?null:cpuEstimate();
+      const pcb=data?.[boardKey]||board;
+      const input=key==='trace'?traceInputs(data?(data[TOOLS_KEY]||{}):tools):chips[chipOf(r)].estimate(data);
       let received;
       if(key==='smps') received=smpsInputs((data?.['pt.ana.v1']||anaState).smps);
       else if(pcb.meta.id===r.destination){
-        if(key==='rail'){
+        if(isRail(key)){
           const rail=pcb.rails.find(row=>row.transferId===r.location);
           if(rail) received=[rail.volts,rail.amps];
         }else if(pcb.stack[r.location]){
@@ -427,5 +442,5 @@ const WorkbenchHub=(()=>{
     btn.textContent=n?'Problems ('+n+(f?' · '+f+' failed':'')+')':'Problems';
     btn.title='Shared problems panel across all disciplines';
   }
-  return {statusChanged,cpuToPower,cpuToPowerAlternative,openAnaAlternative,proposedSmps,cpuToPcb,previewTransfer,undoTransfer,elementToTool,runLocalSpice,traceHandoff,handoffNotes,destinationWarnings,handoffDependents,acceptHandoff,collectProblems,renderProblems,openProblems,refreshProblemCount,gotoProblem,problemFocusFor,focusProblemControl,refreshStatusBar,statusContext};
+  return {statusChanged,toPower,toPowerAlternative,openAnaAlternative,proposedSmps,toPcb,chips,chipOf,previewTransfer,undoTransfer,elementToTool,runLocalSpice,traceHandoff,handoffNotes,destinationWarnings,handoffDependents,acceptHandoff,collectProblems,renderProblems,openProblems,refreshProblemCount,gotoProblem,problemFocusFor,focusProblemControl,refreshStatusBar,statusContext};
 })();

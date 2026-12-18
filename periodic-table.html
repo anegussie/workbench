@@ -16000,7 +16000,7 @@ function renderBoard(){
     '<button id="pbDru">KiCad Rules (.kicad_dru) ↓</button>'+
     '<button id="pbSave">Export setup</button><button id="pbRead">Import setup</button>'+
     '<input id="pbFile" aria-label="Import PCB setup JSON" type="file" accept=".json" hidden></div>'+
-    WorkbenchHub.destinationWarnings(['rail','trace'])+
+    WorkbenchHub.destinationWarnings(['rail','gpuRail','trace'])+
     '<div class="pb-proj-bar">'+
       boardSelect('pbProjSel','Project',projOptions)+
       '<label for="pbProjName">Board name<input id="pbProjName" aria-label="Board name" maxlength="48" value="'+esc(s.meta.name)+'"></label>'+
@@ -21917,6 +21917,7 @@ function startedRow(r){
   const needs = [r.tab];
   if(/^System chain/.test(r.name)){
     if(/CPU/.test(r.name)) needs.push('cpu');
+    if(/GPU/.test(r.name)) needs.push('gpu');
     if(/SMPS|ADC/.test(r.name)) needs.push('ana');
     if(/PCB|trace|board/i.test(r.name)) needs.push('pcb');
   }
@@ -23575,8 +23576,11 @@ function openCommandPalette(initial){
     ['Workspace','DSP Design Workbench','FIR/IIR/CIC, RTL, Sandbox, FFT',()=>switchTab('dsp')],
     ['Workspace','PCB Design Workbench','Stackup, traces, PDN, KiCad .kicad_dru',()=>switchTab('pcb')],
     ['Workspace','Antenna & RF Workbench','Smith chart, VNA, Friis, RF filters',()=>switchTab('ant')],
-    ['Action','CPU → Buck/LDO Power Stage','Handoff CPU Vdd & mW to Analog SMPS',()=>typeof WorkbenchHub!=='undefined'&&WorkbenchHub.cpuToPower()],
-    ['Action','CPU → PCB PDN Handoff','Handoff CPU clock & current to PCB Design',()=>typeof WorkbenchHub!=='undefined'&&WorkbenchHub.cpuToPcb()],
+    ['Action','CPU → Buck/LDO Power Stage','Handoff CPU Vdd & mW to Analog SMPS',()=>typeof WorkbenchHub!=='undefined'&&WorkbenchHub.toPower('cpu')],
+    ['Action','CPU → PCB PDN Handoff','Handoff CPU clock & current to PCB Design',()=>typeof WorkbenchHub!=='undefined'&&WorkbenchHub.toPcb('cpu')],
+    ...(typeof gpuTasks==='undefined'||typeof WorkbenchHub==='undefined' ? [] : [
+      ['Action','GPU → Buck Power Stage','Handoff GPU core voltage & current to Analog SMPS',()=>WorkbenchHub.toPower('gpu')],
+      ['Action','GPU → PCB PDN Handoff','Handoff GPU core voltage & current to PCB Design',()=>WorkbenchHub.toPcb('gpu')]]),
     ['Export','Design Review Report (.html)','Printable multi-domain HTML report with SVGs',()=>typeof projectFiles!=='undefined'&&downloadText('design-review.html',projectFiles.report(),'text/html')],
     ['Action','Sync Anti-Aliasing Filter from DSP','Build Butterworth AAF in Studio from DSP fs/fp',()=>SchematicStudio.openProject(StudioExport.buildFromDspAaf(dspState))],
     ['Export','Archive All Workbenches (WORKBENCH-1 .json)','Export all 6 engineering workbenches together',()=>downloadText('engineering-workbench-archive.json',exportWorkbenchArchive(),'application/json')],

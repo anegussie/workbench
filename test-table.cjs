@@ -3776,6 +3776,35 @@ suite('engineering review and transfers',async()=>{
       return state.tab==='pcb'&&boardTask==='power'&&r.name==='CPU estimate'&&r.volts===ev.nd.vdd&&
         r.amps===ev.totalMw/(ev.nd.vdd*1000);
     }));
+    await visitTab(page,'gpu');
+    await page.click('#gpuToPwr');
+    check('GPU transfer preview names the GPU and its core current',await page.evaluate(()=>/GPU estimate/.test(ui('gpuTransferPreview').innerText)&&/3\.1\d* A/.test(ui('gpuTransferPreview').innerText)));
+    await page.click('[data-transfer-apply]');
+    check('GPU handoff sizes the SMPS for the core current without the DRAM power',await page.evaluate(()=>{
+      const ev=gpuResult(gpuState);
+      return state.tab==='ana'&&anaTask==='smps'&&anaState.smps.voutV===0.9&&Math.abs(anaState.smps.ioutA-(ev.powerW-ev.power.dram)/0.9)<1e-9&&
+        ev.power.dram>0&&WorkbenchHub.chipOf(JSON.parse(projectFiles.getItem('pt.handoffs.v1')).smps)==='gpu';
+    }));
+    await visitTab(page,'gpu');
+    await page.click('#gpuToPcb');
+    await page.click('[data-transfer-apply]');
+    check('the GPU gets a PCB rail of its own beside the CPU rail',await page.evaluate(()=>
+      boardTask==='power'&&board.rails[board.rail].name==='GPU estimate'&&board.rails.filter(r=>r.name==='CPU estimate').length===1));
+    check('the system chain judges the regulator against the GPU and both rails, and survives a save',await page.evaluate(()=>{
+      const rows=projectFiles.verifyRows().filter(r=>/^System chain/.test(r.name)), st=re=>rows.find(r=>re.test(r.name))?.status;
+      const saved=projectFiles.capture().data['pt.handoffs.v1'];
+      return st(/SMPS voltage matches GPU/)==='pass'&&st(/SMPS capacity covers GPU/)==='pass'&&st(/PCB GPU rail/)==='pass'&&st(/PCB CPU rail/)==='pass'&&
+        !rows.some(r=>/SMPS.*CPU/.test(r.name))&&saved.gpuRail.received.length===2||rows;
+    }));
+    await page.evaluate(()=>{gpuState.targetMhz=500;anaGoto('smps');});
+    check('a changed GPU marks the regulator input out of date',await page.locator('#ana-view').innerText().then(t=>t.includes('Source changed')));
+    await page.evaluate(()=>{gpuState.targetMhz=600;});
+    await visitTab(page,'gpu');
+    await page.click('#gpuUndoTransfer');
+    check('the GPU rail transfer can be undone',await page.evaluate(()=>!board.rails.some(r=>r.name==='GPU estimate')&&/undone/.test(ui('gpuTransferStatus').textContent)));
+    await visitTab(page,'cpu');
+    await page.click('#cpuToPwr');
+    await page.click('[data-transfer-apply]');
     await page.evaluate(()=>{cpuState.targetMhz*=1.5;});
     await page.evaluate(()=>anaGoto('smps'));
     check('analog shows changed CPU source at the destination',await page.locator('#ana-view').innerText().then(text=>text.includes('Source changed')));
