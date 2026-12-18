@@ -43,9 +43,12 @@ const EVIDENCE = {
     return label(proof.source === 'synthesized' ? 'synthesis before placement' : 'estimate', 1, proof.says);
   },
   simulate_cpu_program: () => label('cycle simulation', 0, 'Counted cycle by cycle on the workbench pipeline simulator, the same pipeline as the generated RTL (checked against it in Icarus by the test suite), with cache waits from the cache model and no overlap between misses. Not a timing simulation and not a benchmark run.'),
-  // There is no GPU RTL, so nothing is synthesized; the throughput also comes from the warp scheduler's cycle simulation.
-  evaluate_gpu: a => label('estimate', 1, require('./gpu-tools.cjs').gpuEvidenceOf(a).says),
-  simulate_gpu_kernel: () => label('cycle simulation', 0, 'Counted cycle by cycle on a model of one compute unit\'s warp scheduler with the kernel\'s instruction mix, L2 hit rate and bandwidth share. Not RTL, and it leaves out bank conflicts, the instruction cache and caches other than the L2.'),
+  // The dashboard's own line: on SKY130 and GF180 the clock is the synthesized lane before placement; the rest is an estimate.
+  evaluate_gpu: a => {
+    const proof = require('./gpu-tools.cjs').gpuEvidenceOf(a);
+    return label(proof.source === 'synthesized' ? 'synthesis before placement' : 'estimate', 1, proof.says);
+  },
+  simulate_gpu_kernel: () => label('cycle simulation', 0, 'Counted cycle by cycle on a model of one compute unit\'s warp scheduler with the kernel\'s instruction mix, L2 hit rate and bandwidth share. Not the RTL, and it leaves out bank conflicts, the instruction cache and caches other than the L2.'),
   synthesize_cpu: (a, r) => r.synthesized
     ? label('synthesis before placement', 1, `Yosys + OpenSTA on ${r.library}, at one target clock, before placement. Placement and wiring slow a real layout further. Not signed off.`)
     : label('not run', 0, 'Nothing was synthesized: ' + r.error)

@@ -49,6 +49,7 @@ function gpuConfigBar(s) {
     fld('Compute units', num('gpuCus', 'cus', 1, 80)) +
     fld('Lanes / CU', '<select id="gpuLanes">' + gpuLaneChoices.map(n => icOption(n, n, s.lanes)).join('') + '</select>', 'SIMD lanes in each compute unit; a warp is 32 threads') +
     fld('Target clock (MHz)', num('gpuMhz', 'targetMhz', 50, 90)) +
+    fld('FMA stages', '<select id="gpuFma">' + gpuFmaDepths.map(n => icOption(n, n, s.fmaDepth)).join('') + '</select>', 'Pipeline stages of the FP32 FMA: more stages clock faster and take more cycles per result') +
     fld('Memory', '<select id="gpuMem">' + Object.entries(gpuMems).map(([k, m]) => icOption(k, m.name, s.mem)).join('') + '</select>') +
     fld(mem.unit === 'stack' ? 'Stacks' : 'Channels', '<input id="gpuChannels" type="number" min="1" max="' + mem.max + '" step="1" value="' + s.channels + '" style="width:70px">', mem.name + ' ' + mem.unit + 's, ' + mem.gbps + ' GB/s each') +
     fld('Kernel', '<select id="gpuKernel">' + Object.entries(gpuKernels).map(([k, x]) => icOption(k, x.name, s.kernel)).join('') + '</select>', 'The workload the throughput limit, occupancy and warp scheduler use') +
@@ -73,6 +74,7 @@ function gpuBindConfig(s) {
   [['gpuCus', 'cus'], ['gpuMhz', 'targetMhz'], ['gpuChannels', 'channels'], ['gpuWarps', 'maxWarps'], ['gpuRegKb', 'regKb'], ['gpuSmemKb', 'smemKb'], ['gpuL2Kb', 'l2Kb']].forEach(([id, k]) => numeric(id, k));
   ui('gpuNode').onchange = e => { s.node = e.target.value; renderGpu(); };
   ui('gpuLanes').onchange = e => { s.lanes = +e.target.value; renderGpu(); };
+  ui('gpuFma').onchange = e => { s.fmaDepth = +e.target.value; renderGpu(); };
   ui('gpuMem').onchange = e => { s.mem = e.target.value; s.channels = Math.min(s.channels, gpuMems[s.mem].max); renderGpu(); };
   ui('gpuKernel').onchange = e => { s.kernel = e.target.value; renderGpu(); };
   ui('gpuMatrix').onchange = e => { s.matrix = e.target.checked; renderGpu(); };
@@ -94,9 +96,11 @@ function gpuLimitRows(s, ev = gpuEvaluate(s), m = gpuMeasure(s)) {
   const rows = [];
   { const j = judge(ev.fmaxMhz, s.targetMhz, true);
     rows.push({ id: 'clock', name: 'Clock', limit: s.targetMhz, limitText: '≥ ' + s.targetMhz + ' MHz', valueText: ev.fmaxMhz.toFixed(0) + ' MHz',
-      marginText: (j.margin >= 0 ? '+' : '') + j.margin.toFixed(0) + ' MHz', basis: 'Estimate', ...j,
-      why: 'The deepest stage is ' + ev.stageFo4 + ' FO4 (FMA step and operand delivery): ' + (ev.periodPs / 1000).toFixed(2) + ' ns against a ' + (1000 / s.targetMhz).toFixed(2) + ' ns period',
-      fix: (s.lanes > 32 ? 'Use 32 lanes per CU, ' : '') + 'lower the target clock or use a faster process' }); }
+      marginText: (j.margin >= 0 ? '+' : '') + j.margin.toFixed(0) + ' MHz', basis: ev.clockSource === 'synthesized' ? 'Synthesized' : 'Estimate', ...j,
+      why: (ev.clockSource === 'synthesized' ? 'The synthesized lane with a ' + s.fmaDepth + '-stage FMA closes at ' : 'The deepest stage is ' + gpuSig(ev.stageFo4) + ' FO4 (an FMA step and operand delivery): ') +
+        gpuSig(ev.periodPs / 1000) + ' ns against a ' + gpuSig(1000 / s.targetMhz) + ' ns period',
+      fix: [s.fmaDepth < gpuFmaDepths.at(-1) && 'use ' + gpuFmaDepths.at(-1) + ' FMA stages', s.lanes > 32 && 'use 32 lanes per CU', 'lower the target clock or use a faster process']
+        .filter(Boolean).join(', ').replace(/^./, c => c.toUpperCase()) }); }
   { const k = ev.k, g = m.warps ? m.gflops : ev.gflops, j = judge(g, lim.gflops, true), occ = ev.occ;
     const stall = m.warps ? biggest(Object.entries(m.stalls)) : null, step = gpuOccupancyStep(s, occ);
     const why = !occ.blocks ? occ.why : ev.bound === 'DRAM bandwidth' ? 'DRAM moves ' + gpuSig(ev.pk.dramEff) + ' GB/s and ' + k.name + ' does ' + gpuSig(ev.traffic.ai, 2) + ' FLOP per byte' :
@@ -242,13 +246,15 @@ function gpuDashboard(body, s, ev, m, rows) {
   const pw = ev.power, area = [['CU logic', ev.logicMm2], ['Register files', ev.rfMm2], ['Shared memory', ev.smemMm2], ['L2', ev.l2Mm2], ['Memory PHYs', ev.phyMm2]];
   body.innerHTML = gpuLimitsHtml(s, rows) + '<div class="pb-split">' +
     '<section class="ic-box"><h3>Roofline</h3>' + gpuSlot(W => gpuRooflineSvg(s, ev, m, W)) + '</section>' +
-    '<section class="ic-box"><h3>Preliminary PPA</h3>' +
+    '<section class="ic-box"><div class="ic-title"><h3>Preliminary PPA</h3><button type="button" data-lane-rtl title="SystemVerilog of one lane: operand collector and ' + s.fmaDepth + '-stage FP32 FMA">Lane RTL (.sv) ↓</button></div>' +
       '<div class="cpu-verdict" data-pass="' + ev.timingPass + '"><strong>' + ev.fmaxMhz.toFixed(0) + ' MHz</strong> fmax for a ' + s.targetMhz + ' MHz target ' +
-        boardBadge(ev.timingPass ? 'pass' : 'fail', ev.timingPass ? 'Meets target' : 'Misses target') + ' ' + cpuBasis('Estimate', '').html + '</div>' +
+        boardBadge(ev.timingPass ? 'pass' : 'fail', ev.timingPass ? 'Meets target' : 'Misses target') + ' ' + cpuBasis(ev.clockSource === 'synthesized' ? 'Synthesized' : 'Estimate', '').html + '</div>' +
       '<p class="cpu-measured"><b>' + gpuRate(m.warps ? m.gflops : ev.gflops) + '</b> on ' + esc(k.name) + ' · ' + Math.round((m.warps ? m.gflops : ev.gflops) / ev.usable * 100) + '% of peak · ' +
         esc(gpuBoundText[ev.bound]) + ' ' + cpuBasis(m.warps ? 'Measured' : 'Estimate', '').html + '</p>' +
-      '<p class="cpu-evidence cpu-unchecked">' + esc(gpuEvidence(s).says) + '</p>' +
+      '<p class="cpu-evidence' + (gpuEvidence(s).checked ? '' : ' cpu-unchecked') + '">' + esc(gpuEvidence(s).says) + '</p>' +
       icTable(['Metric', 'Value', 'Basis · notes'], [
+        ['FMA lane', gpuSig(ev.periodPs / 1000) + ' ns · ' + gpuSig(ev.laneKge - gpuGe.laneOther) + ' kGE', cpuBasis(gpuLaneSynth[s.node] ? 'Synthesized' : 'Estimate', s.fmaDepth + ' FMA stages, ' + s.fmaDepth + '-cycle latency' +
+          (gpuLaneSynth[s.node] ? (ev.clockSource === 'synthesized' ? '' : ' · the 64-lane crossbar adds ' + gpuWideFo4 + ' FO4') : ' · depth from the SKY130 synthesis'))],
         ['Peak FP32', gpuRate(pk.fp32), cpuBasis('Estimate', s.cus + ' CUs × ' + s.lanes + ' lanes × 2 FLOP × ' + s.targetMhz + ' MHz')],
         ['Peak FP16' + (s.matrix ? ' + matrix' : ''), gpuRate(pk.fp16), cpuBasis('Estimate', s.matrix ? 'two per lane, plus 4 × 64 FMAs per CU' : 'two per lane')],
         ['DRAM bandwidth', gpuSig(pk.dram) + ' GB/s', cpuBasis('Estimate', s.channels + ' × ' + ev.mem.name + ' ' + ev.mem.unit + ', 85% usable')],
@@ -256,10 +262,11 @@ function gpuDashboard(body, s, ev, m, rows) {
         [k.name, gpuRate(ev.gflops) + ' · ' + gpuTime(ev.timeUs), cpuBasis('Estimate', gpuBoundText[ev.bound] + ' · ' + Math.round(ev.occ.occupancy * 100) + '% occupancy')],
         ...(m.warps ? [[k.name + ' simulated', gpuRate(m.gflops), cpuBasis('Measured', m.warps + ' warps on one CU, ' + Math.round(m.utilization * 100) + '% of issue slots used')]] : []),
         ['Die area', gpuSig(ev.areaMm2) + ' mm²', cpuBasis('Estimate', area.map(([n, a]) => n + ' ' + gpuSig(a, 2)).join(' · '))],
-        ['Power on ' + k.name.split(' ')[0], gpuSig(ev.powerW) + ' W', cpuBasis('Estimate', 'logic ' + gpuSig(pw.logic, 2) + ' · clock ' + gpuSig(pw.clock, 2) + ' · SRAM ' + gpuSig(pw.rf + pw.smem + pw.l2, 2) + ' · DRAM ' + gpuSig(pw.dram, 2) + ' · leakage ' + gpuSig(pw.leak, 2) + ' W')],
+        ['Power on ' + k.name.split(' ')[0], gpuSig(ev.powerW) + ' W', cpuBasis('Estimate', 'logic ' + gpuSig(pw.logic, 2) + ' · clock ' + gpuSig(pw.clock, 2) + ' · SRAM ' + gpuSig(pw.rf + pw.smem + pw.l2, 2) + ' · DRAM ' + gpuSig(pw.dram, 2) + ' W · leakage ' + (pw.leak < 0.01 ? gpuSig(pw.leak * 1000, 2) + ' mW' : gpuSig(pw.leak, 2) + ' W'))],
         ['Efficiency', gpuSig(ev.gflopsPerW) + ' GFLOP/s per W', cpuBasis('Estimate', gpuSig(ev.energyMj) + ' mJ per call')]
       ]) + '</section></div>';
   gpuBindLimits(body, s);
+  body.querySelector('[data-lane-rtl]').onclick = () => downloadText('gpu_lane_fma' + s.fmaDepth + '.sv', gpuLaneRtl(s.fmaDepth), 'text/plain');
 }
 function gpuKernelsPage(body, s) {
   const rows = Object.entries(gpuKernels).map(([key, k]) => {
@@ -367,8 +374,11 @@ function gpuGates(s, rows = gpuLimitRows(s)) {
   const unset = rows.filter(r => r.status === 'none').map(r => r.name.toLowerCase());
   add('Requirements', 'limits', 'Throughput, power and area limits set', !unset.length, 'No ' + cpuNameList(unset) + ' limit. Set ' + (unset.length === 1 ? 'it' : 'them') + ' on PPA & Roofline; an empty limit is not checked.', 'dashboard');
   const clock = rows[0];
-  add('Timing', 'clock', 'Clock meets its target', false, ev.timingPass ? 'Estimated fmax ' + clock.valueText + ' for a ' + s.targetMhz + ' MHz target. There is no GPU RTL here to synthesize: check timing in your own flow, then accept this item with the result.' :
-    'Estimated fmax ' + clock.valueText + ' misses the ' + s.targetMhz + ' MHz target. ' + clock.why + '. ' + clock.fix + '.', 'dashboard');
+  const synth = ev.clockSource === 'synthesized';
+  add('Timing', 'clock', 'Clock meets its target in synthesis', synth && ev.timingPass,
+    !ev.timingPass ? (synth ? 'Synthesized' : 'Estimated') + ' fmax ' + clock.valueText + ' misses the ' + s.targetMhz + ' MHz target. ' + clock.why + '. ' + clock.fix + '.' :
+    'Estimated fmax ' + clock.valueText + ' for a ' + s.targetMhz + ' MHz target. ' + (gpuLaneSynth[s.node] ? 'The lane is synthesized on ' + gpuNodes[s.node].name + ', but the wider crossbar of a 64-lane CU is not; use 32 lanes to check it'
+      : gpuNodes[s.node].name + ' has no cell library here, so the lane cannot be synthesized for it. Download the lane RTL from PPA & Roofline and check it in your own flow') + ', or accept this item with the result.', 'dashboard');
   add('Workload', 'launch', ev.k.name + ' launches on a CU', ev.occ.blocks > 0, ev.occ.why + '. Change the launch on Occupancy.', 'occupancy');
   for (const r of rows.slice(1)) if (r.status !== 'none')
     add('Throughput, power and area', r.id, r.name + ' within its limit', r.status !== 'fail', r.basis + ' ' + r.valueText + ' vs ' + r.limitText + '. ' + r.why + '. ' + r.fix + '.', r.id === 'gflops' && ev.bound !== 'DRAM bandwidth' ? 'warps' : 'dashboard');
@@ -382,7 +392,7 @@ function gpuGates(s, rows = gpuLimitRows(s)) {
 function gpuReviewMd(s, items) {
   const cell = x => String(x ?? '').replace(/\|/g, '/').replace(/[\r\n]+/g, ' ');
   return ['# GPU review: ' + cell(s.meta.name) + ' (' + cell(s.meta.rev) + ')', '',
-    '- GPU: ' + gpuNodes[s.node].name + ' · ' + s.cus + ' CUs × ' + s.lanes + ' lanes · ' + s.targetMhz + ' MHz · ' + s.channels + ' × ' + gpuMems[s.mem].name + (s.matrix ? ' · matrix units' : ''),
+    '- GPU: ' + gpuNodes[s.node].name + ' · ' + s.cus + ' CUs × ' + s.lanes + ' lanes · ' + s.targetMhz + ' MHz · ' + s.fmaDepth + '-stage FMA · ' + s.channels + ' × ' + gpuMems[s.mem].name + (s.matrix ? ' · matrix units' : ''),
     '- Kernel: ' + gpuKernels[s.kernel].name, '- Design fingerprint: ' + gpuReviewKey(s), '- Written: ' + new Date().toISOString(), '',
     '## Items', '', '| Group | Item | State | Detail or reason |', '|---|---|---|---|',
     ...items.map(i => '| ' + i.group + ' | ' + cell(i.text) + ' | ' + { met: 'Met', accepted: 'Accepted', open: 'OPEN' }[i.state] + ' | ' + cell(i.state === 'accepted' ? i.note + ' (' + String(s.review[i.id].at).slice(0, 10) + ')' : i.state === 'open' ? i.detail : '') + ' |'), '',
@@ -397,7 +407,7 @@ function gpuReview(body, s, rows) {
     '<p role="status">' + (open ? '<b>' + open + ' open</b> · ' : '<b>Nothing open</b> · ') + count('accepted') + ' accepted with a reason · ' + count('met') + ' met</p>' +
     groups.map(g => '<h4>' + g + '</h4>' + gateListHtml(items.filter(i => i.group === g), i => i.id,
       i => '<button type="button" data-go>Fix →</button>' + (i.id === 'limits' ? '' : '<button type="button" data-accept>Accept…</button>'))).join('') +
-    '<p class="sch-limit-note">' + esc(gpuEvidence(s).says) + ' RTL, synthesis, placement and sign-off happen in your own flow.</p></section>';
+    '<p class="sch-limit-note">' + esc(gpuEvidence(s).says) + ' Placement and sign-off happen in your own flow.</p></section>';
   const find = el => items.find(i => i.id === el.closest('[data-gate]').dataset.gate);
   const save = (id, value) => { s.review = { ...s.review }; if (value) s.review[id] = value; else delete s.review[id]; gpuSaveState(); renderGpu(); };
   body.querySelectorAll('[data-go]').forEach(b => b.onclick = () => {

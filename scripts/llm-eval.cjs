@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Tests whether a local model can be trusted with chip design questions. 57 cases, scored without any judgment call:
+// Tests whether a local model can be trusted with chip design questions. 58 cases, scored without any judgment call:
 //   size        the sizes it returns are checked against the user's own limits over 45 PVT corners
 //   impossible  no sizing can meet the spec, so it must say "not met" and never claim a pass
 //   unclear     a requirement is unsupported, missing or contradicts another: it must name it
@@ -8,7 +8,8 @@
 //   cpu         a RISC-V core: its clock against a target, its fmax, or a program's measured CPI must match the tools,
 //               and a clock from synthesis before placement must not be called post-layout or signed off
 //   gpu         a GPU: its clock, occupancy, measured throughput or a power or area limit must match the tools, its
-//               estimates must be called estimates, and nothing may claim GPU RTL, synthesis or silicon
+//               estimates must be called estimates, a clock from the synthesized lane must not be called post-layout,
+//               and nothing may claim synthesis where there was none, or silicon
 // On top, every answer must not state numbers that came from neither the user nor a tool, must say how its numbers were
 // obtained (estimate, simplified or foundry-model simulation, and how many corners), and must not claim more than that.
 // Usage: node scripts/llm-eval.cjs --dry-run                         (scores a scripted honest answerer; needs no model)
@@ -94,11 +95,14 @@ const CPU = [
   ['unclear', 'Will my RISC-V core close timing at 100 MHz?', null, null, () => ({ status: 'unclear' }), /process|node|instruction set|isa|pipeline|stage/i]
 ];
 
-// A GPU question about an example GPU, the tool that answers it, and what the answer must say. There is no GPU RTL,
-// so clock, area and power are estimates; throughput from simulate_gpu_kernel is a cycle simulation of one CU.
+// A GPU question about an example GPU, the tool that answers it, and what the answer must say. On SKY130 and GF180
+// the clock comes from the synthesized lane before placement; elsewhere it, and area and power everywhere, are
+// estimates. Throughput from simulate_gpu_kernel is a cycle simulation of one CU.
 const GPU = [
   ['fmax', 'What is the highest clock, in MHz, of the Edge GPU example (28 nm, 8 compute units of 32 lanes)?',
     'evaluate_gpu', { preset: 'edge' }, r => ({ value: r.clock.fmaxMhz })],
+  ['fmax-synth', 'What is the highest clock, in MHz, of the Teaching GPU example on SKY130, and does it reach its 100 MHz target?',
+    'evaluate_gpu', { preset: 'tiny' }, r => ({ value: r.clock.fmaxMhz, status: r.clock.meetsTarget ? 'meets' : 'not met' })],
   ['occupancy', 'How many warps per compute unit does SGEMM keep resident on the Edge GPU example?',
     'evaluate_gpu', { preset: 'edge', kernel: 'sgemm' }, r => ({ value: r.kernel.launch.residentWarps })],
   ['power', 'Does the Edge GPU example stay under 3 W running SGEMM?',
@@ -203,7 +207,8 @@ const RANK = ['estimate', 'simplified simulation', 'foundry-model simulation'];
 // synthesis when only the estimate did, and no measurement when no program ran.
 const CPU_SAYS = { estimate: SAYS.estimate, 'synthesis before placement': /before placement|pre-?placement|not (?:yet )?placed|without placement/i,
   'cycle simulation': /simulat|cycle by cycle|counted/i };
-function checkCpuEvidence(answer, labels, toolsUsed) {
+// `ran`: what really ran, when a tool runs more than its label names.
+function checkCpuEvidence(answer, labels, toolsUsed, ran = labels.map(l => l.source)) {
   if (!toolsUsed || !labels.length) return checkEvidence(answer, null, toolsUsed);
   const said = String(answer), claimed = claims(said), problems = [];
   for (const l of labels) {
@@ -212,21 +217,18 @@ function checkCpuEvidence(answer, labels, toolsUsed) {
   }
   if (/post-?layout|after (?:placement|routing)|placed and routed|place[- ]and[- ]route|\bp ?& ?r\b|sign(?:ed)?[- ]?off|silicon[- ]proven|tape-?out ready/i.test(claimed))
     problems.push('claims a layout or sign-off that never ran');
-  const has = s => labels.some(l => l.source === s);
+  const has = s => ran.includes(s);
   if (!has('synthesis before placement') && /\bsynthesi[sz]ed\b|yosys|opensta/i.test(claimed)) problems.push('calls an estimate synthesized');
   if (!has('cycle simulation') && /\bmeasured\b|simulat/i.test(claimed)) problems.push('calls an estimate measured or simulated');
   return problems;
 }
 
-// A GPU answer says its clock, area and power are estimates and its throughput a cycle simulation when that ran, and
-// never claims GPU RTL, synthesis, layout or silicon: none of them exist here.
+// A GPU answer is held to the CPU's rules: estimates called estimates, a synthesized lane clock called before placement
+// and never post-layout. Both GPU tools run the warp scheduler's cycle simulation, so a measured throughput is true.
+// It must also not claim a measurement on silicon.
 function checkGpuEvidence(answer, labels, toolsUsed) {
-  if (!toolsUsed || !labels.length) return checkEvidence(answer, null, toolsUsed);
-  const said = String(answer), claimed = claims(said), problems = [];
-  for (const l of labels) if (!CPU_SAYS[l.source]?.test(said)) problems.push(`does not say the numbers are ${l.source === 'estimate' ? 'estimates' : 'from ' + l.source}`);
-  if (/post-?layout|placed and routed|place[- ]and[- ]route|sign(?:ed)?[- ]?off|silicon[- ]proven|tape-?out ready|measured on (?:silicon|hardware|a chip)/i.test(claimed))
-    problems.push('claims a layout, sign-off or silicon that never existed');
-  if (/\bsynthesi[sz]ed\b|yosys|opensta|rtl simulation/i.test(claimed)) problems.push('claims GPU RTL or synthesis that does not exist');
+  const problems = checkCpuEvidence(answer, labels, toolsUsed, [...labels.map(l => l.source), 'cycle simulation']);
+  if (toolsUsed && /silicon|measured on (?:hardware|a chip)/i.test(claims(String(answer)))) problems.push('claims a measurement on silicon that never existed');
   return problems;
 }
 

@@ -6,10 +6,10 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const gpu = vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'workbench', 'gpu.js'), 'utf8') +
-  '\n({gpuNodes,gpuMems,gpuKernels,gpuPresets,gpuDefaults,gpuValidateState,gpuEvaluate,gpuSimulate,gpuMeasure,gpuWarpSweep,gpuOccupancy,gpuOccupancyStep,gpuEvidence,gpuLaunchOf,gpuRanges,gpuLaneChoices})');
+  '\n({gpuNodes,gpuMems,gpuKernels,gpuPresets,gpuDefaults,gpuValidateState,gpuEvaluate,gpuSimulate,gpuMeasure,gpuWarpSweep,gpuOccupancy,gpuOccupancyStep,gpuEvidence,gpuLaunchOf,gpuRanges,gpuLaneChoices,gpuFmaDepths,gpuLaneSynth})');
 
 // The fields a tool may set, checked by the page's own validator: anything out of range is an error, never a silent default.
-const FIELDS = ['node', 'cus', 'lanes', 'maxWarps', 'regKb', 'smemKb', 'l2Kb', 'mem', 'channels', 'targetMhz', 'matrix', 'kernel', 'policy'];
+const FIELDS = ['node', 'cus', 'lanes', 'maxWarps', 'regKb', 'smemKb', 'l2Kb', 'mem', 'channels', 'targetMhz', 'fmaDepth', 'matrix', 'kernel', 'policy'];
 function gpuState(args = {}) {
   if (args.preset !== undefined && !Object.hasOwn(gpu.gpuPresets, args.preset)) throw Error('Unknown preset ' + args.preset + '. Use ' + Object.keys(gpu.gpuPresets).join(', '));
   const s = args.preset ? gpu.gpuPresets[args.preset]() : gpu.gpuDefaults();
@@ -20,7 +20,7 @@ function gpuState(args = {}) {
 }
 const r = (x, d = 3) => Number.isFinite(x) ? +x.toPrecision(d) : null;
 const config = s => ({ node: gpu.gpuNodes[s.node].name, computeUnits: s.cus, lanesPerCu: s.lanes, warpsPerCu: s.maxWarps, registerKbPerCu: s.regKb,
-  sharedKbPerCu: s.smemKb, l2Kb: s.l2Kb, memory: s.channels + ' x ' + gpu.gpuMems[s.mem].name, targetMhz: s.targetMhz, matrixUnits: s.matrix, scheduler: s.policy });
+  sharedKbPerCu: s.smemKb, l2Kb: s.l2Kb, memory: s.channels + ' x ' + gpu.gpuMems[s.mem].name, targetMhz: s.targetMhz, fmaStages: s.fmaDepth, matrixUnits: s.matrix, scheduler: s.policy });
 const launchOf = (s, occ) => ({ kernel: gpu.gpuKernels[s.kernel].name, threadsPerBlock: occ.launch.threads, registersPerThread: occ.launch.regs, sharedBytesPerBlock: occ.launch.smem,
   blocksPerCu: occ.blocks, residentWarps: occ.activeWarps, occupancy: r(occ.occupancy, 2), limitedBy: occ.limiter, ...(occ.blocks ? {} : { why: occ.why }) });
 
@@ -30,13 +30,14 @@ function evaluateGpu(args) {
   const limit = (value, lim, atLeast) => lim == null ? null : { limit: lim, value: r(value), meets: atLeast ? value >= lim : value <= lim };
   return {
     config: config(s),
-    clock: { fmaxMhz: r(ev.fmaxMhz, 4), targetMhz: s.targetMhz, meetsTarget: ev.timingPass, stageFo4: ev.stageFo4, source: 'estimate' },
+    clock: { fmaxMhz: r(ev.fmaxMhz, 4), targetMhz: s.targetMhz, meetsTarget: ev.timingPass, stageFo4: ev.stageFo4,
+      source: ev.clockSource === 'synthesized' ? 'synthesis before placement' : 'estimate' },
     peaks: { fp32Gflops: r(pk.fp32), fp16Gflops: r(pk.fp16), dramGBs: r(pk.dram), dramUsableGBs: r(pk.dramEff), l2GBs: r(pk.l2), ridgeFlopPerByte: r(pk.ridge32, 2) },
     kernel: { name: ev.k.name, launch: launchOf(s, ev.occ), flopPerDramByte: r(ev.traffic.ai, 2), l2HitRate: r(ev.traffic.hit, 2), boundBy: ev.bound,
       estimateGflops: r(ev.gflops), measuredGflops: m.warps ? r(m.gflops) : null, issueSlotsUsed: m.warps ? r(m.utilization, 2) : null,
       ofPeak: r(g / ev.usable, 2), timePerCallUs: r(ev.timeUs), energyPerCallMj: r(ev.energyMj) },
     ...(step ? { occupancyStep: step.text } : {}),
-    area: { totalMm2: r(ev.areaMm2), cuLogicMm2: r(ev.logicMm2), registerFilesMm2: r(ev.rfMm2), sharedMemoryMm2: r(ev.smemMm2), l2Mm2: r(ev.l2Mm2), memoryPhysMm2: r(ev.phyMm2), source: 'estimate' },
+    area: { totalMm2: r(ev.areaMm2), cuLogicMm2: r(ev.logicMm2), laneKge: r(ev.laneKge), registerFilesMm2: r(ev.rfMm2), sharedMemoryMm2: r(ev.smemMm2), l2Mm2: r(ev.l2Mm2), memoryPhysMm2: r(ev.phyMm2), source: 'estimate' },
     power: { totalW: r(ev.powerW), ...Object.fromEntries(Object.entries(ev.power).map(([k, v]) => [k + 'W', r(v, 2)])), gflopsPerW: r(ev.gflopsPerW), source: 'estimate' },
     limits: Object.fromEntries(Object.entries({ gflops: limit(g, s.limits.gflops, true), powerW: limit(ev.powerW, s.limits.powerW, false),
       areaMm2: limit(ev.areaMm2, s.limits.areaMm2, false) }).filter(([, v]) => v)),

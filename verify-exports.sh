@@ -312,6 +312,7 @@ EOF
   vvp "$OUT/tb_rv32i.vvp" | grep -q "PASS RV32I x3=55 dmem0=55"
   echo "  ok  iverilog functional sim cpu_rv32i_core.sv (sum 1..10 = 55)"
   node "$ROOT/scripts/test-cpu.cjs" "$OUT"
+  node "$ROOT/scripts/test-gpu.cjs" "$OUT" | tail -1
 else
   echo "  skip iverilog (not installed)"
 fi

@@ -35,7 +35,8 @@
     "workbench/comparison.js": 7000,
     "workbench/bridge.js": 6000,
     "workbench/layout.js": 5000,
-    "workbench/gpu.js": 16000,
-    "workbench/gpuview.js": 29000
+    "workbench/gpu.js": 18000,
+    "workbench/gpurtl.js": 7000,
+    "workbench/gpuview.js": 31000
   }
 }

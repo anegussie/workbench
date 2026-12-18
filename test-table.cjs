@@ -2494,7 +2494,23 @@ suite('GPU workbench', async () => {
     await page.click('.tab[data-tab="gpu"]');
     check('the sidebar opens the GPU page on PPA & Roofline with the example GPU', await page.evaluate(() =>
       state.tab === 'gpu' && gpuTask === 'dashboard' && ui('gpu-view').checkVisibility() && document.querySelector('#gpu-view .gpu-chart') &&
-      /Example values/.test(ui('wbStatus').textContent) && /n28 · 8 CUs · 800 MHz/.test(ui('wbStatus').textContent) || ui('wbStatus').textContent));
+      /Example values/.test(ui('wbStatus').textContent) && /n28 · 8 CUs · 600 MHz/.test(ui('wbStatus').textContent) || ui('wbStatus').textContent));
+    check('the core bar fits one row on a desktop', await page.evaluate(() =>
+      new Set([...document.querySelector('#gpu-view .cpu-config').children].map(c => Math.round(c.getBoundingClientRect().bottom))).size === 1));
+    const before = await page.evaluate(() => gpuEvaluate(gpuState).fmaxMhz);
+    await page.selectOption('#gpuFma', '6');
+    check('more FMA stages raise the clock, and the lane RTL downloads at that depth', await (async () => {
+      const [file] = await Promise.all([page.waitForEvent('download'), page.click('#gpu-view [data-lane-rtl]')]);
+      const sv = fs.readFileSync(await file.path(), 'utf8');
+      return await page.evaluate(b => gpuState.fmaDepth === 6 && gpuEvaluate(gpuState).fmaxMhz > b, before) && file.suggestedFilename() === 'gpu_lane_fma6.sv' &&
+        /module gpu_lane/.test(sv) && /6-stage FP32/.test(sv);
+    })());
+    await page.selectOption('#gpuNode', 'sky130');
+    check('a SKY130 clock is labeled synthesized, before placement, and 28 nm an estimate', await page.evaluate(() => {
+      const line = () => document.querySelector('#gpu-view .cpu-verdict').innerText + document.querySelector('#gpu-view .cpu-evidence').innerText;
+      const synth = line(); gpuState.node = 'n28'; gpuState.fmaDepth = 4; gpuSaveState(); renderGpu();
+      return /Synthesized/i.test(synth) && /before placement/.test(synth) && /Estimate only/.test(line()) || [synth, line()];
+    }));
     check('every kernel the GPU launches is on the roofline with a label that overlaps no other', await page.evaluate(() => {
       const pts = [...document.querySelectorAll('#gpu-view .gpu-pt')], boxes = pts.map(p => p.querySelector('text')?.getBBox()).filter(Boolean);
       const launched = Object.keys(gpuKernels).filter(k => gpuEvaluate({ ...gpuState, kernel: k }).occ.blocks).length;
@@ -2513,11 +2529,11 @@ suite('GPU workbench', async () => {
     check('a missed throughput limit says why and what to change, and opens a review item', await page.evaluate(() => {
       const why = document.querySelector('#gpu-view .cpu-why')?.innerText || '';
       const gate = gpuGates(gpuState).find(g => g.id === 'gflops');
-      return /^Throughput 315 GFLOP\/s vs ≥ 400 GFLOP\/s\./.test(why) && gate.state === 'open' && /Review\s*3/.test(document.querySelector('[data-gputask="review"]').innerText) || [why, gate];
+      return /^Throughput 224 GFLOP\/s vs ≥ 400 GFLOP\/s\./.test(why) && gate.state === 'open' && /Review\s*3/.test(document.querySelector('[data-gputask="review"]').innerText) || [why, gate];
     }));
     await page.waitForFunction(() => !/Example values/.test(ui('wbStatus').textContent));
     await page.click('[data-gpu-preset="server"]');
-    await page.waitForFunction(() => /n7 · 96 CUs · 1400 MHz/.test(ui('wbStatus').textContent));
+    await page.waitForFunction(() => /n7 · 96 CUs · 1100 MHz/.test(ui('wbStatus').textContent));
     check('a preset keeps the limits and the status bar follows the click', await page.evaluate(() =>
       gpuState.node === 'n7' && gpuState.limits.gflops === 400 && ui('gpuMem').value === 'hbm3' && ui('gpuChannels').closest('label').innerText.startsWith('Stacks')));
     await page.evaluate(() => gpuGo('occupancy'));
@@ -2540,9 +2556,11 @@ suite('GPU workbench', async () => {
     check('Use on the Kernels page switches the kernel the limits judge', await page.evaluate(() =>
       gpuState.kernel === 'saxpy' && ui('gpuKernel').value === 'saxpy' && /SAXPY/.test(document.querySelector('#gpu-view tbody tr:nth-child(7) td').innerText)));
     await page.evaluate(() => gpuGo('review'));
-    check('the review leaves the clock open because there is no GPU RTL, and Accept closes it with a reason', await page.evaluate(() => {
-      const clock = gpuGates(gpuState).find(g => g.id === 'clock');
-      return clock.state === 'open' && /no GPU RTL/.test(clock.detail);
+    check('the clock passes on the synthesized lane, and stays open without a cell library or with a 64-lane crossbar', await page.evaluate(() => {
+      const gate = p => gpuGates({ ...gpuPresets.tiny(), ...p }).find(g => g.id === 'clock');
+      const here = gpuGates(gpuState).find(g => g.id === 'clock'), wide = gate({ lanes: 64 }), slow = gate({ targetMhz: 130 });
+      return gate({}).state === 'met' && gate({ targetMhz: 130, fmaDepth: 6 }).state === 'met' && slow.state === 'open' && /Use 6 FMA stages/.test(slow.detail) &&
+        wide.state === 'open' && /64-lane CU is not/.test(wide.detail) && here.state === 'open' && /no cell library/.test(here.detail) || [here, wide, slow];
     }));
     await page.click('#gpu-view [data-gate="clock"] [data-accept]');
     await page.fill('#gpu-view [data-gate="clock"] form input', 'Closed at 1.5 GHz in our flow');

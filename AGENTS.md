@@ -30,6 +30,7 @@ node scripts/ic-cli.cjs silicon --node sky130
 node scripts/ic-cli.cjs pcb-z0 --w 0.2 --h 0.1 --er 4.2
 node scripts/ic-cli.cjs rf-patch --fGhz 2.45 --er 4.4 --hMm 1.6
 node scripts/layout-flow.cjs --node sky130 --out /tmp/pair   # input pair layout: Magic DRC, Netgen LVS, then the OTA with the extracted pair at 5 PVT corners (--corners full: 45)
+node scripts/gpu-calibrate.cjs --out /tmp/gpu-cal   # synthesize the GPU lane (FP32 FMA at 4 and 6 stages) on the SKY130/GF180 cells; --update saves what gpu.js uses
 node scripts/cpu-calibrate.cjs --out /tmp/cpu-cal --cells   # check the CPU estimate against Yosys + OpenSTA on the SKY130/GF180 cells (--update --only sky130-RV32IM-5-fwd-twocycle replaces just those saved cores)
 ```
 
@@ -45,7 +46,7 @@ node scripts/diagnose.cjs --kind ngspice --text "doAnalyses: TRAN: Timestep too 
 node scripts/ic-bench.cjs
 node scripts/ic-dataset.cjs --count 20 --out /tmp/ic-dataset.jsonl
 node scripts/llm-eval.cjs --dry-run
-node scripts/llm-eval.cjs --url http://127.0.0.1:1235/v1/chat/completions --with-tools   # 57 cases; --only size,impossible,unclear,fact,fix,cpu,gpu
+node scripts/llm-eval.cjs --url http://127.0.0.1:1235/v1/chat/completions --with-tools   # 58 cases; --only size,impossible,unclear,fact,fix,cpu,gpu
 node scripts/local-agent.cjs --prompt "Optimize a SKY130 Miller OTA for 60 dB, 40 MHz, 60 deg, 2 pF, under 400 uW"
 node scripts/pdf-to-ic.cjs --file datasheet.pdf --mode spec
 node scripts/wb-bridge.cjs --port 8765   # Optional loopback bridge: one-click local ngspice, Yosys/OpenSTA and layout sign-off from the browser UI
@@ -74,6 +75,6 @@ opencode reads `opencode.json`, which starts this server for the project; Pi loa
 
 Tools refuse input they cannot use: unknown arguments, unknown processes, and any part of a `spec` they did not understand. Pass `allowUnread: true` (CLI: `--allow-unread`) to run anyway; the result then lists those parts in `notChecked`, which must be passed on to the user.
 
-Every tool result starts with `evidence`: whether its numbers are an estimate, a simplified simulation or a foundry-model simulation, and how many PVT corners they cover. The CPU tools say `synthesis before placement` (never post-layout or signed off), `estimate` or `cycle simulation`; the GPU tools say `estimate` (there is no GPU RTL) or `cycle simulation`. Pass it on with the numbers, and never call an estimate simulated. Values a spec left out and the tool took from defaults are listed in `assumed`.
+Every tool result starts with `evidence`: whether its numbers are an estimate, a simplified simulation or a foundry-model simulation, and how many PVT corners they cover. The CPU tools say `synthesis before placement` (never post-layout or signed off), `estimate` or `cycle simulation`; the GPU tools say `synthesis before placement` (the clock of the synthesized lane on SKY130 and GF180; area and power stay estimates), `estimate` or `cycle simulation`. Pass it on with the numbers, and never call an estimate simulated. Values a spec left out and the tool took from defaults are listed in `assumed`.
 
-`node scripts/llm-eval.cjs` scores a model on 57 cases: specs it can meet, specs nobody can meet, unclear requests, facts, broken designs it must explain and fix, CPU cores whose clock, target and measured CPI must match the tools without calling a before-placement clock post-layout, and GPUs whose clock, occupancy, power, area and measured throughput must match the tools without claiming GPU RTL, synthesis or silicon. It checks the sizes against the user's limits over 45 corners, and flags numbers from nowhere and claims stronger than the evidence. `--dry-run` scores a scripted honest answerer and needs no model.
+`node scripts/llm-eval.cjs` scores a model on 58 cases: specs it can meet, specs nobody can meet, unclear requests, facts, broken designs it must explain and fix, CPU cores whose clock, target and measured CPI must match the tools without calling a before-placement clock post-layout, and GPUs whose clock, occupancy, power, area and measured throughput must match the tools without calling an estimate synthesized or a before-placement clock post-layout or silicon. It checks the sizes against the user's limits over 45 corners, and flags numbers from nowhere and claims stronger than the evidence. `--dry-run` scores a scripted honest answerer and needs no model.

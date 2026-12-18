@@ -353,16 +353,24 @@ keeps your limits.
   warps next to the estimate.
 - **Memory** shows bandwidth, latency, energy and area of each level and the
   kernel's traffic.
-- **Review** lists what is still open. The clock stays open until you accept
-  it with the result of your own flow.
+- **Review** lists what is still open. The clock passes when the synthesized
+  lane meets the target; on a process without a cell library it stays open
+  until you accept it with the result of your own flow.
 
-There is no GPU RTL here. Clock, area and power are estimates from the
-process profile; throughput labeled **Measured** is the warp scheduler's cycle
-simulation of one CU scaled to all of them. It leaves out bank conflicts, the
-instruction cache and caches other than the L2.
+**Lane RTL (.sv)** on PPA & Roofline downloads one lane: the operand collector
+and an FP32 fused multiply-add with 4 or 6 pipeline stages (**FMA stages**).
+Six stages clock faster and take two more cycles per result. On SKY130 and
+GF180 the clock is that lane synthesized with Yosys and timed with OpenSTA at
+the typical corner, before placement. The schedulers, the crossbar between
+lanes and the wiring are not synthesized. Other processes take the stage depth
+measured on SKY130. Area and power are estimates from the process profile;
+throughput labeled **Measured** is the warp scheduler's cycle simulation of
+one CU scaled to all of them. It leaves out bank conflicts, the instruction
+cache and caches other than the L2.
 
 ```sh
-node scripts/test-gpu.cjs
+node scripts/test-gpu.cjs /tmp/gpu             # with a folder: also run the lane RTL in Icarus, bit for bit against an exact FMA
+node scripts/gpu-calibrate.cjs --out /tmp/gpu-cal   # synthesize the lane again (--update saves the results)
 ```
 
 ## Engineering Academy

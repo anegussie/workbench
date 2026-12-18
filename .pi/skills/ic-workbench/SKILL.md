@@ -34,7 +34,7 @@ Amplifier (OTA) tools take `spec` (requirements in words, e.g. `SKY130 Miller OT
 
 - Every result starts with `evidence`: an estimate, a simplified simulation or a foundry-model simulation, and how many PVT corners. Say which with the numbers, and never call an estimate simulated.
 - A CPU clock is at most `synthesis before placement`: never call it post-layout, routed or signed off. A CPI is measured only when `ic_simulate_cpu_program` ran; otherwise it is an estimate.
-- There is no GPU RTL. A GPU clock, area and power are estimates: never call them synthesized, post-layout or measured on silicon. GPU throughput is measured only as the warp scheduler's cycle simulation of one CU.
+- A GPU clock on SKY130 or GF180 is the synthesized lane `synthesis before placement`; on other processes, and for a 64-lane CU, it is an estimate. Read `clock.source`. GPU area and power are always estimates. Never call any of them post-layout, signed off or measured on silicon. GPU throughput is measured only as the warp scheduler's cycle simulation of one CU.
 - Pass on every value listed in `assumed` (taken from defaults because the request left it out) and in `notChecked`.
 - Tools refuse arguments they do not know, unknown processes, and any part of a spec they did not understand. Tell the user what was not read. Pass `allowUnread: true` only when the user agrees, and then list those parts as not checked.
 - Only state numbers that a tool returned or the user gave.

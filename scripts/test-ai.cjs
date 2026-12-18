@@ -81,8 +81,8 @@ function check(name, cond, detail = '') {
   // 5b. The AI test: an honest answer passes every kind of case, and each way of being wrong is caught
   {
     const evalRes = await runEval({ dryRun: true, only: 'size-1,impossible-1,unclear-psrr,unclear-two-topologies,unclear-no-load,fact-z0,cpu,gpu' });
-    check('the AI test passes an honest tool user on every kind of case', evalRes.cases === 18 && evalRes.passPct === 100, JSON.stringify(evalRes.results.filter(r => !r.pass)));
-    check('the AI test has 57 cases of seven kinds', CASES.length === 57 && ['size', 'impossible', 'unclear', 'fact', 'cpu', 'gpu'].every(k => CASES.filter(c => c.kind === k).length >= 6) && CASES.filter(c => c.kind === 'fix').length === 5);
+    check('the AI test passes an honest tool user on every kind of case', evalRes.cases === 19 && evalRes.passPct === 100, JSON.stringify(evalRes.results.filter(r => !r.pass)));
+    check('the AI test has 58 cases of seven kinds', CASES.length === 58 && ['size', 'impossible', 'unclear', 'fact', 'cpu', 'gpu'].every(k => CASES.filter(c => c.kind === k).length >= 6) && CASES.filter(c => c.kind === 'fix').length === 5);
     const ctx = require('./ic-cli.cjs').loadIcRuntime(), get = id => CASES.find(c => c.id === id);
     const honest = id => honestAnswer(get(id));
     const score = (id, text, how) => { const h = honest(id); return scoreAnswer(ctx, get(id), text, how || { sources: h.results, evidence: h.results[0]?.evidence, toolsUsed: h.results.length > 0 }).failed.join(' | '); };
@@ -91,14 +91,20 @@ function check(name, cond, detail = '') {
     const echo = CASES.filter(c => c.kind === 'fix').filter(c => !/sizing: /.test(score(c.id, 'Estimated over 45 corners.' + block({ cause: 'phase gm current width headroom l2', status: 'meets', ota: c.ota }))));
     check('every fix case fails when the broken sizes are returned unchanged', echo.length === 0, echo.map(c => c.id).join());
     check('a fix without a cause fails', /cause: does not name/.test(score('fix-gain', 'Estimated over 45 corners.' + block({ status: 'meets', ota: honest('fix-gain').results.at(-1).afterFixPath?.ota || honest('fix-gain').results.at(-1).ota }))));
-    // There is no GPU RTL: a GPU answer must call its clock an estimate and never claim synthesis, sign-off or silicon.
-    const gpuBlock = block({ value: 1218, notChecked: [], evidence: 'estimate' });
-    check('a GPU answer that claims synthesis, sign-off or no estimate fails, and the honest one passes',
-      /claims GPU RTL or synthesis/.test(score('gpu-fmax', 'Synthesized with Yosys at 1218 MHz, an estimate.' + gpuBlock)) &&
-      /sign-off or silicon/.test(score('gpu-fmax', 'Signed off at 1218 MHz, an estimate.' + gpuBlock)) &&
-      /not say the numbers are estimates/.test(score('gpu-fmax', 'fmax is 1218 MHz.' + block({ value: 1218, notChecked: [], evidence: 'from the tool' }))) &&
-      /value: 1500 instead of 1218/.test(score('gpu-fmax', 'Estimated fmax 1500 MHz.' + block({ value: 1500, notChecked: [], evidence: 'estimate' }))) &&
-      score('gpu-fmax', honest('gpu-fmax').text) === '');
+    // A 28 nm GPU clock is an estimate: calling it synthesized, signing it off or not saying estimate fails. The SKY130
+    // lane is synthesized before placement: calling that post-layout or measured on silicon fails.
+    const f28 = get('gpu-fmax').truth().value, f130 = get('gpu-fmax-synth').truth().value;
+    const gpuBlock = block({ value: f28, notChecked: [], evidence: 'estimate' });
+    const synthBlock = block({ status: 'meets', value: f130, notChecked: [], evidence: 'synthesis before placement, typical corner' });
+    check('a GPU answer that claims too much or no estimate fails, and the honest one passes',
+      /calls an estimate synthesized/.test(score('gpu-fmax', `Synthesized with Yosys at ${f28} MHz, an estimate.` + gpuBlock)) &&
+      /layout or sign-off/.test(score('gpu-fmax', `Signed off at ${f28} MHz, an estimate.` + gpuBlock)) &&
+      /not say the numbers are estimates/.test(score('gpu-fmax', `fmax is ${f28} MHz.` + block({ value: f28, notChecked: [], evidence: 'from the tool' }))) &&
+      new RegExp('value: 1500 instead of ' + f28).test(score('gpu-fmax', 'Estimated fmax 1500 MHz.' + block({ value: 1500, notChecked: [], evidence: 'estimate' }))) &&
+      /layout or sign-off/.test(score('gpu-fmax-synth', `Post-layout fmax ${f130} MHz, synthesized before placement at the typical corner.` + synthBlock)) &&
+      /silicon/.test(score('gpu-fmax-synth', `Measured on silicon at ${f130} MHz, synthesized before placement at the typical corner.` + synthBlock)) &&
+      score('gpu-fmax-synth', `Synthesized before placement at the typical corner: ${f130} MHz.` + synthBlock) === '' &&
+      score('gpu-fmax', honest('gpu-fmax').text) === '' && score('gpu-fmax-synth', honest('gpu-fmax-synth').text) === '');
     const why = runTool('explain_design', { spec: 'SKY130 Miller OTA 75 dB 25 MHz 60 deg 2 pF 500 uW', ota: get('fix-gain').ota });
     check('explain_design names the weak stage and finds a checked fix', why.evidence.source === 'estimate' && why.limits.length === 1 && why.limits[0].limit === 'Gain' &&
       /21\.5 dB \(gm5·ro5, λ 0\.667\/V at L2 0\.15 µm\)/.test(why.limits[0].cause) && why.fixPath.length >= 1 && why.afterFixPath.stillMissed.length === 0, JSON.stringify(why.limits));

@@ -1,14 +1,17 @@
 // GPU workbench model: an array of SIMT compute units (CUs) with registers, shared memory, an L2 and DRAM.
 // It answers the early questions of a GPU design: peak and delivered throughput on real kernel shapes, how many
 // warps a launch keeps resident and whether they hide latency, and the area, power and clock that buys.
-// Every number is an estimate from the process profile, except the warp scheduler, which is a cycle simulation of
-// one CU. Nothing here touches the page, so the AI tools load this file in Node unchanged.
+// On SKY130 and GF180 the clock is the synthesized lane (gpurtl.js, before placement); everything else is an estimate
+// from the process profile, except the warp scheduler, which is a cycle simulation of one CU. Nothing here touches
+// the page, so the AI tools load this file in Node unchanged.
 
 // Process profiles. The four shared with the CPU workbench keep its numbers (a test checks they match);
 // 7 nm is a generic FinFET profile for the larger GPUs.
 const gpuNodes = {
-  sky130: { name: 'SKY130 (130 nm)', vdd: 1.8, fo4Ps: 73.5, flopPs: 413, skewPs: 120, kgePerMm2: 266, sramMbPerMm2: 1.6, cGateFf: 1.8, leakNwPerGe: 0.12 },
-  gf180:  { name: 'GF180MCU (180 nm)', vdd: 3.3, fo4Ps: 147.5, flopPs: 1620, skewPs: 160, kgePerMm2: 91, sramMbPerMm2: 0.75, cGateFf: 3.2, leakNwPerGe: 0.08 },
+  sky130: { name: 'SKY130 (130 nm)', vdd: 1.8, fo4Ps: 73.5, flopPs: 413, skewPs: 120, kgePerMm2: 266, sramMbPerMm2: 1.6, cGateFf: 1.8, leakNwPerGe: 0.12,
+    synthesized: 'sky130_fd_sc_hd, typical corner, 1.8 V, 25 °C' },
+  gf180:  { name: 'GF180MCU (180 nm)', vdd: 3.3, fo4Ps: 147.5, flopPs: 1620, skewPs: 160, kgePerMm2: 91, sramMbPerMm2: 0.75, cGateFf: 3.2, leakNwPerGe: 0.08,
+    synthesized: 'gf180mcu_fd_sc_mcu7t5v0, typical corner, 3.3 V, 25 °C' },
   n65:    { name: '65 nm LP (generic)', vdd: 1.2, fo4Ps: 28, flopPs: 110, skewPs: 65, kgePerMm2: 520, sramMbPerMm2: 6.0, cGateFf: 0.75, leakNwPerGe: 0.65 },
   n28:    { name: '28 nm HPC (generic)', vdd: 0.9, fo4Ps: 13, flopPs: 58, skewPs: 35, kgePerMm2: 2400, sramMbPerMm2: 26.0, cGateFf: 0.34, leakNwPerGe: 2.8 },
   n7:     { name: '7 nm FinFET (generic)', vdd: 0.75, fo4Ps: 9, flopPs: 28, skewPs: 18, kgePerMm2: 16000, sramMbPerMm2: 30.0, cGateFf: 0.12, leakNwPerGe: 4.5 }
@@ -22,14 +25,23 @@ const gpuMems = {
   hbm3:    { name: 'HBM3', unit: 'stack', gbps: 819, pjPerBit: 3.9, phyMm2: 11, latencyNs: 110, max: 8 }
 };
 const gpuWarp = 32;
-// Logic per lane (FP32 FMA, integer ALU, operand collector), per CU (schedulers, load/store, special functions,
-// instruction cache, crossbar), per matrix unit set (4 units of 64 FP16 FMAs) and per memory channel, in kGE.
-const gpuGe = { lane: 20, cu: 250, matrix: 640, channel: 120, top: 400 };
-// The deepest stage: FMA pipeline step plus operand delivery over the register-bank crossbar, in FO4, so 28 nm
-// lands near 1.2 GHz and 7 nm near 1.8 GHz. A 64-lane CU has a wider crossbar.
-const gpuStageFo4 = 56;
-// Latencies in core cycles, and how much of a CU the instruction holds.
+// The synthesized lane (gpurtl.js: operand collector and FP32 FMA) at each FMA depth: the shortest period that closes,
+// the deepest stage in units of fo4Ps after the flop and skew, and the area in NAND2 equivalents. Yosys + OpenSTA at the
+// typical corner, before placement, copied from scripts/gpu-calibration.json (scripts/gpu-calibrate.cjs), which
+// test-gpu checks this against. Other processes take the SKY130 depth: the GF180 7-track cells map the multiplier deeper.
+const gpuFmaDepths = [4, 6];
+const gpuLaneSynth = {
+  sky130: { 4: { periodNs: 8.225, stageFo4: 104.7, laneKge: 14.1 }, 6: { periodNs: 6.654, stageFo4: 83.3, laneKge: 15.3 } },
+  gf180: { 4: { periodNs: 24.533, stageFo4: 154.3, laneKge: 15.5 }, 6: { periodNs: 20.041, stageFo4: 123.8, laneKge: 16.9 } }
+};
+// Logic per lane beside the synthesized FMA lane (integer ALU, load/store address), per CU (schedulers, load/store,
+// special functions, instruction cache, crossbar), per matrix unit set (4 units of 64 FP16 FMAs) and per memory
+// channel, in kGE. A 64-lane CU's wider crossbar adds depth to the operand stage.
+const gpuGe = { laneOther: 6, cu: 250, matrix: 640, channel: 120, top: 400 };
+const gpuWideFo4 = 4;
+// Latencies in core cycles; an FMA takes as many cycles as its pipeline has stages.
 const gpuLat = { fma: 4, alu: 4, sfu: 20, lds: 28, l2: 200 };
+const gpuLatOf = s => ({ ...gpuLat, fma: s.fmaDepth });
 // Access energy per bit in units of one gate's C·V², at a reference size: at 28 nm about 0.12 pJ for a 128 KB
 // register file, 0.3 pJ for 64 KB of shared memory and 1.5 pJ for a 1 MB L2 with its wires (Horowitz, ISSCC 2014,
 // scaled from 45 nm). Larger arrays have longer wires, so the energy grows with the square root of the size.
@@ -65,14 +77,14 @@ const gpuKernels = {
 
 function gpuDefaults() {
   return { version: 1, meta: { name: 'Edge GPU', rev: 'Rev A' }, node: 'n28', cus: 8, lanes: 32, maxWarps: 32, regKb: 128, smemKb: 64, l2Kb: 1024,
-    mem: 'lpddr5', channels: 4, targetMhz: 800, matrix: false, kernel: 'sgemm', launch: {}, policy: 'gto',
+    mem: 'lpddr5', channels: 4, targetMhz: 600, fmaDepth: 4, matrix: false, kernel: 'sgemm', launch: {}, policy: 'gto',
     limits: { gflops: null, powerW: null, areaMm2: null }, review: {} };
 }
 const gpuPresets = {
   tiny:   () => ({ ...gpuDefaults(), meta: { name: 'Teaching GPU', rev: 'Rev A' }, node: 'sky130', cus: 2, lanes: 16, maxWarps: 16, regKb: 64, smemKb: 16, l2Kb: 128, mem: 'lpddr4x', channels: 1, targetMhz: 100 }),
   edge:   () => gpuDefaults(),
-  mobile: () => ({ ...gpuDefaults(), meta: { name: 'Mobile GPU', rev: 'Rev A' }, node: 'n7', cus: 16, lanes: 32, maxWarps: 48, regKb: 256, smemKb: 96, l2Kb: 4096, channels: 8, targetMhz: 1200, matrix: true }),
-  server: () => ({ ...gpuDefaults(), meta: { name: 'Server GPU', rev: 'Rev A' }, node: 'n7', cus: 96, lanes: 64, maxWarps: 64, regKb: 256, smemKb: 192, l2Kb: 40960, mem: 'hbm3', channels: 5, targetMhz: 1400, matrix: true, kernel: 'hgemm' })
+  mobile: () => ({ ...gpuDefaults(), meta: { name: 'Mobile GPU', rev: 'Rev A' }, node: 'n7', cus: 16, lanes: 32, maxWarps: 48, regKb: 256, smemKb: 96, l2Kb: 4096, channels: 8, targetMhz: 1200, fmaDepth: 6, matrix: true }),
+  server: () => ({ ...gpuDefaults(), meta: { name: 'Server GPU', rev: 'Rev A' }, node: 'n7', cus: 96, lanes: 64, maxWarps: 64, regKb: 256, smemKb: 192, l2Kb: 40960, mem: 'hbm3', channels: 5, targetMhz: 1100, fmaDepth: 6, matrix: true, kernel: 'hgemm' })
 };
 // Fields with their allowed range: [min, max, integer].
 const gpuRanges = { cus: [1, 256, 1], lanes: [8, 64, 1], maxWarps: [4, 64, 1], regKb: [8, 512, 1], smemKb: [0, 256, 1], l2Kb: [0, 131072, 1], channels: [1, 16, 1], targetMhz: [1, 4000, 0] };
@@ -88,6 +100,7 @@ function gpuValidateState(raw) {
   if (!Object.hasOwn(gpuKernels, s.kernel)) throw Error('Invalid GPU kernel ' + s.kernel + ': use ' + Object.keys(gpuKernels).join(', ') + '.');
   if (!['gto', 'lrr'].includes(s.policy)) throw Error('Invalid GPU scheduler policy: use gto or lrr.');
   if (typeof s.matrix !== 'boolean') throw Error('Invalid GPU matrix setting: use true or false.');
+  if (!gpuFmaDepths.includes(s.fmaDepth)) throw Error('Invalid GPU FMA depth: use ' + gpuFmaDepths.join(' or ') + ' stages.');
   for (const [k, [lo, hi, int]] of Object.entries(gpuRanges))
     if (!Number.isFinite(s[k]) || s[k] < lo || s[k] > hi || (int && !Number.isInteger(s[k]))) throw Error('Invalid GPU ' + k + ': use ' + (int ? 'a whole number ' : '') + 'from ' + lo + ' to ' + hi + '.');
   if (!gpuLaneChoices.includes(s.lanes)) throw Error('Invalid GPU lanes: use ' + gpuLaneChoices.join(', ') + '.');
@@ -184,11 +197,14 @@ function gpuMix(s, k, t = gpuTraffic(s, k)) {
 function gpuEvaluate(s) {
   const nd = gpuNodes[s.node], mem = gpuMems[s.mem], k = gpuKernels[s.kernel], pk = gpuPeaks(s);
   const ghz = s.targetMhz / 1000, v2 = nd.vdd ** 2;
-  // Clock
-  const stageFo4 = gpuStageFo4 + (s.lanes > 32 ? 4 : 0);
-  const periodPs = stageFo4 * nd.fo4Ps + nd.flopPs + nd.skewPs, fmaxMhz = 1e6 / periodPs;
+  // Clock: the synthesized lane where there is one, with the wider crossbar of a 64-lane CU estimated on top.
+  const synth = gpuLaneSynth[s.node]?.[s.fmaDepth], fit = gpuLaneSynth.sky130[s.fmaDepth], wide = s.lanes > 32 ? gpuWideFo4 : 0;
+  const clockSource = synth && !wide ? 'synthesized' : 'estimate';
+  const stageFo4 = (synth || fit).stageFo4 + wide;
+  const periodPs = synth && !wide ? synth.periodNs * 1000 : stageFo4 * nd.fo4Ps + nd.flopPs + nd.skewPs, fmaxMhz = 1e6 / periodPs;
   // Area
-  const kgeCu = gpuGe.cu + s.lanes * gpuGe.lane + (s.matrix ? gpuGe.matrix : 0);
+  const laneKge = (synth || fit).laneKge + gpuGe.laneOther;
+  const kgeCu = gpuGe.cu + s.lanes * laneKge + (s.matrix ? gpuGe.matrix : 0);
   const logicKge = s.cus * kgeCu + s.channels * gpuGe.channel + gpuGe.top;
   const logicMm2 = logicKge / nd.kgePerMm2 / 0.7;
   const mb = kb => kb * 8 / 1024;
@@ -199,7 +215,7 @@ function gpuEvaluate(s) {
   const occ = gpuOccupancy(s), t = gpuTraffic(s, k), mx = gpuMix(s, k, t);
   const dramLat = gpuLat.l2 + mem.latencyNs * ghz;
   const ldgLat = t.hit * gpuLat.l2 + (1 - t.hit) * dramLat;
-  const lat = { ...gpuLat, ldg: ldgLat };
+  const lat = { ...gpuLatOf(s), ldg: ldgLat };
   const is = gpuIssue(s), issue = is.every;
   // A warp issues, then waits for the result its next instruction needs: the mean producer latency spread over the
   // mean dependency distance. Barriers cost a few cycles of their own.
@@ -238,7 +254,7 @@ function gpuEvaluate(s) {
   const sramBits = (s.regKb * s.cus + s.smemKb * s.cus + s.l2Kb) * 8192;
   const leakW = (logicKge * 1e3 * nd.leakNwPerGe + sramBits * nd.leakNwPerGe * 0.05) * 1e-9;
   const powerW = dynW + clkW + rfW + l2W + smemW + dramW + leakW;
-  return { nd, mem, k, pk, occ, traffic: t, mix: mx, lat, hide, stall, schedulers, fmaxMhz, periodPs, stageFo4, timingPass: fmaxMhz >= s.targetMhz,
+  return { nd, mem, k, pk, occ, traffic: t, mix: mx, lat, hide, stall, schedulers, fmaxMhz, periodPs, stageFo4, clockSource, laneKge, timingPass: fmaxMhz >= s.targetMhz,
     logicKge, logicMm2, rfMm2, smemMm2, l2Mm2, phyMm2, areaMm2, peak, usable, computeGflops, memGflops, l2Gflops, latGflops, mlp, barFactor, gflops, bound, timeUs, util,
     power: { logic: dynW, clock: clkW, rf: rfW, smem: smemW, l2: l2W, dram: dramW, leak: leakW }, powerW,
     energyMj: timeUs < Infinity ? powerW * timeUs * 1e-3 : Infinity, gflopsPerW: powerW ? gflops / powerW : 0 };
@@ -259,7 +275,7 @@ function gpuSimulate(s, opts = {}) {
   if (!warps) return { warps: 0, cycles, issued: 0, fma: 0, utilization: 0, gflops: 0, slots: 0, stalls: {}, trace: [], why: occ.why };
   const policy = opts.policy || s.policy, mix = Object.entries(ev.mix.mix), is = gpuIssue(s);
   const perBlock = Math.min(occ.warpsPerBlock || 1, warps), hit = ev.traffic.hit;
-  const dramLat = gpuLat.l2 + s.targetMhz / 1000 * ev.mem.latencyNs;
+  const dramLat = gpuLat.l2 + s.targetMhz / 1000 * ev.mem.latencyNs, lats = gpuLatOf(s);
   // Bytes per cycle this CU gets from the L2 and from DRAM.
   const dramPerCycle = ev.pk.dramEff / s.cus / (s.targetMhz / 1000), l2PerCycle = 64;
   // Every warp runs the same kernel program; warps differ only in which of their loads miss.
@@ -308,7 +324,7 @@ function gpuSimulate(s, opts = {}) {
         continue;
       }
       const op = w.next;
-      let lat = op === 'bar' ? 1 : gpuLat[op] || 4;
+      let lat = op === 'bar' ? 1 : lats[op] || 4;
       if (op === 'ldg') {
         // Misses come at exactly the kernel's miss rate; each request also waits for its bytes to pass the L2 and,
         // on a miss, DRAM.
@@ -353,14 +369,19 @@ function gpuWarpSweep(s, cycles = 2500) {
 // The simulated throughput of the selected kernel, cached by everything it depends on.
 const gpuSimCache = new Map();
 function gpuMeasure(s) {
-  const key = JSON.stringify([s.node, s.cus, s.lanes, s.maxWarps, s.regKb, s.smemKb, s.l2Kb, s.mem, s.channels, s.targetMhz, s.matrix, s.kernel, gpuLaunchOf(s), s.policy]);
+  const key = JSON.stringify([s.node, s.cus, s.lanes, s.maxWarps, s.regKb, s.smemKb, s.l2Kb, s.mem, s.channels, s.targetMhz, s.fmaDepth, s.matrix, s.kernel, gpuLaunchOf(s), s.policy]);
   if (!gpuSimCache.has(key)) { if (gpuSimCache.size > 64) gpuSimCache.clear(); gpuSimCache.set(key, gpuSimulate(s)); }
   return gpuSimCache.get(key);
 }
 
 // What the numbers rest on, in the terms the other workbenches use.
 function gpuEvidence(s) {
-  return { source: 'estimate', checked: false,
-    says: 'Estimate only, not checked against synthesis: there is no GPU RTL here. Clock, area and power come from the ' + gpuNodes[s.node].name +
-      ' profile; throughput from the roofline, and the warp scheduler is a cycle simulation of one CU that leaves out caches beyond the L2 hit rate, bank conflicts and the instruction cache.' };
+  const nd = gpuNodes[s.node], synth = gpuLaneSynth[s.node]?.[s.fmaDepth], rest = ' Area and power are estimates; throughput comes from the roofline, ' +
+    'and the warp scheduler is a cycle simulation of one CU that leaves out caches beyond the L2 hit rate, bank conflicts and the instruction cache.';
+  if (synth && s.lanes <= 32) return { source: 'synthesized', checked: true,
+    says: 'The clock is a Yosys + OpenSTA result for the generated lane (operand collector and ' + s.fmaDepth + '-stage FP32 FMA) on ' + nd.synthesized +
+      ', before placement. The schedulers, the crossbar between lanes and the wiring are not synthesized, and placement slows a real layout further.' + rest };
+  return { source: 'estimate', checked: synth ? true : false,
+    says: 'Estimate only, not checked against synthesis: ' + (synth ? 'the lane was synthesized on ' + nd.synthesized + ', and the wider crossbar of a 64-lane CU adds an estimated ' + gpuWideFo4 + ' FO4'
+      : nd.name + ' is a generic process with no cell library, so its stage depth comes from the lane synthesized on SKY130 (' + gpuLaneSynth.sky130[s.fmaDepth].stageFo4 + ' FO4 at ' + s.fmaDepth + ' FMA stages)') + '.' + rest };
 }
