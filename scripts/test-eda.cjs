@@ -355,7 +355,7 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(log)},'utf8'));`);
       if (savedKeep === undefined) delete process.env.WB_STORE_KEEP; else process.env.WB_STORE_KEEP = savedKeep;
       check('WB_STORE_KEEP bounds retention', kstore.counts().traces === 2);
       const ana = icSnapshotSummary({mode: 'analytical-only', ota: {topo: 'miller', targetGain: 60},
-        margins: [['Gain', '≥ 60 dB', '65 dB', '62 dB', '+2.0 dB', 'TT'], ['GBW', '≥ 40 MHz', '50 MHz', '38 MHz', '-2.0 MHz', 'SS']]});
+        margins: [{limit: 'Gain', target: '≥ 60 dB', nominal: '65 dB', worst: '62 dB', margin: '2 dB', meets: true, corner: 'TT'}, {limit: 'GBW', target: '≥ 40 MHz', nominal: '50 MHz', worst: '38 MHz', margin: '-2 MHz', meets: false, corner: 'SS'}]});
       check('IC summary parses analytical margin rows', ana.ok === false && ana.margins.length === 2 && ana.margins[0].margin === 2);
       const ng = icSnapshotSummary({mode: 'ngspice-pvt-signoff', allPass: false, ota: {topo: 'folded'},
         corners: [{corner: 'TT', pass: true, gainDb: 66, gbwMhz: 45, pmDeg: 62}, {corner: 'SS', pass: false, gainDb: 58, gbwMhz: 39, pmDeg: 55}]});

@@ -8,7 +8,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { loadIcRuntime, startState } = require('./ic-cli.cjs');
+const { loadIcRuntime, startState, marginRows } = require('./ic-cli.cjs');
 const { optimizeContinuous, resizeFromSimulation } = require('./ic-opt.cjs');
 const { findPdkRoot, applyPdkToDeck, runNgspiceDeck, measureOta, checkOta } = require('./ic-agent.cjs');
 
@@ -27,7 +27,7 @@ function runPvtSignoffAgent(opts = {}) {
   const ngspiceBin = findNgspice(opts.ngspice);
   if (!ngspiceBin) {
     const rep = ctx.icCheckAll(s);
-    return { mode: 'analytical-only', ...(notChecked.length ? { notChecked } : {}), ...(assumed.length ? { assumed } : {}), ota: s.ota, margins: ctx.icMarginRows(s, rep) };
+    return { mode: 'analytical-only', ...(notChecked.length ? { notChecked } : {}), ...(assumed.length ? { assumed } : {}), ota: s.ota, margins: marginRows(ctx, s, rep) };
   }
 
   const pdkRoot = findPdkRoot(opts.pdkRoot || opts['pdk-root'], s.node);

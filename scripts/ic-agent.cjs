@@ -7,7 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { loadIcRuntime, startState } = require('./ic-cli.cjs');
+const { loadIcRuntime, startState, marginRows } = require('./ic-cli.cjs');
 const { resizeFromSimulation } = require('./ic-opt.cjs');
 
 function findNgspice(explicit) {
@@ -117,7 +117,7 @@ function closedLoopDesign(opts = {}) {
       note: 'ngspice not found; pass --ngspice /path/to/ngspice for closed-loop SPICE verification.',
       ota: s.ota,
       analytical: ctx.icEvaluateOta(s),
-      margins: ctx.icMarginRows(s, rep)
+      margins: marginRows(ctx, s, rep)
     };
   }
 

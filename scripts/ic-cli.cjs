@@ -113,13 +113,19 @@ function runCommand(cmd, opts = {}) {
   return { ...(notChecked.length ? { notChecked } : {}), ...(assumed.length ? { assumed } : {}), ...result };
 }
 
+// The margin table with its columns named, so nobody reads the margin as the result.
+function marginRows(ctx, s, rep) {
+  const raw = ctx.icOtaMargins(s, rep.otaCorners);
+  return ctx.icMarginRows(s, rep, null).map(([limit, target, nominal, worst, margin, corner], i) => ({ limit, target, nominal, worst, margin, meets: raw[i].margin > -1e-6, corner }));
+}
+
 function runDesignCommand(ctx, cmd, opts, s) {
   if (cmd === 'evaluate') return { node: s.node, ota: s.ota, metrics: ctx.icEvaluateOta(s) };
   if (cmd === 'pvt') {
     const rep = ctx.icCheckAll(s);
     return {
       node: s.node, ota: s.ota, summary: rep.summary,
-      margins: ctx.icMarginRows(s, rep),
+      margins: marginRows(ctx, s, rep),
       fixes: ctx.icFixAdvisor(s, rep).map(({ ota, ...rest }) => rest)
     };
   }
@@ -129,7 +135,7 @@ function runDesignCommand(ctx, cmd, opts, s) {
     const next = { ...s, ota: best.ota };
     const rep = ctx.icCheckAll(next);
     const pareto = ctx.icParetoOta(next).front.map(({ ota, ...rest }) => rest);
-    return { gap: best.gap, powerUw: best.power, ota: best.ota, margins: ctx.icMarginRows(next, rep), pareto };
+    return { gap: best.gap, powerUw: best.power, ota: best.ota, margins: marginRows(ctx, next, rep), pareto };
   }
   if (cmd === 'mc') {
     if (opts.trials) s.corners.trials = +opts.trials;
@@ -232,4 +238,4 @@ if (require.main === module) {
   })();
 }
 
-module.exports = { runCommand, loadIcRuntime, startState, runBridgeCommand };
+module.exports = { runCommand, loadIcRuntime, startState, marginRows, runBridgeCommand };
