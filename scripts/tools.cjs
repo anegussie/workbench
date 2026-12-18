@@ -12,6 +12,7 @@ const { codesignSystem } = require('./sys-agent.cjs');
 const { withEvidence } = require('./evidence.cjs');
 const { cpu } = require('./cpu-cli.cjs');
 const cpuTools = require('./cpu-tools.cjs');
+const gpuTools = require('./gpu-tools.cjs');
 
 const str = (description, values) => ({ type: 'string', description, ...(values ? { enum: values } : {}) });
 const num = (description, min = 0) => ({ type: 'number', description, minimum: min });
@@ -32,6 +33,20 @@ const maxIter = num('Most sizing rounds', 1);
 const SPECS = 'gain, bandwidth, phase margin, power, saturation headroom, output swing and input common-mode range';
 
 // The CPU core, as on the CPU dashboard. Values left out take the dashboard defaults (SKY130, RV32I, 5 stages, forwarding).
+// The GPU, as on the GPU page. Values left out take the preset's (default: the Edge GPU, 28 nm, 8 CUs, LPDDR5).
+const gpuArgs = {
+  preset: str('Start from an example GPU', Object.keys(gpuTools.gpu.gpuPresets)),
+  node: str('Process', Object.keys(gpuTools.gpu.gpuNodes)),
+  cus: num('Compute units', 1), lanes: { type: 'number', enum: [...gpuTools.gpu.gpuLaneChoices], description: 'SIMD lanes per compute unit' },
+  maxWarps: num('Warps a compute unit keeps resident, 4 to 64', 4), regKb: num('Register file per CU, KB', 8), smemKb: num('Shared memory per CU, KB'),
+  l2Kb: num('L2 cache, KB'), mem: str('DRAM type', Object.keys(gpuTools.gpu.gpuMems)), channels: num('DRAM channels, or HBM3 stacks', 1),
+  targetMhz: num('Target clock, MHz', 1), matrix: bool('Add matrix units (4 x 64 FP16 FMAs per CU)'),
+  kernel: str('Workload: ' + Object.entries(gpuTools.gpu.gpuKernels).map(([k, x]) => k + ' (' + x.name + ')').join(', '), Object.keys(gpuTools.gpu.gpuKernels)),
+  launch: { ...obj({ threads: num('Threads per block, a multiple of 32 up to 1024', 32), regs: num('Registers per thread, 16 to 255', 16), smem: num('Shared memory per block, bytes') }), description: 'Launch of the kernel, overriding its default' },
+  limits: { ...obj({ gflops: num('Least throughput, GFLOP/s'), powerW: num('Most power, W'), areaMm2: num('Most die area, mm²') }), description: 'Limits to check' },
+  policy: str('Warp scheduler: greedy then oldest, or round robin', ['gto', 'lrr'])
+};
+
 const core = {
   node: str('Process', Object.keys(cpu.cpuNodes)),
   isa: str('Instruction set. RTL, simulation and synthesis exist for RV32I and RV32IM; the others are estimates only', Object.keys(cpu.cpuIsas)),
@@ -88,7 +103,13 @@ const TOOLS = [
     obj({ ...core, program: str('A sample program: ' + Object.entries(cpu.cpuSimPrograms).map(([k, p]) => k + ' (' + p.name + ')').join(', ')), asm: str('Your own RISC-V assembly instead of a sample') }),
     a => cpuTools.simulateCpuProgram(a)],
   ['synthesize_cpu', 'Synthesize the RV32I or RV32IM core with Yosys and time it with OpenSTA on the SKY130 or GF180 cells at the target clock, before placement: whether it closes, the worst slack, critical path and area. Needs yosys, sta and the PDK. RV32I takes seconds and RV32IM with the twocycle multiplier about a minute; with the native or array multiplier RV32IM takes up to 20 minutes.',
-    obj(core), a => cpuTools.synthesizeCpu(a)]
+    obj(core), a => cpuTools.synthesizeCpu(a)],
+  ['evaluate_gpu', 'GPU architecture estimate: clock (fmax against the target), FP32/FP16 peaks, DRAM and L2 bandwidth, the roofline bound and occupancy of one kernel, area and power, with throughput also measured on the warp scheduler. There is no GPU RTL: clock, area and power are estimates.',
+    obj(gpuArgs), a => gpuTools.evaluateGpu(a)],
+  ['simulate_gpu_kernel', 'Run the warp scheduler cycle by cycle on one compute unit for a kernel: issue slots used, idle slots split into waiting on a result, a global load or a barrier, and throughput scaled to all CUs. sweep adds issue slots used against resident warps (latency hiding).',
+    obj({ ...gpuArgs, warps: num('Resident warps per CU to simulate instead of the launch\'s occupancy', 1), cycles: num('Cycles to simulate, 1000 to 50000 (default 6000, a quarter of them warm-up)', 1000),
+      sweep: bool('Also measure issue slots used from 1 warp to the most a CU holds') }),
+    a => gpuTools.simulateGpuKernel(a)]
 ].map(([name, description, parameters, run]) => ({ name, description, parameters, run }));
 
 // Every problem at once, so a model can correct its call in one step.

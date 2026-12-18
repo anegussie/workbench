@@ -281,6 +281,10 @@ const WorkbenchHub=(()=>{
       if(rtl) push('cpu','rtl','RTL regression',rtl.simOk?'pass':rtl.runs?'fail':'unverified',rtl.runs?rtl.simDetail:'No recorded run of this RTL','Every test program passes',
         rtl.runs?'Recorded':'Missing evidence','Run the test suite on RTL & Verification');
     });
+    safe(()=>{
+      for(const r of gpuLimitRows(gpuState)) if(r.status!=='none')
+        push('gpu','dashboard','GPU '+r.name.toLowerCase()+' limit',r.status,r.valueText,r.limitText,r.basis==='Estimate'?'Estimated':r.basis,r.why+'. '+r.fix);
+    });
     safe(()=>{ for(const c of dspCheckAll(dspState).checks) push('dsp',c.task,c.name,c.status,c.calc,c.target,'Estimated',c.hint); });
     safe(()=>{ for(const c of antCheckAll(antState).checks) push('ant',c.task,c.name,c.status,c.calc,c.target,'Estimated',c.hint); });
     safe(()=>{ for(const {key,record,states} of handoffStates()){
@@ -296,6 +300,7 @@ const WorkbenchHub=(()=>{
     pcb:{trace:'#pb-width',via:'#pb-count',impedance:'#pb-line',power:'#pbRailInspect',pdn:'#pb-ca',delay:'#pb-route',xtalk:'#pb-spacingMm'},
     ana:{budget:'[data-ab="gain"]',filter:'[data-af="f0Hz"]',smps:'[data-as="voutV"]',inamp:'[data-ai="gain"]'},
     cpu:{dashboard:'#cpuMhz',rtl:'#rtVerify,#cpuUse'},
+    gpu:{dashboard:'#gpuMhz'},
     dsp:{},ant:{}
   };
   function problemFocusFor(tab,task,name=''){
@@ -385,6 +390,7 @@ const WorkbenchHub=(()=>{
       const tab=state.tab;
       if(tab==='ic'){ const pn=icNodePresets[icState.node]?.name||icState.node||''; parts.push('<span>'+(pn?esc(pn)+' · ':'')+icFmt(icState.values.vdd)+' V · '+icFmt(icState.values.temp)+' °C</span>'); }
       else if(tab==='cpu') parts.push('<span>'+esc(cpuState.node)+' · '+esc(cpuState.isa)+' · target '+icFmt(cpuState.targetMhz)+' MHz</span>');
+      else if(tab==='gpu') parts.push('<span>'+esc(gpuState.node)+' · '+gpuState.cus+' CUs · '+icFmt(gpuState.targetMhz)+' MHz</span>');
       else if(tab==='pcb') parts.push('<span>'+esc(board.fabRules?.name||board.fab)+' · '+board.stack.length+'L · rail '+esc(board.rails[board.rail]?.name||'-')+'</span>');
       else if(tab==='ana') parts.push('<span>SMPS '+icFmt(anaState.smps.voutV)+' V · '+esc(anaState.meta.name)+'</span>');
       else if(tab==='studio') parts.push('<span>Schematic Studio</span>');
@@ -404,7 +410,7 @@ const WorkbenchHub=(()=>{
         const fails=ps.filter(p=>p.status==='fail'||p.status==='invalid').length;
         const warns=ps.filter(p=>p.status==='warn').length;
         const other=ps.length-fails-warns;
-        counts=!['ic','cpu','ana','pcb','dsp','ant'].some(designStarted)?'<span title="The workspaces hold example values. Change, create or open a design to track its problems.">Example values · not your design yet</span>':'<button type="button" id="wbStatusProblems" title="Open shared problems panel">'+
+        counts=!['ic','cpu','gpu','ana','pcb','dsp','ant'].some(designStarted)?'<span title="The workspaces hold example values. Change, create or open a design to track its problems.">Example values · not your design yet</span>':'<button type="button" id="wbStatusProblems" title="Open shared problems panel">'+
           (fails?'<span class="wb-bad">🔴 '+fails+' failed</span> ':warns?'<span class="wb-warn">🟡 '+warns+' marginal</span> ':'<span class="wb-ok">🟢 No failures</span> ')+
           (other?'<span class="wb-warn">'+other+' unverified/stale</span>':'')+'</button>';
         statusCache={at:now,text:counts};

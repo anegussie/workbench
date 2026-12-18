@@ -97,6 +97,7 @@ const projectFiles=(()=>{
     data['pt.ana.v1']=anaState;
     data[cpuStateKey]=cpuValidateState(cpuState);
     data['pt.cpu.estimate']=cpuEstimate(data);
+    data[gpuStateKey]=gpuValidateState(gpuState);
     const sheets=getItem('pt.cpu.sheets.1');
     if(sheets!==null) data['pt.cpu.sheets.1']=JSON.parse(sheets);
     data.ptStudio1=SchematicStudio.snapshot();
@@ -220,6 +221,7 @@ const projectFiles=(()=>{
     if(typeof tools!=='object'||Array.isArray(tools)||!Object.values(tools).every(v=>typeof v==='string'||isNum(v)))invalid();
     data[TOOLS_KEY]=tools;
     if(d[cpuStateKey]!=null) data[cpuStateKey]=cpuValidateState(d[cpuStateKey]);
+    if(d[gpuStateKey]!=null) data[gpuStateKey]=gpuValidateState(d[gpuStateKey]);
     if(d['pt.cpu.estimate']){
       const {isa,targetMhz,fmaxMhz,totalMw,totalAreaMm2}=d['pt.cpu.estimate'];
       if(typeof isa!=='string'||!/^RV[0-9A-Z]{3,20}$/.test(isa)||

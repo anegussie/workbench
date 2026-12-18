@@ -136,7 +136,7 @@ function cpuLoadState(){
 function cpuSaveState(){
   try{
     const settings=JSON.stringify(cpuValidateState(cpuState));
-    if(projectFiles.getItem(cpuStateKey)!==settings) projectFiles.setItem(cpuStateKey,settings);
+    if(projectFiles.getItem(cpuStateKey)!==settings){ projectFiles.setItem(cpuStateKey,settings); if(typeof WorkbenchHub!=='undefined') WorkbenchHub.statusChanged(); }
   }catch{}
 }
 
@@ -380,7 +380,7 @@ function cpuConfigBar(s) {
       'Native and array finish in one cycle; two-cycle holds execute for one more cycle per multiply'):'')+
     prog+
     (cpuTask==='cache'?'':'<div class="cpu-cfg-field"><span>Caches</span><button type="button" class="cpu-cache-link" id="cpuCfgCache" title="Edit caches in Cache &amp; SRAM">I$ '+s.icacheKb+' KB · D$ '+s.dcacheKb+' KB</button></div>')+
-    '<div class="cpu-cfg-field"><span>More</span><button type="button" class="cpu-cache-link" id="cpuMoreBtn" aria-expanded="'+cpuMoreOpen+'" aria-controls="cpuMore" aria-label="More core settings" title="'+
+    '<div class="cpu-cfg-field"><span>More</span><button type="button" class="cpu-cache-link cfg-more" id="cpuMoreBtn" aria-expanded="'+cpuMoreOpen+'" aria-controls="cpuMore" aria-label="More core settings" title="'+
       (cpuMoreOpen?'Hide':'Show')+' activity factor (α '+s.alpha+')'+(units?' and execution units ('+cpuUnitLabels[s.adder]+' adder, '+cpuUnitLabels[s.shifter]+' shifter)':'')+'"><span aria-hidden="true">▾</span></button></div></section>'+
     // Inputs the core bar has no room for: power activity and the RTL execution units.
     '<section class="cpu-config cpu-more" id="cpuMore" aria-label="More core settings"'+(cpuMoreOpen?'':' hidden')+'>'+

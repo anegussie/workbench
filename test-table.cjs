@@ -135,7 +135,7 @@ async function reloadWorkbench(page){
 }
 async function closeSharedBrowser(){ if(SHARED_BROWSER){ await SHARED_BROWSER.close(); SHARED_BROWSER = null; } }
 
-const TABS = ['home', 'projects', 'table', 'tools', 'learn', 'trends', 'eng', 'ic', 'cpu', 'pcb', 'dsp', 'ant', 'ana', 'studio', 'mats', 'shop', 'data', 'chem', 'phys'];
+const TABS = ['home', 'projects', 'table', 'tools', 'learn', 'trends', 'eng', 'ic', 'cpu', 'gpu', 'pcb', 'dsp', 'ant', 'ana', 'studio', 'mats', 'shop', 'data', 'chem', 'phys'];
 
 async function visitTab(page,key){
   const tab = page.locator('[data-tab="'+key+'"]');
@@ -2481,6 +2481,93 @@ suite('IC summary line, process banner and CPU controls', async () => {
       cpuState.shifter === 'staged' && /begin:\s*shifter/.test(cpuExportCode(cpuState, 'sv_core')) && !ui('cpuMore').hidden && /Staged shifter/.test(ui('cpuMoreBtn').title)));
     await page.evaluate(() => { cpuState.shifter = 'native'; cpuState.alpha = 0.18; cpuMoreOpen = false; cpuSaveState(); renderCpu(); });
     check('IC summary line, process banner and CPU controls ran without exceptions', !errs.length, errs.join('; '));
+  } finally { await browser.close(); }
+});
+
+/* The GPU page: the core bar and limits drive every tab, charts are drawn at their box width, the warp scheduler's
+   measurement is labeled as such, and a click that changes the design refreshes the status bar. */
+suite('GPU workbench', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  page.setDefaultTimeout(5000);
+  await page.route('http://127.0.0.1:8765/**', route => route.abort('connectionrefused'));
+  try {
+    await page.click('.tab[data-tab="gpu"]');
+    check('the sidebar opens the GPU page on PPA & Roofline with the example GPU', await page.evaluate(() =>
+      state.tab === 'gpu' && gpuTask === 'dashboard' && ui('gpu-view').checkVisibility() && document.querySelector('#gpu-view .gpu-chart') &&
+      /Example values/.test(ui('wbStatus').textContent) && /n28 · 8 CUs · 800 MHz/.test(ui('wbStatus').textContent) || ui('wbStatus').textContent));
+    check('every kernel the GPU launches is on the roofline with a label that overlaps no other', await page.evaluate(() => {
+      const pts = [...document.querySelectorAll('#gpu-view .gpu-pt')], boxes = pts.map(p => p.querySelector('text')?.getBBox()).filter(Boolean);
+      const launched = Object.keys(gpuKernels).filter(k => gpuEvaluate({ ...gpuState, kernel: k }).occ.blocks).length;
+      const overlap = boxes.some((a, i) => boxes.some((b, j) => i < j && a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height));
+      return pts.length === launched && boxes.length === launched && !overlap || [pts.length, boxes.length, launched, overlap];
+    }));
+    check('throughput is the warp scheduler measurement, labeled Measured, and the rest are estimates', await page.evaluate(() => {
+      const rows = [...document.querySelectorAll('#gpu-view .cpu-limits tbody tr')].map(r => [r.cells[0].innerText, r.cells[4].querySelector('[data-basis]')?.innerText]);
+      return JSON.stringify(rows.map(r => r[1])) === '["Estimate","Measured","Estimate","Estimate"]' &&
+        rows[1][0] === 'Throughput' && document.querySelector('#gpu-view .cpu-limits tbody tr:nth-child(2)').cells[2].innerText === gpuRate(gpuMeasure(gpuState).gflops) || rows;
+    }));
+    await page.fill('#gpu-view [data-limit="gflops"]', '400');
+    await page.keyboard.press('Tab');
+    // Tab lands before the deferred redraw, so wait for the redrawn list, then check focus followed it.
+    await page.waitForFunction(() => gpuState.limits.gflops === 400 && document.querySelector('#gpu-view .cpu-why') && document.activeElement?.dataset?.limit === 'powerW');
+    check('a missed throughput limit says why and what to change, and opens a review item', await page.evaluate(() => {
+      const why = document.querySelector('#gpu-view .cpu-why')?.innerText || '';
+      const gate = gpuGates(gpuState).find(g => g.id === 'gflops');
+      return /^Throughput 315 GFLOP\/s vs ≥ 400 GFLOP\/s\./.test(why) && gate.state === 'open' && /Review\s*3/.test(document.querySelector('[data-gputask="review"]').innerText) || [why, gate];
+    }));
+    await page.waitForFunction(() => !/Example values/.test(ui('wbStatus').textContent));
+    await page.click('[data-gpu-preset="server"]');
+    await page.waitForFunction(() => /n7 · 96 CUs · 1400 MHz/.test(ui('wbStatus').textContent));
+    check('a preset keeps the limits and the status bar follows the click', await page.evaluate(() =>
+      gpuState.node === 'n7' && gpuState.limits.gflops === 400 && ui('gpuMem').value === 'hbm3' && ui('gpuChannels').closest('label').innerText.startsWith('Stacks')));
+    await page.evaluate(() => gpuGo('occupancy'));
+    await page.click('#gpuStep');
+    check('the occupancy step raises occupancy and saves the launch for this kernel only', await page.evaluate(() => {
+      const occ = gpuOccupancy(gpuState), saved = JSON.parse(projectFiles.getItem(gpuStateKey));
+      return occ.occupancy > 0.25 && saved.launch.hgemm && Object.keys(saved.launch).length === 1 && document.querySelectorAll('#gpu-view .gpu-chart').length === 2 || [occ, saved.launch];
+    }));
+    await page.click('#gpuLaunchReset');
+    await page.evaluate(() => gpuGo('warps'));
+    check('the warp page shows one row per warp, after warm-up, and the measured sweep', await page.evaluate(() => {
+      const run = gpuSimulate(gpuState, { trace: 200 }), rows = new Set([...document.querySelectorAll('#gpu-view .gpu-timeline rect')].map(r => r.getAttribute('y')));
+      return rows.size === Math.min(run.warps, 32) && /after warm-up/.test(document.querySelector('#gpu-view h4').innerText) &&
+        document.querySelectorAll('#gpu-view circle.gpu-line').length === gpuWarpSweep(gpuState).length || [rows.size, run.warps];
+    }));
+    await page.selectOption('#gpuPolicy', 'lrr');
+    check('the scheduler policy is saved', await page.evaluate(() => gpuState.policy === 'lrr' && JSON.parse(projectFiles.getItem(gpuStateKey)).policy === 'lrr'));
+    await page.evaluate(() => gpuGo('kernels'));
+    await page.click('#gpu-view [data-kernel="saxpy"]');
+    check('Use on the Kernels page switches the kernel the limits judge', await page.evaluate(() =>
+      gpuState.kernel === 'saxpy' && ui('gpuKernel').value === 'saxpy' && /SAXPY/.test(document.querySelector('#gpu-view tbody tr:nth-child(7) td').innerText)));
+    await page.evaluate(() => gpuGo('review'));
+    check('the review leaves the clock open because there is no GPU RTL, and Accept closes it with a reason', await page.evaluate(() => {
+      const clock = gpuGates(gpuState).find(g => g.id === 'clock');
+      return clock.state === 'open' && /no GPU RTL/.test(clock.detail);
+    }));
+    await page.click('#gpu-view [data-gate="clock"] [data-accept]');
+    await page.fill('#gpu-view [data-gate="clock"] form input', 'Closed at 1.5 GHz in our flow');
+    await page.click('#gpu-view [data-gate="clock"] form button');
+    check('the accepted item is kept with its note and expires when the design changes', await page.evaluate(() => {
+      const a = gpuGates(gpuState).find(g => g.id === 'clock').state;
+      const b = gpuGates({ ...gpuState, cus: 64 }).find(g => g.id === 'clock');
+      return a === 'accepted' && b.state === 'open' && b.expired && /Closed at 1\.5 GHz/.test(gpuReviewMd(gpuState, gpuGates(gpuState))) || [a, b];
+    }));
+    await page.goto(page.url().replace(/#.*$/, '') + '#t=gpu&gpu=memory');
+    await page.reload();
+    await page.waitForFunction(() => state.tab === 'gpu' && gpuTask === 'memory');
+    check('a link opens the GPU page on its task and the design comes back from storage', await page.evaluate(() =>
+      gpuState.node === 'n7' && gpuState.kernel === 'saxpy' && gpuState.review.clock && /Memory hierarchy/.test(ui('gpuBody').innerText)));
+    await page.setViewportSize({ width: 390, height: 844 });
+    check('on a phone the GPU pages fit the width and the charts keep readable text', await page.evaluate(() => {
+      const fits = [];
+      for (const t of Object.keys(gpuTasks)) { gpuGo(t); fits.push(document.documentElement.scrollWidth <= innerWidth); }
+      gpuGo('dashboard');
+      const svg = document.querySelector('#gpu-view .gpu-chart'), scale = svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
+      return fits.every(Boolean) && Math.abs(scale - 1) < 0.02 || [fits, scale];
+    }));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.evaluate(() => { gpuState = gpuDefaults(); gpuSaveState(); renderGpu(); });
+    check('GPU workbench ran without exceptions', !errs.length, errs.join('; '));
   } finally { await browser.close(); }
 });
 
@@ -5372,7 +5459,9 @@ suite('bundle guard', async () => {
     return;
   }
   const size = fs.statSync(file).size;
-  check('standalone reference stays below 1.80 MB', size > 400000 && size < 1800000, size + ' bytes');
+  const budget = require('./scripts/bundle-size.cjs').check(file);
+  check('standalone bundle stays within its total and per-part budgets (bundle-budget.json)', size > 400000 && !budget.over.length,
+    budget.over.join('; ') || size + ' of ' + budget.budget.total + ' bytes');
   // Inflate the shipped stylesheet independently and compare it with the compact source.
   const packed = fs.readFileSync(file, 'utf8');
   const pool = packed.match(/unpack\("([^"]+)"\)\.json\(\)\]\);ELEMENTS\.push/);
@@ -7314,6 +7403,7 @@ suite('no calculator renders empty on load', async () => {
         switchTab(tab);
         document.getElementById(tab + '-view').querySelectorAll('input[type="number"]').forEach(el => {
           if(el.id.startsWith('sel')) return;            /* blank means unfiltered */
+          if(el.dataset.limit && el.placeholder === 'none') return;   /* blank means no limit, and says so */
           if(el.value === '' || el.value === 'undefined' || el.value === 'NaN') bad.push(el.id);
         });
       }
@@ -9456,9 +9546,9 @@ suite('Project Home: design status cards and smart startup', async () => {
   const { browser, page, errs } = await launch(TARGET);
   const blank = await page.evaluate(() => { switchTab('home'); return ui('home-view').innerText; });
   check('example values are not reported as failures', !/\d+ fail|Fix:/.test(blank) && /Describe your block/.test(blank) && /Or choose a block/.test(blank), blank.slice(0, 200));
-  await page.evaluate(() => { ['ic', 'cpu', 'ana', 'pcb'].forEach(startDesign); switchTab('home'); });
+  await page.evaluate(() => { ['ic', 'cpu', 'gpu', 'ana', 'pcb'].forEach(startDesign); switchTab('home'); });
   const cards = await page.evaluate(() => [...document.querySelectorAll('#home-view .ds-card')].map(c => c.querySelector('strong').textContent));
-  check('Home shows four domain status cards', cards.length === 4, cards.join(','));
+  check('Home shows five domain status cards', cards.length === 5 && cards[2] === 'GPU Design', cards.join(','));
   const banner = await page.textContent('#home-view .ds-banner');
   check('Home shows a status banner', /pass|No checks/.test(banner), banner);
   const total = await page.evaluate(() => { const s = designStatusSummary(projectFiles.verifyRows()); return Object.values(s.total).reduce((a, b) => a + b, 0); });
@@ -9674,7 +9764,7 @@ suite('chip design flow: start screen, stages, specs, evidence, history', async 
     await page.waitForSelector('#home-view [data-new]');
     check('a first visit opens Home with new-block choices', await page.locator('#home-view [data-new]').count() === 5);
     check('the sidebar leads with chip design and folds Reference', await page.evaluate(() =>
-      [...document.querySelectorAll('#navigation .tab')].slice(0, 5).map(t => t.dataset.tab).join() === 'home,projects,ic,cpu,studio' &&
+      [...document.querySelectorAll('#navigation .tab')].slice(0, 6).map(t => t.dataset.tab).join() === 'home,projects,ic,cpu,gpu,studio' &&
       document.getElementById('nav-reference').classList.contains('folded') && !document.getElementById('nav-chip').classList.contains('folded')));
     check('arrow-key order matches the sidebar', await page.evaluate(() => [...document.querySelectorAll('#navigation .tab')].map(t => t.dataset.tab).join() === TABS.join()));
 

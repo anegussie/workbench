@@ -7,11 +7,11 @@ This repository contains a local-first, single-file periodic table & multi-domai
 Always run before committing:
 
 ```sh
-sh check.sh            # Builds dist/periodic-table-standalone.html (< 1.80 MB guard), runs test_gen_data.py and full Chrome regression suite (test-table.cjs)
+sh check.sh            # Builds dist/periodic-table-standalone.html (size budgets), runs test_gen_data.py and full Chrome regression suite (test-table.cjs)
 bash verify-exports.sh # Extracts the external-tool artifacts (SPICE, Xschem, Magic, KiCad, Touchstone, SystemVerilog) and validates syntax/ngspice
 ```
 
-- **Standalone bundle limit**: `dist/periodic-table-standalone.html` must remain `< 1,800,000` bytes with all executable JS uncompressed in plain `<script>` tags.
+- **Standalone bundle budget**: `dist/periodic-table-standalone.html` must stay within `bundle-budget.json`: 2,500,000 bytes in total and a budget for each source file, with all executable JS uncompressed in plain `<script>` tags. `node scripts/bundle-size.cjs` shows each part against its budget. Raise a part's budget in the same change that grows it; a new workspace takes its budget from the unassigned room.
 - **Layout sign-off**: with `magic`, `netgen`, `ngspice` and the SKY130 PDK (`PDK_ROOT` or a ciel/volare copy), `verify-exports.sh` runs `scripts/layout-flow.cjs` on the OTA input pair in both patterns: Magic DRC must be clean, Netgen LVS must match the exported schematic, and the OTA must simulate with the extracted pair at 5 PVT corners without missing a target its schematic meets; without them it prints `skip`. Build Magic against Tcl 8.6 without Tk (the SKY130 device generators do not run under Tcl 9).
 - **No external runtime dependencies**: The browser app must remain 100% offline-capable; Local LLM features are strictly opt-in and dormant by default.
 
@@ -66,7 +66,7 @@ Register as a stdio MCP server in Antigravity, Claude Desktop, Cursor, or Codex:
 }
 ```
 
-Exposed tools (20): `evaluate_ota`, `run_pvt_45`, `optimize_ota`, `explain_design`, `run_monte_carlo`, `export_spice`, `parse_simulator_output`, `closed_loop_simulate_and_size`, `run_ngspice_pvt_signoff`, `select_topology`, `lookup_element`, `silicon_and_interconnects`, `pcb_microstrip_z0`, `rf_patch_antenna`, `diagnose_hardware_log`, `synthesize_circuit`, `codesign_system`, `evaluate_cpu`, `simulate_cpu_program`, `synthesize_cpu`.
+Exposed tools (22): `evaluate_ota`, `run_pvt_45`, `optimize_ota`, `explain_design`, `run_monte_carlo`, `export_spice`, `parse_simulator_output`, `closed_loop_simulate_and_size`, `run_ngspice_pvt_signoff`, `select_topology`, `lookup_element`, `silicon_and_interconnects`, `pcb_microstrip_z0`, `rf_patch_antenna`, `diagnose_hardware_log`, `synthesize_circuit`, `codesign_system`, `evaluate_cpu`, `simulate_cpu_program`, `synthesize_cpu`, `evaluate_gpu`, `simulate_gpu_kernel`.
 
 Tool names, descriptions, argument schemas and handlers live in `scripts/tools.cjs`, shared by the MCP server, `scripts/local-agent.cjs` and the Pi extension (`.pi/extensions/ic-workbench.ts`, which adds an `ic_` prefix). Add or change a tool there only.
 

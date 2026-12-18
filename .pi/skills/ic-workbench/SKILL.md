@@ -52,6 +52,6 @@ node scripts/llm-eval.cjs --url http://127.0.0.1:1235/v1/chat/completions --with
 Run both after editing `periodic-table.html`, `workbench/`, `studio/`, `scripts/` or `.pi/`:
 
 ```sh
-sh check.sh            # standalone bundle (< 1.80 MB guard), test_gen_data.py, scripts/test-ai.cjs, full Chrome suite
+sh check.sh            # standalone bundle (size budgets in bundle-budget.json), test_gen_data.py, scripts/test-ai.cjs, full Chrome suite
 bash verify-exports.sh # extracts and checks 33 external-tool files
 ```
