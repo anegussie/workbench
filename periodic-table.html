@@ -478,6 +478,8 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 :is(#cpu-view,#gpu-view) .cpu-config>:is(label,.cpu-cfg-field){display:grid;gap:4px;font-size:12px;color:var(--muted);flex:0 1 auto}
 :is(#cpu-view,#gpu-view) .cpu-config :is(select,input:not([type=checkbox]),.cpu-cache-link){width:auto;min-width:0;margin-top:0;padding:0 8px;height:36px;box-sizing:border-box}
 :is(#cpu-view,#gpu-view) .cpu-config #cpuMhz{width:90px}
+/* One row on a desktop in any font: where text is wider, as with the default fonts of Linux, the lists give way. */
+@media (min-width:1400px){:is(#cpu-view,#gpu-view) .cpu-config:not(.cpu-more){flex-wrap:nowrap}:is(#cpu-view,#gpu-view) .cpu-config:not(.cpu-more)>*{flex-shrink:0}:is(#cpu-view,#gpu-view) .cpu-config:not(.cpu-more)>label:has(select){flex-shrink:1;min-width:0;grid-template-columns:minmax(0,1fr)}:is(#cpu-view,#gpu-view) .cpu-config:not(.cpu-more)>label>select{max-width:100%}}
 :is(#cpu-view,#gpu-view) .cpu-config .cpu-check{display:flex;align-items:center;gap:6px;height:36px;color:var(--text);font-size:13px}
 :is(#cpu-view,#gpu-view) .cpu-config #cpuCfgProg{max-width:170px}
 :is(#cpu-view,#gpu-view) .cpu-config:has(+.cpu-more:not([hidden])){margin-bottom:0;border-bottom-left-radius:0;border-bottom-right-radius:0}

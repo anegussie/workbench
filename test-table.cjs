@@ -2488,7 +2488,7 @@ suite('IC summary line, process banner and CPU controls', async () => {
    measurement is labeled as such, and a click that changes the design refreshes the status bar. */
 suite('GPU workbench', async () => {
   const { browser, page, errs } = await launch(TARGET);
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(20000);   // every wait is for a condition, so this only matters on a slow machine
   await page.route('http://127.0.0.1:8765/**', route => route.abort('connectionrefused'));
   try {
     await page.click('.tab[data-tab="gpu"]');
@@ -2497,6 +2497,16 @@ suite('GPU workbench', async () => {
       /Example values/.test(ui('wbStatus').textContent) && /n28 · 8 CUs · 600 MHz/.test(ui('wbStatus').textContent) || ui('wbStatus').textContent));
     check('the core bar fits one row on a desktop', await page.evaluate(() =>
       new Set([...document.querySelector('#gpu-view .cpu-config').children].map(c => Math.round(c.getBoundingClientRect().bottom))).size === 1));
+    check('both settings bars stay on one row, inside their box, in a font as wide as the Linux default', await page.evaluate(() => {
+      const css = document.createElement('style'); css.textContent = '*{font-family:Verdana,"DejaVu Sans",sans-serif!important}'; document.head.append(css);
+      const out = ['cpu', 'gpu'].map(t => {
+        (t === 'cpu' ? cpuGo : gpuGo)('dashboard');
+        const bar = document.querySelector('#' + t + '-view .cpu-config'), boxes = [...bar.children].map(c => c.getBoundingClientRect());
+        return new Set(boxes.map(b => Math.round(b.bottom))).size === 1 && boxes.at(-1).right <= bar.getBoundingClientRect().right && [...bar.querySelectorAll('select')].every(x => x.getBoundingClientRect().right <= x.parentElement.getBoundingClientRect().right + 1);
+      });
+      css.remove();
+      return out.every(Boolean) || out;
+    }));
     const before = await page.evaluate(() => gpuEvaluate(gpuState).fmaxMhz);
     await page.selectOption('#gpuFma', '6');
     check('more FMA stages raise the clock, and the lane RTL downloads at that depth', await (async () => {
@@ -2688,9 +2698,12 @@ suite('CPU RTL editor and regression workbench',async()=>{
   // Run suite and Signoff run sit in the Verify SV menu, so open it first.
   const click=async id=>{await page.evaluate(id=>{const d=ui('rt'+id)?.closest('details');if(d)d.open=true;},id);await page.click('#rt'+id);};
   const ed=page.locator('#cpuExpOut');
-  // Filling the whole 7 KB core takes Playwright about 0.7 s on an idle machine (the editor's own handler, 3 ms),
-  // so it gets more time than the 4.5 s for other actions.
-  const put=text=>ed.fill(text,{timeout:20000});
+  // Playwright's fill takes over 2 s to type the whole 7 KB core and more than 20 s on a busy machine, all of it in
+  // the typing. Setting the text and sending the same input event takes the page 60 ms.
+  const put=async text=>{
+    await page.waitForFunction(()=>{const e=ui('cpuExpOut');return e&&!e.readOnly&&!e.disabled;});
+    await ed.evaluate((e,v)=>{e.focus();e.value=v;e.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText'}));},text);
+  };
   const calls=[];
   let result='pass';
   try{
