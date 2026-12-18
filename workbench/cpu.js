@@ -86,7 +86,11 @@ function cpuDefaults() {
     lineBytes: 32,
     missPenalty: 12, busBytes:4, replacement:'lru',
     adder:'native', shifter:'native', multiplier:'native',
-    simProg: 'sum10'
+    simProg: 'sum10',
+    // Upper limits the core is checked against; null is no limit. The clock limit is targetMhz.
+    limits: { powerMw: null, areaMm2: null, cpi: null },
+    // Review items accepted with a reason: { id: { note, key, at } }, expired when the design key changes.
+    review: {}
   };
 }
 
@@ -110,6 +114,12 @@ function cpuValidateState(raw){
     (s.asm!=null&&typeof s.asm!=='string')) throw Error('Invalid CPU architecture or program.');
   for(const [field,values] of Object.entries(cpuUnitChoices))
     if(!values.includes(s[field])) throw Error('Invalid CPU '+field+': use '+values.join(', ')+'.');
+  if(!s.limits||typeof s.limits!=='object'||Array.isArray(s.limits)) throw Error('Invalid CPU limits.');
+  s.limits={...fallback.limits,...s.limits};
+  for(const [k,v] of Object.entries(s.limits))
+    if(!Object.hasOwn(fallback.limits,k)||v!==null&&!(Number.isFinite(v)&&v>0)) throw Error('Invalid CPU limit '+k+': use a positive number or null.');
+  if(!s.review||typeof s.review!=='object'||Array.isArray(s.review)||
+    Object.values(s.review).some(n=>!n||typeof n.note!=='string'||typeof n.key!=='string')) throw Error('Invalid CPU review notes.');
   for(const field of ['targetMhz','alpha','icacheKb','dcacheKb','ways','lineBytes','missPenalty','busBytes']){
     if(!Number.isFinite(s[field])||s[field]<0||(['targetMhz','ways','lineBytes','busBytes'].includes(field)&&s[field]<1))
       throw Error('Invalid CPU parameter '+field+'.');
@@ -139,7 +149,8 @@ const cpuTasks = {
   schematic: { label: 'Schematic' },
   waves:     { label: 'Waveforms' },
   compare:   { label: 'Design Explorer' },
-  rtl:       { label: 'RTL & Verification' }
+  rtl:       { label: 'RTL & Verification' },
+  review:    { label: 'Review' }
 };
 
 function cpuEvaluateCache(kb, ways, lineBytes, missPenalty, bits, node) {
@@ -405,7 +416,7 @@ function cpuVerdict(s,ev) {
   return '<div class="cpu-verdict" data-pass="'+ev.timingPass+'"><strong>'+ev.fmaxMhz.toFixed(0)+' MHz</strong> fmax for a '+s.targetMhz+' MHz target '+
     boardBadge(ev.timingPass?'pass':'fail',ev.timingPass?'Meets target':'Misses target')+' '+cpuBasis(ev.synthesis?'Synthesized':'Estimate','').html+
     (ev.timingPass?'':'<span class="u-mut">Slowest stage: '+esc(ev.critStage.name)+'</span>')+
-    (canSynth?'<button type="button" id="cpuSynthRun" title="Yosys + OpenSTA on the foundry cells at the target clock, through the local bridge">Synthesize at '+s.targetMhz+' MHz</button>':'')+
+    (canSynth?'<button type="button" id="cpuSynthRun" data-needs="yosys sta cells" title="Yosys + OpenSTA on the foundry cells at the target clock, through the local bridge">Synthesize at '+s.targetMhz+' MHz</button>':'')+
     '</div><div id="cpuSynthOut" role="status">'+cpuSynthHtml(s)+'</div>';
 }
 // Runs from the bridge, kept for this session by the exact configuration they synthesized.
@@ -430,16 +441,170 @@ function cpuBindSynth(s) {
       const res=await fetch('http://127.0.0.1:8765/cpu-synth',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({state:s})});
       const r=await res.json();
       cpuSynthRuns.set(key,res.ok?r:{error:r.error||'Synthesis failed'});
-    } catch { cpuSynthRuns.set(key,{error:'Local bridge unreachable · start node scripts/wb-bridge.cjs'}); }
+    } catch { cpuSynthRuns.set(key,{error:WbBridge.offline()}); }
     if (ui('cpuSynthOut')) { ui('cpuSynthOut').innerHTML=cpuSynthHtml(s); if (ui('cpuSynthRun')) ui('cpuSynthRun').disabled=false; }
   };
+}
+
+// ---------- Limits and review ----------
+// The clock limit is the target in the core bar; power, area and CPI are upper limits set on PPA & Timing. A value
+// within 5% of its limit is marginal. Each miss names its largest cause and the change that reduces it.
+const cpuLimitDefs=[['powerMw','Power','mW',0.1],['areaMm2','Area','mm²',0.001],['cpi','CPI','',0.01]];
+const cpuNameList=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a.at(-1);
+function cpuLimitRows(s,ev=cpuEvaluate(s)) {
+  const lim={...cpuDefaults().limits,...s.limits};
+  const judge=(value,limit,atLeast)=>{
+    if (limit==null) return {status:'none',margin:null};
+    const margin=atLeast?value-limit:limit-value, rel=margin/limit;
+    return {status:rel<0?'fail':rel<0.05?'warn':'pass',margin};
+  };
+  const biggest=parts=>parts.reduce((a,b)=>b[1]>a[1]?b:a);
+  const rows=[];
+  // Clock
+  { const j=judge(ev.fmaxMhz,s.targetMhz,true);
+    rows.push({id:'clock',name:'Clock',limit:s.targetMhz,limitText:'≥ '+s.targetMhz+' MHz',valueText:ev.fmaxMhz.toFixed(0)+' MHz',
+      marginText:(j.margin>=0?'+':'')+j.margin.toFixed(0)+' MHz',basis:ev.synthesis?'Synthesized':'Estimate',...j,
+      why:'The slowest stage, '+ev.critStage.name+', takes '+ev.critNs.toFixed(2)+' ns of a '+ev.targetNs.toFixed(2)+' ns period',
+      fix:+s.stages<5?'Pipeline the core, lower the target clock or use a faster process':'Lower the target clock or use a faster process'}); }
+  // Power
+  { const j=judge(ev.totalMw,lim.powerMw,false);
+    const [part,mw]=biggest([['logic switching',ev.dynLogicMw],['the clock tree',ev.clkMw],['cache SRAM',ev.sramDynMw],['leakage',ev.leakMw]]);
+    rows.push({id:'powerMw',name:'Power',limit:lim.powerMw,limitText:lim.powerMw==null?'':'≤ '+lim.powerMw+' mW',valueText:ev.totalMw.toFixed(2)+' mW',
+      marginText:j.margin==null?'':(j.margin>=0?'+':'')+j.margin.toFixed(2)+' mW',basis:'Estimate',...j,
+      why:'The largest part is '+part+': '+mw.toFixed(2)+' of '+ev.totalMw.toFixed(2)+' mW at '+s.targetMhz+' MHz and activity '+s.alpha,
+      fix:part==='cache SRAM'?'Use smaller caches or a lower clock':part==='leakage'?'Use a lower-leakage process':'Lower the target clock or the activity factor'}); }
+  // Area
+  { const j=judge(ev.totalAreaMm2,lim.areaMm2,false), sramBig=ev.sramAreaMm2>ev.logicAreaMm2;
+    rows.push({id:'areaMm2',name:'Area',limit:lim.areaMm2,limitText:lim.areaMm2==null?'':'≤ '+lim.areaMm2+' mm²',valueText:ev.totalAreaMm2.toFixed(3)+' mm²',
+      marginText:j.margin==null?'':(j.margin>=0?'+':'')+j.margin.toFixed(3)+' mm²',basis:'Estimate',...j,
+      note:ev.synthesis?'logic synthesized, SRAM estimated':'',
+      why:'Core logic is '+ev.logicAreaMm2.toFixed(3)+' mm² ('+ev.logicKge.toFixed(1)+' kGE) and L1 SRAM '+ev.sramAreaMm2.toFixed(3)+' mm²',
+      fix:sramBig?'Use smaller caches':(/M/.test(s.isa.slice(4))?'Drop the M extension, ':'')+'use a denser process or fewer pipeline stages'}); }
+  // CPI: the program measured on this core and caches where the simulator can run it, otherwise the estimate.
+  { const m=cpuMeasureOf(s), cpi=m?m.cpi:ev.cpi, j=judge(cpi,lim.cpi,false);
+    const parts=m?[['pipeline fill and flushes',m.breakdown.fillAndFlush,'Use a branch predictor, or measure a longer program'],['hazard stalls',m.breakdown.hazard,'Turn on forwarding'],
+        ['divides',m.breakdown.divide,'Keep divides out of the hot loop'],['multiplies',m.breakdown.multiply,'Use the one-cycle multiplier'],
+        ['I-cache misses',m.breakdown.icache,'Use a larger I-cache or a shorter miss penalty'],['D-cache misses',m.breakdown.dcache,'Use a larger D-cache or a shorter miss penalty']]
+      :[['load-use stalls',ev.loadUseStall,'Turn on forwarding'],['branch flushes',ev.branchStall,'Use a 2-bit branch predictor'],['memory waits',ev.memStall,'Use larger caches or a shorter miss penalty']];
+    const [part,add,fix]=biggest(parts);
+    rows.push({id:'cpi',name:'CPI',limit:lim.cpi,limitText:lim.cpi==null?'':'≤ '+lim.cpi,valueText:cpi.toFixed(2),
+      marginText:j.margin==null?'':(j.margin>=0?'+':'')+j.margin.toFixed(2),basis:m?'Measured':'Estimate',...j,
+      note:m?(s.asm==null?cpuSimPrograms[s.simProg].name:'your program')+', with cache waits':'typical embedded mix',
+      why:'The largest addition is '+part+': +'+add.toFixed(2)+' over 1 cycle per instruction',fix}); }
+  return rows;
+}
+function cpuLimitsHtml(s,ev) {
+  const rows=cpuLimitRows(s,ev), set=rows.filter(r=>r.status!=='none');
+  const count=k=>set.filter(r=>r.status===k).length;
+  const word={pass:'Meets',warn:'Marginal',fail:'Misses'};
+  const limitCell=r=>r.id==='clock'?'≥ '+s.targetMhz+' MHz <small class="u-mut">core bar</small>':
+    '<span class="cpu-limit-in">≤ <input type="number" min="0" step="'+cpuLimitDefs.find(d=>d[0]===r.id)[3]+'" data-limit="'+r.id+'" aria-label="'+r.name+' limit'+(cpuLimitDefs.find(d=>d[0]===r.id)[2]?' in '+cpuLimitDefs.find(d=>d[0]===r.id)[2]:'')+'" placeholder="none" value="'+(r.limit??'')+'"> '+cpuLimitDefs.find(d=>d[0]===r.id)[2]+'</span>';
+  const misses=set.filter(r=>r.status!=='pass');
+  return '<section class="ic-box cpu-limits"><div class="ic-title"><h3>Limits</h3><span class="u-mut" role="status">'+
+      (count('fail')?count('fail')+' missed · ':'')+(count('warn')?count('warn')+' marginal · ':'')+count('pass')+' met'+(set.length<rows.length?' · '+(rows.length-set.length)+' not set':'')+'</span></div>'+
+    icTable(['Spec','Limit','Value','Margin','Basis','Status'],rows.map(r=>[r.name,{html:limitCell(r)},r.valueText,r.marginText||'-',
+      cpuBasis(r.basis,r.note||''),{html:r.status==='none'?'<span class="u-mut">No limit</span>':boardBadge(r.status,word[r.status])}]))+
+    (misses.length?'<h4>Why it misses</h4><ul class="cpu-why">'+misses.map(r=>'<li><b>'+r.name+'</b> '+esc(r.valueText+' vs '+r.limitText+'. '+r.why+'.')+' <span class="u-mut">'+esc(r.fix)+'.</span></li>').join('')+'</ul>':'')+
+    (set.length<rows.length?'<p class="u-mut cpu-limit-note">An empty limit is not checked. Set the limits the core must meet; the Review tab lists what is still open.</p>':'')+
+    '</section>';
+}
+function cpuBindLimits(root,s) {
+  root.querySelectorAll('[data-limit]').forEach(input=>input.onchange=()=>{
+    const v=input.value.trim()===''?null:input.valueAsNumber;
+    if (v!==null&&!(v>0)) { input.setCustomValidity('Use a positive number, or leave it empty for no limit'); input.reportValidity(); return; }
+    input.setCustomValidity('');
+    s.limits={...cpuDefaults().limits,...s.limits,[input.dataset.limit]:v};
+    // Render after focus has moved, then return it to the field it moved to.
+    setTimeout(()=>{ const next=document.activeElement?.dataset?.limit; renderCpu(); if (next) document.querySelector('#cpu-view [data-limit="'+next+'"]')?.focus(); });
+  });
+}
+// The reference RTL of this configuration as the RTL page last ran it: its test programs in Icarus and Verilator lint.
+function cpuRtlStatus(s) {
+  if (!['RV32I','RV32IM'].includes(s.isa) || ![1,5].includes(+s.stages)) return null;
+  let runs=[]; try { runs=JSON.parse(projectFiles.getItem('pt.cpu.rtl.1.runs')||'[]'); } catch {}
+  const src=icHash(cpuRtl(s)), latest=new Map();
+  // Newest first: the first run of each program is its latest.
+  for (const r of Array.isArray(runs)?runs:[]) if (r&&r.mode==='reference'&&r.src===src&&!latest.has(r.name)) latest.set(r.name,r);
+  const all=[...latest.values()], failed=all.filter(r=>r.status!=='pass'), lint=all.find(r=>r.lint)?.lint||null;
+  return {runs:all.length,failed,
+    simOk:all.length>0&&!failed.length,
+    simDetail:!all.length?'No RTL test run for this configuration yet. Run the suite on RTL & Verification.':
+      failed.length?cpuNameList(failed.map(r=>r.name))+' '+(failed.length===1?'does':'do')+' not pass ('+failed.map(r=>r.status).join(', ')+').':all.length+(all.length===1?' program passes':' programs pass'),
+    lintOk:lint==='pass',
+    lintDetail:lint==='warnings'?'Verilator reports warnings on this RTL. See Problems on RTL & Verification.':lint==='fail'?'Verilator reports errors on this RTL.':
+      lint==='skipped'?'Verilator was not available for the last run.':'No lint result for this configuration yet. Run Verify SV with Verilator installed.'};
+}
+function cpuReviewKey(s) {
+  const {meta,review,exportFmt,...design}=cpuValidateState(s);
+  return icHash(design);
+}
+function cpuGates(s) {
+  const ev=cpuEvaluate(s), rows=cpuLimitRows(s,ev), key=cpuReviewKey(s), items=[];
+  const add=(group,id,text,ok,detail,task)=>items.push({group,id,text,ok:!!ok,detail:ok?'':detail,task});
+  const unset=rows.filter(r=>r.status==='none').map(r=>r.name.toLowerCase());
+  add('Requirements','limits','Power, area and CPI limits set',!unset.length,'No '+cpuNameList(unset)+' limit. Set '+(unset.length===1?'it':'them')+' on PPA & Timing; an empty limit is not checked.','dashboard');
+  const canSynth=['sky130','gf180'].includes(s.node)&&['RV32I','RV32IM'].includes(s.isa)&&[1,5].includes(+s.stages);
+  const run=cpuSynthRuns.get(cpuSynthKey(s)), closes=run&&!run.error?run.closes:null, clock=rows[0];
+  const fmax=ev.fmaxMhz.toFixed(0)+' MHz';
+  add('Timing','clock','Clock meets its target in synthesis',canSynth&&(closes??(!!ev.synthesis&&ev.timingPass)),
+    !canSynth?'Estimated fmax '+fmax+'. There is no RTL and cell library for this core, so it cannot be synthesized here. Check it in your own flow, then accept this item with a note.':
+    closes===false?'Your synthesis run does not close at '+s.targetMhz+' MHz: worst slack '+run.worstSlackNs+' ns. '+clock.fix+'.':
+    !ev.timingPass?'fmax '+fmax+' misses the '+s.targetMhz+' MHz target. '+clock.why+'. '+clock.fix+'.':
+    'Estimated only: fmax '+fmax+' for a '+s.targetMhz+' MHz target. Synthesize at '+s.targetMhz+' MHz on PPA & Timing to check.','dashboard');
+  for (const r of rows.slice(1)) if (r.status!=='none')
+    add('Power, area and CPI',r.id,r.name+' within its limit',r.status!=='fail',r.basis+' '+r.valueText+' vs '+r.limitText+'. '+r.why+'. '+r.fix+'.','dashboard');
+  const rtl=cpuRtlStatus(s);
+  if (rtl) {
+    add('RTL','rtl-sim','RTL passes its test programs in Icarus',rtl.simOk,rtl.simDetail,'rtl');
+    add('RTL','rtl-lint','RTL is lint clean in Verilator',rtl.lintOk,rtl.lintDetail,'rtl');
+  } else add('RTL','rtl','RTL simulated and lint clean',false,'There is no RTL for '+s.isa+' with '+s.stages+' stages. Choose single-cycle or 5-stage RV32I or RV32IM, or check your own RTL and accept this item with a note.','rtl');
+  for (const it of items) {
+    const note=s.review?.[it.id];
+    it.state=it.ok?'met':note?.key===key?'accepted':'open';
+    if (!it.ok&&note) { it.note=note.note; it.expired=note.key!==key; }
+  }
+  return items;
+}
+function cpuReviewMd(s,items) {
+  const cell=x=>String(x??'').replace(/\|/g,'/').replace(/[\r\n]+/g,' ');
+  return ['# CPU review: '+cell(s.meta?.name)+' ('+cell(s.meta?.rev)+')','',
+    '- Core: '+cpuNodes[s.node].name+' · '+s.isa+' · '+(+s.stages===1?'single cycle':s.stages+' stages')+' · target '+s.targetMhz+' MHz',
+    '- Design fingerprint: '+cpuReviewKey(s),'- Written: '+new Date().toISOString(),'',
+    '## Items','','| Group | Item | State | Detail or reason |','|---|---|---|---|',
+    ...items.map(i=>'| '+i.group+' | '+cell(i.text)+' | '+{met:'Met',accepted:'Accepted',open:'OPEN'}[i.state]+' | '+cell(i.state==='accepted'?i.note+' ('+String(s.review[i.id].at).slice(0,10)+')':i.state==='open'?i.detail:'')+' |'),'',
+    '## Limits','','| Spec | Limit | Value | Basis |','|---|---|---|---|',
+    ...cpuLimitRows(s).map(r=>'| '+[r.name,r.limitText||'none',r.valueText,r.basis+(r.note?' ('+r.note+')':'')].map(cell).join(' | ')+' |'),'',
+    cpuEvidence(s).says,''].join('\n');
+}
+function cpuReview(body,s) {
+  const items=cpuGates(s), count=k=>items.filter(i=>i.state===k).length, open=count('open');
+  const groups=[...new Set(items.map(i=>i.group))];
+  body.innerHTML='<section class="ic-box ic-review cpu-review"><div class="ic-title"><h3>Review</h3><button type="button" data-review-md>Review summary (.md) ↓</button></div>'+
+    '<p role="status">'+(open?'<b>'+open+' open</b> · ':'<b>Nothing open</b> · ')+count('accepted')+' accepted with a reason · '+count('met')+' met</p>'+
+    groups.map(g=>'<h4>'+g+'</h4>'+gateListHtml(items.filter(i=>i.group===g),i=>i.id,
+      i=>'<button type="button" data-go>Fix →</button>'+(i.id==='limits'?'':'<button type="button" data-accept>Accept…</button>'))).join('')+
+    '<p class="sch-limit-note">'+esc(cpuEvidence(s).says)+' Placement, routing and sign-off timing still happen in your own flow.</p></section>';
+  const find=el=>items.find(i=>i.id===el.closest('[data-gate]').dataset.gate);
+  const save=(id,value)=>{ s.review={...s.review}; if (value) s.review[id]=value; else delete s.review[id]; cpuSaveState(); renderCpu(); };
+  body.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{
+    const i=find(b); cpuGo(i.task);
+    if (i.id==='limits') document.querySelector('#cpu-view [data-limit]:placeholder-shown')?.focus();
+    else if (i.id==='clock') ui('cpuSynthRun')?.focus();
+  });
+  body.querySelectorAll('[data-undo]').forEach(b=>b.onclick=()=>save(b.closest('[data-gate]').dataset.gate));
+  body.querySelectorAll('[data-accept]').forEach(b=>b.onclick=()=>{
+    const i=find(b);
+    gateAcceptForm(b,i.text,note=>save(i.id,{note,key:cpuReviewKey(s),at:new Date().toISOString()}));
+  });
+  body.querySelector('[data-review-md]').onclick=()=>downloadText((s.meta?.name||'cpu-core').toLowerCase().replace(/[^a-z0-9]+/g,'-')+'-review.md',cpuReviewMd(s,items),'text/markdown');
 }
 
 // ---------- Browser UI ----------
 let cpuSimObj = null;
 
 function cpuPreset(key) {
-  cpuState={...cpuPresets[key](),asm:cpuState.asm,simProg:cpuState.simProg};
+  // An example core changes the design, not what it must meet: the limits and review notes stay.
+  cpuState={...cpuPresets[key](),asm:cpuState.asm,simProg:cpuState.simProg,limits:cpuState.limits,review:cpuState.review};
   cpuSimObj=null;
   cpuSaveState();
   renderCpu();
@@ -482,12 +647,13 @@ function cpuStageSvg(ev) {
 }
 
 function renderCpu() {
-  const v = ui('cpu-view'), s = cpuState, ev = cpuEvaluate(s);
+  const v = ui('cpu-view'), s = cpuState, ev = cpuEvaluate(s), open = cpuGates(s).filter(i=>i.state==='open').length;
   rememberTask('cpu',cpuTask);
   v.innerHTML = '<div class="ic-title"><h2>CPU &amp; Digital Processor Workbench</h2>' +
     '<button id="cpuPreTiny">Single-cycle RV32I</button><button id="cpuPreBal">5-stage RV32I</button><button id="cpuPre65">65 nm RV32IMC</button><button id="cpuPre28">28 nm RV64GC</button></div>' +
     '<nav class="ic-tabs" aria-label="CPU design views">' +
-    Object.entries(cpuTasks).map(([k, t]) => '<button data-cputask="'+k+'" aria-pressed="'+(cpuTask === k)+'">'+t.label+'</button>').join('') +
+    Object.entries(cpuTasks).map(([k, t]) => '<button data-cputask="'+k+'" aria-pressed="'+(cpuTask === k)+'"'+(k==='review'?' title="'+(open?open+' open '+(open===1?'item':'items'):'Nothing open')+'"':'')+'>'+t.label+
+      (k==='review'?'<span class="cpu-tab-mark"'+(open?' data-open':'')+'>'+(open||'✓')+'</span>':'')+'</button>').join('') +
     '</nav>' + cpuConfigBar(s) + '<div id="cpuBody"></div>' +
     '<p class="ic-source">FO4 delay, CPI, cache AMAT and power are analytical estimates for architectural exploration. Verify final timing and area with Yosys, OpenROAD/LibreLane and OpenSTA.</p>';
 
@@ -509,7 +675,7 @@ function renderCpu() {
     ui('cpuUse').onclick=()=>{ s.isa='RV32I'; s.stages=5; cpuSimObj=null; renderCpu(); };
   }
   if (cpuTask === 'dashboard') {
-    body.innerHTML = '<div class="pb-split">' +
+    body.innerHTML = cpuLimitsHtml(s, ev) + '<div class="pb-split">' +
       '<section class="ic-box"><h3>Pipeline Stage Critical-Path Breakdown</h3>' + cpuStageSvg(ev) +
         '<div class="cpu-controls"><label>Activity factor (α) for power<input id="cpuAlpha" type="number" min="0.02" max="0.6" step="0.02" value="'+s.alpha+'"></label></div></section>' +
       '<section class="ic-box"><h3>Preliminary PPA</h3>' +
@@ -530,11 +696,12 @@ function renderCpu() {
       '</section></div>';
     if (available) {
       const units=[['adder','ADD / SUB',cpuUnitChoices.adder],['shifter','Shifter',cpuUnitChoices.shifter]];
-      body.querySelector('section').insertAdjacentHTML('beforeend','<h4>RTL execution units</h4><div class="cpu-controls">'+cpuFields(s,units)+'</div><p>These choices change the generated hardware; both finish in one cycle. The clock period and area above come from synthesis with native units: other choices use the estimate, which leaves out unit-specific delays. The multiplier is set in the core bar above.</p>');
+      body.querySelector('.pb-split>section').insertAdjacentHTML('beforeend','<h4>RTL execution units</h4><div class="cpu-controls">'+cpuFields(s,units)+'</div><p>These choices change the generated hardware; both finish in one cycle. The clock period and area above come from synthesis with native units: other choices use the estimate, which leaves out unit-specific delays. The multiplier is set in the core bar above.</p>');
       cpuBindFields(body,s,renderCpu);
     }
     ui('cpuAlpha').onchange = e => { if (e.target.valueAsNumber > 0) { s.alpha = e.target.valueAsNumber; renderCpu(); } };
     cpuBindSynth(s);
+    cpuBindLimits(body,s);
     if (ui('cpuToPwr')) ui('cpuToPwr').onclick = () => WorkbenchHub.previewTransfer('smps',ui('cpuTransferPreview'));
     if (ui('cpuToPcb')) ui('cpuToPcb').onclick = () => WorkbenchHub.previewTransfer('rail',ui('cpuTransferPreview'));
     if (ui('cpuUndoTransfer')) ui('cpuUndoTransfer').onclick = () => { ui('cpuTransferStatus').textContent=WorkbenchHub.undoTransfer(); };
@@ -546,6 +713,8 @@ function renderCpu() {
         ui('cpuLogSheet').textContent = 'Logged ✓';
       }
     };
+  } else if (cpuTask === 'review') {
+    cpuReview(body,s);
   } else if (cpuTask === 'cache') {
     body.innerHTML = '<div class="pb-split">' +
       '<section class="ic-box"><h3>L1 Cache &amp; SRAM Geometry</h3><div class="ic-grid">' +
@@ -660,10 +829,14 @@ function cpuEditor(body,s) {
 const cpuAbiNames=['zero','ra','sp','gp','tp','t0','t1','t2','s0','s1','a0','a1','a2','a3','a4','a5','a6','a7','s2','s3','s4','s5','s6','s7','s8','s9','s10','s11','t3','t4','t5','t6'];
 // The whole program run to completion on this core and its caches, once per program and configuration.
 const cpuMeasureCache=new Map();
-function cpuMeasuredLine(s) {
+function cpuMeasureOf(s) {
+  if (!['RV32I','RV32IM'].includes(s.isa) || ![1,5].includes(+s.stages)) return null;
   const key=JSON.stringify([cpuSource(s),s.isa,s.stages,s.forwarding,s.bpred,s.multiplier,s.icacheKb,s.dcacheKb,s.ways,s.lineBytes,s.busBytes,s.replacement,s.missPenalty]);
   if (!cpuMeasureCache.has(key)) { let m=null; try { m=cpuMeasure(s); } catch {} cpuMeasureCache.clear(); cpuMeasureCache.set(key,m); }
-  const m=cpuMeasureCache.get(key);
+  return cpuMeasureCache.get(key);
+}
+function cpuMeasuredLine(s) {
+  const m=cpuMeasureOf(s);
   return m?'<p class="cpu-measured">'+cpuBasis('Measured','').html+'<strong>'+m.cpi.toFixed(2)+' CPI</strong> for the whole program with cache waits · '+
     m.coreCpi.toFixed(2)+' without · '+m.retired+' instructions'+(m.trap?' · stops on '+esc(m.trap):'')+'</p>':'';
 }

@@ -122,6 +122,13 @@ async function launch(target) {
 }
 // A standalone document can fire load before its compressed data and CSS
 // are ready. The table is built even for deep links to another workspace.
+// A bridge that has every tool, for suites that stub its endpoints: buttons check /health before they run.
+async function stubBridgeHealth(page){
+  await page.route('http://127.0.0.1:8765/health',route=>route.fulfill({json:{ok:true,service:'wb-bridge',ngspice:true,iverilog:true,vvp:true,verilator:true,yosys:true,sta:true,formal:true,
+    cpuCells:{sky130:true,gf180:true},magic:true,netgen:true,layoutPdk:true,libraries:[{id:'demo',name:'Illustrative demo library (synthetic delays)',demo:true}]}}));
+  // The page may have found no bridge before the stub existed.
+  await page.evaluate(()=>typeof WbBridge!=='undefined'&&WbBridge.check());
+}
 async function reloadWorkbench(page){
   await page.reload();
   await page.waitForSelector('#pt .cell',{state:'attached',timeout:20000});
@@ -1597,6 +1604,7 @@ suite('IC design OTA measurement workflow',async()=>{
       check(topo+' renders the complete netlist',await page.locator('#icSvgOta [data-icdev^="M"]').count()===n);
     }
     let fail=false;
+    await stubBridgeHealth(page);
     await page.route('http://127.0.0.1:8765/run-ngspice',route=>{
       const {deck}=route.request().postDataJSON(),file=deck.match(/^wrdata (\S+)/m)[1];
       if(fail&&file==='ic-step.txt')return route.fulfill({json:{ok:false,error:'failed step'}});
@@ -1913,6 +1921,7 @@ suite('IC design models and workspace', async () => {
       fingers:{label:'Layout fingers, no wiring',gainDb:69.2,gbwMhz:94,pmDeg:38.9,powerUw:392},
       extracted:{label:'Extracted layout',gainDb:69.2,gbwMhz:92.4,pmDeg:36.4,powerUw:392}};
     let layoutBody=null;
+    await stubBridgeHealth(page);
     await page.route('http://127.0.0.1:8765/layout-run',route=>{
       layoutBody=route.request().postDataJSON();
       return route.fulfill({json:{ok:false,pattern:layoutBody.pattern,cell:'matched_pair_abba',stages:[
@@ -1947,7 +1956,7 @@ suite('IC design models and workspace', async () => {
     await page.route('http://127.0.0.1:8765/layout-run',route=>route.abort());
     await page.selectOption('#icPat','ABAB');
     await page.click('#icLayoutRun');
-    await page.waitForFunction(()=>/Local bridge offline/.test(ui('icLayoutStatus').textContent));
+    await page.waitForFunction(()=>/^Local tools offline · start node scripts\/wb-bridge\.cjs --port 8765$/.test(ui('icLayoutStatus').textContent));
     check('an unreachable bridge says how to start it and leaves the button usable',await page.evaluate(()=>!ui('icLayoutRun').disabled&&ui('icLayoutResult').textContent===''));
     await page.evaluate(()=>{icApplyNode(icState,'gf180');renderIC();});
     check('other processes disable the layout run and say why',await page.evaluate(()=>ui('icLayoutRun').disabled&&ui('icLayoutCorners').disabled&&
@@ -2038,10 +2047,12 @@ suite('CPU & Digital Processor workspace', async () => {
     }));
     check('synthesis runs from the fmax verdict through the bridge and shows the run with its evidence', await page.evaluate(async () => {
       const realFetch = window.fetch, sent = [];
-      window.fetch = async (url, opt) => { sent.push([url, JSON.parse(opt.body)]); return new Response(JSON.stringify({synthesized: true, closes: false,
+      window.fetch = async (url, opt) => { if (/\/health$/.test(url)) return new Response(JSON.stringify({service: 'wb-bridge', yosys: true, sta: true, cpuCells: {sky130: true}}), {status: 200});
+        sent.push([url, JSON.parse(opt.body)]); return new Response(JSON.stringify({synthesized: true, closes: false,
         worstSlackNs: -0.35, criticalPathNs: 11.46, criticalPath: {from: 'xi[6]', to: 'imem_addr[31]'}, logicKge: 22.1, library: 'sky130_fd_sc_hd, typical corner, 1.8 V, 25 °C',
         evidence: {source: 'synthesis before placement'}}), {status: 200}); };
       try {
+        await WbBridge.check();
         cpuState.targetMhz = 90; cpuGo('dashboard');
         const button = ui('cpuSynthRun'), label = button.textContent;
         button.click();
@@ -2232,6 +2243,161 @@ suite('CPU & Digital Processor workspace', async () => {
   } finally { await browser.close(); }
 });
 
+// The bridge is stubbed so the result does not depend on a bridge running on this machine.
+suite('Local tools indicator and the buttons that need them', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  page.setDefaultTimeout(5000);
+  let bridge = 'offline', synthCalls = 0;
+  const health = { ok: true, service: 'wb-bridge', ngspice: true, iverilog: true, verilator: false, yosys: true, sta: false, cpuCells: { sky130: true, gf180: false }, magic: false, netgen: false, layoutPdk: false };
+  await page.route('http://127.0.0.1:8765/**', route => {
+    if (bridge === 'offline') return route.abort('connectionrefused');
+    const url = route.request().url(), cors = { 'Access-Control-Allow-Origin': '*' };
+    if (url.endsWith('/health')) return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(bridge === 'full' ? { ...health, verilator: true, sta: true, magic: true, netgen: true, layoutPdk: true } : health) });
+    if (url.endsWith('/cpu-synth')) { synthCalls++; return route.fulfill({ status: 200, contentType: 'application/json', headers: cors,
+      body: JSON.stringify({ closes: true, worstSlackNs: 9.1, criticalPathNs: 10.9, criticalPath: { from: 'pc_q', to: 'rf_d' }, logicKge: 21.9, library: 'sky130_fd_sc_hd' }) }); }
+    return route.fulfill({ status: 404, headers: cors, body: '{}' });
+  });
+  try {
+    const label = () => page.locator('#localTools [data-lt-label]').innerText();
+    check('the indicator stays off pages without local tools', await page.locator('#localTools').isHidden());
+    await page.evaluate(() => cpuGo('dashboard'));
+    await page.waitForFunction(() => WbBridge.state === 'offline');
+    check('on a design workspace it checks once and says the bridge is offline', await page.locator('#localTools').isVisible() && await label() === 'Local tools offline');
+    check('a button that needs the bridge is dimmed and says what it needs', await page.evaluate(() => {
+      const b = ui('cpuSynthRun'); b.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      return b.dataset.needs === 'yosys sta cells' && getComputedStyle(b).opacity === '0.55' && /^Yosys \+ OpenSTA.*\. Needs the local bridge\. Start it with: node scripts\/wb-bridge\.cjs --port 8765$/.test(b.title) || [b.title, getComputedStyle(b).opacity];
+    }));
+    await page.click('#cpuSynthRun');
+    await page.waitForSelector('#localTools[open] .lt-want');
+    check('clicking it checks again, then explains instead of running', synthCalls === 0 &&
+      await page.locator('#localTools .lt-want').innerText() === '"Synthesize at 50 MHz" needs the local bridge.' &&
+      /node scripts\/wb-bridge\.cjs --port 8765/.test(await page.locator('#localTools .lt-cmd').innerText()));
+    bridge = 'partial';
+    await page.click('#localTools [data-lt-check]');
+    await page.waitForFunction(() => WbBridge.state === 'online');
+    check('with the bridge up it lists which tools it found', await label() === 'Local tools 4/7' && await page.evaluate(() =>
+      [...document.querySelectorAll('#localTools [data-lt-tool]')].map(r => r.dataset.ltTool + ':' + r.lastElementChild.innerText).join() ===
+        'ngspice:Found,iverilog:Found,verilator:Missing,yosys:Found,sta:Missing,cells:Found,layout:Missing'));
+    await page.keyboard.press('Escape');
+    await page.click('#cpuSynthRun');
+    await page.waitForSelector('#localTools[open] .lt-want');
+    check('a missing tool is named, and the action does not run', synthCalls === 0 && await page.locator('#localTools .lt-want').innerText() === '"Synthesize at 50 MHz" needs OpenSTA.');
+    await page.keyboard.press('Escape');
+    bridge = 'full';
+    await page.click('#cpuSynthRun');
+    await page.waitForFunction(() => /Closes at 50 MHz/.test(ui('cpuSynthOut').textContent));
+    check('once the tool is there the same click runs it', synthCalls === 1 && await page.locator('#localTools').evaluate(d => !d.open) && await label() === 'Local tools 7/7');
+    bridge = 'offline';
+    check('a failed request marks the bridge offline everywhere with one message', await page.evaluate(() => {
+      const text = WbBridge.offline();
+      return text === 'Local tools offline · start node scripts/wb-bridge.cjs --port 8765' && document.body.classList.contains('lt-offline') && ui('localTools').dataset.state === 'offline';
+    }));
+    check('every action that calls the bridge declares the tools it needs', await page.evaluate(() => {
+      cpuGo('rtl');
+      const rtl = ['Verify', 'Suite', 'SignoffRun'].map(id => ui('rt' + id)?.dataset.needs);
+      startDesign('ic'); icGoto('ota');
+      const sim = ui('icSimOta')?.dataset.needs;
+      icGoto('physics'); const layout = ui('icLayoutRun')?.dataset.needs;
+      return rtl.join() === 'iverilog,iverilog,iverilog' && sim === 'ngspice' && layout === 'layout ngspice' || [rtl, sim, layout];
+    }));
+    await page.setViewportSize({ width: 390, height: 844 });
+    check('on a phone the indicator is a dot that fits the header', await page.evaluate(() => {
+      const box = ui('localTools'), r = box.getBoundingClientRect();
+      return box.querySelector('[data-lt-label]').offsetParent === null && r.width <= 40 && document.documentElement.scrollWidth === 390 || [r.width, document.documentElement.scrollWidth];
+    }));
+    check('local tools ran without exceptions', !errs.length, errs.join('; '));
+  } finally { await browser.close(); }
+});
+
+suite('CPU limits and review', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  page.setDefaultTimeout(5000);
+  await page.route('http://127.0.0.1:8765/**', route => route.abort('connectionrefused'));
+  try {
+    await page.evaluate(() => cpuGo('dashboard'));
+    const rows = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#cpu-view .cpu-limits tbody tr')].map(r => [r.cells[0].innerText, r.cells[5].innerText.trim()])));
+    check('with no limits only the clock is judged and the review says the limits are missing', await page.evaluate(() => {
+      const st = [...document.querySelectorAll('#cpu-view .cpu-limits tbody tr')].map(r => r.cells[0].innerText + ':' + r.cells[5].innerText.trim()).join();
+      const gates = cpuGates(cpuState), limits = gates.find(g => g.id === 'limits');
+      const mark = document.querySelector('[data-cputask="review"] .cpu-tab-mark');
+      return st === 'Clock:● Meets,Power:No limit,Area:No limit,CPI:No limit' && limits.state === 'open' && /No power, area and cpi limit/.test(limits.detail) &&
+        mark.hasAttribute('data-open') && +mark.textContent === gates.filter(g => g.state === 'open').length || [st, limits, mark?.textContent];
+    }));
+    await page.fill('[data-limit="powerMw"]', '1.5'); await page.keyboard.press('Tab');
+    check('tabbing out of a limit keeps focus on the next one', await page.evaluate(() => document.activeElement?.dataset.limit) === 'areaMm2');
+    await page.keyboard.type('0.2'); await page.keyboard.press('Tab'); await page.keyboard.type('2'); await page.keyboard.press('Enter');
+    await page.waitForFunction(() => /Misses/.test(document.querySelector('#cpu-view .cpu-limits tbody tr:last-child')?.cells[5].innerText));
+    const st = await rows();
+    check('each limit is judged on its own basis', st.Power === '■ Misses' && st.Area === '● Meets' && st.CPI === '■ Misses' &&
+      await page.evaluate(() => /Measured.*Sum 1\.\.10/.test(document.querySelector('#cpu-view .cpu-limits tbody tr:last-child').cells[4].innerText)), JSON.stringify(st));
+    check('a miss names its largest cause and the change that reduces it', await page.evaluate(() => {
+      const why = [...document.querySelectorAll('#cpu-view .cpu-why li')].map(l => l.innerText);
+      return why.length === 2 && /^Power 1\.64 mW vs ≤ 1\.5 mW\. The largest part is logic switching: 1\.28 of 1\.64 mW .* Lower the target clock or the activity factor\.$/.test(why[0]) &&
+        /^CPI 2\.44 vs ≤ 2\. The largest addition is I-cache misses: \+0\.59 .* Use a larger I-cache or a shorter miss penalty\.$/.test(why[1]) || why;
+    }));
+    check('a cleared limit is not checked and a non-positive one is refused', await page.evaluate(() => {
+      let refused = false; try { cpuValidateState({ ...cpuState, limits: { powerMw: -1 } }); } catch { refused = true; }
+      const input = document.querySelector('[data-limit="areaMm2"]'); input.value = '0'; input.dispatchEvent(new Event('change'));
+      return refused && cpuState.limits.areaMm2 === 0.2 && !input.validity.valid;
+    }));
+    await page.reload(); await page.waitForSelector('#pt .cell', { state: 'attached' });
+    check('limits are saved, and an example core keeps them', await page.evaluate(() => {
+      const saved = JSON.stringify(cpuState.limits);
+      cpuPreset('tiny'); const kept = JSON.stringify(cpuState.limits); cpuPreset('bal');
+      return saved === '{"powerMw":1.5,"areaMm2":0.2,"cpi":2}' && kept === saved || [saved, kept];
+    }));
+    check('problems list each missed CPU limit', await page.evaluate(() => {
+      const p = WorkbenchHub.collectProblems().filter(p => p.tab === 'cpu').map(p => p.name + ':' + p.status);
+      return p.includes('CPU power limit:fail') && p.includes('CPU cpi limit:fail') && !p.some(x => /area|clock/.test(x)) && p.includes('RTL regression:unverified') || p;
+    }));
+    await page.evaluate(() => cpuGo('review'));
+    check('the review groups what is met and open, with the evidence for each', await page.evaluate(() => {
+      const items = [...document.querySelectorAll('#cpu-view .ic-gate li')].map(l => l.dataset.gate + ':' + l.dataset.state).join();
+      return items === 'limits:met,clock:met,powerMw:open,areaMm2:met,cpi:open,rtl-sim:open,rtl-lint:open' &&
+        [...document.querySelectorAll('#cpu-view .cpu-review h4')].map(h => h.innerText).join() === 'Requirements,Timing,Power, area and CPI,RTL' || items;
+    }));
+    await page.locator('[data-gate="powerMw"] [data-accept]').click();
+    await page.fill('[data-gate="powerMw"] form input', 'Board budget allows 1.7 mW');
+    await page.keyboard.press('Enter');
+    check('an open item can be accepted with a reason', await page.evaluate(() => {
+      const li = document.querySelector('[data-gate="powerMw"]');
+      return li.dataset.state === 'accepted' && /Reason: Board budget allows 1\.7 mW/.test(li.innerText) && JSON.parse(projectFiles.getItem('pt.cpu.state.v1')).review.powerMw.note === 'Board budget allows 1.7 mW';
+    }));
+    check('the acceptance expires when the design changes', await page.evaluate(() => {
+      cpuState.targetMhz = 60; renderCpu();
+      const li = document.querySelector('[data-gate="powerMw"]');
+      const expired = li.dataset.state === 'open' && /Earlier acceptance expired because the design changed: Board budget/.test(li.innerText);
+      cpuState.targetMhz = 50; renderCpu();
+      return expired && document.querySelector('[data-gate="powerMw"]').dataset.state === 'accepted';
+    }));
+    check('RTL items read the latest run of each program for exactly this RTL', await page.evaluate(() => {
+      const src = icHash(cpuRtl(cpuState)), at = new Date().toISOString();
+      const put = runs => { projectFiles.setItem('pt.cpu.rtl.1.runs', JSON.stringify(runs)); renderCpu(); };
+      const state = () => ['rtl-sim', 'rtl-lint'].map(id => document.querySelector('[data-gate="' + id + '"]').dataset.state).join();
+      put([{ name: 'Sum', mode: 'reference', status: 'pass', src, lint: 'pass', time: at }, { name: 'Fib', mode: 'reference', status: 'pass', src, lint: 'pass', time: at },
+        { name: 'Sum', mode: 'reference', status: 'fail', src, lint: 'pass', time: at }, { name: 'Other', mode: 'reference', status: 'fail', src: 'deadbeef', time: at }]);
+      const passing = state(), listed = WorkbenchHub.collectProblems().some(p => p.name === 'RTL regression');
+      put([{ name: 'Fib', mode: 'reference', status: 'fail', src, lint: 'warnings', time: at }, { name: 'Fib', mode: 'reference', status: 'pass', src, lint: 'pass', time: at }]);
+      const failing = state(), detail = document.querySelector('[data-gate="rtl-sim"] small').innerText, lint = document.querySelector('[data-gate="rtl-lint"] small').innerText;
+      projectFiles.setItem('pt.cpu.rtl.1.runs', '[]'); renderCpu();
+      return passing === 'met,met' && !listed && failing === 'open,open' && detail === 'Fib does not pass (fail).' && /Verilator reports warnings/.test(lint) || [passing, listed, failing, detail, lint];
+    }));
+    check('a core with no RTL says so and can only be accepted', await page.evaluate(() => {
+      cpuState.stages = 7; renderCpu();
+      const items = [...document.querySelectorAll('#cpu-view .ic-gate li')].map(l => l.dataset.gate + ':' + l.dataset.state).join();
+      const clock = document.querySelector('[data-gate="clock"] small').innerText;
+      cpuState.stages = 5; renderCpu();
+      return /clock:open/.test(items) && /rtl:open/.test(items) && /cannot be synthesized here/.test(clock) || [items, clock];
+    }));
+    check('the review summary lists items and limits', await page.evaluate(() => {
+      const md = cpuReviewMd(cpuState, cpuGates(cpuState));
+      return /^# CPU review: SKY130 RV32I Core \(Rev A\)/.test(md) && /\| Power, area and CPI \| Power within its limit \| Accepted \| Board budget allows 1\.7 mW \(\d{4}-\d\d-\d\d\) \|/.test(md) &&
+        /\| CPI \| ≤ 2 \| 2\.44 \| Measured \(Sum 1\.\.10 \(x3 = 55\), with cache waits\) \|/.test(md) && !md.includes('\u2014') || md;
+    }));
+    check('CPU limits and review ran without exceptions', !errs.length, errs.join('; '));
+  } finally { await browser.close(); }
+});
+
 suite('CPU schematic Studio and shared simulation',async()=>{
   const {browser,page,errs}=await launch(TARGET);
   page.setDefaultTimeout(4500);
@@ -2304,9 +2470,13 @@ suite('CPU RTL editor and regression workbench',async()=>{
   page.setDefaultTimeout(4500);
   const click=id=>page.click('#rt'+id);
   const ed=page.locator('#cpuExpOut');
+  // Filling the whole 7 KB core takes Playwright about 0.7 s on an idle machine (the editor's own handler, 3 ms),
+  // so it gets more time than the 4.5 s for other actions.
+  const put=text=>ed.fill(text,{timeout:20000});
   const calls=[];
   let result='pass';
   try{
+    await stubBridgeHealth(page);
     await page.route('http://127.0.0.1:8765/verify-sv',route=>{
       const {sv,tb}=route.request().postDataJSON();
       calls.push({sv,tb});
@@ -2331,7 +2501,12 @@ suite('CPU RTL editor and regression workbench',async()=>{
       {label:'Verify current program',aStatus:'fail',bStatus:'pass',aFrames:40,bFrames:52,frameDelta:12},
       {label:'Synthesize + timing',aStatus:'pass',bStatus:'pass',aFrames:null,bFrames:null,frameDelta:null}],regressions:0,improvements:1}}));
     await page.route('http://127.0.0.1:8765/rtl/**',route=>route.fulfill({json:{sha256:'x',sv:'module rv32i_core;\nassign commit_data=1;\nendmodule\n'}}));
-    const run=async(id='Verify')=>{await click(id);await page.waitForSelector('#rtVerify:enabled');};
+    // Done when the bridge has the request and the page has settled: the button stays enabled until a run starts.
+    const run=async(id='Verify')=>{
+      const before=calls.length;await click(id);
+      for(const end=Date.now()+4000;calls.length===before&&Date.now()<end;)await page.waitForTimeout(10);
+      await page.waitForSelector('#rtVerify:enabled');
+    };
     await visitTab(page,'cpu');await page.evaluate(()=>cpuGo('rtl'));
     const ref=await ed.inputValue();
     check('reference RTL is highlighted, numbered and read-only',ref.includes('module rv32i_core')&&await ed.evaluate(e=>e.readOnly)&&
@@ -2341,7 +2516,7 @@ suite('CPU RTL editor and regression workbench',async()=>{
     check('schematic export opens with the edited sheet modules',await page.inputValue('#rtSource')==='schematic'&&sheet!==ref&&/module sheet_/.test(sheet));
     await click('Edit');
     const edited=sheet.replace('assign commit_data=wy;','assign commit_data=0;');
-    await ed.fill(edited);await click('Diff');
+    await put(edited);await click('Diff');
     check('working copy highlights additions and deletions',await page.inputValue('#rtSource')==='draft'&&
       await page.locator('#rtCompare .rt-del').count()===1&&await page.locator('#rtCompare .rt-add').count()===1);
     await page.selectOption('#cpuExpFmt','sv_tb');
@@ -2355,7 +2530,7 @@ suite('CPU RTL editor and regression workbench',async()=>{
       /Write data/.test(await page.innerText('#rtSignals .rt-del')));
     await click('Earlier');
     check('replay scrubs measured cycles',/C4/.test(await page.innerText('#rtSignals')));
-    await ed.fill(sheet);
+    await put(sheet);
     check('editing RTL marks recorded results stale',/Stale/.test(await page.innerText('#rtPanel')));
     await run('Retry');
     check('rerun uses the exact failing pair',calls[1].sv===edited&&calls[1].tb===calls[0].tb&&await ed.inputValue()===sheet);
@@ -2363,7 +2538,7 @@ suite('CPU RTL editor and regression workbench',async()=>{
     check('Verilator and Icarus both surface source diagnostics',await page.locator('.rt-issue').count()===2);
     await page.locator('.rt-issue').first().click();
     check('diagnostic selects reported line and column',await ed.evaluate(e=>e.selectionStart===e.value.split('\n').slice(0,3).join('\n').length+3));
-    await ed.fill(edited);await page.locator('.rt-issue').last().click();
+    await put(edited);await page.locator('.rt-issue').last().click();
     check('stale diagnostic opens recorded source read-only',await ed.evaluate(e=>e.readOnly)&&await ed.inputValue()===sheet&&await page.isDisabled('#rtVerify'));
     await click('Return');
     check('leaving recorded source restores editing and verification',await ed.inputValue()===edited&&await page.isEnabled('#rtVerify'));
@@ -2378,7 +2553,7 @@ suite('CPU RTL editor and regression workbench',async()=>{
     check('instruction coverage and runtime checks scoped to passing traces',/7 \/ 40/.test(await page.innerText('#rtPanel'))&&/221 cycles/.test(await page.innerText('#rtPanel')));
     await click('history');
     check('history records testbench and RTL identities',/TB tb-52/.test(await page.innerText('#rtPanel')));
-    await page.route('http://127.0.0.1:8765/health',route=>route.fulfill({json:{ok:true,yosys:true,sta:true,libraries:[{id:'demo',name:'Illustrative demo library (synthetic delays)',demo:true}]}}));
+    await page.route('http://127.0.0.1:8765/health',route=>route.fulfill({json:{ok:true,service:'wb-bridge',iverilog:true,yosys:true,sta:true,libraries:[{id:'demo',name:'Illustrative demo library (synthetic delays)',demo:true}]}}));
     const synthCalls=[];
     await page.route('http://127.0.0.1:8765/synth',route=>{
       synthCalls.push(route.request().postDataJSON());
@@ -2678,6 +2853,7 @@ suite('CPU schematic digital debugger',async()=>{
     await click('Next');
     check('high impedance is distinct from logic zero',await row('top.bus').locator('.dg-now').innerText()==='ZZZZ');
     await page.click('#cpuBack');
+    await stubBridgeHealth(page);
     await page.route('http://127.0.0.1:8765/verify-sv',route=>route.fulfill({json:{
       ok:false,time:'fixture',rtlSha256:'abc',benchSha256:'def',
       stages:{lint:{tool:'Verilator',status:'pass'},simulation:{tool:'Icarus',status:'skipped'}}

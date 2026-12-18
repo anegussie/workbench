@@ -12,7 +12,7 @@ const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
 const { runPvtSignoffAgent } = require('./ic-signoff-agent.cjs');
 const { codesignSystem } = require('./sys-agent.cjs');
-const { runFlow, runDse, runFormal, runFormalAsync, parseFsm, pdnProposal, discoverLibraries } = require('./eda-flow.cjs');
+const { runFlow, runDse, runFormal, runFormalAsync, parseFsm, pdnProposal, discoverLibraries, findCellLibrary } = require('./eda-flow.cjs');
 const { runLayoutFlow, findLayoutTools } = require('./layout-flow.cjs');
 const { loadIcRuntime } = require('./ic-cli.cjs');
 // Full simulation traces and VCD captures are kept server-side, paged by the
@@ -155,6 +155,8 @@ function createBridgeServer(opts = {}) {
   const iverilogBin = findBin('iverilog', opts.iverilog), vvpBin = findBin('vvp', opts.vvp), verilatorBin = findBin('verilator', opts.verilator);
   const yosysBin = findBin('yosys', opts.yosys), staBin = findBin('sta', opts.sta);
   const libraries = discoverLibraries(typeof opts.liberty === 'string' ? opts.liberty.split(',') : [], opts.pdkRoots);
+  // The foundry cells the CPU synthesis (/cpu-synth) maps to, found once like the tools above.
+  const cpuCells = opts.cpuCells || { sky130: !!findCellLibrary('sky130'), gf180: !!findCellLibrary('gf180') };
   // Layout sign-off tools; tests pass their own. The IC runtime loads on the first layout run.
   const layoutTools = opts.layoutTools || findLayoutTools({ magic: opts.magic, netgen: opts.netgen, ngspice: ngspiceBin || undefined, pdkRoot: opts.pdkRoot });
   let icRuntime = null, cpuSynthBusy = false;
@@ -246,7 +248,7 @@ function createBridgeServer(opts = {}) {
     try {
       if (req.method === 'GET' && req.url === '/health') {
         return send(200, { ok: true, service: 'wb-bridge', ngspice: !!ngspiceBin, iverilog: !!(iverilogBin && vvpBin), verilator: !!verilatorBin,
-          yosys: !!yosysBin, sta: !!staBin, formal: !!yosysBin, magic: !!layoutTools.magic, netgen: !!layoutTools.netgen, layoutPdk: !!layoutTools.pdkRoot, jobs: jobs.size, lastPowerBasis, store: store.counts(), storeDir: store.dir,
+          yosys: !!yosysBin, sta: !!staBin, formal: !!yosysBin, cpuCells, magic: !!layoutTools.magic, netgen: !!layoutTools.netgen, layoutPdk: !!layoutTools.pdkRoot, jobs: jobs.size, lastPowerBasis, store: store.counts(), storeDir: store.dir,
           libraries: libraries.map(({ id, name, demo }) => ({ id, name, demo: !!demo })) });
       }
       if (req.method === 'GET' && req.url.startsWith('/trace')) {

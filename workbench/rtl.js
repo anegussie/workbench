@@ -18,7 +18,10 @@ const RtlStudio=(()=>{
     draft=JSON.parse(projectFiles.getItem(key));
     history=JSON.parse(projectFiles.getItem(historyKey))||[];
   }catch{}
-  const btn=(id,label)=>'<button id="rt'+id+'">'+label+'</button>';
+  // The local tools each action needs (workbench/bridge.js dims the button while one is missing).
+  const needs={Verify:'iverilog',Suite:'iverilog',SignoffRun:'iverilog',Retry:'iverilog',RunSynth:'yosys sta',RunDse:'yosys sta',RunFormal:'yosys',RunFsm:'bridge',RevDiff:'bridge',ReviewExp:'bridge'};
+  const btn=(id,label)=>'<button id="rt'+id+'"'+(needs[id]?' data-needs="'+needs[id]+'"':'')+'>'+label+'</button>';
+  const down=e=>e instanceof TypeError?WbBridge.offline():e.message;
   const el=id=>ui('rt'+id);
   const on=(id,f)=>{if(el(id))el(id).onclick=f;};
   const generate=(s,id)=>id==='schematic'?CpuDraw.rtl(s):cpuExportCode(s,'sv_core');
@@ -109,7 +112,7 @@ const RtlStudio=(()=>{
         row.status='fail';row.error='Incomplete RTL trace';
       }
     }catch(e){
-      row.status='skipped';row.error=e.message+' · Start node scripts/wb-bridge.cjs to run local tools.';
+      row.status='skipped';row.error=down(e);
     }
     const prev=row.data?.benchSha256&&history.find(p=>p.mode===row.mode&&p.bench===row.data.benchSha256&&p.status==='pass');
     row.baseline=prev?.rtl;
@@ -127,7 +130,8 @@ const RtlStudio=(()=>{
         row.traceTotal=total;
       }catch{}
     }
-    history.unshift({name:row.name,mode:row.mode,status:row.status,time:new Date().toISOString(),
+    // src and lint let the CPU review find the runs of exactly this RTL.
+    history.unshift({name:row.name,mode:row.mode,status:row.status,time:new Date().toISOString(),src:icHash(row.sv),lint:row.stages?.lint?.status||null,
       rtl:row.data?.rtlSha256,bench:row.data?.benchSha256});
     history.length=Math.min(history.length,30);
     try{projectFiles.setItem(historyKey,JSON.stringify(history));}catch{row.warning='History is session only';}
@@ -425,7 +429,7 @@ const RtlStudio=(()=>{
     const rawTable=(head,rows)=>'<div class="scroll-x"><table class="pb-table"><thead><tr>'+head.map(x=>'<th>'+esc(x)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
     function loadLibs(){
       if(libs)return;
-      fetch('http://127.0.0.1:8765/health').then(r=>r.json()).then(h=>{libs=h;render();}).catch(()=>{libErr='Local bridge unreachable · start node scripts/wb-bridge.cjs';render();});
+      fetch('http://127.0.0.1:8765/health').then(r=>r.json()).then(h=>{libs=h;render();}).catch(()=>{libErr=WbBridge.offline();render();});
     }
     function defaultSdc(){
       try{return cpuExportCode(s,'sdc');}catch(e){return 'create_clock -name clk -period '+(1000/Math.max(1,s.targetMhz)).toFixed(2)+' [get_ports clk]\n';}
@@ -544,7 +548,7 @@ const RtlStudio=(()=>{
           const r=await fetch('http://127.0.0.1:8765/synth',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
           synth=await r.json();
           if(!r.ok)synth={ok:false,error:synth.error||'Bridge error'};
-        }catch(e){synth={ok:false,error:e.message+' · Start node scripts/wb-bridge.cjs'};}
+        }catch(e){synth={ok:false,error:down(e)};}
         synthBusy=false;synthPath=0;
         if(synth.ok){
           synthHistory.unshift({time:new Date().toISOString(),rtl:synth.rtlSha256,top:synth.top,
@@ -593,7 +597,7 @@ const RtlStudio=(()=>{
           synthHistory.length=Math.min(synthHistory.length,30);
           try{projectFiles.setItem(synthKey,JSON.stringify(synthHistory));}catch{}
           synthRev=0;
-        }catch(e){libErr=e.message+' · Start node scripts/wb-bridge.cjs';}
+        }catch(e){libErr=down(e);}
         sweepBusy=false;render();
       });
       on('SynthEvidence',()=>downloadText('synthesis.json',JSON.stringify(synth),'application/json'));
@@ -670,7 +674,7 @@ const RtlStudio=(()=>{
           const r=await fetch('http://127.0.0.1:8765/formal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sv,depth:formalDepth,perProperty:formalPerProp})});
           formal=await r.json();
           if(!r.ok)formal={ok:false,error:formal.error||'Bridge error'};
-        }catch(e){formal={ok:false,error:e.message+' · Start node scripts/wb-bridge.cjs'};}
+        }catch(e){formal={ok:false,error:down(e)};}
         formalBusy=false;
         if(formal.ok){
           formalSentSv=sv;
@@ -702,7 +706,7 @@ const RtlStudio=(()=>{
         '<p><small>Explicit state registers (case-driven) are extracted bridge-side from the active source. Click a state to jump to its RTL line.</small></p>'+
         '<div class="ic-actions">'+btn('RunFsm',fsmBusy?'Analyzing…':'Analyze FSM')+'</div>';
       if(fsmBusy)out+='<p>Parsing active RTL…</p>';
-      if(fsm?.error)out+='<p class="rt-fail">'+esc(fsm.error)+' · Start node scripts/wb-bridge.cjs</p>';
+      if(fsm?.error)out+='<p class="rt-fail">'+esc(fsm.error)+'</p>';
       if(fsm?.ok){
         if(!fsm.machines?.length){
           out+='<p>No explicit state register found in the active RTL. The generated core is a valid-bit pipeline, not a case-driven FSM - derived flow:</p>';
@@ -732,7 +736,7 @@ const RtlStudio=(()=>{
           const r=await fetch('http://127.0.0.1:8765/fsm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sv})});
           fsm=await r.json();
           if(!r.ok)fsm={ok:false,error:fsm.error||'Bridge error'};
-        }catch(e){fsm={ok:false,error:e.message};}
+        }catch(e){fsm={ok:false,error:down(e)};}
         fsmBusy=false;render();
       });
     }
@@ -793,7 +797,7 @@ const RtlStudio=(()=>{
         signoff=await r.json();
         if(!r.ok)signoff={ok:false,stages:[{id:'signoff',label:'Signoff run',status:'fail',detail:{error:signoff.error||'Bridge error'}}]};
       }catch(e){
-        signoff={ok:false,stages:[{id:'signoff',label:'Signoff run',status:'fail',detail:{error:e.message+' · Start node scripts/wb-bridge.cjs'}}]};
+        signoff={ok:false,stages:[{id:'signoff',label:'Signoff run',status:'fail',detail:{error:down(e)}}]};
       }
       signoffBusy=false;render();
     });

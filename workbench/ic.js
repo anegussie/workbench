@@ -1050,6 +1050,7 @@ function icRunInfo(s){
     '<button id="icEvidenceDl">Save evidence JSON</button></details>';
 }
 function icBindRun(s,btn,status,done){
+  btn.dataset.needs='ngspice';
   const save=ui('icEvidenceDl');
   if(save)save.onclick=()=>downloadText('ota-evidence.json',JSON.stringify(icEvidence(s),null,2),'application/json');
   btn.onclick=async()=>{
@@ -1085,7 +1086,7 @@ function icBindRun(s,btn,status,done){
       icStoreRun(s,data);
       done();
     }catch(err){
-      status.textContent='Simulation stopped ('+err.message+'). Check the local bridge with node scripts/wb-bridge.cjs';
+      status.textContent=err instanceof TypeError?WbBridge.offline():'Simulation stopped ('+err.message+').';
     }finally{btn.disabled=false;}
   };
 }
@@ -1918,7 +1919,7 @@ function icFloorplanPanel(box,s){
     '<text x="'+(W/2)+'" y="108" text-anchor="middle" fill="var(--muted)" font-size="11">Substrate tap ring · D = dummy tied to S · A/B = M1/M2 fingers · L = '+icFmt(p.l)+' µm</text></svg></div>'+
     '<div class="ic-actions"><select id="icLayoutCorners" aria-label="Post-layout corners" style="width:auto"'+(p.supported?'':' disabled')+'>'+
     icOption('pvt5','5 corners (about 10 s)',box.dataset.corners||'pvt5')+icOption('full','45 corners (about 1 min)',box.dataset.corners||'pvt5')+'</select>'+
-    '<button id="icLayoutRun"'+(p.supported?'':' disabled')+'>Run DRC, LVS and post-layout simulation</button>'+
+    '<button id="icLayoutRun" data-needs="layout ngspice"'+(p.supported?'':' disabled')+'>Run DRC, LVS and post-layout simulation</button>'+
     '<span id="icLayoutStatus" class="u-mut" role="status">'+(p.supported?'Runs Magic, Netgen and ngspice through the local bridge':'')+'</span></div>'+
     '<div id="icLayoutResult">'+(last?icLayoutResultHtml(last):'')+'</div></section>');
   ui('icPat').onchange=e=>{box.dataset.pat=e.target.value;icPhysicsPanel(box,s);};
@@ -1940,7 +1941,7 @@ function icFloorplanPanel(box,s){
       ui('icLayoutResult').innerHTML=icLayoutResultHtml(r);
       status.textContent=r.ok?'DRC clean, LVS match, post-layout simulated at '+r.evidence.corners+' corners':r.stages.some(x=>x.status==='fail')?'Failed: see the stages below':'Some stages skipped: see below';
     }catch(err){
-      status.textContent=err instanceof TypeError?'Local bridge offline · start: node scripts/wb-bridge.cjs --port 8765':err.message;
+      status.textContent=err instanceof TypeError?WbBridge.offline():err.message;
     }finally{ if(btn.isConnected) btn.disabled=false; }
   };
 }

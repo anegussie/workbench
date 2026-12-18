@@ -120,11 +120,27 @@ function icGates(s){
   gates.Review.push({id:'all',stage:'Review',text:'Every earlier stage settled',ok:!open,state:open?'open':'met',detail:open?open+' open '+(open===1?'item':'items')+' listed in the review.':'',task:'review',fixed:true});
   return gates;
 }
-function icGateList(items){
-  return '<ul class="ic-gate">'+items.map(i=>'<li data-state="'+i.state+'" data-gate="'+i.stage+'.'+i.id+'"><b>'+{met:'✓ Met',accepted:'✓ Accepted',open:'! Open'}[i.state]+'</b><span>'+esc(i.text)+
+// The review list every workbench uses: each item is met, accepted with a reason, or open with the buttons
+// actions(item) returns. key(item) names it in data-gate.
+function gateListHtml(items,key,actions){
+  return '<ul class="ic-gate">'+items.map(i=>'<li data-state="'+i.state+'" data-gate="'+key(i)+'"><b>'+{met:'✓ Met',accepted:'✓ Accepted',open:'! Open'}[i.state]+'</b><span>'+esc(i.text)+
     (i.detail?'<small>'+esc(i.detail)+'</small>':'')+(i.note!=null?'<small>'+(i.expired?'Earlier acceptance expired because the design changed: ':'Reason: ')+esc(i.note)+'</small>':'')+'</span>'+
-    (i.state==='open'?(i.id==='limits'?'<button type="button" data-confirm>Confirm limits</button>':'')+'<button type="button" data-go>'+(i.fixed?'Open review →':'Fix →')+'</button>'+(i.fixed||i.id==='limits'?'':'<button type="button" data-accept>Accept…</button>'):'')+
-    (i.state==='accepted'?'<button type="button" data-undo>Withdraw</button>':'')+'</li>').join('')+'</ul>';
+    (i.state==='open'?actions(i):'')+(i.state==='accepted'?'<button type="button" data-undo>Withdraw</button>':'')+'</li>').join('')+'</ul>';
+}
+// Asks for the reason under an Accept button and hands it to save.
+function gateAcceptForm(button,text,save){
+  const form=document.createElement('form');
+  form.innerHTML='<input required maxlength="200" aria-label="Reason for accepting: '+esc(text)+'" placeholder="Why is this acceptable?"><button>Accept</button>';
+  button.closest('li').append(form); button.hidden=true; form.firstChild.focus();
+  form.onsubmit=e=>{
+    e.preventDefault();
+    const note=form.firstChild.value.replace(/[<>"]/g,'').trim();
+    if(note) save(note);
+  };
+}
+function icGateList(items){
+  return gateListHtml(items,i=>i.stage+'.'+i.id,i=>(i.id==='limits'?'<button type="button" data-confirm>Confirm limits</button>':'')+
+    '<button type="button" data-go>'+(i.fixed?'Open review →':'Fix →')+'</button>'+(i.fixed||i.id==='limits'?'':'<button type="button" data-accept>Accept…</button>'));
 }
 function icBindGates(root,s,items,redraw){
   const find=el=>items.find(i=>i.stage+'.'+i.id===el.closest('[data-gate]').dataset.gate);
@@ -137,14 +153,8 @@ function icBindGates(root,s,items,redraw){
   root.querySelectorAll('[data-confirm]').forEach(b=>b.onclick=()=>{ icConfirmLimits(s); redraw(); });
   root.querySelectorAll('[data-undo]').forEach(b=>b.onclick=()=>save(b.closest('[data-gate]').dataset.gate));
   root.querySelectorAll('[data-accept]').forEach(b=>b.onclick=()=>{
-    const i=find(b),form=document.createElement('form');
-    form.innerHTML='<input required maxlength="200" aria-label="Reason for accepting: '+esc(i.text)+'" placeholder="Why is this acceptable?"><button>Accept</button>';
-    b.closest('li').append(form); b.hidden=true; form.firstChild.focus();
-    form.onsubmit=e=>{
-      e.preventDefault();
-      const note=form.firstChild.value.replace(/[<>"]/g,'').trim();
-      if(note) save(i.stage+'.'+i.id,{note,key:icGateKey(s),at:new Date().toISOString()});
-    };
+    const i=find(b);
+    gateAcceptForm(b,i.text,note=>save(i.stage+'.'+i.id,{note,key:icGateKey(s),at:new Date().toISOString()}));
   });
 }
 function icConfirmLimits(s){ const p=icActiveProject(); if(p){ p.limitsKey=icLimitsKey(s); icSaveStorage(); } }

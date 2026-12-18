@@ -41,6 +41,30 @@ body{--bar:60px;--rail:182px;color-scheme:dark}
 .header>#shortcutsMenu{border-left:1px solid var(--border);padding-left:10px}
 .header>#shortcutsMenu span{display:none}
 .flyout #shortcutsMenu{flex-direction:column}
+#localTools>summary{gap:7px;padding:6px 10px;font-size:13px;color:var(--muted);white-space:nowrap}
+#localTools .lt-dot{width:8px;height:8px;border-radius:50%;background:#64748b;flex:none}
+#localTools[data-state=online] .lt-dot{background:#22c55e}
+#localTools[data-state=offline] .lt-dot{background:#f59e0b}
+#localTools[data-state=checking] .lt-dot{background:var(--cyan);animation:ltPulse 1s ease-in-out infinite alternate}
+@keyframes ltPulse{to{opacity:.3}}
+#localTools .lt-panel{width:min(400px,94vw);font-size:13px}
+#localTools .lt-panel p{margin:0}
+#localTools .lt-panel>*+*{margin-top:10px}
+#localTools .lt-panel>.lt-want+.lt-head{margin-top:4px}
+#localTools .lt-want{color:#f59e0b;font-weight:600}
+#localTools .lt-cmd{display:flex;gap:6px;align-items:center}
+#localTools .lt-cmd code{flex:1;min-width:0;overflow-x:auto;white-space:nowrap;padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:6px;font-size:12px}
+#localTools .lt-tools{width:100%;border-collapse:collapse}
+#localTools .lt-tools td{padding:6px 0;border-top:1px solid var(--border);vertical-align:top}
+#localTools .lt-tools td:last-child{text-align:right;white-space:nowrap;padding-left:10px}
+#localTools .lt-tools small{display:block;color:var(--muted);font-size:12px}
+#localTools .lt-ok{color:#22c55e}
+#localTools .lt-miss{color:#f59e0b}
+#localTools .lt-note{color:var(--muted);font-size:12px}
+#localTools .lt-note code{font-size:11.5px}
+#localTools .lt-actions{display:flex;justify-content:flex-end}
+body.lt-offline [data-needs],body.lt-no-ngspice [data-needs~="ngspice"],body.lt-no-iverilog [data-needs~="iverilog"],body.lt-no-verilator [data-needs~="verilator"],body.lt-no-yosys [data-needs~="yosys"],body.lt-no-sta [data-needs~="sta"],body.lt-no-cells [data-needs~="cells"],body.lt-no-layout [data-needs~="layout"]{opacity:.55;cursor:help}
+@media(max-width:900px){#localTools [data-lt-label]{display:none}#localTools>summary{padding:6px}}
 .flyout #shortcutsMenu button{justify-content:flex-start;gap:9px}
 .header :is(#navToggle,#pinPage,#shortcutsMenu button,details>summary):hover{background:var(--bg3);color:var(--text)}
 .header input::placeholder,#elementFilter::placeholder{color:#95a4b8}
@@ -456,6 +480,21 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 #cpu-view .cpu-synth-msg{margin:0 0 10px;font-size:13px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 #cpu-view .cpu-verdict{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:2px 0 10px;font-size:14px}
 #cpu-view .cpu-verdict strong{font-size:20px;font-variant-numeric:tabular-nums}
+#cpu-view .cpu-limits{margin-bottom:12px}
+#cpu-view .cpu-limits .ic-title{display:flex;align-items:baseline;gap:12px;margin-bottom:4px}
+#cpu-view .cpu-limits .ic-title h3{margin:0}
+#cpu-view .cpu-limits .ic-title span{color:var(--muted);font-size:13px}
+#cpu-view .cpu-limit-in{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+#cpu-view .cpu-limit-in input[data-limit]{width:96px;min-width:72px;flex:none;height:30px;padding:3px 8px;margin:0}
+#cpu-view .cpu-limits td{vertical-align:middle}
+#cpu-view .cpu-limits table{min-width:640px}
+#cpu-view .cpu-limits td:nth-child(-n+4){white-space:nowrap}
+#cpu-view .cpu-why{margin:4px 0 0;padding-left:18px}
+#cpu-view .cpu-why li{margin:4px 0}
+#cpu-view .cpu-limit-note{margin:8px 0 0;font-size:12.5px}
+#cpu-view .cpu-tab-mark{display:inline-block;margin-left:6px;font-size:11px;color:#22c55e}
+#cpu-view .cpu-tab-mark[data-open]{color:var(--orange)}
+#cpu-view .cpu-review .ic-title{display:flex;align-items:center;justify-content:space-between}
 .cpu-basis{display:inline-block;padding:1px 6px;border:1px solid var(--border);border-radius:4px;font-size:11px;color:var(--muted);white-space:nowrap}
 .cpu-basis[data-basis=synthesized]{color:var(--cyan);border-color:currentColor}
 .cpu-basis[data-basis=measured]{color:#a78bfa;border-color:currentColor}
@@ -1751,6 +1790,7 @@ body[data-theme=light] .flag{color:var(--text)}
   <div class="cg"><label for="unitsSys">Units</label>
     <select id="unitsSys" aria-label="Unit system"><option value="SI">SI</option><option value="US">US</option></select>
   </div>
+  <details id="localTools" hidden><summary aria-haspopup="dialog"><i class="lt-dot" aria-hidden="true"></i><span data-lt-label>Local tools</span></summary><div class="flyout lt-panel" role="dialog" aria-label="Local tools"></div></details>
   <div id="shortcutsMenu">
     <button id="openProblems" type="button" title="Shared problems panel across all disciplines">Problems</button>
     <button id="cmdJumpBtn" type="button" title="Quick jump (⌘⇧K)" aria-label="Quick Jump Command Palette"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3Z"/></svg><span>Quick jump</span></button>
@@ -1954,6 +1994,7 @@ body[data-theme=light] .flag{color:var(--text)}
 <div id="tt" role="tooltip"></div>
 <div id="dp" role="dialog" aria-modal="true" aria-label="Element dossier"><div id="dc"><button class="cb" id="closeDetail" title="Close dossier" aria-label="Close dossier">&times;</button><div id="db"></div></div></div>
 <script src="elements.js"></script>
+<script src="workbench/bridge.js"></script>
 <script src="workbench/ic.js"></script>
 <script src="workbench/flow.js"></script>
 <script src="workbench/cpuisa.js"></script>
@@ -21160,7 +21201,7 @@ function renderAnaSpice(box,s){
       icOption('filter','Active Filter',mode)+icOption('tia','Photodiode TIA',mode)+
       icOption('inamp','3-Op-Amp In-Amp',mode)+icOption('smps','SMPS Power Stage',mode)+
     '</select>'+
-    (fmt==='cir'?'<button id="anaSpMc" aria-pressed="'+withMc+'">'+(withMc?'✓ MC .step':'+ MC .step')+'</button><button id="anaSpRun">Run local ngspice</button>':'')+
+    (fmt==='cir'?'<button id="anaSpMc" aria-pressed="'+withMc+'">'+(withMc?'✓ MC .step':'+ MC .step')+'</button><button id="anaSpRun" data-needs="ngspice">Run local ngspice</button>':'')+
     '<button id="anaSpCopy">Copy</button><button id="anaSpDl">Download '+ext+' ↓</button><small id="anaSpMsg" class="u-mut"></small></div>'+
     '<textarea id="anaSpOut" aria-label="Generated SPICE or KiCad schematic output" readonly rows="15" class="u-code">'+esc(deck)+'</textarea></section>';
   if(!deck){
@@ -21524,6 +21565,7 @@ function switchTab(tab){
   // Temperature and unit-system choices apply only to the pages that read them; the design workspaces state fixed
   // units on every field, so the controls would change nothing there.
   document.querySelectorAll('.header .cg').forEach(group => group.hidden = !['table','trends','chem','phys','data','mats','eng','shop','tools'].includes(tab));
+  if(typeof WbBridge!=='undefined') WbBridge.visible(tab);
   document.querySelector('.table-layout').hidden = tab !== 'table';
   ui('cp').hidden = tab !== 'table';
   ui('filterMenu').open = false;
@@ -22066,7 +22108,14 @@ function bindWorkspace(){
   window.addEventListener('resize',adaptInspector);
   ui('openProblems').onclick=()=>WorkbenchHub.openProblems();
   if(typeof WorkbenchHub!=='undefined') setTimeout(()=>WorkbenchHub.refreshProblemCount(),2500);
-  if(typeof WorkbenchHub!=='undefined'){ WorkbenchHub.refreshStatusBar(true); setInterval(()=>WorkbenchHub.refreshStatusBar(),15000); }
+  if(typeof WbBridge!=='undefined'){ WbBridge.init(); WbBridge.visible(state.tab); }
+  if(typeof WorkbenchHub!=='undefined'){
+    WorkbenchHub.refreshStatusBar(true); setInterval(()=>WorkbenchHub.refreshStatusBar(),15000);
+    // An edit can start a design or change its problems: count again once it has been applied (about 2 ms).
+    let recount=0;
+    const later=()=>{ clearTimeout(recount); recount=setTimeout(()=>{ WorkbenchHub.refreshStatusBar(true); WorkbenchHub.refreshProblemCount(); },250); };
+    document.addEventListener('change',later); document.addEventListener('submit',later);
+  }
   ui('openVerification').onclick=()=>{
     ui('actions').open=false;
     switchTab('projects');

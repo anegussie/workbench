@@ -315,7 +315,7 @@ const CmosTx=(()=>{
       root.innerHTML='<div class="ic-actions"><small>Level:</small><button id="txCpu">1. Arch</button> › '+pathHtml+'<button id="txBack">2. '+esc(ctx.sheetName)+'</button> › '+
         '<button id="txSch" '+act(!layoutMode)+'>3. CMOS ('+esc(ctx.partName)+')</button> › <button id="txLayout" '+act(layoutMode)+'>4. Stick Layout</button>'+
         (onStep?'<button id="txStep">Step CPU ⏭</button><small class="u-mut">'+(ctx.instr?'C'+ctx.cycle+' · '+esc(ctx.instr):'')+'</small>':'')+'</div>'+
-        cellStrip+'<div class="ic-actions">'+picker+bitSel+'<button id="txSpice">SPICE</button><button id="txRun">ngspice</button><button id="txStudio">Studio</button>'+
+        cellStrip+'<div class="ic-actions">'+picker+bitSel+'<button id="txSpice">SPICE</button><button id="txRun" data-needs="ngspice">ngspice</button><button id="txStudio">Studio</button>'+
         '<small id="txMsg" class="u-mut"></small></div>'+bitStrip+
         '<div class="ic-bar"><strong>'+esc(ctx.partName)+' · '+esc(cellName)+(w>1?' ['+bit+']':'')+'</strong>'+
         '<button id="txA">'+(isSram||isRf?'Q':isDff?'D':'A')+'='+a+'</button>'+(!['Not','Buffer','Sense'].includes(t)&&!isSram&&!isRf&&!isDff?'<button id="txB">B='+b+'</button>':'')+

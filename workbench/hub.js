@@ -260,7 +260,7 @@ const WorkbenchHub=(()=>{
       const j=await r.json();
       if(statusEl) statusEl.textContent=j.ok?'ngspice OK · '+(j.log||'').trim().split('\n').slice(-2).join(' | ').slice(0,110):'ngspice error: '+(j.error||'failed');
     }catch{
-      if(statusEl) statusEl.textContent='Local bridge offline · start: node scripts/wb-bridge.cjs --port 8765';
+      if(statusEl) statusEl.textContent=WbBridge.offline();
     }
   }
   const problemIcons={fail:'🔴',warn:'🟡',unverified:'⚪',invalid:'🔴',stale:'🟠',running:'🔵'};
@@ -274,12 +274,12 @@ const WorkbenchHub=(()=>{
       for(const c of [...rep.checks,...rep.drcMfg,...rep.drcElec]){ if(seen.has(c.name))continue; seen.add(c.name);
         push('pcb',c.task,c.name,c.status,c.calcText,c.targetText,'Estimated',c.hint); } });
     safe(()=>{ for(const r of anaVerificationChecks(anaState)) push('ana',r.t,r.name,r.st,r.val,r.tgt,'Estimated',''); });
-    safe(()=>{ const ev=cpuEvaluate(cpuState);
-      push('cpu','dashboard','CPU clock limit',ev.fmaxMhz>=cpuState.targetMhz?'pass':'fail',icFmt(ev.fmaxMhz)+' MHz','≥ '+cpuState.targetMhz+' MHz','Estimated','');
-      let runs=null; try{runs=JSON.parse(projectFiles.getItem('pt.cpu.rtl.1.runs')||'null')}catch{}
-      const latest=Array.isArray(runs)?runs.at(-1):null;
-      push('cpu','rtl','RTL regression',!latest?'unverified':latest.status==='pass'?'pass':latest.status==='fail'?'fail':'unverified',
-        latest?latest.name+' · '+latest.status:'No recorded run','Latest run passes',latest?'Recorded':'Missing evidence','Run RTL regression in CPU Design');
+    safe(()=>{
+      for(const r of cpuLimitRows(cpuState)) if(r.status!=='none')
+        push('cpu','dashboard','CPU '+r.name.toLowerCase()+' limit',r.status,r.valueText,r.limitText,r.basis==='Estimate'?'Estimated':r.basis,r.why+'. '+r.fix);
+      const rtl=cpuRtlStatus(cpuState);
+      if(rtl) push('cpu','rtl','RTL regression',rtl.simOk?'pass':rtl.runs?'fail':'unverified',rtl.runs?rtl.simDetail:'No recorded run of this RTL','Every test program passes',
+        rtl.runs?'Recorded':'Missing evidence','Run the test suite on RTL & Verification');
     });
     safe(()=>{ for(const c of dspCheckAll(dspState).checks) push('dsp',c.task,c.name,c.status,c.calc,c.target,'Estimated',c.hint); });
     safe(()=>{ for(const c of antCheckAll(antState).checks) push('ant',c.task,c.name,c.status,c.calc,c.target,'Estimated',c.hint); });
