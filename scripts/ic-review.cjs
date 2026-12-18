@@ -8,7 +8,7 @@ const { optimizeContinuous } = require('./ic-opt.cjs');
 
 function selectTopology(opts = {}) {
   const ctx = loadIcRuntime();
-  let { state: base, notChecked, assumed } = startState(ctx, opts);
+  let { state: base, notChecked, assumed } = startState(ctx, { ...opts, comparesTopologies: true });
   base = ctx.icValidate(base);
 
   const vMin = base.values.vdd * (1 - base.corners.vddTol / 100);

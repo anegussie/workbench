@@ -58,7 +58,15 @@ function startState(ctx, opts = {}) {
   let s = node === 'sky130' ? ctx.icSkyOtaPreset() : ctx.icDefaults(), notChecked = [], assumed = [];
   if (node && node !== 'sky130') ctx.icApplyNode(s, node);
   if (opts.spec) {
-    const { state, unread, applied } = ctx.icParseSpecPrompt(opts.spec, s);
+    const { state, unread: all, applied, conflicts: found } = ctx.icParseSpecPrompt(opts.spec, s);
+    // Two values for one requirement are for the user to settle, so allowUnread does not pass them. A tool that compares
+    // topologies may be given several.
+    const conflicts = found.filter(c => !(opts.comparesTopologies && c.what === 'topology')), unread = all.filter(u => !found.some(c => c.item === u));
+    if (conflicts.length) {
+      const says = [...new Set(conflicts.map(c => c.what))].map(what => what + ': ' + [...new Set(conflicts.filter(c => c.what === what).flatMap(c => [c.used, c.other]))].join(' or '));
+      throw Object.assign(new Error(`The spec contradicts itself (${says.join('; ')}), and nothing was run. Ask the user which one they want. Do not choose for them, and do not drop one to make this run.` +
+        (unread.length ? ` Also not understood: ${unread.join('; ')}.` : '')), { conflicts: says, unread });
+    }
     if (unread.length && !(opts.allowUnread || opts['allow-unread'])) {
       throw Object.assign(new Error(`Not understood in the spec: ${unread.join('; ')}. Nothing was run. Rewrite or remove it, or run with allowUnread (--allow-unread) and say that it was not checked.`), { unread });
     }
