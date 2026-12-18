@@ -37,6 +37,7 @@
     "workbench/layout.js": 5000,
     "workbench/gpu.js": 18000,
     "workbench/gpurtl.js": 7000,
-    "workbench/gpuview.js": 31000
+    "workbench/gpusearch.js": 7000,
+    "workbench/gpuview.js": 37000
   }
 }

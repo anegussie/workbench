@@ -528,6 +528,10 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 #gpu-view .gpu-line-est{fill:none;stroke:var(--muted);stroke-width:1.6;stroke-dasharray:5 4}
 #gpu-view circle.gpu-line{fill:var(--cyan);stroke:none}
 #gpu-view .gpu-marker{stroke:var(--orange);stroke-width:1.6;stroke-dasharray:4 3}
+#gpu-view .gpu-vary{display:flex;flex-wrap:wrap;gap:4px 18px;margin:12px 0;padding:0;border:0}
+#gpu-view .gpu-vary legend{padding:0;font-size:12px;color:var(--muted)}
+#gpu-view .gpu-vary label{display:flex;align-items:center;gap:6px;min-height:32px;font-size:13px;color:var(--text)}
+#gpu-view .gpu-miss{color:#f59e0b}
 #gpu-view .gpu-key{display:flex;flex-wrap:wrap;gap:4px 16px;margin:2px 0 8px;font-size:12px;color:var(--muted)}
 #gpu-view .gpu-key i{display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-2px;border-radius:3px}
 #gpu-view .gpu-key-est{border:1.6px solid var(--text);border-radius:50%!important;background:var(--bg2)}
@@ -2067,6 +2071,7 @@ body[data-theme=light] .flag{color:var(--text)}
 <script src="workbench/cpudraw.js"></script>
 <script src="workbench/cpu.js"></script>
 <script src="workbench/gpu.js"></script>
+<script src="workbench/gpusearch.js"></script>
 <script src="workbench/gpurtl.js"></script>
 <script src="workbench/gpuview.js"></script>
 <script src="workbench/projects.js"></script>

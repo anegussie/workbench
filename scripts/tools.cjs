@@ -111,7 +111,9 @@ const TOOLS = [
   ['simulate_gpu_kernel', 'Run the warp scheduler cycle by cycle on one compute unit for a kernel: issue slots used, idle slots split into waiting on a result, a global load or a barrier, and throughput scaled to all CUs. sweep adds issue slots used against resident warps (latency hiding).',
     obj({ ...gpuArgs, warps: num('Resident warps per CU to simulate instead of the launch\'s occupancy', 1), cycles: num('Cycles to simulate, 1000 to 50000 (default 6000, a quarter of them warm-up)', 1000),
       sweep: bool('Also measure issue slots used from 1 warp to the most a CU holds') }),
-    a => gpuTools.simulateGpuKernel(a)]
+    a => gpuTools.simulateGpuKernel(a)],
+  ['optimize_gpu', 'Search for GPUs that meet throughput, power and area limits on one kernel: the design with the most throughput, the lowest power, the smallest die and the best efficiency, or the closest design and what it misses. Give at least one limit. Every setting you give stays fixed, so give only what the user fixed; compute units, lanes, FMA stages, clock, memory channels and SRAM sizes left out may change. It is a search, not a proof of the optimum. Takes a few seconds.',
+    obj({ ...gpuArgs, anyMemory: bool('Also let the search change the DRAM type (default: keep it)') }), a => gpuTools.optimizeGpu(a)]
 ].map(([name, description, parameters, run]) => ({ name, description, parameters, run }));
 
 // Every problem at once, so a model can correct its call in one step.

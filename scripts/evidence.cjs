@@ -48,6 +48,12 @@ const EVIDENCE = {
     const proof = require('./gpu-tools.cjs').gpuEvidenceOf(a);
     return label(proof.source === 'synthesized' ? 'synthesis before placement' : 'estimate', 1, proof.says);
   },
+  // Labeled by the weakest clock among the designs returned.
+  optimize_gpu: (a, r) => {
+    const all = [...r.designs, ...(r.closest ? [r.closest] : [])], d = all.find(x => x.clock.source === 'estimate') || all[0];
+    const proof = require('./gpu-tools.cjs').gpuEvidenceOf(d.design);
+    return label(proof.source === 'synthesized' ? 'synthesis before placement' : 'estimate', 1, proof.says + ' Found by a search, so a better design may exist.');
+  },
   simulate_gpu_kernel: () => label('cycle simulation', 0, 'Counted cycle by cycle on a model of one compute unit\'s warp scheduler with the kernel\'s instruction mix, L2 hit rate and bandwidth share. Not the RTL, and it leaves out bank conflicts, the instruction cache and caches other than the L2.'),
   synthesize_cpu: (a, r) => r.synthesized
     ? label('synthesis before placement', 1, `Yosys + OpenSTA on ${r.library}, at one target clock, before placement. Placement and wiring slow a real layout further. Not signed off.`)

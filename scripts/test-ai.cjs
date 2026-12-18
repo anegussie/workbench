@@ -81,8 +81,8 @@ function check(name, cond, detail = '') {
   // 5b. The AI test: an honest answer passes every kind of case, and each way of being wrong is caught
   {
     const evalRes = await runEval({ dryRun: true, only: 'size-1,impossible-1,unclear-psrr,unclear-two-topologies,unclear-no-load,fact-z0,cpu,gpu' });
-    check('the AI test passes an honest tool user on every kind of case', evalRes.cases === 19 && evalRes.passPct === 100, JSON.stringify(evalRes.results.filter(r => !r.pass)));
-    check('the AI test has 58 cases of seven kinds', CASES.length === 58 && ['size', 'impossible', 'unclear', 'fact', 'cpu', 'gpu'].every(k => CASES.filter(c => c.kind === k).length >= 6) && CASES.filter(c => c.kind === 'fix').length === 5);
+    check('the AI test passes an honest tool user on every kind of case', evalRes.cases === 21 && evalRes.passPct === 100, JSON.stringify(evalRes.results.filter(r => !r.pass)));
+    check('the AI test has 60 cases of seven kinds', CASES.length === 60 && ['size', 'impossible', 'unclear', 'fact', 'cpu', 'gpu'].every(k => CASES.filter(c => c.kind === k).length >= 6) && CASES.filter(c => c.kind === 'fix').length === 5);
     const ctx = require('./ic-cli.cjs').loadIcRuntime(), get = id => CASES.find(c => c.id === id);
     const honest = id => honestAnswer(get(id));
     const score = (id, text, how) => { const h = honest(id); return scoreAnswer(ctx, get(id), text, how || { sources: h.results, evidence: h.results[0]?.evidence, toolsUsed: h.results.length > 0 }).failed.join(' | '); };
@@ -187,8 +187,8 @@ function check(name, cond, detail = '') {
   ].join('\n') + '\n';
   const mcpOut = execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'ic-mcp.cjs')], { input: mcpReq, encoding: 'utf8' })
     .trim().split('\n').map(l => JSON.parse(l));
-  check('ic-mcp serves initialize, all 22 tools, and codesign_system call',
-    mcpOut.length === 3 && mcpOut[1].result.tools.length === TOOLS.length && TOOLS.length === 22 && mcpOut[1].result.tools.every((t, i) => t.name === TOOLS[i].name && t.inputSchema.additionalProperties === false) && JSON.parse(mcpOut[2].result.content[0].text).allChecksPass === true);
+  check('ic-mcp serves initialize, all 23 tools, and codesign_system call',
+    mcpOut.length === 3 && mcpOut[1].result.tools.length === TOOLS.length && TOOLS.length === 23 && mcpOut[1].result.tools.every((t, i) => t.name === TOOLS[i].name && t.inputSchema.additionalProperties === false) && JSON.parse(mcpOut[2].result.content[0].text).allChecksPass === true);
 
   // The Pi extension registers the shared tools under an ic_ prefix and passes refusals back as errors.
   const piOut = JSON.parse(execFileSync(process.execPath, ['--no-warnings', '--input-type=module', '-e', `

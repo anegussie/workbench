@@ -28,6 +28,7 @@ Amplifier (OTA) tools take `spec` (requirements in words, e.g. `SKY130 Miller OT
 - `ic_synthesize_cpu` - one Yosys + OpenSTA run of the generated core at the target clock on SKY130 or GF180 cells (RV32IM with the native multiplier takes up to 20 minutes).
 - `ic_evaluate_gpu` - GPU estimate: clock against a target, FP32/FP16 peaks, DRAM and L2 bandwidth, a kernel's roofline bound and occupancy, area, power and limits, with throughput also measured on the warp scheduler. Start from `preset` (`tiny`, `edge`, `mobile`, `server`) and override fields.
 - `ic_simulate_gpu_kernel` - run one compute unit's warp scheduler cycle by cycle: issue slots used, idle slots by cause (a result, a global load, a barrier) and throughput scaled to all CUs; `sweep` adds the latency-hiding curve.
+- `ic_optimize_gpu` - search for GPUs that meet throughput, power and area limits on one kernel. Settings you give stay fixed, so give only what the user fixed. When `meets` is false, report `closest` and what it misses; never present it as meeting the limits.
 - `ic_extract_document` - specs or process parameters from a datasheet PDF or image via the local vision server (127.0.0.1:1235).
 
 ## Rules for answers

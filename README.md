@@ -343,6 +343,11 @@ keeps your limits.
 - **PPA & Roofline** judges throughput, power and area against your limits,
   says why a limit misses and what to change, and plots every kernel on the
   roofline. Leave a limit empty to skip it.
+- **Design Search** looks for GPUs that meet the limits: the most throughput,
+  the lowest power, the smallest die and the best efficiency. Choose what it
+  may change, then **Use** a design or go back to the one before the search.
+  If nothing meets every limit it shows the closest design and what it misses.
+  Designs are judged on simulated throughput. The search is not exhaustive.
 - **Kernels** compares the seven kernels on this GPU. **Use** switches the
   kernel the limits judge.
 - **Occupancy** sets the launch (threads, registers and shared memory per

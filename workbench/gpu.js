@@ -196,7 +196,7 @@ function gpuMix(s, k, t = gpuTraffic(s, k)) {
 
 function gpuEvaluate(s) {
   const nd = gpuNodes[s.node], mem = gpuMems[s.mem], k = gpuKernels[s.kernel], pk = gpuPeaks(s);
-  const ghz = s.targetMhz / 1000, v2 = nd.vdd ** 2;
+  const ghz = s.targetMhz / 1000;
   // Clock: the synthesized lane where there is one, with the wider crossbar of a 64-lane CU estimated on top.
   const synth = gpuLaneSynth[s.node]?.[s.fmaDepth], fit = gpuLaneSynth.sky130[s.fmaDepth], wide = s.lanes > 32 ? gpuWideFo4 : 0;
   const clockSource = synth && !wide ? 'synthesized' : 'estimate';
@@ -238,11 +238,19 @@ function gpuEvaluate(s) {
   const memGflops = pk.dramEff * t.ai, l2Gflops = pk.l2 * (k.flop / t.l2);
   const gflops = occ.blocks ? Math.min(computeGflops, memGflops, l2Gflops, latGflops) : 0;
   const bound = !occ.blocks ? 'launch' : gflops === memGflops ? 'DRAM bandwidth' : gflops === l2Gflops ? 'L2 bandwidth' : gflops === latGflops ? 'memory latency' : hide < 0.85 ? 'latency' : 'compute';
+  const ev = { nd, mem, k, pk, occ, traffic: t, mix: mx, lat, hide, stall, schedulers, fmaxMhz, periodPs, stageFo4, clockSource, laneKge, timingPass: fmaxMhz >= s.targetMhz,
+    logicKge, logicMm2, rfMm2, smemMm2, l2Mm2, phyMm2, areaMm2, peak, usable, computeGflops, memGflops, l2Gflops, latGflops, mlp, barFactor, gflops, bound };
+  return { ...ev, ...gpuPowerAt(s, ev, gflops) };
+}
+
+// Time, power and energy of the kernel at a throughput: the estimate's, or the one the warp scheduler measured.
+function gpuPowerAt(s, ev, gflops) {
+  const { nd, mem, k, occ, traffic: t, logicKge, usable } = ev;
   const timeUs = occ.blocks ? k.flop / (gflops * 1e3) + 5 : Infinity;
   // Power while running the kernel: switching in proportion to how busy the lanes are, the clock tree, SRAM
   // accesses, DRAM transfers and leakage.
   const util = occ.blocks ? gflops / usable : 0;
-  const ce = logicKge * 1e3 * nd.cGateFf * 1e-15 * v2;   // J per cycle at activity 1
+  const ce = logicKge * 1e3 * nd.cGateFf * 1e-15 * nd.vdd ** 2;   // J per cycle at activity 1
   const dynW = ce * (0.05 + 0.55 * Math.min(1, util)) * s.targetMhz * 1e6;   // with fetch, decode and operand delivery
   const clkW = ce * 0.06 * s.targetMhz * 1e6;
   const fmaRate = gflops * 1e9 / (k.flopPerOp || 2);   // lane operations per second
@@ -254,8 +262,7 @@ function gpuEvaluate(s) {
   const sramBits = (s.regKb * s.cus + s.smemKb * s.cus + s.l2Kb) * 8192;
   const leakW = (logicKge * 1e3 * nd.leakNwPerGe + sramBits * nd.leakNwPerGe * 0.05) * 1e-9;
   const powerW = dynW + clkW + rfW + l2W + smemW + dramW + leakW;
-  return { nd, mem, k, pk, occ, traffic: t, mix: mx, lat, hide, stall, schedulers, fmaxMhz, periodPs, stageFo4, clockSource, laneKge, timingPass: fmaxMhz >= s.targetMhz,
-    logicKge, logicMm2, rfMm2, smemMm2, l2Mm2, phyMm2, areaMm2, peak, usable, computeGflops, memGflops, l2Gflops, latGflops, mlp, barFactor, gflops, bound, timeUs, util,
+  return { timeUs, util,
     power: { logic: dynW, clock: clkW, rf: rfW, smem: smemW, l2: l2W, dram: dramW, leak: leakW }, powerW,
     energyMj: timeUs < Infinity ? powerW * timeUs * 1e-3 : Infinity, gflopsPerW: powerW ? gflops / powerW : 0 };
 }
@@ -373,6 +380,9 @@ function gpuMeasure(s) {
   if (!gpuSimCache.has(key)) { if (gpuSimCache.size > 64) gpuSimCache.clear(); gpuSimCache.set(key, gpuSimulate(s)); }
   return gpuSimCache.get(key);
 }
+
+// The evaluation with power, energy and time at the measured throughput, so they belong to the number the limits judge.
+function gpuResult(s, m = gpuMeasure(s)) { const ev = gpuEvaluate(s); return m.warps ? { ...ev, ...gpuPowerAt(s, ev, m.gflops) } : ev; }
 
 // What the numbers rest on, in the terms the other workbenches use.
 function gpuEvidence(s) {

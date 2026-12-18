@@ -9,7 +9,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { execFileSync } = require('node:child_process');
 const { cpu } = require('./cpu-cli.cjs');
-const { gpu, evaluateGpu, simulateGpuKernel } = require('./gpu-tools.cjs');
+const { gpu, evaluateGpu, simulateGpuKernel, optimizeGpu } = require('./gpu-tools.cjs');
 let n = 0;
 const check = (name, fn) => { fn(); n++; console.log('  ok', name); };
 
@@ -99,6 +99,41 @@ check('tool results carry limits and the measured throughput', () => {
   assert.ok(e.kernel.measuredGflops > 0 && e.otherKernels.length === Object.keys(gpu.gpuKernels).length - 1);
   const sim = simulateGpuKernel({ kernel: 'saxpy', sweep: true });
   assert.ok(sim.simulated && sim.run.idleSlots.waitingOnMemory > 0.5 && sim.latencyHiding.length > 3);
+});
+
+check('power is at the measured throughput, and equals the estimate when the two agree', () => {
+  for (const p of Object.keys(gpu.gpuPresets)) {
+    const s = gpu.gpuPresets[p](), ev = gpu.gpuEvaluate(s), m = gpu.gpuMeasure(s), at = gpu.gpuResult(s);
+    assert.equal(Math.sign(at.powerW - ev.powerW), Math.sign(Math.min(m.gflops, ev.usable) - ev.gflops), p);
+    assert.ok(Math.abs(at.gflopsPerW * at.powerW / m.gflops - 1) < 1e-9, p);
+  }
+});
+
+check('the design search matches an exhaustive one, keeps what is held, and names what cannot be met', () => {
+  const limits = { gflops: 250, powerW: 8, areaMm2: 30 }, s = { ...gpu.gpuDefaults(), limits };
+  const steps = gpu.gpuSearchSteps, better = gpu.gpuSearchGoals;
+  const result = x => { const ev = gpu.gpuResult(x), m = gpu.gpuSimulate(x); return { gflops: m.gflops, powerW: ev.powerW, areaMm2: ev.areaMm2, gflopsPerW: m.gflops / ev.powerW, ok: ev.timingPass }; };
+  const meets = r => r.ok && r.gflops >= limits.gflops && r.powerW <= limits.powerW && r.areaMm2 <= limits.areaMm2;
+  const spaces = { 'cus,targetMhz': steps.cus.flatMap(cus => steps.targetMhz.map(share => ({ cus, targetMhz: Math.floor(gpu.gpuEvaluate(s).fmaxMhz / 1.05 * share / 10) * 10 }))),
+    'cus,channels': steps.cus.flatMap(cus => [1, 2, 3, 4, 5, 6].map(channels => ({ cus, channels }))) };
+  for (const [vary, space] of Object.entries(spaces)) {
+    const all = space.map(x => result({ ...s, ...x })).filter(meets), found = gpu.gpuSearch(s, vary.split(','));
+    assert.equal(found.closest, null); assert.ok(all.length > 3);
+    for (const d of found.designs) {
+      for (const f of gpu.gpuSearchFields) if (!vary.split(',').includes(f)) assert.equal(d.state[f], s[f], 'held ' + f);
+      const r = result(d.state); assert.ok(meets(r), vary);
+      for (const k of ['gflops', 'powerW', 'areaMm2', 'gflopsPerW']) assert.ok(Math.abs(r[k] - d.result[k]) < 1e-9, 'reported ' + k);
+      for (const g of d.goals) assert.ok(all.every(x => better[g].better(x, r) <= Math.abs(r[g]) * 0.01), vary + ' ' + g + ' within 1% of the best of ' + all.length);
+    }
+    assert.equal(found.designs.flatMap(d => d.goals).length, 4);
+  }
+  const no = optimizeGpu({ limits: { gflops: 1000, powerW: 2 } });
+  assert.ok(!no.meets && !no.designs.length && no.closest.misses.length);
+  const t = optimizeGpu({ node: 'sky130', lanes: 16, channels: 1, limits: { gflops: 5, areaMm2: 25 } });
+  assert.ok(t.meets && t.designs.every(d => d.design.lanes === 16 && d.design.channels === 1 && d.design.mem === 'lpddr5' && d.areaMm2 <= 25 && d.measuredGflops >= 5 && d.clock.fmaxMhz >= 1.05 * d.clock.targetMhz));
+  const again = evaluateGpu(t.designs[0].design);
+  assert.equal(again.kernel.measuredGflops, t.designs[0].measuredGflops); assert.equal(again.power.totalW, t.designs[0].powerW);
+  assert.throws(() => optimizeGpu({}), /Set a throughput, power or area limit/);
 });
 
 // An exact FP32 fused multiply-add: denormals flushed to zero, one rounding to nearest even, the canonical NaN.

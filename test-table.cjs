@@ -2531,6 +2531,32 @@ suite('GPU workbench', async () => {
       const gate = gpuGates(gpuState).find(g => g.id === 'gflops');
       return /^Throughput 224 GFLOP\/s vs ≥ 400 GFLOP\/s\./.test(why) && gate.state === 'open' && /Review\s*3/.test(document.querySelector('[data-gputask="review"]').innerText) || [why, gate];
     }));
+    await page.click('#gpu-view [data-find]');
+    await page.fill('#gpu-view [data-limit="powerW"]', '6');
+    await page.keyboard.press('Tab');
+    await page.waitForFunction(() => gpuState.limits.powerW === 6);
+    await page.click('#gpuFind');
+    await page.waitForFunction(() => gpuFound && !gpuFinding, null, { timeout: 60000 });
+    check('a missed limit leads to the design search, and every design it finds meets the limits', await page.evaluate(() => {
+      const rows = [...document.querySelectorAll('#gpuSearch tbody tr')].map(r => r.innerText);
+      return gpuTask === 'search' && !gpuFound.closest && gpuFound.designs.length > 1 && rows.length === gpuFound.designs.length + 1 && /misses/.test(rows[0]) && !rows.slice(1).some(r => /misses/.test(r)) &&
+        gpuFound.designs.every(d => d.result.gflops >= 400 && d.result.powerW <= 6) || rows;
+    }));
+    await page.click('#gpuSearch tbody tr:nth-child(2) [data-use]');
+    check('Use applies the design, the limits agree with the search, and the results stay', await page.evaluate(() => {
+      const d = gpuFound.designs[0], rows = gpuLimitRows(gpuState);
+      return gpuSearchFields.every(f => gpuState[f] === d.state[f]) && rows.every(r => !['fail'].includes(r.status)) && rows[0].status === 'pass' && rows[1].valueText === gpuRate(d.result.gflops) &&
+        /In use/.test(document.querySelector('#gpuSearch tbody tr:nth-child(2)').innerText) || rows;
+    }));
+    await page.click('#gpuSearch tbody tr:nth-child(1) [data-use]');
+    await page.uncheck('#gpuVary-size');
+    check('the design before the search can be put back, and a changed question marks the results out of date', await page.evaluate(() =>
+      gpuState.cus === 8 && gpuState.targetMhz === 600 && /Search again/.test(ui('gpuFindStatus').innerText) && !document.querySelector('#gpuSearch tbody')));
+    await page.check('#gpuVary-size');
+    await page.fill('#gpu-view [data-limit="powerW"]', '');
+    await page.keyboard.press('Tab');
+    await page.waitForFunction(() => gpuState.limits.powerW === null);
+    await page.evaluate(() => gpuGo('dashboard'));
     await page.waitForFunction(() => !/Example values/.test(ui('wbStatus').textContent));
     await page.click('[data-gpu-preset="server"]');
     await page.waitForFunction(() => /n7 · 96 CUs · 1100 MHz/.test(ui('wbStatus').textContent));

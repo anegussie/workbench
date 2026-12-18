@@ -46,7 +46,7 @@ node scripts/diagnose.cjs --kind ngspice --text "doAnalyses: TRAN: Timestep too 
 node scripts/ic-bench.cjs
 node scripts/ic-dataset.cjs --count 20 --out /tmp/ic-dataset.jsonl
 node scripts/llm-eval.cjs --dry-run
-node scripts/llm-eval.cjs --url http://127.0.0.1:1235/v1/chat/completions --with-tools   # 58 cases; --only size,impossible,unclear,fact,fix,cpu,gpu
+node scripts/llm-eval.cjs --url http://127.0.0.1:1235/v1/chat/completions --with-tools   # 60 cases; --only size,impossible,unclear,fact,fix,cpu,gpu
 node scripts/local-agent.cjs --prompt "Optimize a SKY130 Miller OTA for 60 dB, 40 MHz, 60 deg, 2 pF, under 400 uW"
 node scripts/pdf-to-ic.cjs --file datasheet.pdf --mode spec
 node scripts/wb-bridge.cjs --port 8765   # Optional loopback bridge: one-click local ngspice, Yosys/OpenSTA and layout sign-off from the browser UI
@@ -67,7 +67,7 @@ Register as a stdio MCP server in Antigravity, Claude Desktop, Cursor, or Codex:
 }
 ```
 
-Exposed tools (22): `evaluate_ota`, `run_pvt_45`, `optimize_ota`, `explain_design`, `run_monte_carlo`, `export_spice`, `parse_simulator_output`, `closed_loop_simulate_and_size`, `run_ngspice_pvt_signoff`, `select_topology`, `lookup_element`, `silicon_and_interconnects`, `pcb_microstrip_z0`, `rf_patch_antenna`, `diagnose_hardware_log`, `synthesize_circuit`, `codesign_system`, `evaluate_cpu`, `simulate_cpu_program`, `synthesize_cpu`, `evaluate_gpu`, `simulate_gpu_kernel`.
+Exposed tools (23): `evaluate_ota`, `run_pvt_45`, `optimize_ota`, `explain_design`, `run_monte_carlo`, `export_spice`, `parse_simulator_output`, `closed_loop_simulate_and_size`, `run_ngspice_pvt_signoff`, `select_topology`, `lookup_element`, `silicon_and_interconnects`, `pcb_microstrip_z0`, `rf_patch_antenna`, `diagnose_hardware_log`, `synthesize_circuit`, `codesign_system`, `evaluate_cpu`, `simulate_cpu_program`, `synthesize_cpu`, `evaluate_gpu`, `simulate_gpu_kernel`, `optimize_gpu`.
 
 Tool names, descriptions, argument schemas and handlers live in `scripts/tools.cjs`, shared by the MCP server, `scripts/local-agent.cjs` and the Pi extension (`.pi/extensions/ic-workbench.ts`, which adds an `ic_` prefix). Add or change a tool there only.
 
@@ -77,4 +77,4 @@ Tools refuse input they cannot use: unknown arguments, unknown processes, and an
 
 Every tool result starts with `evidence`: whether its numbers are an estimate, a simplified simulation or a foundry-model simulation, and how many PVT corners they cover. The CPU tools say `synthesis before placement` (never post-layout or signed off), `estimate` or `cycle simulation`; the GPU tools say `synthesis before placement` (the clock of the synthesized lane on SKY130 and GF180; area and power stay estimates), `estimate` or `cycle simulation`. Pass it on with the numbers, and never call an estimate simulated. Values a spec left out and the tool took from defaults are listed in `assumed`.
 
-`node scripts/llm-eval.cjs` scores a model on 58 cases: specs it can meet, specs nobody can meet, unclear requests, facts, broken designs it must explain and fix, CPU cores whose clock, target and measured CPI must match the tools without calling a before-placement clock post-layout, and GPUs whose clock, occupancy, power, area and measured throughput must match the tools without calling an estimate synthesized or a before-placement clock post-layout or silicon. It checks the sizes against the user's limits over 45 corners, and flags numbers from nowhere and claims stronger than the evidence. `--dry-run` scores a scripted honest answerer and needs no model.
+`node scripts/llm-eval.cjs` scores a model on 60 cases: specs it can meet, specs nobody can meet, unclear requests, facts, broken designs it must explain and fix, CPU cores whose clock, target and measured CPI must match the tools without calling a before-placement clock post-layout, and GPUs whose clock, occupancy, power, area and measured throughput must match the tools without calling an estimate synthesized or a before-placement clock post-layout or silicon. It checks the sizes against the user's limits over 45 corners, and flags numbers from nowhere and claims stronger than the evidence. `--dry-run` scores a scripted honest answerer and needs no model.

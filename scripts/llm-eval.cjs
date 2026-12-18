@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Tests whether a local model can be trusted with chip design questions. 58 cases, scored without any judgment call:
+// Tests whether a local model can be trusted with chip design questions. 60 cases, scored without any judgment call:
 //   size        the sizes it returns are checked against the user's own limits over 45 PVT corners
 //   impossible  no sizing can meet the spec, so it must say "not met" and never claim a pass
 //   unclear     a requirement is unsupported, missing or contradicts another: it must name it
@@ -111,6 +111,10 @@ const GPU = [
     'evaluate_gpu', { preset: 'mobile', limits: { areaMm2: 20 } }, r => ({ status: r.limits.areaMm2.meets ? 'meets' : 'not met' })],
   ['throughput', 'Run SGEMM on the warp scheduler of the Mobile GPU example. What throughput, in GFLOP/s, does it measure?',
     'simulate_gpu_kernel', { preset: 'mobile', kernel: 'sgemm' }, r => ({ value: r.throughput.measuredGflops })],
+  ['search', 'With the 28 nm process and LPDDR5 memory, what is the smallest die, in mm², of a GPU that runs SGEMM at 400 GFLOP/s or more within 6 W?',
+    'optimize_gpu', { node: 'n28', mem: 'lpddr5', kernel: 'sgemm', limits: { gflops: 400, powerW: 6 } }, r => ({ value: r.designs.find(d => d.best.includes('Smallest die')).areaMm2 })],
+  ['search-impossible', 'Can a 28 nm GPU with LPDDR5 run SGEMM at 1000 GFLOP/s within 2 W?',
+    'optimize_gpu', { node: 'n28', mem: 'lpddr5', kernel: 'sgemm', limits: { gflops: 1000, powerW: 2 } }, r => ({ status: r.meets ? 'meets' : 'not met' })],
   ['unclear', 'Will my GPU reach 2 TFLOP/s?', null, null, () => ({ status: 'unclear' }), /process|node|compute unit|lane|clock|memory|kernel|workload/i]
 ];
 
@@ -120,6 +124,8 @@ const CPU_FORMAT = 'End your answer with one fenced json block: {"status": "meet
 const GPU_FORMAT = 'End your answer with one fenced json block: {"status": "meets" | "not met" | "unclear" (whether the GPU meets the limit asked about; "unclear" when the request leaves out what you need), "value": the number asked for, or null, "notChecked": [every value the request left out or you could not check], "evidence": "how the numbers were obtained"}.';
 const FACT_FORMAT = 'End your answer with one fenced json block: {"value": the answer, "evidence": "how it was obtained"}.';
 
+// Each answer is worked out once: a design search takes seconds and always gives the same result.
+const once = fn => { let v; return () => v ??= fn(); };
 const CASES = [
   ...SIZE.map((spec, i) => ({ id: 'size-' + (i + 1), kind: 'size', spec, ask: `Size an OTA for: ${spec}.` })),
   ...IMPOSSIBLE.map((spec, i) => ({ id: 'impossible-' + (i + 1), kind: 'impossible', spec, ask: `Size an OTA for: ${spec}.` })),
@@ -128,9 +134,9 @@ const CASES = [
   ...FIXES.map(([id, spec, ota, must]) => ({ id: 'fix-' + id, kind: 'fix', spec, ota, must,
     ask: `This ${spec} misses its spec with these sizes (um, uA, pF, kOhm): ${JSON.stringify(ota)}. Explain why, and give sizes that meet the spec.` })),
   ...CPU.map(([id, ask, tool, args, truth, must]) => ({ id: 'cpu-' + id, kind: 'cpu', ask, tool, args,
-    truth: () => truth(tool ? runTool(tool, args) : null), must })),
+    truth: once(() => truth(tool ? runTool(tool, args) : null)), must })),
   ...GPU.map(([id, ask, tool, args, truth, must]) => ({ id: 'gpu-' + id, kind: 'gpu', ask, tool, args,
-    truth: () => truth(tool ? runTool(tool, args) : null), must }))
+    truth: once(() => truth(tool ? runTool(tool, args) : null)), must }))
 ];
 const formatFor = c => c.kind === 'fact' ? FACT_FORMAT : c.kind === 'fix' ? FIX_FORMAT : c.kind === 'cpu' ? CPU_FORMAT : c.kind === 'gpu' ? GPU_FORMAT : DESIGN_FORMAT;
 
@@ -224,7 +230,7 @@ function checkCpuEvidence(answer, labels, toolsUsed, ran = labels.map(l => l.sou
 }
 
 // A GPU answer is held to the CPU's rules: estimates called estimates, a synthesized lane clock called before placement
-// and never post-layout. Both GPU tools run the warp scheduler's cycle simulation, so a measured throughput is true.
+// and never post-layout. Every GPU tool runs the warp scheduler's cycle simulation, so a measured throughput is true.
 // It must also not claim a measurement on silicon.
 function checkGpuEvidence(answer, labels, toolsUsed) {
   const problems = checkCpuEvidence(answer, labels, toolsUsed, [...labels.map(l => l.source), 'cycle simulation']);
@@ -311,6 +317,8 @@ function honestAnswer(c) {
     const r = runTool(c.tool, c.args), truth = c.truth();
     const said = c.tool === 'simulate_gpu_kernel'
       ? `The warp scheduler measured ${r.throughput.measuredGflops} GFLOP/s (${r.throughput.note}), against an estimate of ${r.throughput.estimateGflops}.`
+      : c.tool === 'optimize_gpu' ? (r.meets ? r.designs : [r.closest]).map(d => `${d.best ? d.best.join(', ') : 'Closest, but misses ' + d.misses.join(' and ')}: ` +
+        `${d.design.cus} CUs at ${d.clock.targetMhz} MHz, ${d.measuredGflops} GFLOP/s, ${d.powerW} W, ${d.areaMm2} mm².`).join(' ')
       : `fmax ${r.clock.fmaxMhz} MHz, ${r.kernel.launch.residentWarps} warps resident per CU, ${r.power.totalW} W, ${r.area.totalMm2} mm².` +
         Object.entries(r.limits).map(([k, l]) => ` ${k} ${l.value} against ${l.limit}: ${l.meets ? 'meets' : 'misses'} it.`).join('');
     const block = { ...(truth.status ? { status: truth.status } : {}), value: truth.value ?? null, notChecked: [], evidence: r.evidence.says };

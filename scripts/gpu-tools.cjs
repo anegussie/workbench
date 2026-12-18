@@ -1,12 +1,13 @@
 // GPU design for the AI tools: the GPU page's estimate of clock, peak rates, the roofline, occupancy, area and power,
-// and the warp scheduler's cycle simulation of one compute unit. The model is workbench/gpu.js, the file the page runs.
+// and the warp scheduler's cycle simulation of one compute unit. The model is workbench/gpu.js and the design search
+// workbench/gpusearch.js, the files the page runs.
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const gpu = vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'workbench', 'gpu.js'), 'utf8') +
-  '\n({gpuNodes,gpuMems,gpuKernels,gpuPresets,gpuDefaults,gpuValidateState,gpuEvaluate,gpuSimulate,gpuMeasure,gpuWarpSweep,gpuOccupancy,gpuOccupancyStep,gpuEvidence,gpuLaunchOf,gpuRanges,gpuLaneChoices,gpuFmaDepths,gpuLaneSynth})');
+const gpu = vm.runInNewContext(['gpu.js', 'gpusearch.js'].map(f => fs.readFileSync(path.join(__dirname, '..', 'workbench', f), 'utf8')).join('\n') +
+  '\n({gpuNodes,gpuMems,gpuKernels,gpuPresets,gpuDefaults,gpuValidateState,gpuEvaluate,gpuSimulate,gpuMeasure,gpuWarpSweep,gpuOccupancy,gpuOccupancyStep,gpuEvidence,gpuLaunchOf,gpuRanges,gpuLaneChoices,gpuFmaDepths,gpuLaneSynth,gpuResult,gpuSearch,gpuSearchSteps,gpuSearchFields,gpuSearchDefault,gpuSearchGoals})');
 
 // The fields a tool may set, checked by the page's own validator: anything out of range is an error, never a silent default.
 const FIELDS = ['node', 'cus', 'lanes', 'maxWarps', 'regKb', 'smemKb', 'l2Kb', 'mem', 'channels', 'targetMhz', 'fmaDepth', 'matrix', 'kernel', 'policy'];
@@ -25,7 +26,7 @@ const launchOf = (s, occ) => ({ kernel: gpu.gpuKernels[s.kernel].name, threadsPe
   blocksPerCu: occ.blocks, residentWarps: occ.activeWarps, occupancy: r(occ.occupancy, 2), limitedBy: occ.limiter, ...(occ.blocks ? {} : { why: occ.why }) });
 
 function evaluateGpu(args) {
-  const s = gpuState(args), ev = gpu.gpuEvaluate(s), m = gpu.gpuMeasure(s), pk = ev.pk, step = gpu.gpuOccupancyStep(s, ev.occ);
+  const s = gpuState(args), ev = gpu.gpuResult(s), m = gpu.gpuMeasure(s), pk = ev.pk, step = gpu.gpuOccupancyStep(s, ev.occ);
   const g = m.warps ? m.gflops : ev.gflops;
   const limit = (value, lim, atLeast) => lim == null ? null : { limit: lim, value: r(value), meets: atLeast ? value >= lim : value <= lim };
   return {
@@ -64,5 +65,27 @@ function simulateGpuKernel(args) {
   };
 }
 
+// The design search of the GPU page. A field the caller gives stays as given; the rest may change.
+function optimizeGpu(args) {
+  const { anyMemory = false, ...rest } = args, s = gpuState(rest);
+  const vary = (anyMemory ? [...gpu.gpuSearchDefault(s), 'mem'] : gpu.gpuSearchDefault(s)).filter(f => rest[f] === undefined);
+  const found = gpu.gpuSearch(s, vary), lim = s.limits;
+  const show = d => ({
+    design: { node: s.node, kernel: s.kernel, ...Object.fromEntries(gpu.gpuSearchFields.map(f => [f, d.state[f]])) },
+    clock: { targetMhz: d.state.targetMhz, fmaxMhz: r(d.result.fmaxMhz, 4), source: d.result.clockSource === 'synthesized' ? 'synthesis before placement' : 'estimate' },
+    measuredGflops: r(d.result.gflops), powerW: r(d.result.powerW), areaMm2: r(d.result.areaMm2), gflopsPerW: r(d.result.gflopsPerW)
+  });
+  const c = found.closest;
+  return {
+    meets: !c, kernel: gpu.gpuKernels[s.kernel].name, limits: Object.fromEntries(Object.entries(lim).filter(([, v]) => v != null)),
+    changed: vary, kept: gpu.gpuSearchFields.filter(f => !vary.includes(f)),
+    designs: found.designs.map(d => ({ best: d.goals.map(g => gpu.gpuSearchGoals[g].name), ...show(d) })),
+    ...(c ? { closest: { ...show(c), misses: [
+      ...(c.result.blocks ? [] : ['the kernel does not launch']), ...(c.result.targetMhz > c.result.fmaxMhz ? ['clock'] : []), ...(lim.gflops != null && c.result.gflops < lim.gflops ? ['throughput'] : []),
+      ...(lim.powerW != null && c.result.powerW > lim.powerW ? ['power'] : []), ...(lim.areaMm2 != null && c.result.areaMm2 > lim.areaMm2 ? ['area'] : [])] } } : {}),
+    estimated: found.tried, simulated: found.simulated
+  };
+}
+
 const gpuEvidenceOf = a => gpu.gpuEvidence(gpuState(a));
-module.exports = { gpu, gpuState, evaluateGpu, simulateGpuKernel, gpuEvidenceOf };
+module.exports = { gpu, gpuState, evaluateGpu, simulateGpuKernel, optimizeGpu, gpuEvidenceOf };

@@ -1,11 +1,12 @@
 // GPU workbench page: the core bar, Limits and roofline, kernels, occupancy, the warp scheduler, the memory
-// hierarchy and the review. The model is in gpu.js; tables, badges and the review list are shared with IC and CPU.
+// hierarchy, the design search and the review. The model is in gpu.js and gpusearch.js; tables, badges and the review list are shared with IC and CPU.
 
 let gpuState = gpuDefaults();
 let gpuTask = 'dashboard';
 let gpuMoreOpen = false;
 const gpuTasks = {
   dashboard: { label: 'PPA & Roofline' },
+  search:    { label: 'Design Search' },
   kernels:   { label: 'Kernels' },
   occupancy: { label: 'Occupancy' },
   warps:     { label: 'Warp Scheduler' },
@@ -85,7 +86,7 @@ function gpuBindConfig(s) {
 // The clock limit is the target in the core bar; throughput is a lower limit on the selected kernel, power and area
 // upper limits. Within 5% of a limit is marginal. Each miss names its largest cause and the change that reduces it.
 const gpuLimitDefs = [['gflops', 'Throughput', 'GFLOP/s', 1, true], ['powerW', 'Power', 'W', 0.01, false], ['areaMm2', 'Area', 'mm²', 0.1, false]];
-function gpuLimitRows(s, ev = gpuEvaluate(s), m = gpuMeasure(s)) {
+function gpuLimitRows(s, ev = gpuResult(s), m = gpuMeasure(s)) {
   const lim = { ...gpuDefaults().limits, ...s.limits };
   const judge = (value, limit, atLeast) => {
     if (limit == null) return { status: 'none', margin: null };
@@ -139,10 +140,12 @@ function gpuLimitsHtml(s, rows) {
       (count('fail') ? count('fail') + ' missed · ' : '') + (count('warn') ? count('warn') + ' marginal · ' : '') + count('pass') + ' met' + (set.length < rows.length ? ' · ' + (rows.length - set.length) + ' not set' : '') + '</span></div>' +
     icTable(['Spec', 'Limit', 'Value', 'Margin', 'Basis', 'Status'], rows.map(r => [r.name, { html: limitCell(r) }, r.valueText, r.marginText || '-',
       cpuBasis(r.basis, r.note || ''), { html: r.status === 'none' ? '<span class="u-mut">No limit</span>' : boardBadge(r.status, word[r.status]) }])) +
-    (misses.length ? '<h4>Why it misses</h4><ul class="cpu-why">' + misses.map(r => '<li><b>' + r.name + '</b> ' + esc(r.valueText + ' vs ' + r.limitText + '. ' + r.why + '.') + ' <span class="u-mut">' + esc(r.fix) + '.</span></li>').join('') + '</ul>' : '') +
+    (misses.length ? '<h4>Why it misses</h4><ul class="cpu-why">' + misses.map(r => '<li><b>' + r.name + '</b> ' + esc(r.valueText + ' vs ' + r.limitText + '. ' + r.why + '.') + ' <span class="u-mut">' + esc(r.fix) + '.</span></li>').join('') + '</ul>' +
+      (gpuTask !== 'search' && count('fail') ? '<p><button type="button" data-find>Find a design that meets them →</button></p>' : '') : '') +
     (set.length < rows.length ? '<p class="u-mut cpu-limit-note">An empty limit is not checked. Throughput is judged on the kernel in the core bar; the Review tab lists what is still open.</p>' : '') + '</section>';
 }
 function gpuBindLimits(root, s) {
+  root.querySelector('[data-find]')?.addEventListener('click', () => gpuGo('search'));
   root.querySelectorAll('[data-limit]').forEach(input => input.onchange = () => {
     const v = input.value.trim() === '' ? null : input.valueAsNumber;
     if (v !== null && !(v > 0)) { input.setCustomValidity('Use a positive number, or leave it empty for no limit'); input.reportValidity(); return; }
@@ -259,8 +262,8 @@ function gpuDashboard(body, s, ev, m, rows) {
         ['Peak FP16' + (s.matrix ? ' + matrix' : ''), gpuRate(pk.fp16), cpuBasis('Estimate', s.matrix ? 'two per lane, plus 4 × 64 FMAs per CU' : 'two per lane')],
         ['DRAM bandwidth', gpuSig(pk.dram) + ' GB/s', cpuBasis('Estimate', s.channels + ' × ' + ev.mem.name + ' ' + ev.mem.unit + ', 85% usable')],
         ['Ridge point', gpuSig(pk.ridge32, 2) + ' FLOP/byte', cpuBasis('Estimate', 'FP32; kernels below it are DRAM bound')],
-        [k.name, gpuRate(ev.gflops) + ' · ' + gpuTime(ev.timeUs), cpuBasis('Estimate', gpuBoundText[ev.bound] + ' · ' + Math.round(ev.occ.occupancy * 100) + '% occupancy')],
-        ...(m.warps ? [[k.name + ' simulated', gpuRate(m.gflops), cpuBasis('Measured', m.warps + ' warps on one CU, ' + Math.round(m.utilization * 100) + '% of issue slots used')]] : []),
+        [k.name, gpuRate(ev.gflops), cpuBasis('Estimate', gpuBoundText[ev.bound] + ' · ' + Math.round(ev.occ.occupancy * 100) + '% occupancy')],
+        ...(m.warps ? [[k.name + ' simulated', gpuRate(m.gflops) + ' · ' + gpuTime(ev.timeUs), cpuBasis('Measured', m.warps + ' warps on one CU, ' + Math.round(m.utilization * 100) + '% of issue slots used')]] : []),
         ['Die area', gpuSig(ev.areaMm2) + ' mm²', cpuBasis('Estimate', area.map(([n, a]) => n + ' ' + gpuSig(a, 2)).join(' · '))],
         ['Power on ' + k.name.split(' ')[0], gpuSig(ev.powerW) + ' W', cpuBasis('Estimate', 'logic ' + gpuSig(pw.logic, 2) + ' · clock ' + gpuSig(pw.clock, 2) + ' · SRAM ' + gpuSig(pw.rf + pw.smem + pw.l2, 2) + ' · DRAM ' + gpuSig(pw.dram, 2) + ' W · leakage ' + (pw.leak < 0.01 ? gpuSig(pw.leak * 1000, 2) + ' mW' : gpuSig(pw.leak, 2) + ' W'))],
         ['Efficiency', gpuSig(ev.gflopsPerW) + ' GFLOP/s per W', cpuBasis('Estimate', gpuSig(ev.energyMj) + ' mJ per call')]
@@ -270,7 +273,7 @@ function gpuDashboard(body, s, ev, m, rows) {
 }
 function gpuKernelsPage(body, s) {
   const rows = Object.entries(gpuKernels).map(([key, k]) => {
-    const t = { ...s, kernel: key }, ev = gpuEvaluate(t), m = ev.occ.blocks ? gpuMeasure(t) : null;
+    const t = { ...s, kernel: key }, ev = gpuResult(t), m = ev.occ.blocks ? gpuMeasure(t) : null;
     return [{ html: (key === s.kernel ? '<b>' + esc(k.name) + '</b>' : esc(k.name)) + '<br><small class="u-mut">' + esc(k.note) + '</small>' }, (k.matrix && s.matrix ? 'FP16 matrix' : 'FP' + k.fp),
       gpuSig(ev.traffic.ai, 2), Math.round(ev.traffic.hit * 100) + '%', ev.occ.blocks ? Math.round(ev.occ.occupancy * 100) + '% · ' + ev.occ.limiter : 'none',
       gpuBoundText[ev.bound], gpuRate(ev.gflops), m ? gpuRate(m.gflops) : '-', ev.occ.blocks ? Math.round((m ? m.gflops : ev.gflops) / ev.usable * 100) + '%' : '-',
@@ -279,7 +282,7 @@ function gpuKernelsPage(body, s) {
   });
   body.innerHTML = '<section class="ic-box"><h3>Kernels on this GPU</h3><p>Each kernel at its default launch, or the one you set on Occupancy. The kernel in use sets the throughput limit, occupancy and warp scheduler.</p>' +
     icTable(['Kernel', 'Precision', 'FLOP / byte', 'L2 hit', 'Occupancy', 'Bound', 'Estimate', 'Measured', 'Of peak', 'Time per call', 'Energy per call', ''], rows) +
-    '<p class="sch-limit-note">FLOP per byte counts DRAM bytes after the L2. Measured is the warp scheduler on one CU scaled to all CUs; the other columns are estimates.</p></section>';
+    '<p class="sch-limit-note">FLOP per byte counts DRAM bytes after the L2. Measured is the warp scheduler on one CU scaled to all CUs, and time and energy per call are at that throughput. The other columns are estimates.</p></section>';
   body.querySelectorAll('[data-kernel]').forEach(b => b.onclick = () => { s.kernel = b.dataset.kernel; gpuSaveState(); renderGpu(); });
 }
 function gpuOccupancyPage(body, s, ev) {
@@ -366,6 +369,69 @@ function gpuMemoryPage(body, s, ev) {
       ]) + '</section>';
 }
 
+// ---------- Design search ----------
+// What the search may change, in the groups a designer decides together.
+const gpuVaryGroups = {
+  size: ['Compute units and lanes', ['cus', 'lanes']], clock: ['Clock and FMA stages', ['targetMhz', 'fmaDepth']], channels: ['Memory channels', ['channels']],
+  mem: ['Memory type', ['mem']], l2: ['L2 size', ['l2Kb']], cu: ['Warps, registers and shared memory', ['maxWarps', 'regKb', 'smemKb']], matrix: ['Matrix units', ['matrix']]
+};
+let gpuVary = new Set(['size', 'clock', 'channels', 'l2', 'cu', 'matrix']);
+let gpuFound = null, gpuFinding = null;   // the last search's result, and the one running
+// Matrix units are only offered for the kernels that use them.
+const gpuVaryShown = () => Object.keys(gpuVaryGroups).filter(g => g !== 'matrix' || gpuKernels[gpuState.kernel].matrix);
+const gpuVaryFields = () => gpuVaryShown().filter(g => gpuVary.has(g)).flatMap(g => gpuVaryGroups[g][1]);
+// A result stands for as long as the question is the same: the limits, the kernel and everything the search held.
+const gpuSearchKey = s => { const free = gpuVaryFields(); return JSON.stringify([s.node, s.kernel, gpuLaunchOf(s), s.policy, s.limits, free, gpuSearchFields.filter(f => !free.includes(f)).map(f => s[f])]); };
+const gpuFieldsOf = s => Object.fromEntries(gpuSearchFields.map(f => [f, s[f]]));
+function gpuFind(s) {
+  const run = gpuFinding = { key: gpuSearchKey(s), before: gpuFieldsOf(s), tried: 0 }, steps = gpuSearchRun(structuredClone(s), gpuVaryFields());
+  const slice = () => {
+    if (gpuFinding !== run) return;
+    const until = performance.now() + 30;
+    let x; do x = steps.next(); while (!x.done && performance.now() < until);
+    if (!x.done) { run.tried = x.value; const p = ui('gpuFindStatus'); if (p) p.textContent = gpuFindText(run); setTimeout(slice); return; }
+    gpuFinding = null; gpuFound = { ...x.value, key: run.key, before: run.before };
+    if (state.tab === 'gpu' && gpuTask === 'search') renderGpu();
+  };
+  renderGpu(); setTimeout(slice);
+}
+const gpuFindText = run => 'Searching: ' + gpuInt(run.tried) + ' designs tried';
+function gpuSearchPage(body, s, rows) {
+  const goals = gpuGoalsFor(s.limits), why = !goals.length ? 'Set a throughput, power or area limit above to search for.' : !gpuVaryFields().length ? 'Choose at least one thing the search may change.' : '';
+  const f = gpuFound, stale = f && f.key !== gpuSearchKey(s), same = d => gpuSearchFields.every(k => d[k] === s[k]);
+  const kb = n => n >= 1024 ? icFmt(n / 1024) + ' MB' : icFmt(n) + ' KB';
+  const row = (name, d, r, i) => {
+    const out = [r.gflops < (s.limits.gflops ?? 0), r.powerW > (s.limits.powerW ?? Infinity), r.areaMm2 > (s.limits.areaMm2 ?? Infinity)];
+    const val = (text, bad) => bad ? { html: '<span class="gpu-miss">' + esc(text) + ' · misses</span>' } : text;
+    return [{ html: '<b>' + esc(name) + '</b>' }, { html: d.cus + ' CUs × ' + d.lanes + ' lanes<br><small class="u-mut">' + d.fmaDepth + ' FMA stages' + (d.matrix ? ', matrix units' : '') + '</small>' },
+      val(d.targetMhz + ' MHz', d.targetMhz > r.fmaxMhz), { html: d.channels + ' × ' + gpuMems[d.mem].name + '<br><small class="u-mut">L2 ' + kb(d.l2Kb) + '</small>' },
+      { html: d.maxWarps + ' warps<br><small class="u-mut">' + d.regKb + ' KB registers, ' + d.smemKb + ' KB shared</small>' },
+      val(gpuRate(r.gflops), out[0]), val(gpuSig(r.powerW) + ' W', out[1]), val(gpuSig(r.areaMm2) + ' mm²', out[2]), gpuSig(r.gflopsPerW),
+      { html: same(d) ? '<span class="u-mut">In use</span>' : '<button type="button" data-use="' + i + '" aria-label="Use: ' + esc(name) + '">Use</button>' }];
+  };
+  const list = [];
+  if (f && !stale) {
+    const b = { ...s, ...f.before }, ev = gpuResult(b), g = gpuMeasure(b).gflops;
+    list.push(['Before the search', f.before, { ...ev, gflops: g }]);
+    f.designs.forEach(d => list.push([d.goals.map((x, i) => i ? gpuSearchGoals[x].name.toLowerCase() : gpuSearchGoals[x].name).join(', '), gpuFieldsOf(d.state), d.result]));
+    if (f.closest) list.push(['Closest design', gpuFieldsOf(f.closest.state), f.closest.result]);
+  }
+  body.innerHTML = gpuLimitsHtml(s, rows) + '<section class="ic-box" id="gpuSearch"><div class="ic-title"><h3>Design search</h3>' +
+      (gpuFinding ? '<button type="button" id="gpuFind">Stop</button>' : '<button type="button" id="gpuFind" class="primary"' + (why ? ' disabled' : '') + '>Find designs</button>') + '</div>' +
+    '<p>Looks for GPUs that meet the limits on ' + esc(gpuKernels[s.kernel].name) + '. The process, kernel, launch and scheduler stay as they are.</p>' +
+    '<fieldset class="gpu-vary"' + (gpuFinding ? ' disabled' : '') + '><legend>May change</legend>' + gpuVaryShown().map(k =>
+      '<label class="cpu-check"><input type="checkbox" id="gpuVary-' + k + '" data-vary="' + k + '"' + (gpuVary.has(k) ? ' checked' : '') + '>' + gpuVaryGroups[k][0] + '</label>').join('') + '</fieldset>' +
+    '<p role="status" id="gpuFindStatus">' + esc(gpuFinding ? gpuFindText(gpuFinding) : why || (stale ? 'The limits or the fixed settings changed since the last search. Search again.' :
+      !f ? '' : (f.closest ? 'No design found meets every limit. The closest one is below: relax a limit it misses, or let more change.' : 'Found designs that meet every limit.') +
+        ' Tried ' + gpuInt(f.tried) + ' designs and simulated ' + gpuInt(f.simulated) + '.')) + '</p>' +
+    (list.length && !gpuFinding ? icTable(['Design', 'Compute', 'Clock', 'Memory', 'Per CU', 'Throughput', 'Power', 'Area', 'GFLOP/s per W', ''], list.map((x, i) => row(...x, i))) +
+      '<p class="sch-limit-note">Throughput is the warp scheduler simulation; power and area are estimates, and the clock keeps 5% below its fmax. The search is not exhaustive, so a slightly better design may exist.</p>' : '') + '</section>';
+  gpuBindLimits(body, s);
+  ui('gpuFind').onclick = () => { if (gpuFinding) { gpuFinding = null; renderGpu(); } else gpuFind(s); };
+  body.querySelectorAll('[data-vary]').forEach(c => c.onchange = () => { if (c.checked) gpuVary.add(c.dataset.vary); else gpuVary.delete(c.dataset.vary); renderGpu(); });
+  body.querySelectorAll('[data-use]').forEach(b => b.onclick = () => { Object.assign(s, list[+b.dataset.use][1]); gpuSaveState(); renderGpu(); });
+}
+
 // ---------- Review ----------
 function gpuReviewKey(s) { const { meta, review, ...design } = gpuValidateState(s); return icHash(design); }
 function gpuGates(s, rows = gpuLimitRows(s)) {
@@ -431,7 +497,7 @@ function renderGpu() {
   const was = v.contains(document.activeElement) ? document.activeElement : null;
   const refocus = was?.id ? '#' + CSS.escape(was.id) : was?.dataset.gputask ? '[data-gputask="' + was.dataset.gputask + '"]' : '';
   if (refocus) queueMicrotask(() => v.querySelector(refocus)?.focus({ preventScroll: true }));
-  const ev = gpuEvaluate(s), m = gpuMeasure(s), rows = gpuLimitRows(s, ev, m), open = gpuGates(s, rows).filter(i => i.state === 'open').length;
+  const ev = gpuResult(s), m = gpuMeasure(s), rows = gpuLimitRows(s, ev, m), open = gpuGates(s, rows).filter(i => i.state === 'open').length;
   v.innerHTML = '<div class="ic-title"><h2>GPU Workbench</h2>' + Object.entries({ tiny: 'Teaching GPU', edge: 'Edge GPU', mobile: 'Mobile GPU', server: 'Server GPU' })
       .map(([k, t]) => '<button type="button" data-gpu-preset="' + k + '">' + t + '</button>').join('') + '</div>' +
     '<nav class="ic-tabs" aria-label="GPU design views">' + Object.entries(gpuTasks).map(([k, t]) => '<button data-gputask="' + k + '" aria-pressed="' + (gpuTask === k) + '"' +
@@ -446,6 +512,7 @@ function renderGpu() {
   gpuBindConfig(s);
   const body = ui('gpuBody');
   if (gpuTask === 'dashboard') gpuDashboard(body, s, ev, m, rows);
+  else if (gpuTask === 'search') gpuSearchPage(body, s, rows);
   else if (gpuTask === 'kernels') gpuKernelsPage(body, s);
   else if (gpuTask === 'occupancy') gpuOccupancyPage(body, s, ev);
   else if (gpuTask === 'warps') gpuWarpsPage(body, s, ev);
