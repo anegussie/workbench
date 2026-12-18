@@ -3,7 +3,7 @@
 Date: 2026-12-16. Branch: `schematic-first-workspaces` at `6e17796`, pushed to GitHub, not yet merged.
 
 **Update, 2026-12-18:**
-- **Step 1:** pull request 3 is open and its checks pass. Two branches build on it: `faster-ota-optimizer`, then `ask-when-ambiguous`. Merge them in that order, with normal merge commits.
+- **Step 1:** done. The branch was merged into `main` in pull request 3, and the checks on `main` pass.
 - **Step 3:** partly done. The SKY130 input pair is drawn, checked with Magic and Netgen, and simulated after extraction. The rest of the amplifier is not laid out.
 - The notes below are as written on 2026-12-16.
 
