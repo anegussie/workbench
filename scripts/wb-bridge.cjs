@@ -9,10 +9,10 @@ const http = require('http');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFileSync, spawnSync } = require('child_process');
+const { execFileSync, spawn, spawnSync } = require('child_process');
 const { runPvtSignoffAgent } = require('./ic-signoff-agent.cjs');
 const { codesignSystem } = require('./sys-agent.cjs');
-const { runFlow, runDse, runFormal, runFormalAsync, parseFsm, pdnProposal, discoverLibraries } = require('./eda-flow.cjs');
+const { runFlow, runDse, runFormal, runFormalAsync, parseFsm, pdnProposal, discoverLibraries, findCellLibrary } = require('./eda-flow.cjs');
 const { runLayoutFlow, findLayoutTools } = require('./layout-flow.cjs');
 const { loadIcRuntime } = require('./ic-cli.cjs');
 // Full simulation traces and VCD captures are kept server-side, paged by the
@@ -155,9 +155,11 @@ function createBridgeServer(opts = {}) {
   const iverilogBin = findBin('iverilog', opts.iverilog), vvpBin = findBin('vvp', opts.vvp), verilatorBin = findBin('verilator', opts.verilator);
   const yosysBin = findBin('yosys', opts.yosys), staBin = findBin('sta', opts.sta);
   const libraries = discoverLibraries(typeof opts.liberty === 'string' ? opts.liberty.split(',') : [], opts.pdkRoots);
+  // The foundry cells the CPU synthesis (/cpu-synth) maps to, found once like the tools above.
+  const cpuCells = opts.cpuCells || { sky130: !!findCellLibrary('sky130'), gf180: !!findCellLibrary('gf180') };
   // Layout sign-off tools; tests pass their own. The IC runtime loads on the first layout run.
   const layoutTools = opts.layoutTools || findLayoutTools({ magic: opts.magic, netgen: opts.netgen, ngspice: ngspiceBin || undefined, pdkRoot: opts.pdkRoot });
-  let icRuntime = null;
+  let icRuntime = null, cpuSynthBusy = false;
   const store = opts.storeDir || process.env.WB_STORE_DIR ? createStore(opts.storeDir || process.env.WB_STORE_DIR) : defaultStore;
 
   const shaOf = text => require('node:crypto').createHash('sha256').update(text).digest('hex');
@@ -230,7 +232,7 @@ function createBridgeServer(opts = {}) {
       fs.rmSync(dir, {recursive: true, force: true});
     }
   }
-  const jobs = new Map(); let jobSeq = 0;
+  const jobs = new Map(); let jobSeq = 0, assistantBusy = false;
   let lastPowerBasis = null;
   const server = http.createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -246,7 +248,7 @@ function createBridgeServer(opts = {}) {
     try {
       if (req.method === 'GET' && req.url === '/health') {
         return send(200, { ok: true, service: 'wb-bridge', ngspice: !!ngspiceBin, iverilog: !!(iverilogBin && vvpBin), verilator: !!verilatorBin,
-          yosys: !!yosysBin, sta: !!staBin, formal: !!yosysBin, magic: !!layoutTools.magic, netgen: !!layoutTools.netgen, layoutPdk: !!layoutTools.pdkRoot, jobs: jobs.size, lastPowerBasis, store: store.counts(), storeDir: store.dir,
+          yosys: !!yosysBin, sta: !!staBin, formal: !!yosysBin, cpuCells, magic: !!layoutTools.magic, netgen: !!layoutTools.netgen, layoutPdk: !!layoutTools.pdkRoot, jobs: jobs.size, lastPowerBasis, store: store.counts(), storeDir: store.dir,
           libraries: libraries.map(({ id, name, demo }) => ({ id, name, demo: !!demo })) });
       }
       if (req.method === 'GET' && req.url.startsWith('/trace')) {
@@ -463,6 +465,48 @@ function createBridgeServer(opts = {}) {
         const body = await readJson(req);
         const keepN = Math.max(0, Math.floor(Number(body.keep) || 0));
         return send(200, {ok: true, counts: store.pruneAll(keepN)});
+      }
+      // The generated CPU core on the foundry cells at its target clock, as the synthesize_cpu tool runs it. One at a
+      // time: an RV32IM core with a one-cycle multiplier takes up to 20 minutes and the bridge keeps serving meanwhile.
+      // The Assistant panel. It drives the user's own model, so unlike the calculators it answers only this computer's
+      // pages (a file has the origin "null") and talks only to a model server on this computer.
+      if (req.method === 'POST' && (req.url === '/assistant' || req.url === '/assistant-model')) {
+        const from = req.headers.origin;
+        if (from && from !== 'null' && !/^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(from)) return send(403, { error: 'The assistant answers only pages opened on this computer.' });
+        const body = await readJson(req);
+        let host = '';
+        try { const u = new URL(body.url); if (/^https?:$/.test(u.protocol)) host = u.hostname; } catch {}
+        if (!['localhost', '127.0.0.1', '[::1]'].includes(host)) return send(400, { error: 'Use a model server on this computer, such as http://127.0.0.1:1235/v1/chat/completions.' });
+        if (req.url === '/assistant-model') {
+          try { return send(200, { model: await require('./local-agent.cjs').detectModel(body.url) }); }
+          catch (e) { return send(200, { error: e.cause?.code === 'ECONNREFUSED' ? 'No model server is running at that address.' : e.message }); }
+        }
+        if (typeof body.prompt !== 'string' || !body.prompt.trim()) return send(400, { error: 'Ask a question first.' });
+        if (assistantBusy) return send(409, { error: 'The assistant is still answering another question.' });
+        assistantBusy = true;
+        res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store' });
+        res.flushHeaders();   // the page learns at once that the question was accepted
+        const child = spawn(process.execPath, [path.join(__dirname, 'assistant.cjs')], { stdio: ['pipe', 'pipe', 'ignore'] });
+        const stop = () => child.kill();
+        res.on('close', stop);
+        child.stdin.on('error', () => {});
+        child.stdout.pipe(res);
+        child.on('error', () => { assistantBusy = false; res.end(); });
+        child.on('close', () => { assistantBusy = false; res.off('close', stop); });
+        return child.stdin.end(JSON.stringify(body));
+      }
+      if (req.method === 'POST' && req.url === '/cpu-synth') {
+        const body = await readJson(req);
+        if (!body.state || typeof body.state !== 'object') return send(400, { error: 'Missing CPU design state' });
+        if (cpuSynthBusy) return send(409, { error: 'A CPU synthesis is already running. Wait for it to finish.' });
+        cpuSynthBusy = true;
+        try {
+          const { synthesizeCpuAsync } = require('./cpu-tools.cjs'), { withEvidence } = require('./evidence.cjs');
+          const keys = ['node', 'isa', 'stages', 'forwarding', 'bpred', 'targetMhz', 'adder', 'shifter', 'multiplier'];
+          const args = Object.fromEntries(keys.filter(k => body.state[k] !== undefined).map(k => [k, body.state[k]]));
+          return send(200, withEvidence('synthesize_cpu', args, await synthesizeCpuAsync(args)));
+        } catch (e) { return send(400, { error: e.message }); }
+        finally { cpuSynthBusy = false; }
       }
       if (req.method === 'POST' && req.url === '/layout-run') {
         const body = await readJson(req);

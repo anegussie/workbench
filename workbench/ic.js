@@ -48,6 +48,31 @@ function icOtaBodeAt(s,freqs,ev=icEvaluateOta(s)){
     return [f,20*Math.log10(Math.max(1e-6,ev.av0*mag/Math.hypot(1,k))),ph-Math.atan(k)*180/Math.PI];
   });
 }
+// The estimated Bode plot drawn at the pixel width it is shown at, so its 12 px labels stay 12 px. Decades from
+// 100 Hz to 1 GHz, gain on the left, phase on the right, and the unity-gain crossover with its phase margin.
+function icBodeSvg(s,width){
+  const ev=icEvaluateOta(s), W=Math.max(320,Math.round(width||640)), H=260, L=50, R=W-50, T=14, B=H-44, f0=100, f1=1e9;
+  const x=f=>L+(R-L)*Math.log10(f/f0)/Math.log10(f1/f0), top=Math.max(100,Math.ceil(ev.gainDb/20)*20), bot=-40;
+  const yd=db=>T+(B-T)*(top-Math.max(bot,Math.min(top,db)))/(top-bot), yp=ph=>T+(B-T)*(-Math.max(-180,Math.min(0,ph)))/180;
+  const n=Math.min(400,Math.round((R-L)/2)), pts=icOtaBodeAt(s,Array.from({length:n+1},(_,i)=>f0*(f1/f0)**(i/n)),ev);
+  const path=k=>pts.map(([f,...v],i)=>(i?'L':'M')+x(f).toFixed(1)+' '+(k?yp(v[1]):yd(v[0])).toFixed(1)).join('');
+  const txt=(X,Y,t,c='var(--muted)',a='middle')=>'<text x="'+X+'" y="'+Y+'" fill="'+c+'" text-anchor="'+a+'">'+t+'</text>';
+  let g='';
+  ['100','1k','10k','100k','1M','10M','100M','1G'].forEach((t,i)=>{ const X=x(100*10**i).toFixed(1);
+    g+='<line x1="'+X+'" y1="'+T+'" x2="'+X+'" y2="'+B+'" stroke="var(--border)"/>'+txt(X,B+16,t); });
+  for(let d=bot;d<=top;d+=20) g+='<line x1="'+L+'" y1="'+yd(d)+'" x2="'+R+'" y2="'+yd(d)+'" stroke="var(--border)"'+(d===0?' stroke-dasharray="4 3" stroke-width="1.5"':'')+'/>'+txt(L-6,yd(d)+4,d,'var(--cyan)','end');
+  for(const p of [0,-45,-90,-135,-180]) g+=txt(R+6,yp(p)+4,p+'°','var(--orange)','start');
+  const fu=ev.gbwMhz*1e6, X=x(fu), Y=yp(ev.pmDeg-180), inside=fu>=f0&&fu<=f1;
+  const mark=inside?'<line x1="'+X+'" y1="'+T+'" x2="'+X+'" y2="'+B+'" stroke="var(--text)" stroke-dasharray="2 3" opacity=".7"/>'+
+    '<line x1="'+X+'" y1="'+yp(-180)+'" x2="'+X+'" y2="'+Y+'" stroke="var(--orange)" stroke-width="3" opacity=".55"/>'+
+    '<circle cx="'+X+'" cy="'+yd(0)+'" r="4" fill="var(--cyan)"/><circle cx="'+X+'" cy="'+Y+'" r="4" fill="var(--orange)"/>'+
+    txt(X+(X>R-150?-8:8),T+12,'PM '+icFmt(ev.pmDeg)+'° at '+icFmt(ev.gbwMhz)+' MHz','var(--text)',X>R-150?'end':'start'):'';
+  return '<p class="ic-bode-key"><span class="ic-key-mag">|A(f)| dB</span> <span class="ic-key-ph">Phase</span> · <i>estimate at TT, '+icFmt(s.values.vdd)+' V, '+icFmt(s.values.temp)+' °C</i> · <i>DC gain '+icFmt(ev.gainDb)+' dB</i></p>'+
+    '<svg viewBox="0 0 '+W+' '+H+'" width="'+W+'" height="'+H+'" font-size="12" role="img" aria-label="OTA Bode plot: gain and phase from 100 Hz to 1 GHz, phase margin '+icFmt(ev.pmDeg)+' degrees at '+icFmt(ev.gbwMhz)+' MHz" style="display:block;max-width:100%">'+
+    '<rect x="'+L+'" y="'+T+'" width="'+(R-L)+'" height="'+(B-T)+'" fill="var(--bg)"/>'+g+
+    '<path d="'+path(0)+'" fill="none" stroke="var(--cyan)" stroke-width="2.2"/><path d="'+path(1)+'" fill="none" stroke="var(--orange)" stroke-width="1.8" stroke-dasharray="5 3"/>'+mark+
+    '<rect x="'+L+'" y="'+T+'" width="'+(R-L)+'" height="'+(B-T)+'" fill="none" stroke="var(--border)"/>'+txt((L+R)/2,H-6,'Frequency (Hz)')+'</svg>';
+}
 function icOtaMargins(s, cases){
   return icSpecs(s).map(([label,key,target,unit,direction=1])=>{
     const worst=cases.reduce((a,b)=>direction*b.r[key]<direction*a.r[key]?b:a);
@@ -91,6 +116,7 @@ function icLimitingPart(s,check){
 }
 // A spec picked through a Fix control, kept so the schematic and the designer explain the same one.
 let icSpecPick='';
+let icStripOpen=false;
 // The part the engineer last selected, shared by every stage that draws the circuit.
 let icSelDev='';
 function icFocusCheck(checks,chosen){
@@ -399,7 +425,9 @@ function icParetoOta(s){
 }
 function icMarginPanel(box,s,rep){
   const tr=icCurrentResults(s)?.stb||icCurrentResults(s)?.trace, hasSim=!!(tr&&tr.log&&tr.head.includes('gain_db')), fixes=icFixAdvisor(s,rep);
-  const head=['Spec','Target','Nominal','Worst','Margin','Limiting case','Pinned worst',...(hasSim?['Simulation · '+tr.stage]:[])];
+  // Pinned worst is only a column when a baseline is pinned.
+  const keep=(_,i)=>i!==6||!!icPinned;
+  const head=['Spec','Target','Nominal','Worst','Margin','Limiting case','Pinned worst',...(hasSim?['Simulation · '+tr.stage]:[])].filter(keep);
   const base=icOtaMargins(s,rep.otaCorners);
   const current=icMarginRows(s,rep);
   const undo=icCandidateUndo.get(s);
@@ -417,17 +445,16 @@ function icMarginPanel(box,s,rep){
     '<span>Worst '+esc(row[3])+' · '+esc(row[1])+' target</span><span>Margin '+esc(row[4])+' · '+esc(row[5])+'</span></div>').join('');
   box.insertAdjacentHTML('afterbegin','<section class="ic-box" style="margin-bottom:12px"><div class="ic-title"><h3>OTA margins · '+rep.otaCorners.length+' estimated cases'+(s.corners.ageVth||s.corners.ageMu?' (incl. aging)':'')+'</h3><div class="ic-actions"><button id="icCopyBrief">Copy AI brief</button><button id="icReview">Simulation results →</button></div></div>'+
     '<div class="ic-margin-cards">'+cards+'</div><details class="ic-margin-details" '+(innerWidth>680?'open':'')+'><summary>OTA results and baseline</summary>'+
-    icTable(head.concat('Status'),current.map((row,i)=>row.concat(badges[i])))+(icPinned?'<p>Pinned revision '+esc(icPinned.meta.rev)+' uses its saved operating conditions.</p>':'')+'</details>'+
+    // The one table of OTA results: each row opens the page that fixes it.
+    '<div class="scroll-x"><table class="pb-table ic-spec-table"><thead><tr>'+head.concat('Status','Fix').map((h,i)=>'<th'+(i>=2&&i<=4?' class="num"':'')+'>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+
+    current.map((row,i)=>'<tr class="pb-click" data-ic-jump="'+statuses[i].task+'" tabindex="0">'+row.filter(keep).map((x,j)=>'<td'+(j>=2&&j<=4?' class="num"':j===5?' class="u-mut ic-nowrap"':j===1?' class="ic-nowrap"':'')+'>'+
+        (j===0?'<b>'+esc(x)+'</b>':j===4?schMargin({margin:base[i].margin,unit:base[i].unit}):esc(x))+'</td>').join('')+
+      '<td>'+schBadge(statuses[i])+'</td><td class="u-mut">'+esc(statuses[i].hint)+' →</td></tr>').join('')+'</tbody></table></div>'+(icPinned?'<p>Pinned revision '+esc(icPinned.meta.rev)+' uses its saved operating conditions.</p>':'')+'</details>'+
     (canUndo?'<button id="icUndoCandidate">Undo applied candidate</button>':'')+fixHtml+
-    '<details style="margin-top:10px"><summary>AI Spec-to-Design &amp; Optional Local LLM Copilot</summary>'+
+    '<details style="margin-top:10px"><summary>Design from a written spec or ask the assistant</summary>'+
     '<div style="margin-top:8px"><label>Natural-language design specification (runs offline)<input id="icNlSpec" aria-label="Natural-language design specification" type="text" placeholder="e.g. SKY130 Miller OTA 65 dB 40 MHz 60 deg 3 pF 350 uW -40 to 125 C" style="width:100%"></label>'+
     '<div class="ic-actions" style="margin-top:6px"><button id="icNlApply">Parse &amp; optimize</button><span id="icNlStatus" role="status"></span></div>'+
-    '<div class="ic-fields" style="margin-top:8px"><label>Local LLM endpoint (opt-in)<input id="icLlmUrl" aria-label="Local LLM endpoint" type="url" value="http://127.0.0.1:1235/v1/chat/completions" placeholder="http://127.0.0.1:1235/v1/chat/completions"></label>'+
-    '<label>Model<input id="icLlmModel" aria-label="Local LLM model" type="text" value="qwen4-35b-a3b-gsq-iq2-s-splash"></label>'+
-    '<label>Reasoning<select id="icLlmEff" aria-label="Reasoning effort"><option value="low">low</option><option value="high">high</option><option value="xhigh">xhigh</option></select></label>'+
-    '<label>API key (optional, memory only)<input id="icLlmKey" aria-label="Local LLM API key" type="password" placeholder="optional"></label></div>'+
-    '<div class="ic-actions" style="margin-top:6px"><button id="icLlmDetect">Detect local AI</button><input id="icLlmQ" aria-label="Question for local LLM" type="text" placeholder="Ask about PVT failures, compensation, or SPICE triage..." style="flex:1;min-width:220px"><button id="icLlmAsk">Ask local LLM</button></div>'+
-    '<pre id="icLlmReply" style="white-space:pre-wrap;max-height:220px;overflow:auto;margin-top:6px">Offline until you click Ask local LLM.</pre><div id="icLlmProp"></div></div></details>'+
+    '<div class="ic-actions" style="margin-top:8px"><button type="button" id="icAskAssistant">Ask the assistant about this OTA</button></div></div></details>'+
     '<p>Positive margins meet target. OTA uses '+(s.deviceModel==='lut'?'imported gm/ID surrogate':s.deviceModel==='ekv'?'EKV':'square-law')+' estimates'+(s.ota.parasitics?' with layout parasitics':'')+'. Verify with foundry models before layout.</p></section>');
   ui('icReview').onclick=()=>icGoto('results');
   ui('icCopyBrief').onclick=()=>{navigator.clipboard?.writeText(icAiBrief(s));ui('icCopyBrief').textContent='Copied';setTimeout(()=>{if(ui('icCopyBrief'))ui('icCopyBrief').textContent='Copy AI brief';},1200);};
@@ -457,45 +484,7 @@ function icMarginPanel(box,s,rep){
       ui('icNlStatus').innerHTML=(unread.length?'<strong>Not understood, so not checked: '+esc(unread.join(' · '))+'.</strong> ':'')+'Applied: '+esc(applied.join(' · '));
     }catch(err){ui('icNlStatus').textContent=err.message;}
   };
-  const showProposal=reply=>{
-    const m=reply.match(/```json\s*([\s\S]*?)```/i);
-    if(!m||!ui('icLlmProp')) return;
-    try{
-      const raw=JSON.parse(m[1]), cand=icValidate({...structuredClone(s),ota:{...s.ota,...(raw.ota||raw)}});
-      ui('icLlmProp').innerHTML='<h4>Validated AI Proposal (45-corner preview)</h4>'+
-        icTable(['Spec','Target','Nominal','Worst','Margin','Limiting case'],icMarginRows(cand,icCheckAll(cand)).map(r=>r.slice(0,6)))+
-        '<button id="icLlmApply">Pin current &amp; apply AI proposal</button>';
-      ui('icLlmApply').onclick=()=>{icPinned=structuredClone(s);s.ota=cand.ota;icSaveStorage();renderIcDashboard(box,s);};
-    }catch{ui('icLlmProp').textContent='JSON block in reply did not pass IC validation and was blocked.';}
-  };
-  ui('icLlmDetect').onclick=async()=>{
-    ui('icLlmReply').textContent='Probing local AI servers (127.0.0.1:1235, 11434)...';
-    for(const [probe,chat] of [['http://127.0.0.1:1235/v1/models','http://127.0.0.1:1235/v1/chat/completions'],['http://127.0.0.1:11434/api/tags','http://127.0.0.1:11434/api/chat']]){
-      try{
-        const r=await fetch(probe); if(!r.ok) continue;
-        const d=await r.json(), id=d.data?.[0]?.id||d.models?.[0]?.name;
-        if(id){ ui('icLlmUrl').value=chat; ui('icLlmModel').value=id; ui('icLlmReply').textContent='Detected '+id+' at '+chat; return; }
-      }catch{}
-    }
-    ui('icLlmReply').textContent='No local AI server detected on ports 1235 or 11434.';
-  };
-  ui('icLlmAsk').onclick=async()=>{
-    const q=ui('icLlmQ').value.trim(), url=ui('icLlmUrl').value.trim(), model=ui('icLlmModel').value.trim(), key=ui('icLlmKey').value.trim(), eff=ui('icLlmEff')?.value||'low';
-    if(!q||!url){ui('icLlmReply').textContent='Enter a question and local LLM endpoint.';return;}
-    ui('icLlmReply').textContent='Querying '+url+' ...'; ui('icLlmProp').innerHTML='';
-    try{
-      const isOllama=/\/api\/chat/i.test(url), headers={'Content-Type':'application/json',...(key?{Authorization:'Bearer '+key}:{})};
-      const msgs=[{role:'system',content:'You are an IC design assistant. Use only the provided verified numbers. If proposing OTA sizing changes, include a ```json {"ota":{...}} ``` block.\n'+icAiBrief(s)},{role:'user',content:q}];
-      const res=await fetch(url,{method:'POST',headers,body:JSON.stringify(isOllama?{model,messages:msgs,stream:false}:{model,messages:msgs,reasoning_effort:eff})});
-      if(!res.ok) throw Error('HTTP '+res.status);
-      const data=await res.json();
-      const txt=data.message?.content||data.choices?.[0]?.message?.content||JSON.stringify(data,null,2);
-      ui('icLlmReply').textContent=txt; showProposal(txt);
-    }catch(err){ui('icLlmReply').textContent='Local LLM unavailable ('+err.message+'). Use Copy AI brief for external assistants.';}
-  };
-}
-function icTargetInputs(o){
-  return icNumber('ota','targetPm','Minimum PM','°',o.targetPm,1,179)+icNumber('ota','targetGain','Minimum gain','dB',o.targetGain,0,250)+icNumber('ota','targetPower','Power budget','µW',o.targetPower,0.01);
+  ui('icAskAssistant').onclick=()=>asstOpen(true);
 }
 function icTrialInputs(s){
   const c=s.corners;
@@ -516,6 +505,20 @@ function icBindTrials(box,s,rows){
   ui('icCsv').onclick=()=>downloadText('ota-pvt.csv',['process,VDD_V,temp_C,load_pF,gain_dB,GBW_MHz,PM_deg,power_uW,headroom_V,swing_V,input_range_V,meets_targets',
     ...rows.map(({cn,ota})=>[cn.name,cn.vdd,cn.temp,s.ota.cl,ota.gainDb,ota.gbwMhz,ota.pmDeg,ota.powerUw,ota.headMargin,ota.swingV,ota.cmV,
       icSpecs(s).every(([,k,t,,d=1])=>d*(ota[k]-t)>=0)].join(','))].join('\n'),'text/csv');
+}
+// The Monte Carlo phase margins as an HTML histogram: text at table size, an axis in degrees, and the limit marked
+// where it falls inside the samples or named when every sample is on one side of it.
+function icPmHistogram(mc,limit,trials){
+  const lo=mc.pmMin, hi=mc.pmMax>lo?mc.pmMax:lo+1, span=hi-lo, max=Math.max(1,...mc.bins), at=v=>(100*(v-lo)/span).toFixed(2)+'%';
+  const raw=span/6, p=10**Math.floor(Math.log10(raw)), m=raw/p, step=p*(m<=1?1:m<=2?2:m<=5?5:10);
+  const ticks=[]; for(let v=Math.ceil(lo/step)*step;v<=hi+1e-9;v+=step) ticks.push(+v.toPrecision(6));
+  const inside=limit>lo&&limit<hi;
+  const note=inside?'Dashed line: the '+limit+'° limit':mc.pmMax<limit?'Every sample is below the '+limit+'° limit':'Every sample clears the '+limit+'° limit';
+  return '<div class="ic-hist" role="img" aria-label="Phase margin of '+trials+' Monte Carlo samples from '+icFmt(lo)+' to '+icFmt(hi)+' degrees. '+note+'">'+
+    '<div class="ic-hist-bars">'+mc.bins.map((n,i)=>'<i style="height:'+(100*n/max).toFixed(1)+'%" title="'+icFmt(lo+span*i/16)+'° to '+icFmt(lo+span*(i+1)/16)+'°: '+n+' samples"></i>').join('')+
+      (inside?'<b style="left:'+at(limit)+'"></b>':'')+'</div>'+
+    '<div class="ic-hist-axis">'+ticks.map(v=>'<small style="left:'+at(v)+'">'+v+'°</small>').join('')+'</div>'+
+    '<p class="ic-hist-note">Phase margin across '+trials+' samples · '+note+(inside?'':' ('+(mc.pmMax<limit?'highest':'lowest')+' '+icFmt(mc.pmMax<limit?mc.pmMax:mc.pmMin)+'°)')+'</p></div>';
 }
 function icRunMonteCarlo(s){
   const c=s.corners, o=s.ota, specs=icSpecs(s), N=c.trials, p=s.values;
@@ -551,13 +554,13 @@ function icOptimize(s){
   // A candidate already worse than limit is dropped, and the corner that showed it is tried first on the next one.
   const evalCand=(ota,limit=Infinity)=>{
     const nom=icEvaluateOta({...s,ota}), worst=specs.map(()=>0), sum=a=>a.reduce((x,y)=>x+y,0);
-    const tail=[Math.max(0,nom.noiseUv/(o.targetNoise||100)-1),Math.max(0,nom.sigVos3Mv/(o.targetOffset||5)-1)];
+    const offset=Math.max(0,nom.sigVos3Mv/(o.targetOffset||5)-1);
     for(let i=0;i<cases.length;i++){
       const r=icEvaluateOta({...cases[i],ota});
       specs.forEach(([,k,t,,d=1],n)=>{ worst[n]=Math.max(worst[n],d*(t-r[k])/Math.max(.1,t)); });
-      if(sum(worst)+sum(tail)>limit){ cases.unshift(...cases.splice(i,1)); return null; }
+      if(sum(worst)+offset>limit){ cases.unshift(...cases.splice(i,1)); return null; }
     }
-    worst.push(...tail);
+    worst.push(Math.max(0,nom.noiseUv/(o.targetNoise||100)-1),offset); // noise takes longest, so it comes last
     return {ota,gap:Math.max(...worst),miss:sum(worst),power:nom.powerUw};
   };
   const better=(a,b)=>a&&(!b||a.miss<b.miss||(a.miss===b.miss&&a.power<b.power));
@@ -603,7 +606,6 @@ function icOptimize(s){
 }
 function icOptimizer(box,s){
   box.insertAdjacentHTML('beforeend','<section class="ic-box"><div class="ic-title"><h3>Corner optimization &amp; Pareto frontier</h3><div class="ic-actions"><button id="icOptimize">Search sizing grid</button><button id="icPareto">Pareto front (Power vs GBW)</button></div></div><p>Minimize worst-case miss across 45 cases, or explore the multi-objective Power vs. GBW Pareto frontier.</p><div id="icCandidate" role="status"></div></section>');
-  ui('icOtaAuto').disabled=s.ota.topo==='folded';
   ui('icOptimize').onclick=()=>{
     const {ota,gap}=icOptimize(s), target={...s,ota};
     ui('icCandidate').innerHTML='<p>'+(gap?'Closest candidate misses a target by '+icFmt(100*gap)+'%.':'All estimated targets met.')+'</p>'+
@@ -776,13 +778,21 @@ function icOpCommands(deck){
   return ['echo OP_BEGIN','let power_uw = -v(vdd)*i(vdd)*1e6','print power_uw',
     ...names.map(d=>'print @'+d+'[id] @'+d+'[gm] @'+d+'[gds] @'+d+'[vdsat] @'+d+'[vds]'),'echo OP_END'];
 }
+// ngspice prints "Reference value : 9.00000e-01" progress during a sweep, rewritten with carriage returns and with
+// no newline, so the next result can land on the same line ("...e-01cm_mid = 6.9e-02"). How often it prints depends
+// on timing, so without this a result is lost only now and then. Every reader of ngspice output goes through here.
+function icSpiceLog(text){
+  return String(text).replace(/Reference value\s*:\s*[-+]?[\d.]+(?:e[-+]?\d+)?\s*/gi,'\n').replace(/\r(?!\n)/g,'\n');
+}
 function icMeasuredPower(log){
+  log=icSpiceLog(log);
   const val=Number(log.match(/^power_uw\s*=\s*(\S+)/mi)?.[1]);
   return Number.isFinite(val)&&val>=0?val:null;
 }
 // Output range between the points where the DC gain is 20 dB below its value at mid-supply.
 // The log holds both edges; a missing edge leaves the result unknown.
 function icMeasuredSwing(log){
+  log=icSpiceLog(log);
   const [lo,hi]=['low','high'].map(k=>parseFloat(log.match(RegExp('^swing_'+k+'\\s*=\\s*(\\S+)','mi'))?.[1]));
   return Number.isFinite(hi-lo)&&hi>=lo?hi-lo:null;
 }
@@ -796,6 +806,7 @@ function icSwingProbe(s){
 // Width of the input range. A device out of saturation at mid-supply means no usable range; a side that never
 // closes ends where its sweep does, at the rail.
 function icMeasuredCm(log){
+  log=icSpiceLog(log);
   const [mid,lo,hi,bottom,top]=['mid','low','high','bottom','top'].map(k=>parseFloat(log.match(RegExp('^cm_'+k+'\\s*=\\s*(\\S+)','mi'))?.[1]));
   if(mid<0) return 0;
   const range=(Number.isFinite(hi)?hi:top)-(Number.isFinite(lo)?lo:bottom);
@@ -1000,6 +1011,7 @@ function icRunInfo(s){
     '<button id="icEvidenceDl">Save evidence JSON</button></details>';
 }
 function icBindRun(s,btn,status,done){
+  btn.dataset.needs='ngspice';
   const save=ui('icEvidenceDl');
   if(save)save.onclick=()=>downloadText('ota-evidence.json',JSON.stringify(icEvidence(s),null,2),'application/json');
   btn.onclick=async()=>{
@@ -1035,7 +1047,7 @@ function icBindRun(s,btn,status,done){
       icStoreRun(s,data);
       done();
     }catch(err){
-      status.textContent='Simulation stopped ('+err.message+'). Check the local bridge with node scripts/wb-bridge.cjs';
+      status.textContent=err instanceof TypeError?WbBridge.offline():'Simulation stopped ('+err.message+').';
     }finally{btn.disabled=false;}
   };
 }
@@ -1131,7 +1143,7 @@ function icSignoffBundleSh(s){
 }
 function icParsePvt(text){
   const rows=[]; let cur={},low=NaN,high=NaN,block='';
-  for(const line of text.split(/\r?\n/)){
+  for(const line of icSpiceLog(text).split(/\r?\n/)){
     if(/^cm_/i.test(line)) block+=line+'\n';
     const m=line.match(/^\s*(dc_gain|ugf|phase_ugf|power_uw|swing_low|swing_high)\s*=\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)/i);
     if(m){
@@ -1193,6 +1205,11 @@ function icOpEstimate(s,d){
 // Parts other than transistors that the inspector can size.
 const icOtaParts={Itail:['itail','Tail current source'],I2:['i2','Output bias current'],Rz:['rz','Nulling resistor'],
   Cc:['cc','Miller compensation'],CL:['cl','Load capacitance']};
+// Every value the OTA uses besides W and L, by the part that carries it. Folded cascodes have no CC or RZ.
+function icOtaPartNames(o){
+  const fields=icOtaStudyFields(o);
+  return Object.entries(icOtaParts).filter(([,[key]])=>key==='cl'||fields[key]).map(([name])=>name);
+}
 // Shared by the schematic view and the OTA designer. Inputs carry data-linked; the caller applies edits.
 function icInspectorHtml(s,name,op){
   const limits={...icOtaStudyFields({...s.ota,topo:'miller'}),cl:['CL','pF',0.05]};
@@ -1245,7 +1262,8 @@ function icOtaSchematicSvg(s,op,interactive=false){
     });
   });
   const mid=x0+dx/2;
-  const sink=(x,y,t)=>'<g data-part="'+t.split(' ')[0]+'">'+line('M'+x+' '+y+'v50m-10 0h20m-16 5h12m-9 5h6')+
+  const act=n=>interactive?' data-icdev="'+n+'" role="button" tabindex="0" aria-label="Inspect '+n+'"':'';
+  const sink=(x,y,t)=>'<g data-part="'+t.split(' ')[0]+'"'+act(t.split(' ')[0])+'>'+line('M'+x+' '+y+'v50m-10 0h20m-16 5h12m-9 5h6')+
     '<circle cx="'+x+'" cy="'+(y+25)+'" r="14" fill="#0b1219" stroke="#93afbe" stroke-width="2"/>'+
     line('M'+x+' '+(y+16)+'v17m-5 -6l5 6 5 -6')+label(x+22,y+29,t)+'</g>';
   body+=line('M'+x0+' '+low+'h'+dx)+pin(mid,low-10,'ntail')+sink(mid,low,'Itail '+o.itail+' µA')+label(mid+22,low+45,'M0 '+icFmt(2*o.w1)+'/'+o.l1,'#d1e1ee');
@@ -1253,16 +1271,16 @@ function icOtaSchematicSvg(s,op,interactive=false){
     const x=vddEnd,y=(25+low)/2;
     const cx=x-dx,cy=y+31;
     body+=line('M'+x+' '+y+'V'+low)+sink(x,low,'I2')+label(x-22,low+29,'M6 '+icFmt(icOtaSinkWidth(o))+'/'+o.l2,'#d1e1ee','end')+line('M'+cx+' '+y+'v31h66m40 0h30m8 0h'+(dx-144))+
-      '<g data-part="Rz">'+line('M'+(cx+66)+' '+cy+'l5 -7 10 14 10 -14 10 14 5 -7')+label(x-136,y+57,'Rz')+'</g>'+
-      '<g data-part="Cc">'+line('M'+(cx+136)+' '+(cy-10)+'v20m8 -20v20')+label(x-80,y+57,'Cc')+'</g>';
+      '<g data-part="Rz"'+act('Rz')+'>'+line('M'+(cx+66)+' '+cy+'l5 -7 10 14 10 -14 10 14 5 -7')+label(x-136,y+57,'Rz')+'</g>'+
+      '<g data-part="Cc"'+act('Cc')+'>'+line('M'+(cx+136)+' '+(cy-10)+'v20m8 -20v20')+label(x-80,y+57,'Cc')+'</g>';
   }else if(f){
     for(const i of [2,3])body+=line('M'+(x0+dx*i)+' '+low+'v6m-10 0h20m-16 5h12m-9 5h6');
   }
-  body+='<g data-part="CL">'+line('M614 '+(low+28)+'h14v-12m0 12v12m8 -24v24m0 -12h30m-4 -8v16')+
+  body+='<g data-part="CL"'+act('CL')+'>'+line('M614 '+(low+28)+'h14v-12m0 12v12m8 -24v24m0 -12h30m-4 -8v16')+
     label(582,low+33,'out','#5de5da')+label(610,low+57,'CL '+o.cl+'p')+'</g></g>';
   return icSchemWrap('icSvgOta','OTA · '+(op?'DC current':'W/L in µm')+' · matching labels share a net',body,h,686);
 }
-function icOtaDesk(box,s,bode){
+function icOtaDesk(box,s){
   const all=icOtaDevices(s),run=icCurrentResults(s),op=run?.op,profile=icProfile(s);
   const state=icViews.get('otaDesk')||{dev:'M1',tab:'op'};
   icViews.set('otaDesk',state);
@@ -1273,34 +1291,44 @@ function icOtaDesk(box,s,bode){
   const tabs={op:'Operating point',trace:run?.sources.Wave?'Imported':'AC',stb:'Stability',step:'Step',noise:'Noise',bode:'Estimate'};
   desk.innerHTML='<div class="ic-actions"><strong>'+esc(s.meta.name+' · '+s.meta.rev)+'</strong><small>'+
     esc(icNodePresets[s.node]?.name||profile.name)+' · TT · '+s.values.temp+' °C · '+s.values.vdd+' V · Level 1</small></div>'+
-    '<div class="ic-actions" id="icDeskTools"><button id="icSimOta">Run local ngspice</button></div>'+
+    '<div class="ic-actions" id="icDeskTools"><label for="icOtaTopo">Topology<select id="icOtaTopo" aria-label="OTA topology">'+
+      icOption('miller','Two-Stage Miller OTA',s.ota.topo)+icOption('folded','Folded-Cascode OTA',s.ota.topo)+icOption('telescopic','Telescopic OTA',s.ota.topo)+'</select></label>'+
+      '<button id="icSimOta">Run local ngspice</button>'+
+      '<label class="ic-check"><input id="icOtaPar" type="checkbox"'+(s.ota.parasitics?' checked':'')+'>Include layout parasitics</label>'+
+      (icOtaStudyFields(s.ota).cc?'<button id="icOtaAuto" title="CC near 0.35 CL for about 60° of phase margin, RZ to cancel the right-half-plane zero">Estimate CC &amp; RZ</button>':'')+'</div>'+
     '<div role="status" id="icDeskStatus"></div>'+icRunInfo(s)+'<p class="sch-limit-note" data-sch-note></p>'+
-    '<div class="ic-desk-body"><div class="ic-tree"><h3>Devices</h3>'+all.map(d=>pick(d.name,d.p?'P':'N')).join('')+'</div>'+
+    '<div class="ic-desk-body"><div class="ic-tree"><h3>Devices</h3>'+all.map(d=>pick(d.name,d.p?'P':'N')).join('')+
+      '<h3>Parts</h3>'+icOtaPartNames(s.ota).map(n=>{ const key=icOtaParts[n][0]; return pick(n,icFmt(s.ota[key])+' '+{itail:'µA',i2:'µA',cc:'pF',rz:'kΩ',cl:'pF'}[key]); }).join('')+'</div>'+
     '<div class="ic-diagram">'+icOtaSchematicSvg(s,op,true)+'</div><div id="icInspector"></div></div>'+
     '<div class="ic-actions" id="icOtaTabs">'+Object.entries(tabs).map(([k,v])=>'<button data-icplot="'+k+'">'+v+'</button>').join('')+'</div>'+
     '<div id="icOtaPlot"></div>';
-  ui('icDeskTools').prepend(ui('icOtaTopo').parentElement);
   icBindRun(s,ui('icSimOta'),ui('icDeskStatus'),()=>renderIcOta(box,s));
   const stat=d=>icOpStats(op?.find(r=>r.name===d.name));
+  let lever=null;
+  const parts=icOtaPartNames(s.ota);
   function select(name){
-    const d=all.find(a=>a.name===name)||all[0];
-    state.dev=d.name;
+    const dev=parts.includes(name)?name:(all.find(a=>a.name===name)||all[0]).name;
+    state.dev=dev;
     desk.querySelectorAll('[data-icdev]').forEach(el=>{
-      const active=el.dataset.icdev===d.name;
+      const active=el.dataset.icdev===dev;
       el.setAttribute('aria-pressed',active);
       if(el.closest('tr'))el.closest('tr').classList.toggle('ic-hit',active);
     });
-    ui('icInspector').innerHTML=icInspectorHtml(s,d.name,op);
-    desk.querySelectorAll('[data-linked]').forEach(el=>el.onchange=()=>{
-      const target=box.querySelector('[data-ota="'+el.dataset.linked+'"]');
-      target.value=el.value;target.dispatchEvent(new Event('change'));
+    ui('icInspector').innerHTML=icInspectorHtml(s,dev,op);
+    // The field the spec note names is the one a Fix control focuses.
+    if(lever) ui('icInspector').querySelector('[data-linked="'+lever.param+'"]')?.setAttribute('data-sch-lever','');
+    desk.querySelectorAll('#icInspector [data-linked]').forEach(el=>el.onchange=()=>{
+      if(!el.value||!el.reportValidity()) return;
+      const key=el.dataset.linked;
+      s.ota[key]=el.valueAsNumber; icSaveStorage(); renderIcOta(box,s);
+      box.querySelector('#icInspector [data-linked="'+key+'"]')?.focus({preventScroll:true});
     });
   }
   function show(tab){
     state.tab=tab;
     desk.querySelectorAll('[data-icplot]').forEach(el=>el.setAttribute('aria-pressed',el.dataset.icplot===tab));
     const div=ui('icOtaPlot'),t=run?.[tab];
-    if(tab==='bode')div.innerHTML=bode;
+    if(tab==='bode')div.innerHTML=icBodeSvg(s,div.clientWidth);
     else if(tab==='op'){
       const rows=all.map(d=>[d.name,...stat(d).fields.map(a=>a[1])]);
       div.innerHTML=op?'<p>'+esc(run.sources.Op?run.sources.Op.name+' · '+run.sources.Op.stage:'Stability deck · DC feedback')+' · '+op.length+' records · Supply '+icFmt(run.power)+' µW</p>'+
@@ -1333,12 +1361,16 @@ function icOtaDesk(box,s,bode){
     if(e.target.matches('g[data-icdev]')&&['Enter',' '].includes(e.key)){e.preventDefault();select(icSelDev=e.target.dataset.icdev);}
   };
   const limit=icShowLimit(desk,s,icFocusCheck(icCheckAll(s).checks.filter(c=>c.key)));
-  // The lever is editable here, so the fix happens beside the schematic that shows it.
-  if(limit) desk.querySelector('[data-sch-note]').insertAdjacentHTML('beforeend','<label>'+limit.label+' ('+limit.unit+')<input type="number" aria-label="'+limit.label+' in '+limit.unit+', strongest lever" step="any" min="'+
-    box.querySelector('[data-ota="'+limit.param+'"]').min+'" data-sch-lever data-linked="'+limit.param+'" value="'+s.ota[limit.param]+'"></label>');
+  // The lever is sized in the inspector, beside the drawing that outlines it: one place for each value.
+  const leverPart=limit&&(limit.parts.find(n=>all.some(d=>d.name===n)||parts.includes(n)));
+  lever=leverPart?limit:null;
+  if(lever){
+    desk.querySelector('[data-sch-note]').insertAdjacentHTML('beforeend',' <button type="button" data-sch-edit>Edit '+esc(limit.label)+' on '+esc(leverPart)+'</button>');
+    desk.querySelector('[data-sch-edit]').onclick=()=>{ select(icSelDev=leverPart); ui('icInspector').querySelector('[data-sch-lever]')?.focus(); };
+  }
   // Arriving from a Fix control opens the inspector on the limiting device, once.
-  if(limit&&icSpecPick&&state.pick!==icSpecPick&&all.some(d=>d.name===limit.parts[0])) state.dev=limit.parts[0];
-  else if(all.some(d=>d.name===icSelDev)) state.dev=icSelDev;
+  if(leverPart&&icSpecPick&&state.pick!==icSpecPick) state.dev=leverPart;
+  else if(all.some(d=>d.name===icSelDev)||parts.includes(icSelDev)) state.dev=icSelDev;
   state.pick=icSpecPick;
   show(state.tab);
 }
@@ -1848,7 +1880,7 @@ function icFloorplanPanel(box,s){
     '<text x="'+(W/2)+'" y="108" text-anchor="middle" fill="var(--muted)" font-size="11">Substrate tap ring · D = dummy tied to S · A/B = M1/M2 fingers · L = '+icFmt(p.l)+' µm</text></svg></div>'+
     '<div class="ic-actions"><select id="icLayoutCorners" aria-label="Post-layout corners" style="width:auto"'+(p.supported?'':' disabled')+'>'+
     icOption('pvt5','5 corners (about 10 s)',box.dataset.corners||'pvt5')+icOption('full','45 corners (about 1 min)',box.dataset.corners||'pvt5')+'</select>'+
-    '<button id="icLayoutRun"'+(p.supported?'':' disabled')+'>Run DRC, LVS and post-layout simulation</button>'+
+    '<button id="icLayoutRun" data-needs="layout ngspice"'+(p.supported?'':' disabled')+'>Run DRC, LVS and post-layout simulation</button>'+
     '<span id="icLayoutStatus" class="u-mut" role="status">'+(p.supported?'Runs Magic, Netgen and ngspice through the local bridge':'')+'</span></div>'+
     '<div id="icLayoutResult">'+(last?icLayoutResultHtml(last):'')+'</div></section>');
   ui('icPat').onchange=e=>{box.dataset.pat=e.target.value;icPhysicsPanel(box,s);};
@@ -1870,7 +1902,7 @@ function icFloorplanPanel(box,s){
       ui('icLayoutResult').innerHTML=icLayoutResultHtml(r);
       status.textContent=r.ok?'DRC clean, LVS match, post-layout simulated at '+r.evidence.corners+' corners':r.stages.some(x=>x.status==='fail')?'Failed: see the stages below':'Some stages skipped: see below';
     }catch(err){
-      status.textContent=err instanceof TypeError?'Local bridge offline · start: node scripts/wb-bridge.cjs --port 8765':err.message;
+      status.textContent=err instanceof TypeError?WbBridge.offline():err.message;
     }finally{ if(btn.isConnected) btn.disabled=false; }
   };
 }

@@ -1,0 +1,80 @@
+{
+  "tools": {
+    "yosys": "Yosys 0.72+post (git sha1 ce77108c5df1b0fb4cbe2edbc2953d702f792bff, Release, AppleClang clang++ 21.0.0.21000401)",
+    "sta": "3.2.0"
+  },
+  "libraries": {
+    "sky130": "sky130-f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7/sky130A/libs.ref/sky130_fd_sc_hd/lib/sky130_fd_sc_hd__tt_025C_1v80.lib",
+    "gf180": "gf180mcu-354ca965b3ea7bc881dc849e27f00d1e1d7a2376/gf180mcuD/libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_3v30.lib"
+  },
+  "lanes": [
+    {
+      "node": "sky130",
+      "depth": 4,
+      "periodNs": 8.225,
+      "fmaxMhz": 121.6,
+      "stageFo4": 104.7,
+      "libraryFo4Ps": 81,
+      "areaUm2": 52881,
+      "laneKge": 14.1,
+      "flops": 662,
+      "buffers": 258,
+      "start": "mb[1]",
+      "end": "q2_lo[34]",
+      "closedIn": "try5-8.225ns",
+      "tries": 7,
+      "failedAtNs": 8.117
+    },
+    {
+      "node": "sky130",
+      "depth": 6,
+      "periodNs": 6.654,
+      "fmaxMhz": 150.3,
+      "stageFo4": 83.3,
+      "libraryFo4Ps": 81,
+      "areaUm2": 57264,
+      "laneKge": 15.3,
+      "flops": 888,
+      "buffers": 271,
+      "start": "mb[7]",
+      "end": "q1_pp1[29]",
+      "closedIn": "try3-6.654ns",
+      "tries": 6,
+      "failedAtNs": 6.561
+    },
+    {
+      "node": "gf180",
+      "depth": 4,
+      "periodNs": 24.533,
+      "fmaxMhz": 40.8,
+      "stageFo4": 154.3,
+      "libraryFo4Ps": 345,
+      "areaUm2": 170051,
+      "laneKge": 15.5,
+      "flops": 662,
+      "buffers": 245,
+      "start": "mb[13]",
+      "end": "q2_hi[34]",
+      "closedIn": "try5-24.533ns",
+      "tries": 6,
+      "failedAtNs": 24.182
+    },
+    {
+      "node": "gf180",
+      "depth": 6,
+      "periodNs": 20.041,
+      "fmaxMhz": 49.9,
+      "stageFo4": 123.8,
+      "libraryFo4Ps": 345,
+      "areaUm2": 185400,
+      "laneKge": 16.9,
+      "flops": 888,
+      "buffers": 251,
+      "start": "mb[6]",
+      "end": "q1_pp1[26]",
+      "closedIn": "try6-20.041ns",
+      "tries": 7,
+      "failedAtNs": 19.737
+    }
+  ]
+}

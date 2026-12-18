@@ -4,6 +4,8 @@
  *   node test-table.cjs              # test the source file
  *   node test-table.cjs --bundle     # also test dist/periodic-table-standalone.html
  *   node test-table.cjs --only csv   # run suites whose name matches
+ *   node test-table.cjs --shard 2/4  # run the second of four parts, for parallel jobs
+ *   TEST_SHOTS=dir node test-table.cjs  # save a screenshot at each failed check and at the end of a failed suite
  *
  * Exits non-zero on any failure. Every check here exists because a real bug was found
  * in this file at some point; the comments name the bug so the check is not deleted as
@@ -45,12 +47,18 @@ const BUNDLE = path.join(ROOT, 'dist', 'periodic-table-standalone.html');
 /* ---------------------------------------------------------------- harness --- */
 
 const suites = [];
-let only = null;
+let only = null, shard = null;
 for (let i = 2; i < process.argv.length; i++) {
   const a = process.argv[i];
   if (a === '--bundle') continue;
   if (a === '--only') { only = process.argv[++i]; continue; }
   if (a.startsWith('--only=')) { only = a.slice(7); continue; }
+  if (a === '--shard') {
+    const m = /^([1-9]\d*)\/([1-9]\d*)$/.exec(process.argv[++i] || '');
+    if (!m || +m[1] > +m[2]) { console.error('--shard takes a part and a count, such as 2/4'); process.exit(2); }
+    shard = { part: +m[1], of: +m[2] };
+    continue;
+  }
 }
 const WANT_BUNDLE = process.argv.includes('--bundle');
 /* Every behaviour suite runs against TARGET, so --bundle re-checks the whole suite
@@ -66,6 +74,26 @@ function suite(name, fn) {
 
 const results = { pass: 0, fail: 0, failures: [] };
 
+/* With TEST_SHOTS set, a failed check saves what each open page shows, and a page is also pictured as it closes, which
+   is kept only if its suite failed: a suite that throws closes its page before the runner hears of it. */
+const SHOTS = process.env.TEST_SHOTS || '';
+const shots = { pages: new Set(), closing: [], saving: [], suite: '', n: 0 };
+function saveShot(take) {
+  const name = shots.suite.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 60) + '-' + (++shots.n) + '.png';
+  shots.saving.push(Promise.resolve(take).then(png => { if (png) { fs.mkdirSync(SHOTS, { recursive: true }); fs.writeFileSync(path.join(SHOTS, name), png); } }, () => {}));
+}
+function trackPage(page) {
+  if (!SHOTS) return page;
+  const close = page.close.bind(page), picture = () => page.screenshot({ timeout: 10000 }).catch(() => null);
+  shots.pages.add(picture);
+  page.close = async (...args) => {
+    await Promise.all(shots.saving);
+    if (shots.pages.delete(picture)) shots.closing.push(await picture());
+    return close(...args);
+  };
+  return page;
+}
+
 // A check passes on a truthy value. Checks that run in the page return `condition || [values]` so a failure shows
 // what was seen: an array is that failure report, never a pass.
 function check(label, ok, detail) {
@@ -76,6 +104,7 @@ function check(label, ok, detail) {
   } else {
     results.fail++;
     results.failures.push(label + (detail ? ' -- ' + detail : ''));
+    for (const picture of shots.pages) saveShot(picture());
     console.log('  FAIL ' + label + (detail ? '\n         ' + String(detail).slice(0, 400) : ''));
   }
 }
@@ -108,7 +137,7 @@ function watch(page) {
 let SHARED_BROWSER = null;
 async function launch(target) {
   if (!SHARED_BROWSER) SHARED_BROWSER = await pw.chromium.launch({ channel: 'chrome' });
-  const page = await SHARED_BROWSER.newPage({ viewport: { width: 1440, height: 1000 } });
+  const page = trackPage(await SHARED_BROWSER.newPage({ viewport: { width: 1440, height: 1000 } }));
   const errs = watch(page);
   try {
     // The app opens on Home; most suites start from the periodic table.
@@ -118,17 +147,24 @@ async function launch(target) {
     await page.close();
     throw e;
   }
-  return { browser: { close: () => page.close(), newPage: opts => SHARED_BROWSER.newPage(opts) }, page, errs };
+  return { browser: { close: () => page.close(), newPage: async opts => trackPage(await SHARED_BROWSER.newPage(opts)) }, page, errs };
 }
 // A standalone document can fire load before its compressed data and CSS
 // are ready. The table is built even for deep links to another workspace.
+// A bridge that has every tool, for suites that stub its endpoints: buttons check /health before they run.
+async function stubBridgeHealth(page){
+  await page.route('http://127.0.0.1:8765/health',route=>route.fulfill({json:{ok:true,service:'wb-bridge',ngspice:true,iverilog:true,vvp:true,verilator:true,yosys:true,sta:true,formal:true,
+    cpuCells:{sky130:true,gf180:true},magic:true,netgen:true,layoutPdk:true,libraries:[{id:'demo',name:'Illustrative demo library (synthetic delays)',demo:true}]}}));
+  // The page may have found no bridge before the stub existed.
+  await page.evaluate(()=>typeof WbBridge!=='undefined'&&WbBridge.check());
+}
 async function reloadWorkbench(page){
   await page.reload();
   await page.waitForSelector('#pt .cell',{state:'attached',timeout:20000});
 }
 async function closeSharedBrowser(){ if(SHARED_BROWSER){ await SHARED_BROWSER.close(); SHARED_BROWSER = null; } }
 
-const TABS = ['home', 'projects', 'table', 'tools', 'learn', 'trends', 'eng', 'ic', 'cpu', 'pcb', 'dsp', 'ant', 'ana', 'studio', 'mats', 'shop', 'data', 'chem', 'phys'];
+const TABS = ['home', 'projects', 'table', 'tools', 'learn', 'trends', 'eng', 'ic', 'cpu', 'gpu', 'pcb', 'dsp', 'ant', 'ana', 'studio', 'mats', 'shop', 'data', 'chem', 'phys'];
 
 async function visitTab(page,key){
   const tab = page.locator('[data-tab="'+key+'"]');
@@ -142,7 +178,11 @@ async function visitTab(page,key){
 // Design-stage tabs show one stage's pages at a time, as a user would find them.
 async function icPage(page,key){
   const b = page.locator('[data-ictask="'+key+'"]');
-  if(!await b.isVisible()) await page.click('[data-ic-stage="'+await b.evaluate(el=>el.closest('.pb-nav-grp').querySelector('small').textContent)+'"]');
+  if(!await b.isVisible()){
+    await page.click('[data-ic-stage="'+await b.evaluate(el=>el.closest('.pb-nav-grp').querySelector('small').textContent)+'"]');
+    // A stage with one page opens it and shows no page list.
+    if(!await b.isVisible()) return;
+  }
   await b.click();
 }
 // Click a control that lives inside a toolbar menu.
@@ -1173,7 +1213,7 @@ suite('Circuit lab analysis and schematic probes', async () => {
     check('pointer selects correct symbol and branch current',await lab('part').inputValue()==='R2'&&await lab('quantity').inputValue()==='i');
     await lab('dc').click();
     await lab('value').fill('2');
-    check('live edits recalculate divider', (await lab('readings').textContent()).includes('3.3333 V'));
+    check('live edits recalculate divider', (await lab('readings').textContent()).includes('3.333 V'));
     await lab('maxA').fill('0.0001');
     check('overcurrent selects failing part',(await lab('issues').textContent()).includes('R2 overcurrent'));
     await lab('undo').click();
@@ -1590,9 +1630,10 @@ suite('IC design OTA measurement workflow',async()=>{
     }));
     for(const [topo,n] of [['folded',10],['telescopic',8],['miller',5]]){
       await page.selectOption('#icOtaTopo',topo);
-      check(topo+' renders the complete netlist',await page.locator('#icSvgOta [data-icdev]').count()===n);
+      check(topo+' renders the complete netlist',await page.locator('#icSvgOta [data-icdev^="M"]').count()===n);
     }
     let fail=false;
+    await stubBridgeHealth(page);
     await page.route('http://127.0.0.1:8765/run-ngspice',route=>{
       const {deck}=route.request().postDataJSON(),file=deck.match(/^wrdata (\S+)/m)[1];
       if(fail&&file==='ic-step.txt')return route.fulfill({json:{ok:false,error:'failed step'}});
@@ -1681,7 +1722,7 @@ suite('IC design models and workspace', async () => {
     await task('sizing');
     await page.fill('#ic-efficiency','15');
     await page.click('#icApply');
-    check('sizing transfers dimensions and bias to operating point',/83.776 µA/.test(await read('#icOverview')));
+    check('sizing transfers dimensions and bias to operating point',/83.78 µA/.test(await read('#icOverview')));
     await task('wire');
     await page.selectOption('#icProcess','sky');
     await page.click('#icVia');
@@ -1909,6 +1950,7 @@ suite('IC design models and workspace', async () => {
       fingers:{label:'Layout fingers, no wiring',gainDb:69.2,gbwMhz:94,pmDeg:38.9,powerUw:392},
       extracted:{label:'Extracted layout',gainDb:69.2,gbwMhz:92.4,pmDeg:36.4,powerUw:392}};
     let layoutBody=null;
+    await stubBridgeHealth(page);
     await page.route('http://127.0.0.1:8765/layout-run',route=>{
       layoutBody=route.request().postDataJSON();
       return route.fulfill({json:{ok:false,pattern:layoutBody.pattern,cell:'matched_pair_abba',stages:[
@@ -1943,7 +1985,7 @@ suite('IC design models and workspace', async () => {
     await page.route('http://127.0.0.1:8765/layout-run',route=>route.abort());
     await page.selectOption('#icPat','ABAB');
     await page.click('#icLayoutRun');
-    await page.waitForFunction(()=>/Local bridge offline/.test(ui('icLayoutStatus').textContent));
+    await page.waitForFunction(()=>/^Local tools offline · start node scripts\/wb-bridge\.cjs --port 8765$/.test(ui('icLayoutStatus').textContent));
     check('an unreachable bridge says how to start it and leaves the button usable',await page.evaluate(()=>!ui('icLayoutRun').disabled&&ui('icLayoutResult').textContent===''));
     await page.evaluate(()=>{icApplyNode(icState,'gf180');renderIC();});
     check('other processes disable the layout run and say why',await page.evaluate(()=>ui('icLayoutRun').disabled&&ui('icLayoutCorners').disabled&&
@@ -1957,10 +1999,44 @@ suite('CPU & Digital Processor workspace', async () => {
   page.setDefaultTimeout(5000);
   try {
     await visitTab(page, 'cpu');
-    check('CPU dashboard renders FO4 timing SVG and PPA metrics', await page.evaluate(() => {
-      const ev = cpuEvaluate(cpuState);
-      return !!document.querySelector('#cpu-view svg') &&
+    check('CPU dashboard renders the stage timing chart and PPA metrics', await page.evaluate(() => {
+      cpuGo('dashboard'); const ev = cpuEvaluate(cpuState);
+      return !!document.querySelector('#cpu-view .cpu-bars') &&
         ev.fmaxMhz > 50 && ev.cpi > 1 && ev.totalAreaMm2 > 0 && ev.totalMw > 0;
+    }));
+    check('the stage and design charts keep table-size text on an ns or cycles axis that covers every bar', await page.evaluate(() => {
+      const read = () => {
+        const chart = document.querySelector('#cpu-view .cpu-bars');
+        const ticks = [...chart.querySelectorAll('.cpu-bar-axis small')].map(t => +t.textContent);
+        const bars = [...chart.querySelectorAll('.cpu-bar-track')].map(b => [...b.querySelectorAll('i')].reduce((a, i) => a + parseFloat(i.style.width), 0));
+        const sizes = [...chart.querySelectorAll('.cpu-bar-name,.cpu-bar-val')].map(e => parseFloat(getComputedStyle(e).fontSize));
+        return { unit: chart.querySelector('.cpu-bar-unit').textContent, ticks, bars, small: Math.min(...sizes),
+          even: ticks.every((v, i) => !i || Math.abs(v - ticks[i - 1] - (ticks[1] - ticks[0])) < 1e-9) && ticks[0] === 0 && ticks.length >= 3 && ticks.length <= 7,
+          fits: bars.every(w => w > 0 && w <= 100.01) };
+      };
+      cpuGo('dashboard'); const stage = read();
+      const target = document.querySelector('#cpu-view .cpu-bar-target'), note = document.querySelector('#cpu-view .cpu-bar-note').textContent;
+      cpuGo('compare'); const cmp = read();
+      return stage.unit === 'ns' && cmp.unit === 'cycles' && stage.even && cmp.even && stage.fits && cmp.fits && stage.small >= 13 && cmp.small >= 13 &&
+        !!target && /^Target 20\.00 ns · fmax \d+ MHz$/.test(note) && cmp.bars.length >= 4 || [stage, cmp, note];
+    }));
+    await page.evaluate(() => cpuGo('sim'));
+    check('the program page starts with a register grid, a pipeline prompt and the measured CPI of the whole program', await page.evaluate(() => {
+      const regs = document.querySelectorAll('#cpuValues .cpu-reg'), m = cpuMeasure(cpuState);
+      const line = document.querySelector('#cpuDiagram .cpu-measured')?.textContent || '';
+      return regs.length === 32 && /^x10 a0/.test(regs[10].textContent) && document.querySelectorAll('#cpuValues .cpu-reg-new').length === 0 &&
+        /Step or Run to fill the pipeline/.test(ui('cpuHistory').textContent) && !ui('cpuHistory').querySelector('table,svg,input') &&
+        line.includes(m.cpi.toFixed(2) + ' CPI for the whole program') && line.includes(m.coreCpi.toFixed(2) + ' without') && /^Measured/.test(line) &&
+        /CPI so far -/.test(ui('cpuDiagram').textContent) || [regs.length, ui('cpuHistory').textContent, line];
+    }));
+    await page.click('#cpuStep'); await page.click('#cpuStep'); await page.click('#cpuStep'); await page.click('#cpuStep');
+    check('a step marks only the registers it changed', await page.evaluate(() => {
+      const marked = () => [...document.querySelectorAll('#cpuValues .cpu-reg-new')].map(r => r.querySelector('small').textContent.split(' ')[0]);
+      // The 5-stage core writes ADDI x1 back on cycle 5 and ADDI x2 on cycle 6.
+      const before = marked();
+      ui('cpuStep').click(); const first = marked();
+      ui('cpuStep').click(); const second = marked();
+      return before.length === 0 && first.join() === 'x1' && second.join() === 'x2' && cpuSimObj.regs[1] === 10 && ui('cpuHistory').querySelector('[data-seek]') && !/Step or Run/.test(ui('cpuHistory').textContent) || [before, first, second];
     }));
     await page.evaluate(() => cpuGo('dashboard'));
     // Yosys + OpenSTA on sky130_fd_sc_hd (TT, buffered, before placement) closes this core at 10.656 ns in 21.8 kGE,
@@ -1972,8 +2048,69 @@ suite('CPU & Digital Processor workspace', async () => {
         Math.abs(gf.critNs / 36.196 - 1) < 0.07 && Math.abs(gf.logicKge / 17.7 - 1) < 0.07 &&
         cpuState.targetMhz === 50 && ev.timingPass && line && !line.classList.contains('cpu-unchecked') &&
         /Clock period and logic area are Yosys \+ OpenSTA results for this RTL on sky130_fd_sc_hd.*The branch predictor is not in the RTL/.test(line.textContent) &&
-        /Synthesized margin/.test(document.querySelector('#cpu-view').textContent) &&
+        /94 MHz fmax for a 50 MHz target.*Meets target.*Synthesized/.test(document.querySelector('#cpu-view .cpu-verdict').textContent) &&
+        /Synthesized \+\d+\.\d+ ns slack/.test(document.querySelector('#cpu-view').textContent) &&
         /fitted to Yosys \+ OpenSTA runs/.test(cpuEvidence({...cpuState, adder: 'ripple'}).says) && line.checkVisibility() || [ev.critNs, ev.logicKge, gf.critNs, line?.textContent];
+    }));
+    check('one core configuration bar sits above every CPU view and drives the design', await page.evaluate(() => {
+      const keep = JSON.stringify(cpuState), seen = [];
+      for (const task of Object.keys(cpuTasks)) {
+        cpuGo(task);
+        const bar = document.querySelectorAll('#cpu-view .cpu-config:not(.cpu-more)');
+        seen.push(bar.length === 1 && !!bar[0].querySelector('#cpuNode') && !!bar[0].querySelector('#cpuMhz') && !!bar[0].querySelector('#cpuFwd') &&
+          !!bar[0].querySelector('#cpuCfgProg') === (task !== 'sim') && !!bar[0].querySelector('#cpuCfgCache') === (task !== 'cache'));
+      }
+      cpuGo('sim');
+      const mhz = ui('cpuMhz'); mhz.value = '75'; mhz.dispatchEvent(new Event('change'));
+      const stages = ui('cpuStages'); stages.value = '1'; stages.dispatchEvent(new Event('change'));
+      const single = cpuState.stages === 1 && cpuState.targetMhz === 75 && ui('cpuFwd').disabled && ui('cpuBpred').disabled && cpuTask === 'sim';
+      cpuGo('dashboard');
+      const isa = ui('cpuIsa'); isa.value = 'RV32IM'; isa.dispatchEvent(new Event('change'));
+      const mul = document.querySelector('#cpu-view .cpu-config [data-field="multiplier"]'); mul.value = 'twocycle'; mul.dispatchEvent(new Event('change'));
+      const twocycle = cpuState.multiplier === 'twocycle' && !document.querySelector('#cpuBody [data-field="multiplier"]');
+      ui('cpuCfgCache').click();
+      const toCache = cpuTask === 'cache';
+      cpuState = JSON.parse(keep); cpuGo('dashboard');
+      return seen.every(Boolean) && single && twocycle && toCache &&
+        !document.querySelector('#cpu-view .cpu-status') || [seen, single, twocycle, toCache];
+    }));
+    check('synthesis runs from the fmax verdict through the bridge and shows the run with its evidence', await page.evaluate(async () => {
+      const realFetch = window.fetch, sent = [];
+      window.fetch = async (url, opt) => { if (/\/health$/.test(url)) return new Response(JSON.stringify({service: 'wb-bridge', yosys: true, sta: true, cpuCells: {sky130: true}}), {status: 200});
+        sent.push([url, JSON.parse(opt.body)]); return new Response(JSON.stringify({synthesized: true, closes: false,
+        worstSlackNs: -0.35, criticalPathNs: 11.46, criticalPath: {from: 'xi[6]', to: 'imem_addr[31]'}, logicKge: 22.1, library: 'sky130_fd_sc_hd, typical corner, 1.8 V, 25 °C',
+        evidence: {source: 'synthesis before placement'}}), {status: 200}); };
+      try {
+        await WbBridge.check();
+        cpuState.targetMhz = 90; cpuGo('dashboard');
+        const button = ui('cpuSynthRun'), label = button.textContent;
+        button.click();
+        const running = /Synthesizing with Yosys/.test(ui('cpuSynthOut').textContent) && button.disabled;
+        await new Promise(r => setTimeout(r, 50));
+        const out = ui('cpuSynthOut').textContent;
+        cpuGo('cache'); cpuGo('dashboard');
+        const kept = ui('cpuSynthOut').textContent === out;
+        cpuState.targetMhz = 50; cpuGo('dashboard');
+        const other = ui('cpuSynthOut').textContent === '';
+        cpuState.node = 'n28'; cpuGo('dashboard');
+        const none = !ui('cpuSynthRun');
+        cpuState.node = 'sky130';
+        return label === 'Synthesize at 90 MHz' && running && sent[0][0] === 'http://127.0.0.1:8765/cpu-synth' && sent[0][1].state.targetMhz === 90 &&
+          /Your run:.*Does not close at 90 MHz.*Synthesized.*worst slack -0\.35 ns · critical path 11\.46 ns from xi\[6\] to imem_addr\[31\].*before placement/.test(out) &&
+          kept && other && none || [label, running, out, kept, other, none];
+      } finally { window.fetch = realFetch; cpuState.targetMhz = 50; cpuGo('dashboard'); }
+    }));
+    check('the temperature and unit controls show only on pages that use them', await page.evaluate(() => {
+      const shown = tab => { switchTab(tab); return [...document.querySelectorAll('.header .cg')].every(g => !g.hidden); };
+      const r = [shown('table'), shown('mats'), !shown('cpu'), !shown('ic'), !shown('home'), !shown('projects')];
+      // A closed section in a workspace draws a chevron that turns when it opens.
+      icGoto('dashboard');
+      const d = [...document.querySelectorAll('#ic-view details:not(.menu,.task-info)')].find(x => !x.open && x.checkVisibility()), mark = () => getComputedStyle(d.querySelector(':scope>summary'), '::before');
+      // The turn is animated, so the open state is read from its margin, which is not.
+      const closed = mark().borderRightWidth === '2px' && mark().transform !== 'none' && mark().marginBottom === '2px';
+      d.open = true; r.push(closed, mark().marginBottom === '4px'); d.open = false;
+      cpuGo('dashboard');
+      return r.every(Boolean) || r;
     }));
     const keptCpu = await page.evaluate(() => { const keep = JSON.stringify(cpuState); cpuPreset('n28'); return keep; });
     await page.waitForSelector('#cpu-view .cpu-evidence.cpu-unchecked');
@@ -2135,6 +2272,454 @@ suite('CPU & Digital Processor workspace', async () => {
   } finally { await browser.close(); }
 });
 
+// The bridge is stubbed so the result does not depend on a bridge running on this machine.
+suite('Local tools indicator and the buttons that need them', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  page.setDefaultTimeout(5000);
+  let bridge = 'offline', synthCalls = 0;
+  const health = { ok: true, service: 'wb-bridge', ngspice: true, iverilog: true, verilator: false, yosys: true, sta: false, cpuCells: { sky130: true, gf180: false }, magic: false, netgen: false, layoutPdk: false };
+  await page.route('http://127.0.0.1:8765/**', route => {
+    if (bridge === 'offline') return route.abort('connectionrefused');
+    const url = route.request().url(), cors = { 'Access-Control-Allow-Origin': '*' };
+    if (url.endsWith('/health')) return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(bridge === 'full' ? { ...health, verilator: true, sta: true, magic: true, netgen: true, layoutPdk: true } : health) });
+    if (url.endsWith('/cpu-synth')) { synthCalls++; return route.fulfill({ status: 200, contentType: 'application/json', headers: cors,
+      body: JSON.stringify({ closes: true, worstSlackNs: 9.1, criticalPathNs: 10.9, criticalPath: { from: 'pc_q', to: 'rf_d' }, logicKge: 21.9, library: 'sky130_fd_sc_hd' }) }); }
+    return route.fulfill({ status: 404, headers: cors, body: '{}' });
+  });
+  try {
+    const label = () => page.locator('#localTools [data-lt-label]').innerText();
+    check('the indicator stays off pages without local tools', await page.locator('#localTools').isHidden());
+    await page.evaluate(() => cpuGo('dashboard'));
+    await page.waitForFunction(() => WbBridge.state === 'offline');
+    check('on a design workspace it checks once and says the bridge is offline', await page.locator('#localTools').isVisible() && await label() === 'Local tools offline');
+    check('a button that needs the bridge is dimmed and says what it needs', await page.evaluate(() => {
+      const b = ui('cpuSynthRun'); b.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      return b.dataset.needs === 'yosys sta cells' && getComputedStyle(b).opacity === '0.55' && /^Yosys \+ OpenSTA.*\. Needs the local bridge\. Start it with: node scripts\/wb-bridge\.cjs --port 8765$/.test(b.title) || [b.title, getComputedStyle(b).opacity];
+    }));
+    await page.click('#cpuSynthRun');
+    await page.waitForSelector('#localTools[open] .lt-want');
+    check('clicking it checks again, then explains instead of running', synthCalls === 0 &&
+      await page.locator('#localTools .lt-want').innerText() === '"Synthesize at 50 MHz" needs the local bridge.' &&
+      /node scripts\/wb-bridge\.cjs --port 8765/.test(await page.locator('#localTools .lt-cmd').innerText()));
+    bridge = 'partial';
+    await page.click('#localTools [data-lt-check]');
+    await page.waitForFunction(() => WbBridge.state === 'online');
+    check('with the bridge up it lists which tools it found', await label() === 'Local tools 4/7' && await page.evaluate(() =>
+      [...document.querySelectorAll('#localTools [data-lt-tool]')].map(r => r.dataset.ltTool + ':' + r.lastElementChild.innerText).join() ===
+        'ngspice:Found,iverilog:Found,verilator:Missing,yosys:Found,sta:Missing,cells:Found,layout:Missing'));
+    await page.keyboard.press('Escape');
+    await page.click('#cpuSynthRun');
+    await page.waitForSelector('#localTools[open] .lt-want');
+    check('a missing tool is named, and the action does not run', synthCalls === 0 && await page.locator('#localTools .lt-want').innerText() === '"Synthesize at 50 MHz" needs OpenSTA.');
+    await page.keyboard.press('Escape');
+    bridge = 'full';
+    await page.click('#cpuSynthRun');
+    await page.waitForFunction(() => /Closes at 50 MHz/.test(ui('cpuSynthOut').textContent));
+    check('once the tool is there the same click runs it', synthCalls === 1 && await page.locator('#localTools').evaluate(d => !d.open) && await label() === 'Local tools 7/7');
+    bridge = 'offline';
+    check('a failed request marks the bridge offline everywhere with one message', await page.evaluate(() => {
+      const text = WbBridge.offline();
+      return text === 'Local tools offline · start node scripts/wb-bridge.cjs --port 8765' && document.body.classList.contains('lt-offline') && ui('localTools').dataset.state === 'offline';
+    }));
+    check('every action that calls the bridge declares the tools it needs', await page.evaluate(() => {
+      cpuGo('rtl');
+      const rtl = ['Verify', 'Suite', 'SignoffRun'].map(id => ui('rt' + id)?.dataset.needs);
+      startDesign('ic'); icGoto('ota');
+      const sim = ui('icSimOta')?.dataset.needs;
+      icGoto('physics'); const layout = ui('icLayoutRun')?.dataset.needs;
+      return rtl.join() === 'iverilog,iverilog,iverilog' && sim === 'ngspice' && layout === 'layout ngspice' || [rtl, sim, layout];
+    }));
+    await page.setViewportSize({ width: 390, height: 844 });
+    check('on a phone the indicator is a dot that fits the header', await page.evaluate(() => {
+      const box = ui('localTools'), r = box.getBoundingClientRect();
+      return box.querySelector('[data-lt-label]').offsetParent === null && r.width <= 40 && document.documentElement.scrollWidth === 390 || [r.width, document.documentElement.scrollWidth];
+    }));
+    check('local tools ran without exceptions', !errs.length, errs.join('; '));
+  } finally { await browser.close(); }
+});
+
+suite('Assistant panel: steps, preview, apply and undo', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  page.setDefaultTimeout(20000);
+  const asked = [];
+  let lines = [];
+  await page.route('http://127.0.0.1:8765/**', route => {
+    if (!/\/assistant/.test(route.request().url())) return route.abort('connectionrefused');
+    asked.push(route.request().postDataJSON());
+    return lines ? route.fulfill({ contentType: 'application/x-ndjson', body: lines.map(l => JSON.stringify(l)).join('\n') + '\n' }) : route.abort('connectionrefused');
+  });
+  const ask = async q => { await page.fill('#asInput', q); await page.keyboard.press('Enter'); await page.waitForFunction(() => !asst.busy); };
+  try {
+    await page.evaluate(() => { cpuPreset('bal'); cpuGo('dashboard'); });
+    await page.click('#assistantBtn');
+    check('opening the panel contacts nothing and puts the cursor in the question', asked.length === 0 && await page.evaluate(() => document.activeElement.id === 'asInput' && /open CPU core/.test(document.querySelector('.as-context').innerText)));
+    check('on a desktop the page makes room for the panel', await page.evaluate(() => document.querySelector('#cpu-view').getBoundingClientRect().right <= ui('assistant').getBoundingClientRect().left && document.documentElement.scrollWidth <= innerWidth));
+    check('beside the panel the settings bar wraps instead of cutting off its values', await page.evaluate(() => [...document.querySelectorAll('#cpu-view .cpu-config:not(.cpu-more) select')].every(s => s.id === 'cpuCfgProg' || s.getBoundingClientRect().width >= 70) && ui('cpuStages').getBoundingClientRect().width > 90));
+    const fields = await page.evaluate(() => ({ ...asstDesign().args, stages: 1, forwarding: false }));
+    lines = [{ type: 'call', tool: 'evaluate_cpu', args: {} }, { type: 'result', tool: 'evaluate_cpu', ok: true, evidence: 'Estimate only.', proposals: [{ kind: 'cpu', label: 'Core', fields }] },
+      { type: 'done', model: 'm', reply: '**Bold** <img src=x onerror=alert(1)>\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n```json\n{"x":1}\n```' }];
+    await ask('Why?');
+    check('a step shows what its numbers rest on, and the answer is formatted but never run as HTML', await page.evaluate(() => {
+      const a = document.querySelector('.as-a');
+      return /evaluate cpu Estimate only\./.test(document.querySelector('.as-steps').innerText) && a.querySelector('b').innerText === 'Bold' && !a.querySelector('img') && a.querySelectorAll('td').length === 2 && !/json|"x"/.test(a.innerText) || a.innerHTML;
+    }));
+    check('the open design goes with the question', asked[0].design.kind === 'cpu' && asked[0].design.args.stages === 5 && asked[0].prompt === 'Why?');
+    await page.click('[data-as-preview]');
+    check('the preview lists only what changes, and changes nothing', await page.evaluate(() => /Pipeline stages\s+5\s+1/.test(document.querySelector('.as-card').innerText) && !/Process/.test(document.querySelector('.as-card').innerText) && cpuState.stages === 5 || document.querySelector('.as-card').innerText));
+    await page.click('[data-as-apply]');
+    const applied = await page.evaluate(() => cpuState.stages === 1 && ui('cpuStages').value === '1');
+    await page.click('[data-as-undo]');
+    check('apply changes the open core and undo restores it', applied && await page.evaluate(() => cpuState.stages === 5 && cpuState.forwarding && ui('cpuStages').value === '5'));
+    await page.click('[data-as-preview]'); await page.click('[data-as-apply]'); await page.evaluate(() => { cpuState.stages = 7; asstPaint(); });
+    check('undo is withdrawn once the design has been edited', await page.locator('[data-as-undo]').count() === 0);
+    await page.evaluate(() => { cpuPreset('bal'); icState.node = 'gf180'; switchTab('ic'); asst.log = []; });
+    lines = [{ type: 'result', tool: 'optimize_ota', ok: true, evidence: 'e', proposals: [{ kind: 'ic', label: 'Sizes', node: 'sky130', load: 2, fields: { topo: 'miller', w1: 33 } }] }, { type: 'done', model: 'm', reply: 'ok' }];
+    await ask('Size it'); await page.click('[data-as-preview]');
+    check('sizes for another process cannot be applied', await page.locator('[data-as-apply]').count() === 0 && /Sized for SKY130.*GF180/.test(await page.locator('.as-card').innerText()));
+    lines = null; await ask('Again');
+    check('a missing bridge says how to start it, and the earlier answer was sent as history', /node scripts\/wb-bridge\.cjs/.test(await page.locator('article').last().innerText()) && asked.at(-1).history.length === 2);
+    await page.setViewportSize({ width: 390, height: 844 });
+    check('on a phone the panel fills the width without side scrolling', await page.evaluate(() => ui('assistant').getBoundingClientRect().width === 390 && document.documentElement.scrollWidth === 390 && document.querySelector('.as-log').scrollWidth <= document.querySelector('.as-log').clientWidth));
+    await page.focus('#asInput'); await page.keyboard.press('Escape');
+    check('Escape closes the panel', await page.locator('#assistant').isHidden());
+    check('the assistant ran without exceptions', !errs.length, errs.join('; '));
+  } finally { await browser.close(); }
+});
+
+suite('CPU limits and review', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  page.setDefaultTimeout(5000);
+  await page.route('http://127.0.0.1:8765/**', route => route.abort('connectionrefused'));
+  try {
+    await page.evaluate(() => cpuGo('dashboard'));
+    const rows = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#cpu-view .cpu-limits tbody tr')].map(r => [r.cells[0].innerText, r.cells[5].innerText.trim()])));
+    check('with no limits only the clock is judged and the review says the limits are missing', await page.evaluate(() => {
+      const st = [...document.querySelectorAll('#cpu-view .cpu-limits tbody tr')].map(r => r.cells[0].innerText + ':' + r.cells[5].innerText.trim()).join();
+      const gates = cpuGates(cpuState), limits = gates.find(g => g.id === 'limits');
+      const mark = document.querySelector('[data-cputask="review"] .cpu-tab-mark');
+      return st === 'Clock:● Meets,Power:No limit,Area:No limit,CPI:No limit' && limits.state === 'open' && /No power, area and cpi limit/.test(limits.detail) &&
+        mark.hasAttribute('data-open') && +mark.textContent === gates.filter(g => g.state === 'open').length || [st, limits, mark?.textContent];
+    }));
+    await page.fill('[data-limit="powerMw"]', '1.5'); await page.keyboard.press('Tab');
+    check('tabbing out of a limit keeps focus on the next one', await page.evaluate(() => document.activeElement?.dataset.limit) === 'areaMm2');
+    await page.keyboard.type('0.2'); await page.keyboard.press('Tab'); await page.keyboard.type('2'); await page.keyboard.press('Enter');
+    await page.waitForFunction(() => /Misses/.test(document.querySelector('#cpu-view .cpu-limits tbody tr:last-child')?.cells[5].innerText));
+    const st = await rows();
+    check('each limit is judged on its own basis', st.Power === '■ Misses' && st.Area === '● Meets' && st.CPI === '■ Misses' &&
+      await page.evaluate(() => /Measured.*Sum 1\.\.10/.test(document.querySelector('#cpu-view .cpu-limits tbody tr:last-child').cells[4].innerText)), JSON.stringify(st));
+    check('a miss names its largest cause and the change that reduces it', await page.evaluate(() => {
+      const why = [...document.querySelectorAll('#cpu-view .cpu-why li')].map(l => l.innerText);
+      return why.length === 2 && /^Power 1\.64 mW vs ≤ 1\.5 mW\. The largest part is logic switching: 1\.28 of 1\.64 mW .* Lower the target clock or the activity factor\.$/.test(why[0]) &&
+        /^CPI 2\.44 vs ≤ 2\. The largest addition is I-cache misses: \+0\.59 .* Use a larger I-cache or a shorter miss penalty\.$/.test(why[1]) || why;
+    }));
+    check('a cleared limit is not checked and a non-positive one is refused', await page.evaluate(() => {
+      let refused = false; try { cpuValidateState({ ...cpuState, limits: { powerMw: -1 } }); } catch { refused = true; }
+      const input = document.querySelector('[data-limit="areaMm2"]'); input.value = '0'; input.dispatchEvent(new Event('change'));
+      return refused && cpuState.limits.areaMm2 === 0.2 && !input.validity.valid;
+    }));
+    check('typing already started in the next limit survives the redraw of the last one, on the CPU and GPU pages', await (async () => {
+      const out = [];
+      for (const [tab, first, next] of [['cpu', 'powerMw', 'areaMm2'], ['gpu', 'powerW', 'areaMm2']]) {
+        const field = k => '#' + tab + '-view [data-limit="' + k + '"]', limits = () => page.evaluate(t => JSON.stringify((t === 'cpu' ? cpuState : gpuState).limits), tab);
+        await page.evaluate(t => (t === 'cpu' ? cpuGo : gpuGo)('dashboard'), tab);
+        const before = await page.evaluate(([t, a, b]) => { const l = (t === 'cpu' ? cpuState : gpuState).limits; return [l[a], l[b]]; }, [tab, first, next]);
+        // Hold the redraw while the keys land, as a busy machine does.
+        await page.evaluate(() => { window.heldRedraws = []; window.realTimeout = window.setTimeout; window.setTimeout = (f, ms, ...a) => ms ? realTimeout(f, ms, ...a) : (heldRedraws.push(() => f(...a)), 0); });
+        await page.fill(field(first), '1.4'); await page.click(field(next)); await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.type('0.');
+        await page.evaluate(() => { window.setTimeout = realTimeout; heldRedraws.forEach(f => f()); });
+        await page.keyboard.type('3'); await page.keyboard.press('Enter');
+        const got = JSON.parse(await limits()); out.push([got[first], got[next]]);
+        await page.waitForFunction(([s]) => document.querySelector(s).defaultValue === '0.3', [field(next)]);
+        for (const [k, v] of [[first, before[0]], [next, before[1]]]) { await page.fill(field(k), v === null ? '' : String(v)); await page.keyboard.press('Enter'); await page.waitForTimeout(30); }
+      }
+      await page.evaluate(() => cpuGo('dashboard'));
+      return JSON.stringify(out) === '[[1.4,0.3],[1.4,0.3]]' || out;
+    })());
+    await page.reload(); await page.waitForSelector('#pt .cell', { state: 'attached' });
+    check('limits are saved, and an example core keeps them', await page.evaluate(() => {
+      const saved = JSON.stringify(cpuState.limits);
+      cpuPreset('tiny'); const kept = JSON.stringify(cpuState.limits); cpuPreset('bal');
+      return saved === '{"powerMw":1.5,"areaMm2":0.2,"cpi":2}' && kept === saved || [saved, kept];
+    }));
+    check('problems list each missed CPU limit', await page.evaluate(() => {
+      const p = WorkbenchHub.collectProblems().filter(p => p.tab === 'cpu').map(p => p.name + ':' + p.status);
+      return p.includes('CPU power limit:fail') && p.includes('CPU cpi limit:fail') && !p.some(x => /area|clock/.test(x)) && p.includes('RTL regression:unverified') || p;
+    }));
+    await page.evaluate(() => cpuGo('review'));
+    check('the review groups what is met and open, with the evidence for each', await page.evaluate(() => {
+      const items = [...document.querySelectorAll('#cpu-view .ic-gate li')].map(l => l.dataset.gate + ':' + l.dataset.state).join();
+      return items === 'limits:met,clock:met,powerMw:open,areaMm2:met,cpi:open,rtl-sim:open,rtl-lint:open' &&
+        [...document.querySelectorAll('#cpu-view .cpu-review h4')].map(h => h.innerText).join() === 'Requirements,Timing,Power, area and CPI,RTL' || items;
+    }));
+    await page.locator('[data-gate="powerMw"] [data-accept]').click();
+    await page.fill('[data-gate="powerMw"] form input', 'Board budget allows 1.7 mW');
+    await page.keyboard.press('Enter');
+    check('an open item can be accepted with a reason', await page.evaluate(() => {
+      const li = document.querySelector('[data-gate="powerMw"]');
+      return li.dataset.state === 'accepted' && /Reason: Board budget allows 1\.7 mW/.test(li.innerText) && JSON.parse(projectFiles.getItem('pt.cpu.state.v1')).review.powerMw.note === 'Board budget allows 1.7 mW';
+    }));
+    check('the acceptance expires when the design changes', await page.evaluate(() => {
+      cpuState.targetMhz = 60; renderCpu();
+      const li = document.querySelector('[data-gate="powerMw"]');
+      const expired = li.dataset.state === 'open' && /Earlier acceptance expired because the design changed: Board budget/.test(li.innerText);
+      cpuState.targetMhz = 50; renderCpu();
+      return expired && document.querySelector('[data-gate="powerMw"]').dataset.state === 'accepted';
+    }));
+    check('RTL items read the latest run of each program for exactly this RTL', await page.evaluate(() => {
+      const src = icHash(cpuRtl(cpuState)), at = new Date().toISOString();
+      const put = runs => { projectFiles.setItem('pt.cpu.rtl.1.runs', JSON.stringify(runs)); renderCpu(); };
+      const state = () => ['rtl-sim', 'rtl-lint'].map(id => document.querySelector('[data-gate="' + id + '"]').dataset.state).join();
+      put([{ name: 'Sum', mode: 'reference', status: 'pass', src, lint: 'pass', time: at }, { name: 'Fib', mode: 'reference', status: 'pass', src, lint: 'pass', time: at },
+        { name: 'Sum', mode: 'reference', status: 'fail', src, lint: 'pass', time: at }, { name: 'Other', mode: 'reference', status: 'fail', src: 'deadbeef', time: at }]);
+      const passing = state(), listed = WorkbenchHub.collectProblems().some(p => p.name === 'RTL regression');
+      put([{ name: 'Fib', mode: 'reference', status: 'fail', src, lint: 'warnings', time: at }, { name: 'Fib', mode: 'reference', status: 'pass', src, lint: 'pass', time: at }]);
+      const failing = state(), detail = document.querySelector('[data-gate="rtl-sim"] small').innerText, lint = document.querySelector('[data-gate="rtl-lint"] small').innerText;
+      projectFiles.setItem('pt.cpu.rtl.1.runs', '[]'); renderCpu();
+      return passing === 'met,met' && !listed && failing === 'open,open' && detail === 'Fib does not pass (fail).' && /Verilator reports warnings/.test(lint) || [passing, listed, failing, detail, lint];
+    }));
+    check('a core with no RTL says so and can only be accepted', await page.evaluate(() => {
+      cpuState.stages = 7; renderCpu();
+      const items = [...document.querySelectorAll('#cpu-view .ic-gate li')].map(l => l.dataset.gate + ':' + l.dataset.state).join();
+      const clock = document.querySelector('[data-gate="clock"] small').innerText;
+      cpuState.stages = 5; renderCpu();
+      return /clock:open/.test(items) && /rtl:open/.test(items) && /cannot be synthesized here/.test(clock) || [items, clock];
+    }));
+    check('the review summary lists items and limits', await page.evaluate(() => {
+      const md = cpuReviewMd(cpuState, cpuGates(cpuState));
+      return /^# CPU review: SKY130 RV32I Core \(Rev A\)/.test(md) && /\| Power, area and CPI \| Power within its limit \| Accepted \| Board budget allows 1\.7 mW \(\d{4}-\d\d-\d\d\) \|/.test(md) &&
+        /\| CPI \| ≤ 2 \| 2\.44 \| Measured \(Sum 1\.\.10 \(x3 = 55\), with cache waits\) \|/.test(md) && !md.includes('\u2014') || md;
+    }));
+    check('CPU limits and review ran without exceptions', !errs.length, errs.join('; '));
+  } finally { await browser.close(); }
+});
+
+/* Each page says once what it needs to: IC results as one line, a missing process as one banner,
+   CPU runs behind one button and the inputs in the core bar, not on the results page. */
+suite('IC summary line, process banner and CPU controls', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  page.setDefaultTimeout(5000);
+  await page.route('http://127.0.0.1:8765/**', route => route.abort('connectionrefused'));
+  try {
+    await page.evaluate(() => icGoto('corners'));
+    check('working pages show the spec results as one closed line of counts', await page.evaluate(() => {
+      const sum = document.querySelector('#icStrip .ic-strip-sum'), chips = ui('icStripChips');
+      const rows = icWithEvidence(icState, icCheckAll(icState).checks).filter(c => c.key);
+      const n = [...chips.querySelectorAll('[data-ic-spec]')].reduce((m, b) => (m[b.dataset.status] = (m[b.dataset.status] || 0) + 1, m), {});
+      const text = sum.innerText.replace(/\s+/g, ' ').trim();
+      return chips.hidden && sum.getAttribute('aria-expanded') === 'false' && chips.querySelectorAll('[data-ic-spec]').length === rows.length &&
+        text === 'Specs ' + [['fail', 'fail'], ['warn', 'marginal'], ['pass', 'pass']].filter(([k]) => n[k]).map(([k, l]) => n[k] + ' ' + l).join(' · ') + ' ▾' || [text, n];
+    }));
+    await page.click('#icStrip .ic-strip-sum');
+    check('the line opens the chips, keeps focus and stays open on the next page', await page.evaluate(() => {
+      const open = !ui('icStripChips').hidden && document.activeElement.matches('.ic-strip-sum[aria-expanded="true"]');
+      icGoto('noise');
+      return open && !ui('icStripChips').hidden;
+    }));
+    await page.click('#icStrip .ic-strip-sum');
+    check('Overview and Specs show no strip, because they list the results in full', await page.evaluate(() => {
+      const empty = t => (icGoto(t), !ui('icStrip').childElementCount);
+      return empty('dashboard') && empty('specs') && ui('icStripChips') === null;
+    }));
+    check('with no process the header says so and one banner explains the numbers', await page.evaluate(() => {
+      icGoto('dashboard');
+      const note = document.querySelector('#icProcNote .ic-proc-note');
+      return icProcessName(icState) === null && /· No process ·/.test(ui('icContext').textContent) &&
+        /^No process chosen - estimates use generic example devices \(square-law model\)\.\s*Choose a process →$/.test(note.innerText.trim()) || [ui('icContext').textContent, note?.innerText];
+    }));
+    await page.click('[data-proc-pick]');
+    check('the banner opens Specs on the process box, which says none is chosen', await page.evaluate(() =>
+      icTask === 'specs' && document.activeElement.id === 'icSpecNode' && ui('icSpecNode').selectedOptions[0].text === 'None chosen' && !document.querySelector('.ic-proc-note')));
+    await page.selectOption('#icSpecNode', 'sky130');
+    check('picking a process names it, clears the banner and meets the review item', await page.evaluate(() => {
+      icGoto('dashboard');
+      const gate = icGates(icState).Specs.find(g => g.id === 'process');
+      return /· SKY130 ·/.test(ui('icContext').textContent) && !document.querySelector('.ic-proc-note') && gate.state === 'met' || [ui('icContext').textContent, gate];
+    }));
+    await page.evaluate(() => { icState.node = ''; icState.kit = null; icSaveStorage(); });
+
+    await page.evaluate(() => cpuGo('rtl'));
+    check('the RTL page keeps the CPU header and puts the other runs in the Verify SV menu', await page.evaluate(() => {
+      const menu = ui('rtSuite').closest('details.menu');
+      const notes = [...menu.querySelectorAll('small')].map(x => x.textContent);
+      return document.querySelector('#cpu-view>.ic-title').checkVisibility() && ui('cpuPreTiny').checkVisibility() &&
+        menu === ui('rtSignoffRun').closest('details.menu') && !menu.open && ui('rtVerify').nextElementSibling === menu &&
+        /ticked under Tests/.test(notes[0]) && /synthesis with timing and bounded formal/.test(notes[1]) && !/RTL &amp; Verification|RTL & Verification/.test(document.querySelector('.rt-top').innerHTML);
+    }));
+    check('the result tabs keep to one line', await page.evaluate(() => {
+      const tabs = [...document.querySelectorAll('#rtStudio .rt-tabs button')];
+      return new Set(tabs.map(b => Math.round(b.getBoundingClientRect().top))).size === 1;
+    }));
+    await page.setViewportSize({ width: 390, height: 844 });
+    check('on a phone the CPU tabs scroll in one row with the open tab in view', await page.evaluate(() => {
+      cpuGo('review');
+      const nav = document.querySelector('#cpu-view>.ic-tabs'), tab = nav.querySelector('[aria-pressed="true"]').getBoundingClientRect(), box = nav.getBoundingClientRect();
+      return new Set([...nav.children].map(b => Math.round(b.getBoundingClientRect().top))).size === 1 && tab.left >= box.left && tab.right <= box.right + 1 &&
+        document.documentElement.scrollWidth <= innerWidth;
+    }));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    check('the PPA page has no inputs of its own besides the limits', await page.evaluate(() => {
+      cpuGo('dashboard');
+      return !document.querySelector('#cpuBody .pb-split :is(input,select)') && !ui('cpuAlpha').checkVisibility() && ui('cpuMore').hidden &&
+        new Set([...document.querySelector('#cpu-view .cpu-config').children].map(c => Math.round(c.getBoundingClientRect().bottom))).size === 1;
+    }));
+    await page.click('#cpuMoreBtn');
+    await page.fill('#cpuAlpha', '0.24');
+    await page.keyboard.press('Tab');
+    // The redraw waits for focus to land, so wait for the redrawn bar, then check focus followed it.
+    await page.waitForFunction(() => cpuState.alpha === 0.24 && /α 0\.24/.test(ui('cpuMoreBtn').title) && document.activeElement?.dataset.field === 'adder');
+    check('More opens activity and units under the bar; Tab out of a number keeps going', await page.evaluate(() =>
+      ui('cpuMoreBtn').getAttribute('aria-expanded') === 'true' && !ui('cpuMore').hidden && /α 0\.24/.test(ui('cpuMoreBtn').title) &&
+      cpuEvaluate(cpuState).totalMw > cpuEvaluate({ ...cpuState, alpha: 0.18 }).totalMw &&
+      document.querySelector('#cpu-view .cpu-limits tbody tr:nth-child(2)').cells[2].innerText === cpuEvaluate(cpuState).totalMw.toFixed(2) + ' mW'));
+    await page.selectOption('#cpuMore [data-field="shifter"]', 'staged');
+    check('a unit choice changes the RTL and the More row stays open', await page.evaluate(() =>
+      cpuState.shifter === 'staged' && /begin:\s*shifter/.test(cpuExportCode(cpuState, 'sv_core')) && !ui('cpuMore').hidden && /Staged shifter/.test(ui('cpuMoreBtn').title)));
+    await page.evaluate(() => { cpuState.shifter = 'native'; cpuState.alpha = 0.18; cpuMoreOpen = false; cpuSaveState(); renderCpu(); });
+    check('IC summary line, process banner and CPU controls ran without exceptions', !errs.length, errs.join('; '));
+  } finally { await browser.close(); }
+});
+
+/* The GPU page: the core bar and limits drive every tab, charts are drawn at their box width, the warp scheduler's
+   measurement is labeled as such, and a click that changes the design refreshes the status bar. */
+suite('GPU workbench', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  page.setDefaultTimeout(20000);   // every wait is for a condition, so this only matters on a slow machine
+  await page.route('http://127.0.0.1:8765/**', route => route.abort('connectionrefused'));
+  try {
+    await page.click('.tab[data-tab="gpu"]');
+    check('the sidebar opens the GPU page on PPA & Roofline with the example GPU', await page.evaluate(() =>
+      state.tab === 'gpu' && gpuTask === 'dashboard' && ui('gpu-view').checkVisibility() && document.querySelector('#gpu-view .gpu-chart') &&
+      /Example values/.test(ui('wbStatus').textContent) && /n28 · 8 CUs · 600 MHz/.test(ui('wbStatus').textContent) || ui('wbStatus').textContent));
+    check('the core bar fits one row on a desktop', await page.evaluate(() =>
+      new Set([...document.querySelector('#gpu-view .cpu-config').children].map(c => Math.round(c.getBoundingClientRect().bottom))).size === 1));
+    check('both settings bars stay on one row, inside their box, in a font as wide as the Linux default', await page.evaluate(() => {
+      const css = document.createElement('style'); css.textContent = '*{font-family:Verdana,"DejaVu Sans",sans-serif!important}'; document.head.append(css);
+      const out = ['cpu', 'gpu'].map(t => {
+        (t === 'cpu' ? cpuGo : gpuGo)('dashboard');
+        const bar = document.querySelector('#' + t + '-view .cpu-config'), boxes = [...bar.children].map(c => c.getBoundingClientRect());
+        return new Set(boxes.map(b => Math.round(b.bottom))).size === 1 && boxes.at(-1).right <= bar.getBoundingClientRect().right && [...bar.querySelectorAll('select')].every(x => x.getBoundingClientRect().right <= x.parentElement.getBoundingClientRect().right + 1);
+      });
+      css.remove();
+      return out.every(Boolean) || out;
+    }));
+    const before = await page.evaluate(() => gpuEvaluate(gpuState).fmaxMhz);
+    await page.selectOption('#gpuFma', '6');
+    check('more FMA stages raise the clock, and the lane RTL downloads at that depth', await (async () => {
+      const [file] = await Promise.all([page.waitForEvent('download'), page.click('#gpu-view [data-lane-rtl]')]);
+      const sv = fs.readFileSync(await file.path(), 'utf8');
+      return await page.evaluate(b => gpuState.fmaDepth === 6 && gpuEvaluate(gpuState).fmaxMhz > b, before) && file.suggestedFilename() === 'gpu_lane_fma6.sv' &&
+        /module gpu_lane/.test(sv) && /6-stage FP32/.test(sv);
+    })());
+    await page.selectOption('#gpuNode', 'sky130');
+    check('a SKY130 clock is labeled synthesized, before placement, and 28 nm an estimate', await page.evaluate(() => {
+      const line = () => document.querySelector('#gpu-view .cpu-verdict').innerText + document.querySelector('#gpu-view .cpu-evidence').innerText;
+      const synth = line(); gpuState.node = 'n28'; gpuState.fmaDepth = 4; gpuSaveState(); renderGpu();
+      return /Synthesized/i.test(synth) && /before placement/.test(synth) && /Estimate only/.test(line()) || [synth, line()];
+    }));
+    check('every kernel the GPU launches is on the roofline with a label that overlaps no other', await page.evaluate(() => {
+      const pts = [...document.querySelectorAll('#gpu-view .gpu-pt')], boxes = pts.map(p => p.querySelector('text')?.getBBox()).filter(Boolean);
+      const launched = Object.keys(gpuKernels).filter(k => gpuEvaluate({ ...gpuState, kernel: k }).occ.blocks).length;
+      const overlap = boxes.some((a, i) => boxes.some((b, j) => i < j && a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height));
+      return pts.length === launched && boxes.length === launched && !overlap || [pts.length, boxes.length, launched, overlap];
+    }));
+    check('throughput is the warp scheduler measurement, labeled Measured, and the rest are estimates', await page.evaluate(() => {
+      const rows = [...document.querySelectorAll('#gpu-view .cpu-limits tbody tr')].map(r => [r.cells[0].innerText, r.cells[4].querySelector('[data-basis]')?.innerText]);
+      return JSON.stringify(rows.map(r => r[1])) === '["Estimate","Measured","Estimate","Estimate"]' &&
+        rows[1][0] === 'Throughput' && document.querySelector('#gpu-view .cpu-limits tbody tr:nth-child(2)').cells[2].innerText === gpuRate(gpuMeasure(gpuState).gflops) || rows;
+    }));
+    await page.fill('#gpu-view [data-limit="gflops"]', '400');
+    await page.keyboard.press('Tab');
+    // Tab lands before the deferred redraw, so wait for the redrawn list, then check focus followed it.
+    await page.waitForFunction(() => gpuState.limits.gflops === 400 && document.querySelector('#gpu-view .cpu-why') && document.activeElement?.dataset?.limit === 'powerW');
+    check('a missed throughput limit says why and what to change, and opens a review item', await page.evaluate(() => {
+      const why = document.querySelector('#gpu-view .cpu-why')?.innerText || '';
+      const gate = gpuGates(gpuState).find(g => g.id === 'gflops');
+      return /^Throughput 224 GFLOP\/s vs ≥ 400 GFLOP\/s\./.test(why) && gate.state === 'open' && /Review\s*3/.test(document.querySelector('[data-gputask="review"]').innerText) || [why, gate];
+    }));
+    await page.click('#gpu-view [data-find]');
+    await page.fill('#gpu-view [data-limit="powerW"]', '6');
+    await page.keyboard.press('Tab');
+    await page.waitForFunction(() => gpuState.limits.powerW === 6);
+    await page.click('#gpuFind');
+    await page.waitForFunction(() => gpuFound && !gpuFinding, null, { timeout: 60000 });
+    check('a missed limit leads to the design search, and every design it finds meets the limits', await page.evaluate(() => {
+      const rows = [...document.querySelectorAll('#gpuSearch tbody tr')].map(r => r.innerText);
+      return gpuTask === 'search' && !gpuFound.closest && gpuFound.designs.length > 1 && rows.length === gpuFound.designs.length + 1 && /misses/.test(rows[0]) && !rows.slice(1).some(r => /misses/.test(r)) &&
+        gpuFound.designs.every(d => d.result.gflops >= 400 && d.result.powerW <= 6) || rows;
+    }));
+    await page.click('#gpuSearch tbody tr:nth-child(2) [data-use]');
+    check('Use applies the design, the limits agree with the search, and the results stay', await page.evaluate(() => {
+      const d = gpuFound.designs[0], rows = gpuLimitRows(gpuState);
+      return gpuSearchFields.every(f => gpuState[f] === d.state[f]) && rows.every(r => !['fail'].includes(r.status)) && rows[0].status === 'pass' && rows[1].valueText === gpuRate(d.result.gflops) &&
+        /In use/.test(document.querySelector('#gpuSearch tbody tr:nth-child(2)').innerText) || rows;
+    }));
+    await page.click('#gpuSearch tbody tr:nth-child(1) [data-use]');
+    await page.uncheck('#gpuVary-size');
+    check('the design before the search can be put back, and a changed question marks the results out of date', await page.evaluate(() =>
+      gpuState.cus === 8 && gpuState.targetMhz === 600 && /Search again/.test(ui('gpuFindStatus').innerText) && !document.querySelector('#gpuSearch tbody')));
+    await page.check('#gpuVary-size');
+    await page.fill('#gpu-view [data-limit="powerW"]', '');
+    await page.keyboard.press('Tab');
+    await page.waitForFunction(() => gpuState.limits.powerW === null);
+    await page.evaluate(() => gpuGo('dashboard'));
+    await page.waitForFunction(() => !/Example values/.test(ui('wbStatus').textContent));
+    await page.click('[data-gpu-preset="server"]');
+    await page.waitForFunction(() => /n7 · 96 CUs · 1100 MHz/.test(ui('wbStatus').textContent));
+    check('a preset keeps the limits and the status bar follows the click', await page.evaluate(() =>
+      gpuState.node === 'n7' && gpuState.limits.gflops === 400 && ui('gpuMem').value === 'hbm3' && ui('gpuChannels').closest('label').innerText.startsWith('Stacks')));
+    await page.evaluate(() => gpuGo('occupancy'));
+    await page.click('#gpuStep');
+    check('the occupancy step raises occupancy and saves the launch for this kernel only', await page.evaluate(() => {
+      const occ = gpuOccupancy(gpuState), saved = JSON.parse(projectFiles.getItem(gpuStateKey));
+      return occ.occupancy > 0.25 && saved.launch.hgemm && Object.keys(saved.launch).length === 1 && document.querySelectorAll('#gpu-view .gpu-chart').length === 2 || [occ, saved.launch];
+    }));
+    await page.click('#gpuLaunchReset');
+    await page.evaluate(() => gpuGo('warps'));
+    check('the warp page shows one row per warp, after warm-up, and the measured sweep', await page.evaluate(() => {
+      const run = gpuSimulate(gpuState, { trace: 200 }), rows = new Set([...document.querySelectorAll('#gpu-view .gpu-timeline rect')].map(r => r.getAttribute('y')));
+      return rows.size === Math.min(run.warps, 32) && /after warm-up/.test(document.querySelector('#gpu-view h4').innerText) &&
+        document.querySelectorAll('#gpu-view circle.gpu-line').length === gpuWarpSweep(gpuState).length || [rows.size, run.warps];
+    }));
+    await page.selectOption('#gpuPolicy', 'lrr');
+    check('the scheduler policy is saved', await page.evaluate(() => gpuState.policy === 'lrr' && JSON.parse(projectFiles.getItem(gpuStateKey)).policy === 'lrr'));
+    await page.evaluate(() => gpuGo('kernels'));
+    await page.click('#gpu-view [data-kernel="saxpy"]');
+    check('Use on the Kernels page switches the kernel the limits judge', await page.evaluate(() =>
+      gpuState.kernel === 'saxpy' && ui('gpuKernel').value === 'saxpy' && /SAXPY/.test(document.querySelector('#gpu-view tbody tr:nth-child(7) td').innerText)));
+    await page.evaluate(() => gpuGo('review'));
+    check('the clock passes on the synthesized lane, and stays open without a cell library or with a 64-lane crossbar', await page.evaluate(() => {
+      const gate = p => gpuGates({ ...gpuPresets.tiny(), ...p }).find(g => g.id === 'clock');
+      const here = gpuGates(gpuState).find(g => g.id === 'clock'), wide = gate({ lanes: 64 }), slow = gate({ targetMhz: 130 });
+      return gate({}).state === 'met' && gate({ targetMhz: 130, fmaDepth: 6 }).state === 'met' && slow.state === 'open' && /Use 6 FMA stages/.test(slow.detail) &&
+        wide.state === 'open' && /64-lane CU is not/.test(wide.detail) && here.state === 'open' && /no cell library/.test(here.detail) || [here, wide, slow];
+    }));
+    await page.click('#gpu-view [data-gate="clock"] [data-accept]');
+    await page.fill('#gpu-view [data-gate="clock"] form input', 'Closed at 1.5 GHz in our flow');
+    await page.click('#gpu-view [data-gate="clock"] form button');
+    check('the accepted item is kept with its note and expires when the design changes', await page.evaluate(() => {
+      const a = gpuGates(gpuState).find(g => g.id === 'clock').state;
+      const b = gpuGates({ ...gpuState, cus: 64 }).find(g => g.id === 'clock');
+      return a === 'accepted' && b.state === 'open' && b.expired && /Closed at 1\.5 GHz/.test(gpuReviewMd(gpuState, gpuGates(gpuState))) || [a, b];
+    }));
+    await page.goto(page.url().replace(/#.*$/, '') + '#t=gpu&gpu=memory');
+    await page.reload();
+    await page.waitForFunction(() => state.tab === 'gpu' && gpuTask === 'memory');
+    check('a link opens the GPU page on its task and the design comes back from storage', await page.evaluate(() =>
+      gpuState.node === 'n7' && gpuState.kernel === 'saxpy' && gpuState.review.clock && /Memory hierarchy/.test(ui('gpuBody').innerText)));
+    await page.setViewportSize({ width: 390, height: 844 });
+    check('on a phone the GPU pages fit the width and the charts keep readable text', await page.evaluate(() => {
+      const fits = [];
+      for (const t of Object.keys(gpuTasks)) { gpuGo(t); fits.push(document.documentElement.scrollWidth <= innerWidth); }
+      gpuGo('dashboard');
+      const svg = document.querySelector('#gpu-view .gpu-chart'), scale = svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
+      return fits.every(Boolean) && Math.abs(scale - 1) < 0.02 || [fits, scale];
+    }));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.evaluate(() => { gpuState = gpuDefaults(); gpuSaveState(); renderGpu(); });
+    check('GPU workbench ran without exceptions', !errs.length, errs.join('; '));
+  } finally { await browser.close(); }
+});
+
 suite('CPU schematic Studio and shared simulation',async()=>{
   const {browser,page,errs}=await launch(TARGET);
   page.setDefaultTimeout(4500);
@@ -2205,11 +2790,19 @@ suite('CPU schematic Studio and shared simulation',async()=>{
 suite('CPU RTL editor and regression workbench',async()=>{
   const {browser,page,errs}=await launch(TARGET);
   page.setDefaultTimeout(4500);
-  const click=id=>page.click('#rt'+id);
+  // Run suite and Signoff run sit in the Verify SV menu, so open it first.
+  const click=async id=>{await page.evaluate(id=>{const d=ui('rt'+id)?.closest('details');if(d)d.open=true;},id);await page.click('#rt'+id);};
   const ed=page.locator('#cpuExpOut');
+  // Playwright's fill takes over 2 s to type the whole 7 KB core and more than 20 s on a busy machine, all of it in
+  // the typing. Setting the text and sending the same input event takes the page 60 ms.
+  const put=async text=>{
+    await page.waitForFunction(()=>{const e=ui('cpuExpOut');return e&&!e.readOnly&&!e.disabled;});
+    await ed.evaluate((e,v)=>{e.focus();e.value=v;e.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText'}));},text);
+  };
   const calls=[];
   let result='pass';
   try{
+    await stubBridgeHealth(page);
     await page.route('http://127.0.0.1:8765/verify-sv',route=>{
       const {sv,tb}=route.request().postDataJSON();
       calls.push({sv,tb});
@@ -2234,7 +2827,12 @@ suite('CPU RTL editor and regression workbench',async()=>{
       {label:'Verify current program',aStatus:'fail',bStatus:'pass',aFrames:40,bFrames:52,frameDelta:12},
       {label:'Synthesize + timing',aStatus:'pass',bStatus:'pass',aFrames:null,bFrames:null,frameDelta:null}],regressions:0,improvements:1}}));
     await page.route('http://127.0.0.1:8765/rtl/**',route=>route.fulfill({json:{sha256:'x',sv:'module rv32i_core;\nassign commit_data=1;\nendmodule\n'}}));
-    const run=async(id='Verify')=>{await click(id);await page.waitForSelector('#rtVerify:enabled');};
+    // Done when the bridge has the request and the page has settled: the button stays enabled until a run starts.
+    const run=async(id='Verify')=>{
+      const before=calls.length;await click(id);
+      for(const end=Date.now()+4000;calls.length===before&&Date.now()<end;)await page.waitForTimeout(10);
+      await page.waitForSelector('#rtVerify:enabled');
+    };
     await visitTab(page,'cpu');await page.evaluate(()=>cpuGo('rtl'));
     const ref=await ed.inputValue();
     check('reference RTL is highlighted, numbered and read-only',ref.includes('module rv32i_core')&&await ed.evaluate(e=>e.readOnly)&&
@@ -2244,7 +2842,7 @@ suite('CPU RTL editor and regression workbench',async()=>{
     check('schematic export opens with the edited sheet modules',await page.inputValue('#rtSource')==='schematic'&&sheet!==ref&&/module sheet_/.test(sheet));
     await click('Edit');
     const edited=sheet.replace('assign commit_data=wy;','assign commit_data=0;');
-    await ed.fill(edited);await click('Diff');
+    await put(edited);await click('Diff');
     check('working copy highlights additions and deletions',await page.inputValue('#rtSource')==='draft'&&
       await page.locator('#rtCompare .rt-del').count()===1&&await page.locator('#rtCompare .rt-add').count()===1);
     await page.selectOption('#cpuExpFmt','sv_tb');
@@ -2258,7 +2856,7 @@ suite('CPU RTL editor and regression workbench',async()=>{
       /Write data/.test(await page.innerText('#rtSignals .rt-del')));
     await click('Earlier');
     check('replay scrubs measured cycles',/C4/.test(await page.innerText('#rtSignals')));
-    await ed.fill(sheet);
+    await put(sheet);
     check('editing RTL marks recorded results stale',/Stale/.test(await page.innerText('#rtPanel')));
     await run('Retry');
     check('rerun uses the exact failing pair',calls[1].sv===edited&&calls[1].tb===calls[0].tb&&await ed.inputValue()===sheet);
@@ -2266,7 +2864,7 @@ suite('CPU RTL editor and regression workbench',async()=>{
     check('Verilator and Icarus both surface source diagnostics',await page.locator('.rt-issue').count()===2);
     await page.locator('.rt-issue').first().click();
     check('diagnostic selects reported line and column',await ed.evaluate(e=>e.selectionStart===e.value.split('\n').slice(0,3).join('\n').length+3));
-    await ed.fill(edited);await page.locator('.rt-issue').last().click();
+    await put(edited);await page.locator('.rt-issue').last().click();
     check('stale diagnostic opens recorded source read-only',await ed.evaluate(e=>e.readOnly)&&await ed.inputValue()===sheet&&await page.isDisabled('#rtVerify'));
     await click('Return');
     check('leaving recorded source restores editing and verification',await ed.inputValue()===edited&&await page.isEnabled('#rtVerify'));
@@ -2281,7 +2879,7 @@ suite('CPU RTL editor and regression workbench',async()=>{
     check('instruction coverage and runtime checks scoped to passing traces',/7 \/ 40/.test(await page.innerText('#rtPanel'))&&/221 cycles/.test(await page.innerText('#rtPanel')));
     await click('history');
     check('history records testbench and RTL identities',/TB tb-52/.test(await page.innerText('#rtPanel')));
-    await page.route('http://127.0.0.1:8765/health',route=>route.fulfill({json:{ok:true,yosys:true,sta:true,libraries:[{id:'demo',name:'Illustrative demo library (synthetic delays)',demo:true}]}}));
+    await page.route('http://127.0.0.1:8765/health',route=>route.fulfill({json:{ok:true,service:'wb-bridge',iverilog:true,yosys:true,sta:true,libraries:[{id:'demo',name:'Illustrative demo library (synthetic delays)',demo:true}]}}));
     const synthCalls=[];
     await page.route('http://127.0.0.1:8765/synth',route=>{
       synthCalls.push(route.request().postDataJSON());
@@ -2518,7 +3116,8 @@ suite('CPU schematic pipeline and debugging tools',async()=>{
     await page.setViewportSize({width:390,height:844});await click('Max');
     check('mobile waveform tabs and trace stay below sticky controls',await page.evaluate(()=>{
       const bounds=id=>ui(id).getBoundingClientRect();
-      return bounds('dgwaves').top>=bounds('dgHead').bottom&&bounds('dgGraph').bottom<=innerHeight&&bounds('dgGraph').height>200;
+      return bounds('dgwaves').top>=bounds('dgHead').bottom&&bounds('dgGraph').bottom<=innerHeight&&bounds('dgGraph').height>200||
+        [bounds('dgwaves').top,bounds('dgHead').bottom,bounds('dgGraph').bottom,innerHeight,bounds('dgGraph').height];
     }));
     await click('breaks');
     check('mobile panel selection scrolls into view',await page.evaluate(()=>ui('dgbreaks').getBoundingClientRect().right<innerWidth));
@@ -2580,6 +3179,7 @@ suite('CPU schematic digital debugger',async()=>{
     await click('Next');
     check('high impedance is distinct from logic zero',await row('top.bus').locator('.dg-now').innerText()==='ZZZZ');
     await page.click('#cpuBack');
+    await stubBridgeHealth(page);
     await page.route('http://127.0.0.1:8765/verify-sv',route=>route.fulfill({json:{
       ok:false,time:'fixture',rtlSha256:'abc',benchSha256:'def',
       stages:{lint:{tool:'Verilator',status:'pass'},simulation:{tool:'Icarus',status:'skipped'}}
@@ -3271,6 +3871,35 @@ suite('engineering review and transfers',async()=>{
       return state.tab==='pcb'&&boardTask==='power'&&r.name==='CPU estimate'&&r.volts===ev.nd.vdd&&
         r.amps===ev.totalMw/(ev.nd.vdd*1000);
     }));
+    await visitTab(page,'gpu');
+    await page.click('#gpuToPwr');
+    check('GPU transfer preview names the GPU and its core current',await page.evaluate(()=>/GPU estimate/.test(ui('gpuTransferPreview').innerText)&&/3\.1\d* A/.test(ui('gpuTransferPreview').innerText)));
+    await page.click('[data-transfer-apply]');
+    check('GPU handoff sizes the SMPS for the core current without the DRAM power',await page.evaluate(()=>{
+      const ev=gpuResult(gpuState);
+      return state.tab==='ana'&&anaTask==='smps'&&anaState.smps.voutV===0.9&&Math.abs(anaState.smps.ioutA-(ev.powerW-ev.power.dram)/0.9)<1e-9&&
+        ev.power.dram>0&&WorkbenchHub.chipOf(JSON.parse(projectFiles.getItem('pt.handoffs.v1')).smps)==='gpu';
+    }));
+    await visitTab(page,'gpu');
+    await page.click('#gpuToPcb');
+    await page.click('[data-transfer-apply]');
+    check('the GPU gets a PCB rail of its own beside the CPU rail',await page.evaluate(()=>
+      boardTask==='power'&&board.rails[board.rail].name==='GPU estimate'&&board.rails.filter(r=>r.name==='CPU estimate').length===1));
+    check('the system chain judges the regulator against the GPU and both rails, and survives a save',await page.evaluate(()=>{
+      const rows=projectFiles.verifyRows().filter(r=>/^System chain/.test(r.name)), st=re=>rows.find(r=>re.test(r.name))?.status;
+      const saved=projectFiles.capture().data['pt.handoffs.v1'];
+      return st(/SMPS voltage matches GPU/)==='pass'&&st(/SMPS capacity covers GPU/)==='pass'&&st(/PCB GPU rail/)==='pass'&&st(/PCB CPU rail/)==='pass'&&
+        !rows.some(r=>/SMPS.*CPU/.test(r.name))&&saved.gpuRail.received.length===2||rows;
+    }));
+    await page.evaluate(()=>{gpuState.targetMhz=500;anaGoto('smps');});
+    check('a changed GPU marks the regulator input out of date',await page.locator('#ana-view').innerText().then(t=>t.includes('Source changed')));
+    await page.evaluate(()=>{gpuState.targetMhz=600;});
+    await visitTab(page,'gpu');
+    await page.click('#gpuUndoTransfer');
+    check('the GPU rail transfer can be undone',await page.evaluate(()=>!board.rails.some(r=>r.name==='GPU estimate')&&/undone/.test(ui('gpuTransferStatus').textContent)));
+    await visitTab(page,'cpu');
+    await page.click('#cpuToPwr');
+    await page.click('[data-transfer-apply]');
     await page.evaluate(()=>{cpuState.targetMhz*=1.5;});
     await page.evaluate(()=>anaGoto('smps'));
     check('analog shows changed CPU source at the destination',await page.locator('#ana-view').innerText().then(text=>text.includes('Source changed')));
@@ -5011,18 +5640,24 @@ suite('bundle guard', async () => {
     return;
   }
   const size = fs.statSync(file).size;
-  check('standalone reference stays below 1.80 MB', size > 400000 && size < 1800000, size + ' bytes');
+  const budget = require('./scripts/bundle-size.cjs').check(file);
+  check('standalone bundle stays within its total and per-part budgets (bundle-budget.json)', size > 400000 && !budget.over.length,
+    budget.over.join('; ') || size + ' of ' + budget.budget.total + ' bytes');
   // Inflate the shipped stylesheet independently and compare it with the compact source.
   const packed = fs.readFileSync(file, 'utf8');
   const pool = packed.match(/unpack\("([^"]+)"\)\.json\(\)\]\);ELEMENTS\.push/);
+  // Base122, decoded here independently of the bundle's own decoder (see pack in build_table.sh).
   function inflate(src){
-    const alphabet='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%,()*+-;.=:?@^_\x60{|}~';
-    const out=Buffer.alloc(Math.ceil(src.length/5)*4);
-    for(let i=0;i<src.length;i+=5){
-      const chars=src.slice(i,i+5).padEnd(5,'~');
-      out.writeUInt32BE([...chars].reduce((n,c)=>85*n+alphabet.indexOf(c),0),i/5*4);
+    const illegal=[0,10,13,34,38,92,60],bits=[];
+    for(const ch of src){
+      const o=ch.codePointAt(0);
+      if(o<128) bits.push(o);
+      else{ const index=(o-0x80)>>8; if(index<7) bits.push(illegal[index]); bits.push((o-0x80)&127); }
     }
-    return require('node:zlib').gunzipSync(out.subarray(0,Math.floor(src.length*4/5))).toString();
+    const out=Buffer.alloc(Math.floor(bits.length*7/8));
+    let acc=0n,n=0,j=0;
+    for(const v of bits){ acc=(acc<<7n)|BigInt(v); n+=7; while(n>=8&&j<out.length){ n-=8; out[j++]=Number((acc>>BigInt(n))&255n); } acc&=(1n<<BigInt(n))-1n; }
+    return require('node:zlib').gunzipSync(out).toString();
   }
   const dataBlock = packed.match(/<script>\n<!-- elements\.js inlined[\s\S]*?\n<\/script>/)[0];
   const sourceCss = fs.readFileSync(SOURCE,'utf8').match(/<style>([\s\S]*?)<\/style>/)[1];
@@ -6949,6 +7584,7 @@ suite('no calculator renders empty on load', async () => {
         switchTab(tab);
         document.getElementById(tab + '-view').querySelectorAll('input[type="number"]').forEach(el => {
           if(el.id.startsWith('sel')) return;            /* blank means unfiltered */
+          if(el.dataset.limit && el.placeholder === 'none') return;   /* blank means no limit, and says so */
           if(el.value === '' || el.value === 'undefined' || el.value === 'NaN') bad.push(el.id);
         });
       }
@@ -8094,8 +8730,13 @@ async function runAll() {
   console.log('target: ' + (WANT_BUNDLE ? 'dist/periodic-table-standalone.html (--bundle)' : 'periodic-table.html (source)'));
   console.log('');
 
-  for (const s of suites) {
+  // Every nth suite, so the long workspace suites, which sit together in the file, spread over the parts.
+  const mine = shard ? suites.filter((_, i) => i % shard.of === shard.part - 1) : suites;
+  if (shard) console.log('part ' + shard.part + ' of ' + shard.of + ': ' + mine.length + ' of ' + suites.length + ' suites');
+  for (const s of mine) {
     console.log('\n' + s.name);
+    const failed = results.fail;
+    Object.assign(shots, { suite: s.name, closing: [] });
     try {
       await s.fn();
     } catch (e) {
@@ -8103,8 +8744,10 @@ async function runAll() {
       results.failures.push(s.name + ' threw: ' + e.message);
       console.log('  FAIL suite threw: ' + e.message);
     }
+    if (results.fail > failed) shots.closing.forEach(saveShot);
   }
 
+  await Promise.all(shots.saving);
   await closeSharedBrowser();
   console.log('\n' + '-'.repeat(60));
   console.log(results.pass + ' passed, ' + results.fail + ' failed');
@@ -9090,10 +9733,10 @@ suite('review regressions: unit-glued search, symbol lists, phase slider, Studio
 suite('Project Home: design status cards and smart startup', async () => {
   const { browser, page, errs } = await launch(TARGET);
   const blank = await page.evaluate(() => { switchTab('home'); return ui('home-view').innerText; });
-  check('example values are not reported as failures', !/\d+ fail|Fix:/.test(blank) && /New block/.test(blank), blank.slice(0, 200));
-  await page.evaluate(() => { ['ic', 'cpu', 'ana', 'pcb'].forEach(startDesign); switchTab('home'); });
+  check('example values are not reported as failures', !/\d+ fail|Fix:/.test(blank) && /Describe your block/.test(blank) && /Or choose a block/.test(blank), blank.slice(0, 200));
+  await page.evaluate(() => { ['ic', 'cpu', 'gpu', 'ana', 'pcb'].forEach(startDesign); switchTab('home'); });
   const cards = await page.evaluate(() => [...document.querySelectorAll('#home-view .ds-card')].map(c => c.querySelector('strong').textContent));
-  check('Home shows four domain status cards', cards.length === 4, cards.join(','));
+  check('Home shows five domain status cards', cards.length === 5 && cards[2] === 'GPU Design', cards.join(','));
   const banner = await page.textContent('#home-view .ds-banner');
   check('Home shows a status banner', /pass|No checks/.test(banner), banner);
   const total = await page.evaluate(() => { const s = designStatusSummary(projectFiles.verifyRows()); return Object.values(s.total).reduce((a, b) => a + b, 0); });
@@ -9129,6 +9772,11 @@ suite('workspace first view: schematic with margins, remembered task, Fix routin
   const { browser, page, errs } = await launch(TARGET);
   try {
     await visitTab(page, 'ic');
+    // The block's home opens first, offering a description, a block type or an example before any failing result.
+    check('first IC visit opens the block overview with the ways to start', await page.evaluate(() => icTask === 'dashboard' &&
+      icStageOf(icTask).group === 'Overview' && !!ui('icCustom').querySelector('.start-screen [data-describe]') &&
+      ui('icCustom').firstElementChild.classList.contains('start-screen')));
+    await page.evaluate(() => icGoto('schematics'));
     const ic = await page.evaluate(() => {
       const rows = icCheckAll(icState).checks.filter(c => c.key), worst = rows.find(c => c.status === 'fail');
       const cards = [...ui('icCustom').querySelectorAll('[data-sch-spec]')];
@@ -9138,7 +9786,6 @@ suite('workspace first view: schematic with margins, remembered task, Fix routin
         pressed: ui('icCustom').querySelector('[data-sch-spec][aria-pressed=true]').innerText, note: ui('icCustom').querySelector('[data-sch-note]').innerText,
         outlined: [...ui('icCustom').querySelectorAll('.sch-limit')].map(r => r.parentNode.dataset.part) };
     });
-    check('first IC visit opens the schematic', ic.task === 'schematics', ic.task);
     check('the spec strip shows every OTA check with the dashboard values', ic.cards === ic.rows && ic.calc, ic.text);
     check('the failing spec is selected and its limiting part outlined', ic.pressed.includes(ic.worst) && ic.note.includes(ic.worst) &&
       ic.outlined.join() === ic.part.join(), JSON.stringify(ic));
@@ -9232,6 +9879,7 @@ suite('IC schematic inspector: shared selection, honest estimates, live sizing',
   const { browser, page, errs } = await launch(TARGET);
   try {
     await visitTab(page, 'ic');
+    await page.evaluate(() => icGoto('schematics'));
     const insp = () => page.innerText('#icInspector');
     const start = await page.evaluate(() => icLimitingPart(icState, icFocusCheck(icCheckAll(icState).checks.filter(c => c.key))).parts[0]);
     check('the inspector opens on the limiting part', (await insp()).startsWith(start + ' '), await insp());
@@ -9304,7 +9952,7 @@ suite('chip design flow: start screen, stages, specs, evidence, history', async 
     await page.waitForSelector('#home-view [data-new]');
     check('a first visit opens Home with new-block choices', await page.locator('#home-view [data-new]').count() === 5);
     check('the sidebar leads with chip design and folds Reference', await page.evaluate(() =>
-      [...document.querySelectorAll('#navigation .tab')].slice(0, 5).map(t => t.dataset.tab).join() === 'home,projects,ic,cpu,studio' &&
+      [...document.querySelectorAll('#navigation .tab')].slice(0, 6).map(t => t.dataset.tab).join() === 'home,projects,ic,cpu,gpu,studio' &&
       document.getElementById('nav-reference').classList.contains('folded') && !document.getElementById('nav-chip').classList.contains('folded')));
     check('arrow-key order matches the sidebar', await page.evaluate(() => [...document.querySelectorAll('#navigation .tab')].map(t => t.dataset.tab).join() === TABS.join()));
 
@@ -9341,11 +9989,17 @@ suite('chip design flow: start screen, stages, specs, evidence, history', async 
     }));
 
     const pages = {};
-    for (const stage of ['Specs', 'Design', 'Simulate', 'Verify', 'Physical', 'Review', 'Reference']) {
+    for (const stage of ['Overview', 'Specs', 'Design', 'Simulate', 'Verify', 'Physical', 'Review', 'Reference']) {
       await page.click('[data-ic-stage="' + stage + '"]');
-      pages[stage] = await page.locator('[data-ictask]:visible').count();
+      pages[stage] = await page.evaluate(() => [...document.querySelectorAll('.pb-nav-grp:not([hidden]) [data-ictask]')].map(b => b.dataset.ictask));
+      pages[stage].list = await page.locator('#ic-view .pb-nav').isVisible();
     }
-    check('the stages hold every page once', Object.values(pages).reduce((a, b) => a + b) === await page.evaluate(() => Object.keys(icTasks).length), JSON.stringify(pages));
+    check('the stages hold every page once', Object.values(pages).flat().length === await page.evaluate(() => Object.keys(icTasks).length) &&
+      new Set(Object.values(pages).flat()).size === Object.values(pages).flat().length, JSON.stringify(pages));
+    check('Overview is the block home, the flow stages hold its steps and Reference the single-device calculators',
+      pages.Overview.join() === 'dashboard' && pages.Design.join() === 'schematics,ota,ldo,pll' &&
+      ['sizing', 'mos', 'mirror', 'source', 'pair', 'library', 'physics'].every(k => pages.Reference.includes(k)), JSON.stringify(pages));
+    check('a stage with one page shows no page list and gives the page the full width', !pages.Overview.list && !pages.Review.list && pages.Design.list && pages.Reference.list);
     await page.evaluate(() => icGoto('schematics'));
     await page.locator('#icCustom [data-sch-row]').nth(1).press('Enter');
     await page.click('[data-ic-stage="Verify"]');
@@ -9354,6 +10008,52 @@ suite('chip design flow: start screen, stages, specs, evidence, history', async 
     check('the selected device survives a stage change', (await page.innerText('#icInspector')).startsWith('M2'));
     await page.evaluate(() => icGoto('ota'));
     check('and carries into the OTA Designer', (await page.innerText('#icInspector')).startsWith('M2'));
+    check('the OTA Designer has one editor per value: the part in the drawing', await page.evaluate(() => {
+      const box = ui('icCustom'), keep = structuredClone(icState.ota);
+      const noCopies = !box.querySelector('[data-ota]') && !box.querySelector('[data-sch-note] input') && box.querySelectorAll('#icOtaTopo').length === 1;
+      const tree = [...box.querySelectorAll('.ic-tree button')].map(b => b.dataset.icdev);
+      box.querySelector('#icSvgOta [data-icdev="Itail"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      const field = ui('icInspector').querySelector('[data-linked="itail"]');
+      const opened = /^Itail/.test(ui('icInspector').innerText) && !!field;
+      field.value = '90'; field.dispatchEvent(new Event('change'));
+      const saved = icState.ota.itail === 90 && document.activeElement === ui('icInspector').querySelector('[data-linked="itail"]') &&
+        /90 µA/.test(ui('icCustom').querySelector('.ic-tree [data-icdev="Itail"]').textContent);
+      icState.ota.topo = 'folded'; icGoto('ota');
+      const folded = [...ui('icCustom').querySelectorAll('.ic-tree h3 ~ button')].map(b => b.dataset.icdev).filter(n => !/^M/.test(n)).join() === 'Itail,I2,CL' && !ui('icOtaAuto');
+      icState.ota = keep; icSaveStorage(); icGoto('ota');
+      return noCopies && tree.join().includes('M1,M2,M3,M4,M5,Itail,I2,Rz,Cc,CL') && opened && saved && folded || [noCopies, tree, opened, saved, folded];
+    }));
+    check('the spec note offers the lever as a button that opens it on its part', await page.evaluate(() => {
+      const edit = ui('icCustom').querySelector('[data-sch-edit]');
+      if (!edit) return 'no lever';
+      edit.click();
+      const focused = document.activeElement;
+      return focused?.hasAttribute('data-sch-lever') && ui('icInspector').contains(focused) || [edit.textContent, focused?.outerHTML];
+    }));
+    check('the Bode plot is drawn at its shown width with decade ticks and marks the phase margin it reports', await page.evaluate(() => {
+      icGoto('ota'); document.querySelector('[data-icplot="bode"]').click();
+      const svg = ui('icOtaPlot').querySelector('svg'), ev = icEvaluateOta(icState), r = svg.getBoundingClientRect();
+      const labels = [...svg.querySelectorAll('text')].map(t => t.textContent);
+      const decades = ['100', '1k', '10k', '100k', '1M', '10M', '100M', '1G'].every(d => labels.includes(d));
+      const mark = labels.find(l => /^PM /.test(l));
+      return Math.abs(r.width - +svg.getAttribute('width')) < 1 && svg.getAttribute('font-size') === '12' && decades &&
+        labels.includes('0') && labels.includes('-180°') && mark === 'PM ' + icFmt(ev.pmDeg) + '° at ' + icFmt(ev.gbwMhz) + ' MHz' || [r.width, svg.getAttribute('width'), labels];
+    }));
+    check('the Monte Carlo histogram has a degree axis and says where the PM limit falls', await page.evaluate(() => {
+      const keep = JSON.stringify(icState.ota);
+      const read = () => { icGoto('corners'); const h = ui('icCustom').querySelector('.ic-hist'); return { bars: h.querySelectorAll('.ic-hist-bars i').length, ticks: [...h.querySelectorAll('.ic-hist-axis small')].map(t => t.textContent),
+        line: !!h.querySelector('.ic-hist-bars b'), note: h.querySelector('.ic-hist-note').textContent, size: parseFloat(getComputedStyle(h.querySelector('.ic-hist-note')).fontSize) }; };
+      const mc = icRunMonteCarlo(icState), now = read();
+      icState.ota.targetPm = Math.round((mc.pmMin + mc.pmMax) / 2); const mid = read();
+      icState.ota = JSON.parse(keep); icSaveStorage();
+      return now.bars === 16 && now.ticks.length >= 2 && now.ticks.every(t => /^-?\d+(\.\d+)?°$/.test(t)) && now.size >= 12 &&
+        (mc.pmMax < icState.ota.targetPm ? /Every sample is below the \d+° limit \(highest /.test(now.note) : true) &&
+        mid.line && /Dashed line: the \d+° limit/.test(mid.note) || [now, mid, mc.pmMin, mc.pmMax];
+    }));
+    check('the sized SKY130 example meets every limit at every corner', await page.evaluate(() => {
+      const rep = icCheckAll(icSkySizedOtaPreset());
+      return rep.summary.fail === 0 && rep.otaCorners.length === 45 && rep.checks.every(c => c.status !== 'fail') || rep.checks.filter(c => c.status === 'fail').map(c => c.name);
+    }));
 
     const badge = () => page.evaluate(() => { icGoto('specs'); return [...document.querySelectorAll('#icCustom tbody tr')].slice(0, 2).map(r => r.lastElementChild.innerText.trim() + (r.querySelector('.pb-badge').classList.contains('est') ? '*' : '')).join('|'); });
     check('an estimate is labelled and styled as one', /^\W*Est\. (pass|marginal|fail)\*\|\W*Est\. (pass|marginal|fail)\*$/.test(await badge()), await badge());
@@ -9404,6 +10104,28 @@ suite('chip design flow: start screen, stages, specs, evidence, history', async 
       check('menus open inside their panel at ' + w + ' px', clipped.length === 0, clipped.join());
       check('no stage overflows at ' + w + ' px', wide.length === 0, wide.join());
     }
+    // Describing the block in words: the limits come from it, anything no check reads is named, and nothing is made from nonsense.
+    await page.evaluate(() => switchTab('home'));
+    await page.click('[data-new-block]');
+    const before = await page.evaluate(() => icProjects.length);
+    await page.fill('#home-view [data-describe] input', 'the fastest amplifier ever');
+    await page.click('#home-view [data-describe] button');
+    await page.waitForFunction(() => /No recognized IC specs/.test(document.querySelector('#home-view [data-describe-status]')?.textContent));
+    await page.fill('#home-view [data-describe] input', 'SKY130 Miller OTA');
+    await page.click('#home-view [data-describe] button');
+    await page.waitForFunction(() => /No limit was read/.test(document.querySelector('#home-view [data-describe-status]')?.textContent));
+    check('a description without limits is refused and makes no project', await page.evaluate(n => icProjects.length === n, before));
+    await page.fill('#home-view [data-describe] input', 'GF180 folded cascode OTA 55 dB 30 MHz 60 deg 1 pF 800 uW CMRR 70 dB');
+    await page.click('#home-view [data-describe] button');
+    await page.waitForSelector('#ic-view .ic-described');
+    check('a described OTA gets those limits, is sized against them and names what was not checked', await page.evaluate(n => {
+      const note = document.querySelector('#ic-view .ic-described').textContent, o = icState.ota;
+      return icProjects.length === n + 1 && icTask === 'dashboard' && icState.node === 'gf180' && o.topo === 'folded' && o.targetGain === 55 &&
+        o.targetGbw === 30 && o.targetPower === 800 && o.cl === 1 && /^Not understood, so not checked: CMRR 70 dB\./.test(note) &&
+        /sized against these limits at 45 corners/.test(note) && !document.querySelector('#ic-view .start-screen') || note;
+    }, before));
+    await page.click('#ic-view .ic-described [data-ic-to="specs"]');
+    check('the note leads to the limits it set', await page.evaluate(() => icTask === 'specs' && document.querySelector('[data-limit="gainDb"]').value === '55'));
     check('no page errors', errs.length === 0, errs.join('; '));
   } finally { await browser.close(); }
 });
@@ -9592,6 +10314,14 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
         icParseSpecPrompt('SKY130 Folded OTA 60 dB ICMR 600 mV, 1 V swing', s).state.ota.targetCm === 0.6 &&
         /^save all .*@m4\[vdsat\]$/m.test(tele) && (icPvtSpiceTb(s).match(/^save all /gm) || []).length === 1 && /Inputs can sit from/.test(icCheckAll(s).checks.find(c => c.key === 'cmV').hint);
     }));
+    // ngspice's progress line has no newline and prints on a timer, so a result can share its line. This lost one
+    // folded-cascode corner in about one sweep in thirteen.
+    check('a result printed on the same line as ngspice progress is still read', await page.evaluate(() => {
+      const glued = ' Reference value :  9.00000e-01cm_mid = 6.942822e-02\ncm_bottom = 6.57e-01 at= 6.57e-01\ncm_low = 8.31e-01\n' +
+        'cm_top = 1.8e+00 at= 1.8e+00\r Reference value :  1.20000e+00\rcm_high = 1.2e+00\nReference value :  3.0e-01power_uw = 647.1\nPVT SS VDD=1.8 TEMP=-40\n';
+      const row = icParsePvt(glued)[0];
+      return Math.abs(row.cm - (1.2 - 0.831)) < 1e-9 && row.power === 647.1 && Math.abs(icMeasuredCm(glued) - 0.369) < 1e-9 && icMeasuredPower(glued) === 647.1 || JSON.stringify(row);
+    }));
     check('output swing is estimated, read from the simulator log and the corner sweep, and can be asked for in the spec line', await page.evaluate(() => {
       const s = icSkyOtaPreset(), swing = topo => icEvaluateOta({ ...s, ota: { ...s.ota, topo } }).swingV;
       const e = icEvaluateOta(s), c = icCheckAll(s).checks.find(c => c.key === 'swingV');
@@ -9692,7 +10422,7 @@ suite('branch review regressions: restore, process import, Pareto, status bar, e
       const before = await page.evaluate(() => { WorkbenchHub.refreshStatusBar(true); return ui('wbStatus').innerText; });
       await page.evaluate(fail);
       const after = await page.evaluate(() => { WorkbenchHub.refreshStatusBar(true); return ui('wbStatus').innerText; });
-      check('a failing ' + tab + ' design shows in the status bar', /No design started/.test(before) && /\d+ failed/.test(after), before + ' -> ' + after);
+      check('a failing ' + tab + ' design shows in the status bar', /Example values · not your design yet/.test(before) && /\d+ failed/.test(after), before + ' -> ' + after);
       await page.evaluate(() => { dspState = dspDefaults(); antState = antDefaults(); });
     }
     await run('"Open the example OTA" leaves an edited single project alone', () => {
@@ -9790,6 +10520,7 @@ suite('no duplicate element ids or top-level function names in the source', asyn
 
   const ids = [...src.matchAll(/id="([A-Za-z0-9_-]+)"/g)].map(m => m[1]);
   const dupIds = [...new Set(ids)].filter(id => (src.match(new RegExp('id="' + id.replace(/[-]/g, '\\-') + '"', 'g')) || []).length > 1);
+  check('the copyright notice is on the page and in LICENSE', (n => src.includes('<footer class="wb-legal">' + n + '</footer>') && fs.readFileSync(path.join(ROOT, 'LICENSE'), 'utf8').startsWith(n))('Copyright (c) 2026 12995573 Canada Inc. All Rights Reserved.'));
   check('no element id is declared twice across ' + ids.length + ' ids',
     dupIds.length === 0, dupIds.join(', ') || 'clean');
 

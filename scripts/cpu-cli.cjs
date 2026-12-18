@@ -11,12 +11,12 @@ const assert = require('node:assert/strict');
 function loadCpu() {
   const code = ['cpuisa','cpurtl','cpulab','digital','cpu'].map(name =>
     fs.readFileSync(path.join(__dirname,'..','workbench',name+'.js'),'utf8')).join('\n');
-  return vm.runInNewContext(code + '\n({Digital,cpuRtl,cpuEvaluate,cpuEvidence,cpuSynthesized,cpuIsas,cpuCompare,cpuElf,cpuSnapshot,cpuVcd,cpuExecutable,cpuCacheTrace,cpuDefaults,cpuNodes,cpuOps,cpuSimPrograms,cpuCreateSim,cpuStepSim,cpuHex,cpuExportCode,cpuAssemble,cpuDecode,cpuRunConfig,cpuPinConfig,cpuApplyPinConfig})');
+  return vm.runInNewContext(code + '\n({Digital,cpuRtl,cpuEvaluate,cpuEvidence,cpuSynthesized,cpuIsas,cpuCompare,cpuMeasure,cpuValidateState,cpuUnitChoices,cpuElf,cpuSnapshot,cpuVcd,cpuExecutable,cpuCacheTrace,cpuDefaults,cpuNodes,cpuOps,cpuSimPrograms,cpuCreateSim,cpuStepSim,cpuHex,cpuExportCode,cpuAssemble,cpuDecode,cpuRunConfig,cpuPinConfig,cpuApplyPinConfig})');
 }
 const cpu = loadCpu();
 
 function simulate(s,waves=[],pcs=[]) {
-  const model = cpu.cpuCreateSim(s.asm,s.forwarding,s.stages,s.isa);
+  const model = cpu.cpuCreateSim(s.asm,s.forwarding,s.stages,s.isa,{multiplier:s.multiplier});
   if (s.unit) model.arithmetic=s.unit.exec;
   if (s.branch) model.branch=s.branch.exec;
   if (s.hazard) model.hazard=s.hazard.exec;
@@ -77,7 +77,7 @@ function main() {
     schematic:str,'no-forwarding':flag,verify:flag,synth:flag,formal:flag,liberty:str,help:flag}});
   if (a.help) return console.log(`node scripts/cpu-cli.cjs [--file program.s | --sample sum10|fib8|hazard|dot | --elf program.elf | --c main.c]
   [--schematic cpu-sheets.json] [--isa RV32I|RV32IM] [--stages 1|5] [--no-forwarding] [--node sky130|gf180|n65|n28] [--mhz 100]
-  [--adder native|ripple|prefix] [--shifter native|staged] [--multiplier native|array]
+  [--adder native|ripple|prefix] [--shifter native|staged] [--multiplier native|array|twocycle]
   [--compare] [--icache 4 --dcache 4 --ways 2 --line 32 --penalty 12 --bus 4 --replacement lru|fifo]
   [--out NEW_DIR [--verify] [--unicorn] [--formal] [--synth] [--liberty cells.lib]]
   C compilation requires Zig and --out. Independent checks require Python 3 with Unicorn.`);
@@ -98,7 +98,7 @@ function main() {
     s.fullAlu=cpu.Digital.fullAlu(s.sheets);
   }
   for (const [key,values] of Object.entries({adder:['native','ripple','prefix'],shifter:['native','staged'],
-    multiplier:['native','array'],replacement:['lru','fifo']})) {
+    multiplier:['native','array','twocycle'],replacement:['lru','fifo']})) {
     s[key]=a[key]??values[0];
     if (!values.includes(s[key])) throw Error('Invalid '+key);
   }

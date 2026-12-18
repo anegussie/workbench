@@ -1,6 +1,6 @@
 ---
 name: ic-workbench
-description: Checked chip design, analog, PCB, RF and materials numbers from this repository's workbench - OTA sizing and explanation over 45 PVT corners, ngspice sign-off, SPICE export, circuit synthesis, system co-design, element and interconnect data, and simulator log diagnosis.
+description: Checked chip design, analog, PCB, RF and materials numbers from this repository's workbench - OTA sizing and explanation over 45 PVT corners, ngspice sign-off, SPICE export, circuit synthesis, system co-design, RISC-V core clock, CPI and synthesis, GPU clock, roofline, occupancy, power and warp-scheduler throughput, element and interconnect data, and simulator log diagnosis.
 ---
 
 # IC & Hardware Engineering Workbench
@@ -23,11 +23,19 @@ Amplifier (OTA) tools take `spec` (requirements in words, e.g. `SKY130 Miller OT
 - `ic_synthesize_circuit` - build and check a Schematic Studio circuit (filters, LDO, mirror, OTA).
 - `ic_codesign_system` - OTA + ADC + anti-alias filter + 50 ohm microstrip + patch antenna chain.
 - `ic_lookup_element`, `ic_silicon_and_interconnects`, `ic_pcb_microstrip_z0`, `ic_rf_patch_antenna` - reference data and formulas.
+- `ic_evaluate_cpu` - RISC-V core fmax against a target clock, CPI estimate, area and power. The clock is from Yosys + OpenSTA before placement when that exact core was synthesized, otherwise an estimate.
+- `ic_simulate_cpu_program` - run a sample or your assembly on the RV32I/RV32IM pipeline simulator and measure CPI by cause (flushes, hazards, divides, multiplies, cache waits).
+- `ic_synthesize_cpu` - one Yosys + OpenSTA run of the generated core at the target clock on SKY130 or GF180 cells (RV32IM with the native multiplier takes up to 20 minutes).
+- `ic_evaluate_gpu` - GPU estimate: clock against a target, FP32/FP16 peaks, DRAM and L2 bandwidth, a kernel's roofline bound and occupancy, area, power and limits, with throughput also measured on the warp scheduler. Start from `preset` (`tiny`, `edge`, `mobile`, `server`) and override fields.
+- `ic_simulate_gpu_kernel` - run one compute unit's warp scheduler cycle by cycle: issue slots used, idle slots by cause (a result, a global load, a barrier) and throughput scaled to all CUs; `sweep` adds the latency-hiding curve.
+- `ic_optimize_gpu` - search for GPUs that meet throughput, power and area limits on one kernel. Settings you give stay fixed, so give only what the user fixed. When `meets` is false, report `closest` and what it misses; never present it as meeting the limits.
 - `ic_extract_document` - specs or process parameters from a datasheet PDF or image via the local vision server (127.0.0.1:1235).
 
 ## Rules for answers
 
 - Every result starts with `evidence`: an estimate, a simplified simulation or a foundry-model simulation, and how many PVT corners. Say which with the numbers, and never call an estimate simulated.
+- A CPU clock is at most `synthesis before placement`: never call it post-layout, routed or signed off. A CPI is measured only when `ic_simulate_cpu_program` ran; otherwise it is an estimate.
+- A GPU clock on SKY130 or GF180 is the synthesized lane `synthesis before placement`; on other processes, and for a 64-lane CU, it is an estimate. Read `clock.source`. GPU area and power are always estimates. Never call any of them post-layout, signed off or measured on silicon. GPU throughput is measured only as the warp scheduler's cycle simulation of one CU.
 - Pass on every value listed in `assumed` (taken from defaults because the request left it out) and in `notChecked`.
 - Tools refuse arguments they do not know, unknown processes, and any part of a spec they did not understand. Tell the user what was not read. Pass `allowUnread: true` only when the user agrees, and then list those parts as not checked.
 - Only state numbers that a tool returned or the user gave.
@@ -48,6 +56,6 @@ node scripts/llm-eval.cjs --url http://127.0.0.1:1235/v1/chat/completions --with
 Run both after editing `periodic-table.html`, `workbench/`, `studio/`, `scripts/` or `.pi/`:
 
 ```sh
-sh check.sh            # standalone bundle (< 1.80 MB guard), test_gen_data.py, scripts/test-ai.cjs, full Chrome suite
+sh check.sh            # standalone bundle (size budgets in bundle-budget.json), test_gen_data.py, scripts/test-ai.cjs, full Chrome suite
 bash verify-exports.sh # extracts and checks 33 external-tool files
 ```

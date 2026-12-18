@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Engineering Workbench</title>
+<meta name="copyright" content="Copyright (c) 2026 12995573 Canada Inc. All Rights Reserved.">
 <!--
   Single-file periodic table reference. Element data pipeline:
   gen_data.py -> data/*.json -> elements.js (inlined into dist/ by build_table.sh).
@@ -41,6 +42,75 @@ body{--bar:60px;--rail:182px;color-scheme:dark}
 .header>#shortcutsMenu{border-left:1px solid var(--border);padding-left:10px}
 .header>#shortcutsMenu span{display:none}
 .flyout #shortcutsMenu{flex-direction:column}
+#localTools>summary{gap:7px;padding:6px 10px;font-size:13px;color:var(--muted);white-space:nowrap}
+#localTools .lt-dot{width:8px;height:8px;border-radius:50%;background:#64748b;flex:none}
+#localTools[data-state=online] .lt-dot{background:#22c55e}
+#localTools[data-state=offline] .lt-dot{background:#f59e0b}
+#localTools[data-state=checking] .lt-dot{background:var(--cyan);animation:ltPulse 1s ease-in-out infinite alternate}
+@keyframes ltPulse{to{opacity:.3}}
+#localTools .lt-panel{width:min(400px,94vw);font-size:13px}
+#localTools .lt-panel p{margin:0}
+#localTools .lt-panel>*+*{margin-top:10px}
+#localTools .lt-panel>.lt-want+.lt-head{margin-top:4px}
+#localTools .lt-want{color:#f59e0b;font-weight:600}
+#localTools .lt-cmd{display:flex;gap:6px;align-items:center}
+#localTools .lt-cmd code{flex:1;min-width:0;overflow-x:auto;white-space:nowrap;padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:6px;font-size:12px}
+#localTools .lt-tools{width:100%;border-collapse:collapse}
+#localTools .lt-tools td{padding:6px 0;border-top:1px solid var(--border);vertical-align:top}
+#localTools .lt-tools td:last-child{text-align:right;white-space:nowrap;padding-left:10px}
+#localTools .lt-tools small{display:block;color:var(--muted);font-size:12px}
+#localTools .lt-ok{color:#22c55e}
+#localTools .lt-miss{color:#f59e0b}
+#localTools .lt-note{color:var(--muted);font-size:12px}
+#localTools .lt-note code{font-size:11.5px}
+#localTools .lt-actions{display:flex;justify-content:flex-end}
+body.lt-offline [data-needs],body.lt-no-ngspice [data-needs~="ngspice"],body.lt-no-iverilog [data-needs~="iverilog"],body.lt-no-verilator [data-needs~="verilator"],body.lt-no-yosys [data-needs~="yosys"],body.lt-no-sta [data-needs~="sta"],body.lt-no-cells [data-needs~="cells"],body.lt-no-layout [data-needs~="layout"]{opacity:.55;cursor:help}
+#assistant{position:fixed;top:var(--bar);right:0;bottom:0;z-index:55;width:min(440px,100vw);box-sizing:border-box;display:flex;flex-direction:column;gap:10px;padding:14px 16px;background:var(--bg2);border-left:1px solid var(--border);box-shadow:-12px 0 32px #0006;font-size:13px}
+#assistant[hidden]{display:none}
+#assistant header{display:flex;align-items:center;gap:8px}
+#assistant h2{flex:1;margin:0;font-size:16px}
+#assistant p{margin:0}
+#assistant .as-context,#assistant .as-wait,#asModel{color:var(--muted);font-size:12px}
+#asModel:empty{display:none}
+#assistant .as-log{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:18px;overflow-wrap:anywhere}
+#assistant .as-log>*{flex:none}
+#assistant .as-asks{display:grid;gap:8px}
+#assistant .as-asks button{text-align:left;white-space:normal;padding:9px 11px;line-height:1.4}
+#assistant article{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+#assistant .as-q{justify-self:end;max-width:88%;padding:8px 11px;border-radius:10px;background:var(--bg3);white-space:pre-wrap}
+#assistant .as-steps{margin:0;padding:0;list-style:none;display:grid;gap:6px;font-size:12px;color:var(--muted)}
+#assistant .as-steps li{padding-left:10px;border-left:2px solid var(--border)}
+#assistant .as-steps li[data-ok=true]{border-color:#22c55e}
+#assistant .as-steps li[data-ok=false]{border-color:#f59e0b}
+#assistant .as-steps b{color:var(--text);font-weight:600}
+#assistant .as-a{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;line-height:1.5}
+#assistant .as-a h5{margin:4px 0 0;font-size:13px}
+#assistant .as-item{padding-left:14px;position:relative}
+#assistant .as-item::before{content:"•";position:absolute;left:2px;color:var(--muted)}
+#assistant pre{margin:0;padding:8px;overflow-x:auto;background:var(--bg);border-radius:6px;font-size:12px}
+#assistant table{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums;overflow-wrap:normal}
+#assistant :is(th,td){padding:5px 8px 5px 0;border-top:1px solid var(--border);text-align:left;vertical-align:top}
+#assistant th{color:var(--muted);font-weight:600;border-top:0}
+#assistant .as-card{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:10px 12px;background:var(--bg);border:1px solid var(--border);border-radius:8px}
+#assistant .as-card>button{justify-self:start}
+#assistant .as-card-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#assistant .as-card-head button{flex:none}
+#assistant .as-warn{color:#f59e0b}
+#assistant .as-ok{color:#4ade80}
+#assistant .as-actions{display:flex;justify-content:flex-end}
+#assistant .as-main{background:#123532;border-color:var(--cyan);color:var(--text)}
+#assistant form{display:flex;gap:8px;align-items:stretch}
+#assistant textarea{flex:1;min-width:0;resize:none;padding:8px 10px;font:inherit;background:var(--bg);color:var(--text);border:1px solid #3b4756;border-radius:6px}
+#assistant .as-set>summary{border:0;background:none;padding:0;color:var(--muted);cursor:pointer;font-size:12px}
+#assistant .as-set[open]>*+*{margin-top:8px}
+#assistant .as-set label{display:grid;gap:4px;font-size:12px;color:var(--muted)}
+#assistant .as-set input{width:100%;box-sizing:border-box}
+#assistant .as-row{display:grid;grid-template-columns:110px minmax(0,1fr);gap:8px}
+#assistant .as-set>summary::before{content:"▸ "}
+#assistant .as-set[open]>summary::before{content:"▾ "}
+@media(min-width:1200px){body.as-open{padding-right:440px}body.as-open .header{margin-right:-440px}}
+@media print{#assistant{display:none}}
+@media(max-width:900px){#localTools [data-lt-label]{display:none}#localTools>summary{padding:6px}}
 .flyout #shortcutsMenu button{justify-content:flex-start;gap:9px}
 .header :is(#navToggle,#pinPage,#shortcutsMenu button,details>summary):hover{background:var(--bg3);color:var(--text)}
 .header input::placeholder,#elementFilter::placeholder{color:#95a4b8}
@@ -356,15 +426,14 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 
 
 /* Shared IC and PCB workspaces */
-:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view){--edge:1px solid var(--border);max-width:1530px;margin:auto;line-height:1.45}
-:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) button{line-height:1.35}
-:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) :disabled{cursor:default;opacity:.46}
-:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) h2,:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) h3{margin:0 auto 0 0;color:var(--text)}
+:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view,#gpu-view){--edge:1px solid var(--border);max-width:1530px;margin:auto;line-height:1.45}
+:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view,#gpu-view) button{line-height:1.35}
+:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view,#gpu-view) :disabled{cursor:default;opacity:.46}
+:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view,#gpu-view) h2,:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view,#gpu-view) h3{margin:0 auto 0 0;color:var(--text)}
 
 #cpu-view textarea{display:block;width:100%;margin:12px 0;padding:12px;font:13px/1.5 ui-monospace,monospace;color:var(--text);background:var(--bg);border:var(--edge);border-radius:8px;resize:vertical}
-#cpu-view .ic-box{min-width:0}
-#cpu-view:has(#rtStudio) .ic-title{display:none}
-#rtStudio{padding:12px;--editor-h:clamp(375px,100dvh - 340px,820px)}
+:is(#cpu-view,#gpu-view) .ic-box{min-width:0}
+#rtStudio{padding:12px;--editor-h:clamp(375px,100dvh - 395px,820px)}
 #rtStudio .ic-actions{margin:0;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .ic-unsupported{font-size:13px;color:var(--muted);align-self:center}
 .ic-box h4{font-size:14px;margin:14px 0 6px}
@@ -376,7 +445,16 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 #rtStudio #rtVerify{background:var(--cyan);color:var(--bg);font-weight:700}
 .rt-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(340px,33%);gap:12px;margin:10px 0}
 .rt-split :is(aside,.rt-code){min-width:0;display:flex;flex-direction:column;gap:8px}
-#rtStudio .rt-tabs{flex-wrap:wrap;row-gap:6px}
+#rtStudio .rt-tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;padding-bottom:2px}
+#rtStudio .rt-run{display:inline-flex}
+#rtStudio .rt-run>button{border-radius:6px 0 0 6px}
+#rtStudio .rt-run>.menu>summary{height:100%;padding:6px 8px;border-radius:0 6px 6px 0;border-left-color:color-mix(in srgb,var(--bg) 35%,var(--cyan));background:var(--cyan);color:var(--bg)}
+#rtStudio .rt-run>.menu>summary>span{font-size:13px}
+#rtStudio .rt-run:has(>#rtVerify:disabled)>.menu>summary{opacity:.46}
+:is(body.lt-offline,body.lt-no-iverilog) #rtStudio .rt-run>.menu>summary{opacity:.55}
+#rtStudio .rt-run>.menu>div{min-width:300px}
+#rtStudio .rt-run>.menu>div small{padding:0 10px 8px;font-size:11.5px;white-space:normal}
+#rtStudio .rt-run>.menu>div button{font-size:13px;padding:7px 10px}
 #rtStudio .rt-tabs button{white-space:nowrap;flex:none}
 .rt-editor{position:relative;height:var(--editor-h);border-radius:6px;border:var(--edge);background:var(--bg);overflow:hidden}
 .rt-editor:focus-within{border-color:var(--cyan)}
@@ -412,11 +490,120 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
   #rtStudio .rt-top small{max-width:100%;overflow-wrap:anywhere}
 }
 
-#cpu-view .cpu-status{padding:10px 14px;background:var(--panel);border:var(--edge);border-radius:8px;margin-bottom:12px;font-size:13px}
-#cpu-view .cpu-status strong,#cpu-view output{color:var(--cyan)}
-#cpu-view [role=alert]{color:#f59e0b}
-#cpu-view .cpu-evidence{margin:0 0 10px;font-size:13px;line-height:1.45;color:var(--muted)}
-#cpu-view .cpu-unchecked{color:#f59e0b}
+:is(#cpu-view,#gpu-view) .cpu-status{padding:10px 14px;background:var(--panel);border:var(--edge);border-radius:8px;margin-bottom:12px;font-size:13px}
+:is(#cpu-view,#gpu-view) .cpu-status strong,:is(#cpu-view,#gpu-view) output{color:var(--cyan)}
+:is(#cpu-view,#gpu-view) [role=alert]{color:#f59e0b}
+:is(#cpu-view,#gpu-view) .cpu-evidence{margin:0 0 10px;font-size:13px;line-height:1.45;color:var(--muted)}
+:is(#cpu-view,#gpu-view) .cpu-unchecked{color:#f59e0b}
+:is(#cpu-view,#gpu-view) .cpu-bars{display:grid;grid-template-columns:max-content minmax(120px,1fr) max-content;gap:8px 12px;align-items:center;margin:12px 0 6px;font-size:13px}
+:is(#cpu-view,#gpu-view) .cpu-bar-name{text-align:right;white-space:nowrap}
+:is(#cpu-view,#gpu-view) .cpu-bar-track{position:relative;display:flex;height:20px}
+:is(#cpu-view,#gpu-view) .cpu-bar-track i{display:block;height:100%;opacity:.85}
+:is(#cpu-view,#gpu-view) .cpu-bar-track i:first-child{border-radius:4px 0 0 4px}
+:is(#cpu-view,#gpu-view) .cpu-bar-track i:last-of-type{border-radius:0 4px 4px 0}
+:is(#cpu-view,#gpu-view) .cpu-bar-target{position:absolute;top:-5px;bottom:-5px;border-left:2px dashed #f59e0b;margin-left:-1px}
+:is(#cpu-view,#gpu-view) .cpu-bar-val{color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+:is(#cpu-view,#gpu-view) .cpu-bar-axis{position:relative;height:16px;border-top:1px solid var(--border)}
+:is(#cpu-view,#gpu-view) .cpu-bar-axis small{position:absolute;top:2px;transform:translateX(-50%);color:var(--muted);font-size:11.5px;font-variant-numeric:tabular-nums}
+:is(#cpu-view,#gpu-view) .cpu-bar-axis small:first-child{transform:none}
+:is(#cpu-view,#gpu-view) .cpu-bar-unit{color:var(--muted);font-size:11.5px;padding-left:12px}
+:is(#cpu-view,#gpu-view) .cpu-bar-note{color:#f59e0b;font-size:12px}
+:is(#cpu-view,#gpu-view) .cpu-regs{margin-top:12px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+:is(#cpu-view,#gpu-view) .cpu-reg{padding:5px 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg);font-variant-numeric:tabular-nums;min-width:0}
+:is(#cpu-view,#gpu-view) .cpu-reg small{display:block;color:var(--muted);font-size:11px}
+:is(#cpu-view,#gpu-view) .cpu-reg small span{opacity:.75}
+:is(#cpu-view,#gpu-view) .cpu-reg b{font:500 13px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace}
+:is(#cpu-view,#gpu-view) .cpu-reg-zero b{color:var(--muted);opacity:.6}
+:is(#cpu-view,#gpu-view) .cpu-reg.cpu-reg-new{border-color:var(--cyan);background:#123532}
+:is(#cpu-view,#gpu-view) .cpu-reg-key{font-size:12px;color:var(--muted);margin:8px 0 0}
+:is(#cpu-view,#gpu-view) .cpu-reg-key-new{color:var(--cyan)}
+:is(#cpu-view,#gpu-view) .cpu-empty{margin-top:12px!important;color:var(--muted);padding:18px;border:1px dashed var(--border);border-radius:8px;margin:0}
+:is(#cpu-view,#gpu-view) .cpu-measured{margin:0 0 8px;font-size:13px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+@media(max-width:520px){:is(#cpu-view,#gpu-view) .cpu-regs{grid-template-columns:repeat(2,minmax(0,1fr))}:is(#cpu-view,#gpu-view) .cpu-bar-axis small:nth-child(even){visibility:hidden}}
+:is(#cpu-view,#gpu-view) .cpu-config{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 12px;margin:0 0 14px;padding:12px 14px;background:var(--bg2);border:var(--edge);border-radius:10px}
+:is(#cpu-view,#gpu-view) .cpu-config>:is(label,.cpu-cfg-field){display:grid;gap:4px;font-size:12px;color:var(--muted);flex:0 1 auto}
+:is(#cpu-view,#gpu-view) .cpu-config :is(select,input:not([type=checkbox]),.cpu-cache-link){width:auto;min-width:0;margin-top:0;padding:0 8px;height:36px;box-sizing:border-box}
+:is(#cpu-view,#gpu-view) .cpu-config #cpuMhz{width:90px}
+/* One row on a desktop in any font: where text is wider, as with the default fonts of Linux, the lists give way. */
+@media (min-width:1400px){body:not(.as-open) :is(#cpu-view,#gpu-view) .cpu-config:not(.cpu-more){flex-wrap:nowrap}:is(#cpu-view,#gpu-view) .cpu-config:not(.cpu-more)>*{flex-shrink:0}body:not(.as-open) :is(#cpu-view,#gpu-view) .cpu-config:not(.cpu-more)>label:has(select){flex-shrink:1;min-width:0;grid-template-columns:minmax(0,1fr)}:is(#cpu-view,#gpu-view) .cpu-config:not(.cpu-more)>label>select{max-width:100%}}
+:is(#cpu-view,#gpu-view) .cpu-config .cpu-check{display:flex;align-items:center;gap:6px;height:36px;color:var(--text);font-size:13px}
+:is(#cpu-view,#gpu-view) .cpu-config #cpuCfgProg{max-width:170px}
+:is(#cpu-view,#gpu-view) .cpu-config:has(+.cpu-more:not([hidden])){margin-bottom:0;border-bottom-left-radius:0;border-bottom-right-radius:0}
+:is(#cpu-view,#gpu-view) .cpu-more{border-top:0;border-top-left-radius:0;border-top-right-radius:0;padding-top:4px}
+:is(#cpu-view,#gpu-view) .cpu-more #cpuAlpha{width:90px}
+:is(#cpu-view,#gpu-view) .cpu-more p{flex:1 1 260px;margin:0;align-self:center;font-size:12px;color:var(--muted)}
+@media (max-width:700px){:is(#cpu-view,#gpu-view) .cpu-config.cpu-more{flex-wrap:wrap;overflow:visible}:is(#cpu-view,#gpu-view) .cpu-more p{flex-basis:100%;white-space:normal}}
+:is(#cpu-view,#gpu-view) .cpu-config .cfg-more{width:40px;padding:0;font-size:15px}
+:is(#cpu-view,#gpu-view) .cpu-config .cfg-more span{display:inline-block;transition:transform .15s}:is(#cpu-view,#gpu-view) .cpu-config .cfg-more[aria-expanded=true] span{transform:rotate(180deg)}
+@media (max-width:700px){:is(#cpu-view,#gpu-view) .cpu-config{flex-wrap:nowrap;overflow-x:auto;padding:10px 12px;scrollbar-width:thin}:is(#cpu-view,#gpu-view) .cpu-config>:is(label,.cpu-cfg-field){flex:0 0 auto;white-space:nowrap}}
+:is(#cpu-view,#gpu-view) .cpu-cache-link{font-variant-numeric:tabular-nums;white-space:nowrap}
+:is(#cpu-view,#gpu-view) #cpuAlpha{display:block;width:90px}
+:is(#cpu-view,#gpu-view) #cpuSynthRun{margin-left:auto}
+:is(#cpu-view,#gpu-view) .ic-box>h3+.ic-grid{margin-top:12px}
+:is(#cpu-view,#gpu-view) .cpu-synth-msg{margin:0 0 10px;font-size:13px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+:is(#cpu-view,#gpu-view) .cpu-verdict{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:2px 0 10px;font-size:14px}
+:is(#cpu-view,#gpu-view) .cpu-verdict strong{font-size:20px;font-variant-numeric:tabular-nums}
+:is(#cpu-view,#gpu-view) .cpu-limits{margin-bottom:12px}
+:is(#cpu-view,#gpu-view) .cpu-limits .ic-title{display:flex;align-items:baseline;gap:12px;margin-bottom:4px}
+:is(#cpu-view,#gpu-view) .cpu-limits .ic-title h3{margin:0}
+:is(#cpu-view,#gpu-view) .cpu-limits .ic-title span{color:var(--muted);font-size:13px}
+:is(#cpu-view,#gpu-view) .cpu-limit-in{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+:is(#cpu-view,#gpu-view) .cpu-limit-in input[data-limit]{width:96px;min-width:72px;flex:none;height:30px;padding:3px 8px;margin:0}
+:is(#cpu-view,#gpu-view) .cpu-limits td{vertical-align:middle}
+:is(#cpu-view,#gpu-view) .cpu-limits table{min-width:640px}
+:is(#cpu-view,#gpu-view) .cpu-limits td:nth-child(-n+4){white-space:nowrap}
+:is(#cpu-view,#gpu-view) .cpu-why{margin:4px 0 0;padding-left:18px}
+:is(#cpu-view,#gpu-view) .cpu-why li{margin:4px 0}
+:is(#cpu-view,#gpu-view) .cpu-limit-note{margin:8px 0 0;font-size:12.5px}
+:is(#cpu-view,#gpu-view) .cpu-tab-mark{display:inline-block;margin-left:6px;font-size:11px;color:#22c55e}
+:is(#cpu-view,#gpu-view) .cpu-tab-mark[data-open]{color:var(--orange)}
+:is(#cpu-view,#gpu-view) .cpu-review .ic-title{display:flex;align-items:center;justify-content:space-between}
+#gpu-view .gpu-chart{display:block;width:100%;height:auto;max-width:720px;margin:6px 0}
+#gpu-view .gpu-slot{min-width:0}
+#gpu-view .gpu-chart text{font-size:11.5px}
+#gpu-view .gpu-axis{fill:var(--muted)}
+#gpu-view .gpu-grid{stroke:var(--border);stroke-width:.6;opacity:.6}
+#gpu-view .gpu-frame{stroke:var(--muted);stroke-width:1}
+#gpu-view .gpu-roof{fill:none;stroke-width:2.2}
+#gpu-view .gpu-roof-32{stroke:var(--cyan)}
+#gpu-view .gpu-roof-16{stroke:#a78bfa;stroke-dasharray:6 4}
+#gpu-view .gpu-pt circle{fill:var(--bg2);stroke:var(--text);stroke-width:1.6}
+#gpu-view .gpu-pt text{fill:var(--muted);paint-order:stroke;stroke:var(--bg2);stroke-width:4px;stroke-linejoin:round}
+#gpu-view .gpu-pt-sel circle{stroke:var(--orange);stroke-width:2.2}
+#gpu-view .gpu-pt-sel text{fill:var(--text);font-weight:600}
+#gpu-view .gpu-pt .gpu-pt-meas{fill:var(--orange);stroke:none}
+#gpu-view .gpu-line{fill:none;stroke:var(--cyan);stroke-width:2}
+#gpu-view .gpu-line-est{fill:none;stroke:var(--muted);stroke-width:1.6;stroke-dasharray:5 4}
+#gpu-view circle.gpu-line{fill:var(--cyan);stroke:none}
+#gpu-view .gpu-marker{stroke:var(--orange);stroke-width:1.6;stroke-dasharray:4 3}
+#gpu-view .gpu-vary{display:flex;flex-wrap:wrap;gap:4px 18px;margin:12px 0;padding:0;border:0}
+#gpu-view .gpu-vary legend{padding:0;font-size:12px;color:var(--muted)}
+#gpu-view .gpu-vary label{display:flex;align-items:center;gap:6px;min-height:32px;font-size:13px;color:var(--text)}
+#gpu-view .gpu-miss{color:#f59e0b}
+#gpu-view .gpu-key{display:flex;flex-wrap:wrap;gap:4px 16px;margin:2px 0 8px;font-size:12px;color:var(--muted)}
+#gpu-view .gpu-key i{display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-2px;border-radius:3px}
+#gpu-view .gpu-key-est{border:1.6px solid var(--text);border-radius:50%!important;background:var(--bg2)}
+#gpu-view .gpu-key-meas{background:var(--orange);border-radius:50%!important}
+#gpu-view .gpu-key-roof16{border-top:2px dashed #a78bfa;height:0!important;vertical-align:4px!important;border-radius:0!important}
+#gpu-view .gpu-key-line{background:var(--cyan);height:3px!important;vertical-align:3px!important}
+#gpu-view .gpu-key-roof{background:var(--cyan);height:3px!important;vertical-align:3px!important}
+#gpu-view .gpu-key-est-line{border-top:2px dashed var(--muted);height:0!important;vertical-align:4px!important;border-radius:0!important}
+#gpu-view .gpu-key-mark{border-left:2px dashed var(--orange);width:0!important;border-radius:0!important}
+#gpu-view .gpu-timeline{display:block;width:100%;height:auto;margin:6px 0}
+#gpu-view .gpu-timeline text{font-size:11px}
+#gpu-view .gpu-s-i{fill:var(--cyan);background:var(--cyan)}
+#gpu-view .gpu-s-r{fill:#3b475680;background:#3b475680}
+#gpu-view .gpu-s-d{fill:#d29922;background:#d29922}
+#gpu-view .gpu-s-m{fill:#a78bfa;background:#a78bfa}
+#gpu-view .gpu-s-b{fill:#6e7681;background:#6e7681}
+#gpu-view .gpu-share{display:flex;height:18px;border-radius:5px;overflow:hidden;margin:6px 0 4px;background:var(--bg)}
+#gpu-view .gpu-share i{display:block;height:100%}
+#gpu-view .gpu-inline{display:flex;align-items:center;gap:8px;margin:0}
+#gpu-view .gpu-inline select{width:auto;margin:0}
+#gpu-view .cpu-measured b{font-variant-numeric:tabular-nums}
+.cpu-basis{display:inline-block;padding:1px 6px;border:1px solid var(--border);border-radius:4px;font-size:11px;color:var(--muted);white-space:nowrap}
+.cpu-basis[data-basis=synthesized]{color:var(--cyan);border-color:currentColor}
+.cpu-basis[data-basis=measured]{color:#a78bfa;border-color:currentColor}
 #cpu-view .dg-tools{margin-bottom:10px}
 #cpu-view .dg-layout{display:flex;gap:10px;align-items:stretch}
 #cpu-view .dg-layout aside,.dg-grid{background:var(--bg2);border:var(--edge);border-radius:10px;padding:12px;min-width:0}
@@ -497,6 +684,7 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 @media(max-width:1000px){#cpu-view .dg-layout{flex-direction:column}#cpu-view .dg-layout aside{flex:auto}#cpu-view .dg-layout .dg-parts{max-height:180px}#cpu-view .dg-parts h4{display:inline-block;margin:4px 5px}}
 /* Digital studio */
 #cpu-view:has(#dgBoard) :is(.ic-title,.cpu-status,.ic-source){display:none}
+#cpu-view:has(#cpuBody.dg-max) .cpu-config{display:none}
 #cpu-view:has(#dgBoard) .ic-tabs{display:flex;flex-wrap:nowrap;overflow:auto;white-space:nowrap;margin:2px 0 8px}
 #cpu-view:has(.dg-studio){position:fixed;inset:0;z-index:80;max-width:none;background:var(--bg);padding:10px 14px;overflow:auto}
 body:has(#cpu-view:not([style*="display: none"]) .dg-studio){overflow:hidden}
@@ -597,31 +785,32 @@ body:has(#cpu-view:not([style*="display: none"]) .dg-studio){overflow:hidden}
   #cpu-view:has(.dg-studio){padding:6px}
   .dg-studio #dgHead{top:-6px}
 }
-#cpu-view .cpu-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:8px;margin:12px 0}
-#cpu-view .cpu-controls :is(select,input){margin-top:4px}
+:is(#cpu-view,#gpu-view) .cpu-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:8px;margin:12px 0}
+:is(#cpu-view,#gpu-view) .cpu-controls :is(select,input){margin-top:4px}
 #cpu-view #cpuCursor{accent-color:var(--cyan)}
 #cpu-view .cpu-map{display:block;width:100%;min-width:550px;margin:8px 0}
 #cpu-view .cpu-map g{cursor:pointer}
 #cpu-view .cpu-map g:is(:hover,:focus) rect{stroke:var(--text)}
-#cpu-view .ic-actions select{width:auto;max-width:100%}
+:is(#cpu-view,#gpu-view) .ic-actions select{width:auto;max-width:100%}
 .ic-title,.ic-tabs,.ic-pair,.ic-bar,.ic-cursor{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .ic-title span{color:var(--cyan);margin-right:8px}
 .ic-bar,.ic-box,#icModel{background:var(--bg2);border:var(--edge);padding:15px;border-radius:10px}
 .ic-bar{margin:12px 0 0;align-items:flex-end;gap:12px}
 .ic-bar label{flex:1 1 117px;min-width:0}
 .ic-bar label:first-child{flex:1.5 1 175px}
-:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) label{display:block;color:var(--muted);font-size:12px}
+:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view,#gpu-view) label{display:block;color:var(--muted);font-size:12px}
 :is(#cpu-view,#rtStudio) .ic-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px 14px}
 :is(#cpu-view,#rtStudio) .ic-grid label :is(input,select){margin-top:5px}
-:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) input:not([type=checkbox]),:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) select{width:100%;background:var(--bg);font-size:14px;padding:8px;margin-top:4px;font-variant-numeric:tabular-nums}
-:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) select{height:36px}
-:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) input[type=number]{min-width:0}
+:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view,#gpu-view) input:not([type=checkbox]),:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view,#gpu-view) select{width:100%;background:var(--bg);font-size:14px;padding:8px;margin-top:4px;font-variant-numeric:tabular-nums}
+:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view,#gpu-view) select{height:36px}
+:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view,#gpu-view) input[type=number]{min-width:0}
 .ic-input{display:flex;align-items:center;gap:5px}
 .ic-input small{font-size:12px;white-space:nowrap}
 .ic-tabs{margin:15px 0 12px;gap:5px}
+@media(max-width:760px){:is(#cpu-view,#gpu-view)>.ic-tabs{display:flex;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}:is(#cpu-view,#gpu-view)>.ic-tabs button{flex:none}}
 .ic-tabs button,.ic-pair button{background:transparent;border-color:transparent;color:var(--muted);font-weight:550}
-:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) button[aria-pressed=true]{border-color:#338a82;background:#143834;color:#71ebd7}
-:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) button:hover:not(:disabled){border-color:var(--cyan)}
+:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view,#gpu-view) button[aria-pressed=true]{border-color:#338a82;background:#143834;color:#71ebd7}
+:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view,#gpu-view) button:hover:not(:disabled){border-color:var(--cyan)}
 .ic-layout{display:grid;grid-template-columns:minmax(315px,0.85fr) minmax(0,1.45fr);gap:12px}
 .ic-box{min-width:0}
 .ic-why{margin:6px 0 12px;padding-left:20px;display:grid;gap:5px;line-height:1.45}
@@ -633,7 +822,23 @@ body:has(#cpu-view:not([style*="display: none"]) .dg-studio){overflow:hidden}
 .ic-desk [aria-pressed=true],.ic-desk .ic-hit{background:#137d832b;color:var(--cyan);border-color:var(--cyan)}
 .ic-diagram{min-width:0;overflow:auto}
 .ic-diagram svg{min-width:480px}
-.ic-diagram g[data-icdev]{cursor:pointer}
+.ic-diagram g[data-icdev]{cursor:pointer;pointer-events:bounding-box}
+#ic-view .ic-hist{margin-top:10px;padding:12px 14px 4px;background:var(--bg);border:var(--edge);border-radius:8px}
+#ic-view .ic-hist-bars{position:relative;display:flex;align-items:flex-end;gap:3px;height:96px;border-bottom:1px solid var(--border)}
+#ic-view .ic-hist-bars i{flex:1;background:var(--cyan);opacity:.85;border-radius:2px 2px 0 0;min-height:1px}
+#ic-view .ic-hist-bars b{position:absolute;top:-4px;bottom:0;border-left:2px dashed #f59e0b}
+#ic-view .ic-hist-axis{position:relative;height:18px}
+#ic-view .ic-hist-axis small{position:absolute;top:3px;transform:translateX(-50%);color:var(--muted);font-size:11.5px;font-variant-numeric:tabular-nums}
+#ic-view .ic-hist-note{font-size:12.5px;color:var(--muted);margin:2px 0 6px}
+#ic-view .ic-bode-key{font-size:12.5px;color:var(--muted);margin:8px 0 4px}
+#ic-view .ic-bode-key span::before{content:'';display:inline-block;width:18px;margin-right:5px;vertical-align:middle;border-top:2.5px solid var(--cyan)}
+#ic-view .ic-bode-key .ic-key-ph{margin-left:10px}
+#ic-view .ic-bode-key i{font-style:normal;white-space:nowrap}
+#ic-view .ic-bode-key span{white-space:nowrap}
+#ic-view .ic-bode-key .ic-key-ph::before{border-top:2px dashed var(--orange)}
+#ic-view .ic-desk .ic-check{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+#ic-view #icDeskTools{align-items:flex-end}
+.ic-tree h3+button{margin-top:0}.ic-tree button+h3{margin-top:8px}
 .ic-diagram g:is(:hover,[aria-pressed=true],:focus-visible)>rect{stroke:#53e0cf;stroke-width:2;fill:#163343}
 #icInspector{font-size:13px;min-width:0}
 #icInspector dl,.ic-size{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}
@@ -659,6 +864,9 @@ body:has(#cpu-view:not([style*="display: none"]) .dg-studio){overflow:hidden}
 .ic-range{grid-template-columns:1.6fr 1.5fr 1fr 1fr;gap:8px}
 #icCircuit svg{display:block;width:100%;max-height:154px;color:#a5bed7;font-size:12px;margin:6px auto;border-bottom:var(--edge);padding-bottom:6px}
 .ic-help{margin-top:12px}
+/* A closed section in a design workspace says it opens: without a marker it reads as a table row or an input. */
+:is(#ic-view,#cpu-view,#gpu-view,#pcb-view,#dsp-view,#ant-view,#ana-view) details:not(.menu,.ic-help,.task-info)>summary::before{content:'';display:inline-block;width:6px;height:6px;margin:0 11px 2px 2px;border:solid var(--cyan);border-width:0 2px 2px 0;transform:rotate(-45deg);transition:transform .12s}
+:is(#ic-view,#cpu-view,#gpu-view,#pcb-view,#dsp-view,#ant-view,#ana-view) details[open]:not(.menu,.ic-help,.task-info)>summary::before{transform:rotate(45deg);margin-bottom:4px}
 .ic-help summary{padding:4px 0;color:var(--muted);background:none;border:none}
 .ic-help summary::before{content:'＋ '}.ic-help[open] summary::before{content:'− '}
 .ic-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px;font-size:12px}
@@ -666,8 +874,8 @@ body:has(#cpu-view:not([style*="display: none"]) .dg-studio){overflow:hidden}
 .ic-actions button{padding:5px 8px}
 @media(min-width:1081px) and (max-width:1279px){.ic-range{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .ic-range label{min-width:0}
-:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) p{font-size:13px;line-height:1.55;color:var(--muted);margin-top:11px}
-:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) a{color:var(--blue)}
+:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view,#gpu-view) p{font-size:13px;line-height:1.55;color:var(--muted);margin-top:11px}
+:is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view,#gpu-view) a{color:var(--blue)}
 .ic-pair,#icApply,#icModel,#icCopy,.ic-stack{margin-top:12px}
 #icModel .ic-fields{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
 #icModel>label{display:inline-block;margin-left:10px}
@@ -875,6 +1083,11 @@ body:has(#cpu-view:not([style*="display: none"]) .dg-studio){overflow:hidden}
 .ic-gate form{display:flex;flex:1 1 100%;gap:8px}.ic-gate form input{flex:1;min-width:0}
 .ic-review h4{margin:20px 0 4px}
 .ic-strip{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.ic-proc-note{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;margin-bottom:10px;padding:8px 12px;border:1px solid color-mix(in srgb,var(--yellow) 45%,transparent);border-radius:8px;background:color-mix(in srgb,var(--yellow) 8%,transparent);font-size:13px}
+.ic-proc-note b{color:var(--yellow)}.ic-proc-note span{flex:1 1 260px}.ic-proc-note button{padding:4px 10px;font-size:12.5px}
+.ic-strip-sum{display:inline-flex;align-items:center;gap:8px;margin-bottom:10px;padding:5px 10px;font-size:12.5px;font-weight:500;background:var(--bg2)}
+.ic-strip-sum [data-status=fail]{color:var(--red)}.ic-strip-sum [data-status=warn]{color:var(--yellow)}.ic-strip-sum [data-status=pass]{color:var(--muted)}
+.ic-strip-caret{color:var(--muted);transition:transform .15s}.ic-strip-sum[aria-expanded=true] .ic-strip-caret{transform:rotate(180deg)}
 @media(max-width:760px){.ic-strip{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}.ic-strip button{flex:none}}
 .ic-strip button{display:flex;align-items:baseline;gap:7px;padding:5px 9px;font-size:12px;font-weight:500;background:var(--bg2)}
 .ic-strip b{font-variant-numeric:tabular-nums}
@@ -886,11 +1099,14 @@ body:has(#cpu-view:not([style*="display: none"]) .dg-studio){overflow:hidden}
 .ic-dock-tabs [aria-selected=true]{color:var(--text);border-bottom-color:var(--cyan)}
 .ic-dock .sch-problems{margin:0;padding:0;border:0;background:none}.ic-dock .sch-problems h4{display:none}
 .ic-dock p{margin:6px 0}
-.ic-specs-head{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:10px;margin:12px 0 16px}
+.ic-specs-head{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin:12px 0 16px}
 .ic-specs-head label{display:grid;gap:5px;font-size:12px;color:var(--muted)}
 .ic-specs-head :is(input,select){width:100%;min-width:0}
 .ic-limit{display:inline-flex;align-items:center;gap:6px}
-.ic-limit input{width:84px;flex:none;text-align:right;padding:5px 8px}
+/* The page header keeps its buttons on one line: the context line gives way first (Page info repeats it). */
+.ic-title:has(> h2) > span{flex:1 1 120px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
+.ic-spec-table :is(td.num,td.ic-nowrap){white-space:nowrap}
+#ic-view .ic-limit input{width:84px;flex:none;text-align:right;padding:5px 8px;margin-top:0}
 .ic-dock form{flex-wrap:nowrap}.ic-dock form input{flex:0 1 340px;min-width:0}.ic-dock form button{flex:none}
 .ic-dock h4{margin:16px 0 8px}
 .ic-limit small{min-width:44px;text-align:left;color:var(--muted)}
@@ -899,6 +1115,18 @@ body:has(#cpu-view:not([style*="display: none"]) .dg-studio){overflow:hidden}
 .start-screen{margin:16px 0}
 .start-screen>p{color:var(--muted);margin:0 0 4px;max-width:70ch}
 .start-screen .start-blocks{grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr))}
+.start-screen .start-describe{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 2px}
+.start-screen .start-describe>*{height:40px;box-sizing:border-box;margin:0}
+.start-screen .start-describe input{flex:1 1 380px;min-width:0;width:auto}
+.start-screen>h3:not(:first-child){margin-top:22px}
+.start-screen [data-describe-status]:empty{display:none}
+.start-screen [data-describe-status]{color:var(--orange);margin:6px 0 0}
+#ic-view .start-screen{margin:0 0 14px;padding:16px 18px;background:var(--bg2);border:var(--edge);border-radius:12px}
+#ic-view .start-screen>h3:first-child{margin-top:0}
+#ic-view .start-screen>h3:not(:first-child){margin-top:22px}
+.ic-described{margin:0 0 12px;padding:10px 14px;background:var(--bg2);border:var(--edge);border-left:3px solid var(--cyan);border-radius:8px;font-size:13px}
+.ic-described strong{color:var(--orange)}
+.ic-described button{margin-left:6px}
 .landing-head h2{margin-right:auto}
 .sch-host{container-type:inline-size}
 .sch-work{display:grid;grid-template-columns:minmax(0,1fr) 222px;gap:12px;margin-top:10px}
@@ -952,8 +1180,8 @@ body[data-theme=light] .sch-plot-wrap svg{background:#0b1219;border-radius:6px}
   .ic-bar>button{grid-column:1/-1}
   .ic-box .ic-fields,:is(#icMetrics,#pbMetrics){grid-template-columns:repeat(2,minmax(0,1fr))}
   .ic-range{gap:5px;grid-template-columns:repeat(2,minmax(0,1fr))}
-  :is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) h2{font-size:19px}
-  :is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view) button{padding:7px;font-size:12px}
+  :is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view,#gpu-view) h2{font-size:19px}
+  :is(#ic-view,#pcb-view,#dsp-view,#ant-view,#ana-view,#cpu-view,#gpu-view) button{padding:7px;font-size:12px}
   :is(#icGraph,#pbGraph){font-size:16px}
 }
 @media print{.ic-title button,.ic-tabs,:is(#icCursor,#pbCursor),#icEdit{display:none}.ic-layout{display:block}.ic-box{break-inside:avoid}}
@@ -1258,8 +1486,8 @@ button.legend-item:hover,button.legend-item[aria-pressed=true]{border-color:var(
 .split-tools .calc{min-width:0;overflow:auto}
 .setup{margin:12px 0}
 .setup summary{background:var(--bg2);padding:10px 12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.setup summary::before{content:'▸';margin-right:9px;color:var(--cyan)}
-.setup[open]>summary::before{content:'▾'}
+.setup summary::before{content:'';display:inline-block;width:6px;height:6px;margin:0 11px 2px 2px;border:solid var(--cyan);border-width:0 2px 2px 0;transform:rotate(-45deg);transition:transform .12s}
+.setup[open]>summary::before{transform:rotate(45deg);margin-bottom:4px}
 .bench>*{min-width:0}
 .bench .ic-box:has(> .pb-table){overflow-x:auto}
 .bench .ic-title span{font-size:12px}
@@ -1277,10 +1505,14 @@ button.legend-item:hover,button.legend-item[aria-pressed=true]{border-color:var(
   .pb-nav-grp button{text-align:left;padding:6px 9px;font-size:13px;white-space:normal}
   .pb-nav-grp small{padding:12px 10px 5px}
   .bench .pb-nav button[aria-pressed=true]{color:var(--cyan);background:#173936}
+  /* A stage with one page needs no page list: its content takes the whole width. */
+  #ic-view:has(.pb-nav-grp:not([hidden])>button:only-of-type) .pb-nav{display:none}
+  #ic-view:has(.pb-nav-grp:not([hidden])>button:only-of-type)>:not(.ic-title,.setup,.pb-nav){grid-column:1/-1}
 }
 @media(max-width:1100px){
   .bench .pb-nav{display:none}
   .bench .task-picker{display:block;margin:8px 0 12px;font-weight:600}
+  #ic-view:has(.pb-nav-grp:not([hidden])>button:only-of-type) .task-picker{display:none}
   .topics{position:static;max-height:none;margin-bottom:12px}
   .topics div{display:flex;overflow:auto;gap:3px}
   .topics button{width:auto;white-space:nowrap}
@@ -1354,6 +1586,8 @@ body.studio-compact #workbar{padding-bottom:4px;margin-bottom:5px}
 .wb-statusbar .wb-bad{color:#ff8a71;font-weight:600}
 .wb-statusbar .wb-warn{color:#e5ad50;font-weight:600}
 .wb-statusbar .wb-right{margin-left:auto}
+.wb-legal{padding:10px 12px 0;text-wrap:balance;font-size:12px;color:var(--muted);text-align:center}
+#home-view{padding-bottom:20px}
 #studio-view [data-st=bom]{margin-top:8px}
 #studio-view [data-st=issues]{margin:4px 0;max-height:94px;overflow:auto;font-size:12px}
 #studio-view .st-analysis{padding:7px;resize:none}
@@ -1670,7 +1904,9 @@ body[data-theme=light] .flag{color:var(--text)}
   <div class="cg"><label for="unitsSys">Units</label>
     <select id="unitsSys" aria-label="Unit system"><option value="SI">SI</option><option value="US">US</option></select>
   </div>
+  <details id="localTools" hidden><summary aria-haspopup="dialog"><i class="lt-dot" aria-hidden="true"></i><span data-lt-label>Local tools</span></summary><div class="flyout lt-panel" role="dialog" aria-label="Local tools"></div></details>
   <div id="shortcutsMenu">
+    <button id="assistantBtn" type="button" title="Ask a model on this computer about the open design" aria-expanded="false" aria-controls="assistant">Assistant</button>
     <button id="openProblems" type="button" title="Shared problems panel across all disciplines">Problems</button>
     <button id="cmdJumpBtn" type="button" title="Quick jump (⌘⇧K)" aria-label="Quick Jump Command Palette"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3Z"/></svg><span>Quick jump</span></button>
     <button id="keysBtn" type="button" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.4 9a2.65 2.65 0 1 1 4.1 2.2Q12 12 12 13.5M12 17h.01"/></svg><span>Keyboard shortcuts</span></button>
@@ -1709,6 +1945,7 @@ body[data-theme=light] .flag{color:var(--text)}
   <div id="nav-chip" class="nav-items" role="presentation">
     <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="ic" title="IC Design" aria-label="IC Design"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5z M9 9h6v6H9z M8 2v3m4-3v3m4-3v3M8 19v3m4-3v3m4-3v3M2 8h3m-3 4h3m-3 4h3M19 8h3m-3 4h3m-3 4h3"/></svg><span>IC Design</span></div>
     <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="cpu" title="CPU Design" aria-label="CPU Design"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 9h6v6H9z M9 2v4m6-4v4M9 18v4m6-4v4M2 9h4m-4 6h4M18 9h4m-4 6h4"/></svg><span>CPU Design</span></div>
+    <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="gpu" title="GPU Design" aria-label="GPU Design"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h3v4H6zM11 10h3v4h-3zM16 10h2v4h-2zM5 18v3m4-3v3m4-3v3m4-3v3"/></svg><span>GPU Design</span></div>
     <div class="tab" role="tab" aria-selected="false" tabindex="0" data-tab="studio" title="Schematic Studio" aria-label="Schematic Studio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h4l2-3 4 6 2-3h4v7M15 13h9m-9 4h9m-4 0v4H4V6"/><circle cx="4" cy="13" r="3"/></svg><span>Schematic Studio</span></div>
   </div>
   <button class="nav-label" aria-controls="nav-system" aria-expanded="true">Board &amp; system</button>
@@ -1835,6 +2072,7 @@ body[data-theme=light] .flag{color:var(--text)}
 <div id="eng-view" class="view" style="display:none"></div>
 <div id="ic-view" class="view" style="display:none"></div>
 <div id="cpu-view" class="view" style="display:none"></div>
+<div id="gpu-view" class="view" style="display:none"></div>
 <div id="pcb-view" class="view" style="display:none"></div>
 <div id="dsp-view" class="view" style="display:none"></div>
 <div id="ant-view" class="view" style="display:none"></div>
@@ -1851,7 +2089,9 @@ body[data-theme=light] .flag{color:var(--text)}
   <div class="section-head"><h3>Comparison</h3><button id="dockCompare" aria-pressed="false">Dock</button><button id="closeCompare">Close</button></div>
   <div id="cc"></div>
 </section>
+<aside id="assistant" role="dialog" aria-label="Assistant" hidden></aside>
 <div id="wbStatus" class="wb-statusbar" role="status" aria-label="Workbench status bar"></div>
+<footer class="wb-legal">Copyright (c) 2026 12995573 Canada Inc. All Rights Reserved.</footer>
 </main>
 <aside id="projectPanel" aria-label="Workspace settings" hidden>
   <div id="panelGrip" role="separator" aria-label="Workspace panel width" aria-orientation="vertical" tabindex="0"></div>
@@ -1873,6 +2113,7 @@ body[data-theme=light] .flag{color:var(--text)}
 <div id="tt" role="tooltip"></div>
 <div id="dp" role="dialog" aria-modal="true" aria-label="Element dossier"><div id="dc"><button class="cb" id="closeDetail" title="Close dossier" aria-label="Close dossier">&times;</button><div id="db"></div></div></div>
 <script src="elements.js"></script>
+<script src="workbench/bridge.js"></script>
 <script src="workbench/ic.js"></script>
 <script src="workbench/flow.js"></script>
 <script src="workbench/cpuisa.js"></script>
@@ -1882,6 +2123,11 @@ body[data-theme=light] .flag{color:var(--text)}
 <script src="workbench/cmostx.js"></script>
 <script src="workbench/cpudraw.js"></script>
 <script src="workbench/cpu.js"></script>
+<script src="workbench/gpu.js"></script>
+<script src="workbench/gpusearch.js"></script>
+<script src="workbench/gpurtl.js"></script>
+<script src="workbench/gpuview.js"></script>
+<script src="workbench/assistant.js"></script>
 <script src="workbench/projects.js"></script>
 <script src="workbench/analysis.js"></script>
 <script src="workbench/rtl.js"></script>
@@ -1915,7 +2161,7 @@ const BY_Z = new Map(), BY_S = new Map();
 function ELEMENTS_SAFE(){ return (typeof ELEMENTS === 'undefined' || !ELEMENTS) ? [] : ELEMENTS; }
 function PROPS_SAFE(){ return (typeof PROPS === 'undefined' || !PROPS) ? {} : PROPS; }
 function elByZ(z){ return BY_Z.get(z); }
-const TABS = ['home', 'projects', 'ic', 'cpu', 'studio', 'ana', 'pcb', 'dsp', 'ant', 'tools', 'learn', 'table', 'trends', 'chem', 'phys', 'data', 'mats', 'eng', 'shop'];
+const TABS = ['home', 'projects', 'ic', 'cpu', 'gpu', 'studio', 'ana', 'pcb', 'dsp', 'ant', 'tools', 'learn', 'table', 'trends', 'chem', 'phys', 'data', 'mats', 'eng', 'shop'];
 const CAT_COLORS = {
   'alkali':'#ff746b','alkaline':'#ffb647','transition':'#729bff','post-transition':'#56ced7',
   'metalloid':'#66d995','nonmetal':'#48dfc3','halogen':'#b18aff','noble':'#eb8bff',
@@ -3721,6 +3967,7 @@ function updateHash(){
   if(topicNames[state.tab]) h.topic = topicKeys[state.tab] || 'all';
   if(state.tab === 'ic') h.ic = icTask;
   if(state.tab === 'cpu' && typeof cpuTask !== 'undefined') h.cpu = cpuTask;
+  if(state.tab === 'gpu' && typeof gpuTask !== 'undefined') h.gpu = gpuTask;
   if(state.tab === 'pcb') h.pcb = boardTask;
   if(state.tab === 'dsp') h.dsp = dspTask;
   if(state.tab === 'ant') h.ant = antTask;
@@ -3844,6 +4091,7 @@ function restoreHash(){
   if(state.tab === 'ana' && Object.hasOwn(anaTasks,h.ana)) anaTask = h.ana;
   if(state.tab === 'ic'){ if(Object.hasOwn(icTasks,h.ic)) icTask = h.ic; icMetric = 0; }
   if(state.tab === 'cpu' && typeof cpuTasks !== 'undefined' && Object.hasOwn(cpuTasks,h.cpu)) cpuTask = h.cpu;
+  if(state.tab === 'gpu' && typeof gpuTasks !== 'undefined' && Object.hasOwn(gpuTasks,h.gpu)) gpuTask = h.gpu;
   state.selEl = typeof h.sel === 'string' && BY_Z.has(+h.sel) ? +h.sel : null;
 }
 /* open the dossier named by the link, if any */
@@ -10003,14 +10251,17 @@ const icAnalogFields = {
 Object.assign(icFields,icAnalogFields);
 const icModelKeys = ['vtn','vtp','kn','kp','lambda','slope','exponent','tcr'];
 const icDockHtml = '<div id="icDock"></div>';   // the schematic places it under the drawing, other pages at the end
+// Overview is the block's home. The stages after it are this block's flow; Reference holds the single-device
+// calculators and studies, which are not steps of any one block.
 const icNavGroups = [
-  {group:'Specs',tasks:['specs','dashboard','process']},
-  {group:'Design',tasks:['schematics','ota','ldo','pll','sizing','mos','library','mirror','source','pair']},
+  {group:'Overview',tasks:['dashboard']},
+  {group:'Specs',tasks:['specs','process']},
+  {group:'Design',tasks:['schematics','ota','ldo','pll']},
   {group:'Simulate',tasks:['spice','results']},
   {group:'Verify',tasks:['corners','noise','adc']},
   {group:'Physical',tasks:['em','wire','timing','power']},
   {group:'Review',tasks:['review']},
-  {group:'Reference',tasks:['physics']}
+  {group:'Reference',tasks:['sizing','mos','mirror','source','pair','library','physics']}
 ];
 const icTasks = {};
 function initIcTasks(){
@@ -10188,6 +10439,16 @@ function icSkyOtaPreset(){
   s.ota = {...icDefaultOta(),topo:'miller',itail:80,i2:140,w1:24,l1:0.5,w2:48,l2:0.5,cl:2.0,cc:0.75,rz:1.1,targetGbw:50,targetPm:60,targetGain:60,targetPower:500};
   return icValidate(s);
 }
+// The same block sized to meet every limit at all 45 corners with the EKV model: the smallest margin is about 3%
+// (gain, bandwidth, noise, power and headroom stay marginal), which is as much as these limits leave on SKY130.
+// The routing check uses a 1.4 µm wire, which carries the 1.15 mA within the M1 limit.
+function icSkySizedOtaPreset(){
+  const s = icSkyOtaPreset();
+  s.meta = {...s.meta,name:'SKY130 1.8V Miller OTA (sized)'};
+  s.values.width = 1.4;
+  Object.assign(s.ota,{itail:98,i2:142,w1:138,l1:0.87,w2:64.5,l2:0.43,cc:2.24,rz:1.96});
+  return icValidate(s);
+}
 function icProfile(s){ return s.profile === 'custom' ? s.custom : icProfiles[s.profile]; }
 function icValidField(k,x){
   const f = icFields[k];
@@ -10305,6 +10566,20 @@ function icApplyCorner(s,corner){
 // its gate node (fm) and, in a cascoded mirror, the two cascode source nodes (fc).
 // Part of each channel's charge follows its gate, so a drain current is gm(1 - jf/fq): more magnitude, less phase.
 // fq1 is the input pair, fq2 the Miller second stage, fqm the output side of the mirror.
+// The same response without angles, for the two loops that run most: the square of its size, and for the noise, whose
+// channel charge terms are left out, its real and imaginary parts.
+function icOtaSize2(e,fMhz){
+  const re=1-fMhz*fMhz/(e.fp2Mhz*e.fp3Mhz), im=fMhz/e.fp2Mhz, z=fMhz/e.fzMhz, m=fMhz/e.fmMhz, c=fMhz/e.fcMhz;
+  const q1=fMhz/e.fq1Mhz, q2=fMhz/e.fq2Mhz, q=fMhz/e.fqmMhz;
+  const a=1-m*c, dr=a-m*c, di=m+a*c, d=dr*dr+di*di, hr=(1+(dr-q*di)/d)/2, hi=-(di+q*dr)/d/2;
+  return (1+z*z)*(1+q1*q1)*(1+q2*q2)*(hr*hr+hi*hi)/(re*re+im*im);
+}
+function icOtaReIm(e,fMhz){
+  const re=1-fMhz*fMhz/(e.fp2Mhz*e.fp3Mhz), im=fMhz/e.fp2Mhz, z=fMhz/e.fzMhz, m=fMhz/e.fmMhz, c=fMhz/e.fcMhz;
+  const a=1-m*c, dr=a-m*c, di=m+a*c, d=dr*dr+di*di, hr=(1+dr/d)/2, hi=-di/d/2;
+  const nr=hr-z*hi, ni=hi+z*hr, b=re*re+im*im; // (1 + jz)(1 + H)/2 over re + j im
+  return [(nr*re+ni*im)/b,(ni*re-nr*im)/b];
+}
 function icOtaShape(e,fMhz){
   const re=1-fMhz*fMhz/(e.fp2Mhz*e.fp3Mhz), im=fMhz/e.fp2Mhz, z=fMhz/e.fzMhz, m=fMhz/e.fmMhz, c=fMhz/e.fcMhz;
   const q1=fMhz/e.fq1Mhz, q2=fMhz/e.fq2Mhz, q=fMhz/e.fqmMhz;
@@ -10377,8 +10652,8 @@ function icOtaNoise(s,gbp,poles,pairs,miller){
   const fLo = Math.max(1,ek.fmin)/1e6, n = 120, step = Math.log(Math.max(10,100*gbp/fLo))/n;
   let white = 0, out = 0, rzn = 0; const slow = [0,0]; // MHz, MHz, MHz^(1-ef)
   for(let i=0;i<n;i++){
-    const f = fLo*Math.exp((i+0.5)*step), [m,ph] = icOtaShape(poles,f), t = gbp/f*m, a = (ph-90)*Math.PI/180;
-    const df = f*step*t*t/(1+2*t*Math.cos(a)+t*t);
+    const f = fLo*Math.exp((i+0.5)*step), [x,y] = icOtaReIm(poles,f), g = gbp/f, t2 = g*g*(x*x+y*y); // loop gain g(x + jy)/j
+    const df = f*step*t2/(1+2*g*y+t2);
     white += df;
     if(miller){ const [o,r] = icMillerNoiseGain(miller,f); out += f*step*o; rzn += f*step*r; }
     slow[0] += df/f**ef[0]; slow[1] += df/f**ef[1];
@@ -10474,7 +10749,7 @@ function icEvaluateOta(s){
   // and the phase margin is taken there.
   const poles = {fp2Mhz,fp3Mhz,fzMhz,fmMhz,fcMhz,fq1Mhz,fq2Mhz,fqmMhz};
   let lo = gbp*1e-3, hi = gbp*1e3;
-  for(let i=0;i<40;i++){ const f = Math.sqrt(lo*hi); if(gbp*icOtaShape(poles,f)[0] > f) lo = f; else hi = f; }
+  for(let i=0;i<40;i++){ const f = Math.sqrt(lo*hi); if(gbp*gbp*icOtaSize2(poles,f) > f*f) lo = f; else hi = f; }
   const gbwMhz = Math.sqrt(lo*hi), pmAt = f => 180 - Math.atan(f*1000/fp1Khz)*180/Math.PI + icOtaShape(poles,f)[1];
   let pmDeg = pmAt(gbwMhz);
   // A cascode OTA whose mirror pole falls below crossover dips in phase first. Simulation does not show
@@ -10487,7 +10762,7 @@ function icEvaluateOta(s){
     return [gm/gm1*ek.avt*(type==='p'?pAvt:1)*k, ek.abeta/100*k*id/gm1*1000];
   }));
   // The channel charge terms hold up to crossover only; far above it they would add bandwidth that is not there.
-  const noise = () => icOtaNoise(s,gbp,{...poles,fq1Mhz:Infinity,fq2Mhz:Infinity,fqmMhz:Infinity},pairs,stage2);
+  const noise = () => icOtaNoise(s,gbp,poles,pairs,stage2);
   const [headMargin,headAt] = icOtaHeadroom(s), [swingLo,swingHi] = icOtaSwing(s), [cmLo,cmHi] = icOtaInputRange(s);
   return {av0,gainDb,gbwMhz,fp1Khz,...poles,pmDeg,srVus,powerUw,gm1,ro1,routK,sigVos3Mv:3*sigVosMv,get noiseUv(){ return noise(); },headMargin,headAt,swingLo,swingHi,swingV:swingHi-swingLo,cmLo,cmHi,cmV:Math.max(0,cmHi-cmLo)}; // noise is integrated only when read
 }
@@ -10970,10 +11245,11 @@ function icImport(raw){
   icSaveStorage();
   icGoto(task);
 }
+// Four significant figures: enough to compare with a limit, few enough to read.
 function icFmt(x){
   if(x == null) return '—';
   if(x === 0) return '0';
-  return Math.abs(x)<0.001 || Math.abs(x)>=1e6 ? x.toExponential(3) : String(+x.toPrecision(5));
+  return Math.abs(x)<0.001 || Math.abs(x)>=1e6 ? x.toExponential(3) : String(+x.toPrecision(4));
 }
 function icField(k){
   const [label,unit,,min,max,step] = icFields[k];
@@ -11071,13 +11347,16 @@ function renderIcDashboard(box,s){
       '<div class="pb-kpi"><small>PVT Window</small><strong>±'+s.corners.vddTol+'% · '+s.corners.tMin+'…'+s.corners.tMax+'°C</strong></div>'+
       '<div class="pb-kpi"><small>Routing Stack</small><strong style="font-size:14px">'+esc(icProfile(s).name)+'</strong></div>'+
     '</div>'+
+    // An OTA's gain, bandwidth, phase, power, headroom, swing and input range are in the margins table above, so
+    // this table lists only the checks it does not hold.
+    (isOta?'<h4>Other checks</h4>':'')+
     '<div class="scroll-x"><table class="pb-table"><thead><tr><th>Verification check</th><th>Worst corner</th><th class="num">Calculated</th><th class="num">Target</th><th>Status</th><th>Corrective action</th></tr></thead><tbody>'+
-    checks.map(c=>'<tr class="pb-click" data-ic-jump="'+c.task+'" tabindex="0">'+
+    checks.filter(c=>!isOta||!icOtaMargins(s,otaCorners).some(m=>m.key===c.key)).map(c=>'<tr class="pb-click" data-ic-jump="'+c.task+'" tabindex="0">'+
       '<td><b>'+esc(c.name)+'</b></td><td class="u-mut">'+esc(c.corner)+'</td><td class="num">'+esc(c.calc)+'</td>'+
       '<td class="num">'+esc(c.target)+'</td><td>'+schBadge(c)+'</td><td class="u-mut">'+esc(c.hint)+' →</td></tr>').join('')+
     '</tbody></table></div>'+
     '<div class="ic-actions" style="margin-top:14px">'+
-      '<button id="icLoadOtaPreset">Load SKY130 1.8V OTA Example</button>'+
+      '<button id="icLoadOtaPreset" title="Meets every limit at all 45 corners, some by about 3%">Open sized SKY130 OTA example</button>'+
       '<button id="icOpenCorners">PVT Corner Matrix →</button>'+
       '<button id="icOpenOta">OTA Designer →</button>'+
       '<button id="icOpenSpice">Export SPICE Netlist →</button>'+
@@ -11088,7 +11367,10 @@ function renderIcDashboard(box,s){
     const go=()=>icGoto(tr.dataset.icJump);
     tr.onclick=go; tr.onkeydown=e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); go(); } };
   });
-  ui('icLoadOtaPreset').onclick=()=>icCreateProject(icSkyOtaPreset);
+  ui('icLoadOtaPreset').onclick=()=>{ startDesign('ic'); icCreateProject(icSkySizedOtaPreset); };
+  // Until a design is started, the block's home opens with the ways to start one.
+  if(!designStarted('ic')) icRenderStart(box,null,true);
+  icDescribedNote(box,s);
   ui('icOpenCorners').onclick=()=>icGoto('corners');
   ui('icOpenOta').onclick=()=>icGoto('ota');
   ui('icOpenSpice').onclick=()=>icGoto('spice');
@@ -11098,7 +11380,7 @@ function icSignoffReportMd(s){
   const rep=icCheckAll(s), mc=icRunMonteCarlo(s), lay=icLayoutPlan(s), pa=icPassiveArea(s);
   const cmp=icEvaluateComp(s), pk=icEvaluatePkgPdn(s), sr=icEvaluateSram(s), es=icEvaluateEsd(s), ck=icEvaluateClockTree(s), cdc=icEvaluateCdc(s), ir=icEvaluateIrGrid(s);
   return [
-    '# IC design review · analytical estimates — '+s.meta.name+' ('+s.meta.rev+')','',
+    '# IC design review · analytical estimates - '+s.meta.name+' ('+s.meta.rev+')','',
     '- **Node / Stack**: '+(s.node?icNodePresets[s.node]?.name:icProfile(s).name)+' · **VDD**: '+s.values.vdd+' V · **Temp**: '+s.values.temp+' °C',
     '- **PVT Dashboard**: '+rep.summary.pass+' Pass · '+rep.summary.warn+' Marginal · '+rep.summary.fail+' Fail',
     '- **Monte Carlo estimate** '+s.corners.trials+' trials · '+s.corners.variation+' · seed '+s.corners.seed+' · PM ≥ '+s.ota.targetPm+'° · '+icFmt(mc.pmYield)+'% pass · joint OTA '+icFmt(mc.joint)+'% · goal '+s.corners.goal+'%',
@@ -11144,8 +11426,6 @@ function renderIcCorners(box,s){
     '</section></div>'+
     (function(){
       const mc=icRunMonteCarlo(s);
-      const maxB=Math.max(1,...mc.bins), W=460, H=84;
-      const bars=mc.bins.map((n,i)=>'<rect x="'+(24+i*26)+'" y="'+(72-n/maxB*58).toFixed(1)+'" width="22" height="'+(n/maxB*58).toFixed(1)+'" rx="2" fill="var(--cyan)" opacity="0.85"/>').join('');
       return '<section class="ic-box" style="margin-top:10px"><h3>Estimated Monte Carlo · '+c.trials+' trials · '+icFmt(mc.joint)+'% meet all OTA targets</h3>'+
         '<div class="pb-kpi-grid">'+
           '<div class="pb-kpi"><small>PM ≥ '+s.ota.targetPm+'°</small><strong>'+icFmt(mc.pmYield)+'% '+boardBadge(mc.pmYield>=c.goal?'pass':'warn')+'</strong></div>'+
@@ -11153,8 +11433,7 @@ function renderIcCorners(box,s){
           '<div class="pb-kpi"><small>Bandgap Vref (3σ)</small><strong>±'+icFmt(mc.bgr3SigMv)+' mV</strong></div>'+
           '<div class="pb-kpi"><small>SAR ADC INL Yield (≤0.5 LSB)</small><strong>'+icFmt(mc.inlYield)+'%</strong></div>'+
         '</div>'+
-        '<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;max-height:92px;display:block;margin-top:6px;background:var(--bg);border:var(--edge);border-radius:6px" role="img" aria-label="Monte Carlo OTA phase margin histogram">'+
-          bars+'<text x="230" y="81" text-anchor="middle" fill="var(--muted)" font-size="9.5">OTA Phase Margin Distribution ('+icFmt(mc.pmMin)+'° to '+icFmt(mc.pmMax)+'°)</text></svg></section>';
+        icPmHistogram(mc,s.ota.targetPm,c.trials)+'</section>';
     })();
   icBindTrials(box,s,rows);
 }
@@ -11376,49 +11655,11 @@ function icSarSchematicSvg(pl, ev){
 
 function renderIcOta(box,s){
   const o = s.ota, ev = icEvaluateOta(s);
-  // Bode plot SVG (100 Hz to 1 GHz)
-  const W=520, H=190, f0=100, f1=1e9, nP=80;
-  let magPts='', phPts='';
-  for(let i=0;i<=nP;i++){
-    const [,gain,ph] = icOtaBodeAt(s,[f0*(f1/f0)**(i/nP)],ev)[0], db = Math.max(-40, Math.min(100, gain));
-    const x = 48 + 440*(i/nP);
-    const ym = 16 + 148*(100 - db)/140;
-    const yp = 16 + 148*(0 - Math.max(-180,Math.min(0,ph)))/180;
-    magPts += (i?'L':'M')+x+' '+ym+' ';
-    phPts += (i?'L':'M')+x+' '+yp+' ';
-  }
-  const y0db = 16 + 148*(100/140);
-  const bode = '<svg viewBox="0 0 '+W+' '+H+'" class="u-blk" role="img" aria-label="OTA Bode magnitude and phase plot">'+
-    '<rect x="48" y="16" width="440" height="148" fill="var(--bg)" stroke="var(--border)"/>'+
-    '<line x1="48" y1="'+y0db+'" x2="488" y2="'+y0db+'" stroke="var(--border)" stroke-dasharray="4 3"/>'+
-    '<path d="'+magPts+'" fill="none" stroke="var(--cyan)" stroke-width="2.2"/>'+
-    '<path d="'+phPts+'" fill="none" stroke="var(--orange)" stroke-width="1.8" stroke-dasharray="5 3"/>'+
-    '<text x="42" y="22" text-anchor="end" fill="var(--cyan)" font-size="10.5">100 dB</text>'+
-    '<text x="42" y="'+(y0db+4)+'" text-anchor="end" fill="var(--muted)" font-size="10.5">0 dB</text>'+
-    '<text x="494" y="22" fill="var(--orange)" font-size="10.5">0°</text>'+
-    '<text x="494" y="162" fill="var(--orange)" font-size="10.5">−180°</text>'+
-    '<text x="268" y="182" text-anchor="middle" fill="var(--muted)" font-size="11">Cyan: |A(f)| dB · Orange dashed: Phase (°) · 100 Hz – 1 GHz</text></svg>';
-  box.innerHTML = '<div class="pb-split">'+
-    '<section class="ic-box"><h3>OTA topology &amp; compensation</h3>'+
-      '<div class="pb-presets"><label for="icOtaTopo">Topology<select id="icOtaTopo" aria-label="OTA topology">'+
-        icOption('miller','Two-Stage Miller OTA',o.topo)+icOption('folded','Folded-Cascode OTA',o.topo)+icOption('telescopic','Telescopic OTA',o.topo)+'</select></label>'+
-        '<label style="display:inline-flex;align-items:center;gap:6px"><input id="icOtaPar" type="checkbox"'+(o.parasitics?' checked':'')+'>Include layout parasitics</label>'+
-        '<button id="icOtaAuto">Estimate CC &amp; RZ</button></div>'+
-      '<div class="ic-fields">'+
-        '<label>Tail current Itail<span class="ic-input"><input type="number" step="any" min="1" aria-label="OTA tail current uA" data-ota="itail" value="'+o.itail+'"><small>µA</small></span></label>'+
-        '<label>Stage-2 / Fold I2<span class="ic-input"><input type="number" step="any" min="1" aria-label="OTA stage 2 current uA" data-ota="i2" value="'+o.i2+'"><small>µA</small></span></label>'+
-        '<label>Input W1<span class="ic-input"><input type="number" step="any" min="0.2" aria-label="OTA input width um" data-ota="w1" value="'+o.w1+'"><small>µm</small></span></label>'+
-        '<label>Input L1<span class="ic-input"><input type="number" step="any" min="0.05" aria-label="OTA input length um" data-ota="l1" value="'+o.l1+'"><small>µm</small></span></label>'+
-        '<label>Stage-2 W2<span class="ic-input"><input type="number" step="any" min="0.2" aria-label="OTA stage 2 width um" data-ota="w2" value="'+o.w2+'"><small>µm</small></span></label>'+
-        '<label>Stage-2 L2<span class="ic-input"><input type="number" step="any" min="0.05" aria-label="OTA stage 2 length um" data-ota="l2" value="'+o.l2+'"><small>µm</small></span></label>'+
-        '<label>Load cap CL<span class="ic-input"><input type="number" step="0.1" min="0.05" aria-label="OTA load capacitance pF" data-ota="cl" value="'+o.cl+'"><small>pF</small></span></label>'+
-        '<label>Miller cap CC<span class="ic-input"><input type="number" step="0.05" min="0.05" aria-label="Miller compensation cap pF" data-ota="cc" value="'+o.cc+'"><small>pF</small></span></label>'+
-        '<label>Nulling RZ<span class="ic-input"><input type="number" step="0.1" min="0" aria-label="Nulling resistor kOhm" data-ota="rz" value="'+o.rz+'"><small>kΩ</small></span></label>'+
-        '<label>Target GBW<span class="ic-input"><input type="number" step="5" min="1" aria-label="Target GBW MHz" data-ota="targetGbw" value="'+o.targetGbw+'"><small>MHz</small></span></label>'+
-      icTargetInputs(o)+
-      '</div>'+
-    '</section>'+
-    '<section class="ic-box"><h3>Analytical estimates · small-signal, stability &amp; noise</h3>'+
+  // Sizes and currents are edited on the part in the drawing above; limits are edited on Specs.
+  box.innerHTML = '<div>'+
+    // Nominal values: the worst case over the corners is in the spec chips above the page, so say which this is.
+    '<section class="ic-box"><h3>Analytical estimates · nominal corner</h3>'+
+      '<p class="sch-limit-note">TT · '+icFmt(s.values.vdd)+' V · '+icFmt(s.values.temp)+' °C. The chips above give the worst case over every corner.</p>'+
       '<div class="pb-kpi-grid">'+
         '<div class="pb-kpi"><small>DC Open-Loop Gain</small><strong>'+icFmt(ev.gainDb)+' dB</strong></div>'+
         '<div class="pb-kpi"><small>Unity-Gain BW</small><strong>'+icFmt(ev.gbwMhz)+' MHz</strong></div>'+
@@ -11430,23 +11671,19 @@ function renderIcOta(box,s){
         '<div class="pb-kpi"><small>Integrated Noise</small><strong>'+icFmt(ev.noiseUv)+' µVrms</strong></div>'+
       '</div>'+
     '</section></div>';
-  icOtaDesk(box,s,bode);
+  icOtaDesk(box,s);
   icOptimizer(box,s);
   icOtaSweepPanel(box,s);
   if(typeof EngAnalysis!=='undefined') EngAnalysis.mountIc(box,s);
   ui('icOtaTopo').onchange=e=>{ s.ota.topo=e.target.value; icSaveStorage(); renderIcOta(box,s); };
   ui('icOtaPar').onchange=e=>{ s.ota.parasitics=e.target.checked; icSaveStorage(); renderIcOta(box,s); };
-  ui('icOtaAuto').onclick=()=>{
+  if(ui('icOtaAuto')) ui('icOtaAuto').onclick=()=>{
     // Size CC ~ 0.35 * CL for 60 deg PM, and RZ = (1/gm2)*(1 + CL/CC) to cancel non-dominant pole
     s.ota.cc = +(Math.max(0.2, s.ota.cl * 0.35)).toPrecision(3);
     const gm2 = Math.sqrt(2 * s.values.kp * (s.ota.w2/s.ota.l2) * s.ota.i2); // µS
     s.ota.rz = +((1000/gm2) * (1 + s.ota.cl / s.ota.cc)).toPrecision(3);
     icSaveStorage(); renderIcOta(box,s);
   };
-  box.querySelectorAll('[data-ota]').forEach(el=>el.onchange=()=>{
-    const x = el.valueAsNumber;
-    if(Number.isFinite(x)&&el.validity.valid) { s.ota[el.dataset.ota]=x; icSaveStorage(); } renderIcOta(box,s);
-  });
   icBindSvgDl(box);
 }
 
@@ -12885,7 +13122,7 @@ function renderIC(){
     '<label for="icDevModel">Device model<select id="icDevModel">'+
       icOption('sq','Square-law (long ch.)',s.deviceModel)+icOption('ekv','All-region EKV',s.deviceModel)+icOption('lut','PDK gm/ID LUT',s.deviceModel)+
     '</select></label>'+
-    '<label for="icNodePreset">Process node<select id="icNodePreset">'+icOption('','Custom / current',s.node||'')+
+    '<label for="icNodePreset">Process node<select id="icNodePreset">'+icOption('',icProcessName(s)?'Custom / current':'None chosen',s.node||'')+
       Object.entries(icNodePresets).map(([k,n])=>icOption(k,n.name,s.node||'')).join('')+'</select></label>'+
     ['vdd','temp','freq'].map(icField).join('')+
     '<button id="icEdit">Model inputs</button></div>'+
@@ -12909,7 +13146,7 @@ function renderIC(){
         g.tasks.map(k=>'<button data-ictask="'+k+'" aria-pressed="'+(icTask===k)+'">'+icTasks[k].label+'</button>').join('')+
       '</div>').join('')+
     '</nav>'+
-    '<div id="icStrip"></div>'+
+    '<div id="icProcNote"></div><div id="icStrip"></div>'+
     (task.custom ? '<div id="icCustom"></div>' :
     '<div class="ic-layout"><section class="ic-box"><h3>'+task.title+'</h3>'+
     '<div id="icOverview" role="status"></div>'+
@@ -15829,7 +16066,7 @@ function renderBoard(){
     '<button id="pbDru">KiCad Rules (.kicad_dru) ↓</button>'+
     '<button id="pbSave">Export setup</button><button id="pbRead">Import setup</button>'+
     '<input id="pbFile" aria-label="Import PCB setup JSON" type="file" accept=".json" hidden></div>'+
-    WorkbenchHub.destinationWarnings(['rail','trace'])+
+    WorkbenchHub.destinationWarnings(['rail','gpuRail','trace'])+
     '<div class="pb-proj-bar">'+
       boardSelect('pbProjSel','Project',projOptions)+
       '<label for="pbProjName">Board name<input id="pbProjName" aria-label="Board name" maxlength="48" value="'+esc(s.meta.name)+'"></label>'+
@@ -21104,7 +21341,7 @@ function renderAnaSpice(box,s){
       icOption('filter','Active Filter',mode)+icOption('tia','Photodiode TIA',mode)+
       icOption('inamp','3-Op-Amp In-Amp',mode)+icOption('smps','SMPS Power Stage',mode)+
     '</select>'+
-    (fmt==='cir'?'<button id="anaSpMc" aria-pressed="'+withMc+'">'+(withMc?'✓ MC .step':'+ MC .step')+'</button><button id="anaSpRun">Run local ngspice</button>':'')+
+    (fmt==='cir'?'<button id="anaSpMc" aria-pressed="'+withMc+'">'+(withMc?'✓ MC .step':'+ MC .step')+'</button><button id="anaSpRun" data-needs="ngspice">Run local ngspice</button>':'')+
     '<button id="anaSpCopy">Copy</button><button id="anaSpDl">Download '+ext+' ↓</button><small id="anaSpMsg" class="u-mut"></small></div>'+
     '<textarea id="anaSpOut" aria-label="Generated SPICE or KiCad schematic output" readonly rows="15" class="u-code">'+esc(deck)+'</textarea></section>';
   if(!deck){
@@ -21465,8 +21702,11 @@ function switchTab(tab){
   adaptInspector();
   document.body.classList.remove('nav-open');
   ui('tableTools').hidden = tab !== 'table';
-  // IC setup fields have explicit fixed units, including in their JSON files.
-  document.querySelectorAll('.header .cg').forEach(group => group.hidden = tab === 'ic' || tab === 'pcb' || tab === 'dsp' || tab === 'ant' || tab === 'ana' || tab === 'studio' || tab === 'learn');
+  // Temperature and unit-system choices apply only to the pages that read them; the design workspaces state fixed
+  // units on every field, so the controls would change nothing there.
+  document.querySelectorAll('.header .cg').forEach(group => group.hidden = !['table','trends','chem','phys','data','mats','eng','shop','tools'].includes(tab));
+  if(typeof WbBridge!=='undefined') WbBridge.visible(tab);
+  if(typeof asstPaint==='function') asstPaint();
   document.querySelector('.table-layout').hidden = tab !== 'table';
   ui('cp').hidden = tab !== 'table';
   ui('filterMenu').open = false;
@@ -21503,6 +21743,7 @@ function switchTab(tab){
   if(tab === 'eng') renderEngineering();
   if(tab === 'ic') renderIC();
   if(tab === 'cpu' && typeof renderCpu === 'function') renderCpu();
+  if(tab === 'gpu' && typeof renderGpu === 'function') renderGpu();
   if(tab === 'pcb') renderBoard();
   if(tab === 'dsp') renderDsp();
   if(tab === 'ant') renderAnt();
@@ -21524,7 +21765,8 @@ function switchTab(tab){
 const benches = {
   pcb:{tasks:boardTasks,go:boardGo}, ic:{tasks:icTasks,go:icGoto},
   ana:{tasks:anaTasks,go:anaGoto}, dsp:{tasks:dspTasks,go:dspGo}, ant:{tasks:antTasks,go:antGo},
-  ...(typeof cpuTasks==='undefined' ? {} : {cpu:{tasks:cpuTasks,go:cpuGo}})
+  ...(typeof cpuTasks==='undefined' ? {} : {cpu:{tasks:cpuTasks,go:cpuGo}}),
+  ...(typeof gpuTasks==='undefined' ? {} : {gpu:{tasks:gpuTasks,go:gpuGo}})
 };
 const preferences = (() => {
   try { return {...JSON.parse(localStorage.getItem('ptWorkspace'))}; } catch { return {}; }
@@ -21534,7 +21776,7 @@ function savePreferences(){
 }
 /* The first visit to a workspace opens on the design itself, with its spec margins; Home already
    carries the status summary. Later visits reopen the last task, also after a reload. */
-const FIRST_VIEW = {ic:'schematics', ana:'schematics', cpu:'sim'};
+const FIRST_VIEW = {ic:'dashboard', ana:'schematics', cpu:'sim', gpu:'dashboard'};
 function rememberTask(tab,task){
   if(state.tab!==tab) return;
   preferences.task = task;
@@ -21548,6 +21790,7 @@ function restoreTasks(){
   };
   icTask = entry('ic'); anaTask = entry('ana');
   if(benches.cpu) cpuTask = entry('cpu');
+  if(benches.gpu) gpuTask = entry('gpu');
   boardTask = entry('pcb'); dspTask = entry('dsp'); antTask = entry('ant');
 }
 const pins = new Set((Array.isArray(preferences.pins) ? preferences.pins : []).filter(t=>TABS.includes(t)));
@@ -21701,7 +21944,7 @@ function launchCalc(title){
 const STATUS_RANK = {invalid:0, fail:1, stale:2, unverified:3, warn:4, pass:5};
 const STATUS_WORD = {invalid:'Invalid', fail:'Fail', stale:'Stale', unverified:'Unverified', warn:'Marginal', pass:'Pass'};
 function designStatusSummary(rows){
-  const domains = ['ic','cpu','ana','pcb'].map(tab => {
+  const domains = ['ic','cpu','gpu','ana','pcb'].map(tab => {
     const mine = rows.filter(r => r.tab === tab).sort((a,b) => STATUS_RANK[a.status] - STATUS_RANK[b.status]);
     const counts = {invalid:0, fail:0, stale:0, unverified:0, warn:0, pass:0};
     for(const r of mine) if(r.status in counts) counts[r.status]++;
@@ -21729,6 +21972,7 @@ function designStarted(tab){
     if(tab==='dsp') return !same(dspValidate(structuredClone(dspState)),dspValidate(dspDefaults()));
     if(tab==='ant') return !same(antValidate(structuredClone(antState)),antValidate(antDefaults()));
     if(tab==='cpu') return !same(cpuValidateState(cpuState),cpuValidateState(cpuDefaults())) || !!projectFiles.getItem('pt.cpu.rtl.1.runs');
+    if(tab==='gpu') return !same(gpuValidateState(gpuState),gpuValidateState(gpuDefaults()));
   }catch{}
   return false;
 }
@@ -21740,6 +21984,7 @@ function startedRow(r){
   const needs = [r.tab];
   if(/^System chain/.test(r.name)){
     if(/CPU/.test(r.name)) needs.push('cpu');
+    if(/GPU/.test(r.name)) needs.push('gpu');
     if(/SMPS|ADC/.test(r.name)) needs.push('ana');
     if(/PCB|trace|board/i.test(r.name)) needs.push('pcb');
   }
@@ -21802,7 +22047,7 @@ function renderDesignStatus(view){
   view.append(section);
 }
 function renderResume(view){
-  const last = (Array.isArray(preferences.recent)?preferences.recent:[]).find(k=>benches[k]||k==='studio') || ['ic','cpu','ana','pcb'].find(designStarted);
+  const last = (Array.isArray(preferences.recent)?preferences.recent:[]).find(k=>benches[k]||k==='studio') || ['ic','cpu','gpu','ana','pcb'].find(designStarted);
   const bench = benches[last], task = preferences.tasks?.[last];
   const known = bench && Object.hasOwn(bench.tasks,task);
   const name = projectList().find(p=>p.active && p.tab===last)?.name;
@@ -21868,7 +22113,7 @@ function renderLanding(tab){
     }
   }
   if(home){
-    if(['ic','cpu','ana','pcb'].some(designStarted)){
+    if(['ic','cpu','gpu','ana','pcb'].some(designStarted)){
       renderResume(view);
       renderDesignStatus(view);
     } else if(typeof icRenderStart==='function') icRenderStart(view);
@@ -21884,7 +22129,7 @@ function renderLanding(tab){
     }));
     row('Pinned pages and favorites',[...[...pins].map(page),...[...favorites].map(calc)]);
     row('Recent calculators',recentTools.map(calc));
-    row('Chip design',['ic','cpu','studio'].map(page));
+    row('Chip design',['ic','cpu','gpu','studio'].map(page));
     row('Board and system',['ana','pcb','dsp','ant'].map(page));
     row('Verification',[{...page('projects'),label:'Project verification',action:()=>{
       switchTab('projects');
@@ -22009,7 +22254,15 @@ function bindWorkspace(){
   window.addEventListener('resize',adaptInspector);
   ui('openProblems').onclick=()=>WorkbenchHub.openProblems();
   if(typeof WorkbenchHub!=='undefined') setTimeout(()=>WorkbenchHub.refreshProblemCount(),2500);
-  if(typeof WorkbenchHub!=='undefined'){ WorkbenchHub.refreshStatusBar(true); setInterval(()=>WorkbenchHub.refreshStatusBar(),15000); }
+  if(typeof WbBridge!=='undefined'){ WbBridge.init(); WbBridge.visible(state.tab); }
+  if(typeof asstInit==='function') asstInit();
+  if(typeof WorkbenchHub!=='undefined'){
+    WorkbenchHub.refreshStatusBar(true); setInterval(()=>WorkbenchHub.refreshStatusBar(),15000);
+    // An edit can start a design or change its problems: count again once it has been applied (about 2 ms).
+    let recount=0;
+    const later=()=>{ clearTimeout(recount); recount=setTimeout(()=>{ WorkbenchHub.refreshStatusBar(true); WorkbenchHub.refreshProblemCount(); },250); };
+    document.addEventListener('change',later); document.addEventListener('submit',later);
+  }
   ui('openVerification').onclick=()=>{
     ui('actions').open=false;
     switchTab('projects');
@@ -22134,6 +22387,7 @@ function init(){
   cpuView.addEventListener('input',event=>{
     if(event.target.id==='cpuAsm') cpuSaveState();
   });
+  if(typeof gpuLoadState==='function'){ gpuLoadState(); ui('gpu-view').addEventListener('change',gpuSaveState); }
   initIsotopes();
   initGoals();
   initBoardHs();
@@ -23385,12 +23639,16 @@ function openCommandPalette(initial){
     ['Workspace','Schematic Studio','Universal circuit editor & simulator',()=>switchTab('studio')],
     ['Workspace','IC Design Workbench','Transistor gm/ID, PVT, SRAM, PDK SPICE',()=>switchTab('ic')],
     ['Workspace','CPU Design Workbench','RV32I/IM pipeline, cache, digital schematics & RTL',()=>switchTab('cpu')],
+    ['Workspace','GPU Design Workbench','Compute units, roofline, occupancy, warp scheduler & memory',()=>switchTab('gpu')],
     ['Workspace','Board Analog Workbench','Filters, TIA, In-Amp, SMPS, E96 divider',()=>switchTab('ana')],
     ['Workspace','DSP Design Workbench','FIR/IIR/CIC, RTL, Sandbox, FFT',()=>switchTab('dsp')],
     ['Workspace','PCB Design Workbench','Stackup, traces, PDN, KiCad .kicad_dru',()=>switchTab('pcb')],
     ['Workspace','Antenna & RF Workbench','Smith chart, VNA, Friis, RF filters',()=>switchTab('ant')],
-    ['Action','CPU → Buck/LDO Power Stage','Handoff CPU Vdd & mW to Analog SMPS',()=>typeof WorkbenchHub!=='undefined'&&WorkbenchHub.cpuToPower()],
-    ['Action','CPU → PCB PDN Handoff','Handoff CPU clock & current to PCB Design',()=>typeof WorkbenchHub!=='undefined'&&WorkbenchHub.cpuToPcb()],
+    ['Action','CPU → Buck/LDO Power Stage','Handoff CPU Vdd & mW to Analog SMPS',()=>typeof WorkbenchHub!=='undefined'&&WorkbenchHub.toPower('cpu')],
+    ['Action','CPU → PCB PDN Handoff','Handoff CPU clock & current to PCB Design',()=>typeof WorkbenchHub!=='undefined'&&WorkbenchHub.toPcb('cpu')],
+    ...(typeof gpuTasks==='undefined'||typeof WorkbenchHub==='undefined' ? [] : [
+      ['Action','GPU → Buck Power Stage','Handoff GPU core voltage & current to Analog SMPS',()=>WorkbenchHub.toPower('gpu')],
+      ['Action','GPU → PCB PDN Handoff','Handoff GPU core voltage & current to PCB Design',()=>WorkbenchHub.toPcb('gpu')]]),
     ['Export','Design Review Report (.html)','Printable multi-domain HTML report with SVGs',()=>typeof projectFiles!=='undefined'&&downloadText('design-review.html',projectFiles.report(),'text/html')],
     ['Action','Sync Anti-Aliasing Filter from DSP','Build Butterworth AAF in Studio from DSP fs/fp',()=>SchematicStudio.openProject(StudioExport.buildFromDspAaf(dspState))],
     ['Export','Archive All Workbenches (WORKBENCH-1 .json)','Export all 6 engineering workbenches together',()=>downloadText('engineering-workbench-archive.json',exportWorkbenchArchive(),'application/json')],
@@ -23405,6 +23663,7 @@ function openCommandPalette(initial){
   for(const [k,v] of Object.entries(antTasks)) cmds.push(['Antenna & RF',v.label,'RF tab',()=>antGo(k)]);
   for(const [k,v] of Object.entries(anaTasks)) cmds.push(['Board Analog',v.label,'Board Analog tab',()=>anaGoto(k)]);
   if(typeof cpuTasks!=='undefined') for(const [k,v] of Object.entries(cpuTasks)) cmds.push(['CPU Design',v.label,'CPU tab',()=>{switchTab('cpu');if(typeof cpuGo==='function')cpuGo(k);}]);
+  if(typeof gpuTasks!=='undefined') for(const [k,v] of Object.entries(gpuTasks)) cmds.push(['GPU Design',v.label,'GPU tab',()=>gpuGo(k)]);
   for(const [tpl,lbl] of [['Ripple4','4-bit Ripple Adder'],['Bht2','2-bit Branch Predictor'],['RegBench','32x32 RegFile ALU'],['ImmGen','RV32I ImmGen'],['FullAlu','Full RV32I ALU']]){
     cmds.push(['CPU Template',lbl,'Spawn schematic sheet',()=>{switchTab('cpu');if(typeof cpuGo==='function')cpuGo('schematic');const sel=ui('dgTpl');if(sel){sel.value=tpl;sel.dispatchEvent(new Event('change'));}}]);
   }

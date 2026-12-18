@@ -10,6 +10,9 @@ const { diagnoseHardwareLog } = require('./diagnose.cjs');
 const { synthesizeCircuit } = require('./studio-ai.cjs');
 const { codesignSystem } = require('./sys-agent.cjs');
 const { withEvidence } = require('./evidence.cjs');
+const { cpu } = require('./cpu-cli.cjs');
+const cpuTools = require('./cpu-tools.cjs');
+const gpuTools = require('./gpu-tools.cjs');
 
 const str = (description, values) => ({ type: 'string', description, ...(values ? { enum: values } : {}) });
 const num = (description, min = 0) => ({ type: 'number', description, minimum: min });
@@ -28,6 +31,37 @@ const design = {
 const ngspice = str('Path to ngspice when it is not on PATH');
 const maxIter = num('Most sizing rounds', 1);
 const SPECS = 'gain, bandwidth, phase margin, power, saturation headroom, output swing and input common-mode range';
+
+// The CPU core, as on the CPU dashboard. Values left out take the dashboard defaults (SKY130, RV32I, 5 stages, forwarding).
+// The GPU, as on the GPU page. Values left out take the preset's (default: the Edge GPU, 28 nm, 8 CUs, LPDDR5).
+const gpuArgs = {
+  preset: str('Start from an example GPU', Object.keys(gpuTools.gpu.gpuPresets)),
+  node: str('Process', Object.keys(gpuTools.gpu.gpuNodes)),
+  cus: num('Compute units', 1), lanes: { type: 'number', enum: [...gpuTools.gpu.gpuLaneChoices], description: 'SIMD lanes per compute unit' },
+  maxWarps: num('Warps a compute unit keeps resident, 4 to 64', 4), regKb: num('Register file per CU, KB', 8), smemKb: num('Shared memory per CU, KB'),
+  l2Kb: num('L2 cache, KB'), mem: str('DRAM type', Object.keys(gpuTools.gpu.gpuMems)), channels: num('DRAM channels, or HBM3 stacks', 1),
+  targetMhz: num('Target clock, MHz', 1),
+  fmaDepth: { type: 'number', enum: [...gpuTools.gpu.gpuFmaDepths], description: 'FMA pipeline stages: more stages clock faster and take more cycles per result. RTL and synthesis on SKY130 and GF180 exist for both' },
+  matrix: bool('Add matrix units (4 x 64 FP16 FMAs per CU)'),
+  kernel: str('Workload: ' + Object.entries(gpuTools.gpu.gpuKernels).map(([k, x]) => k + ' (' + x.name + ')').join(', '), Object.keys(gpuTools.gpu.gpuKernels)),
+  launch: { ...obj({ threads: num('Threads per block, a multiple of 32 up to 1024', 32), regs: num('Registers per thread, 16 to 255', 16), smem: num('Shared memory per block, bytes') }), description: 'Launch of the kernel, overriding its default' },
+  limits: { ...obj({ gflops: num('Least throughput, GFLOP/s'), powerW: num('Most power, W'), areaMm2: num('Most die area, mm²') }), description: 'Limits to check' },
+  policy: str('Warp scheduler: greedy then oldest, or round robin', ['gto', 'lrr'])
+};
+
+const core = {
+  node: str('Process', Object.keys(cpu.cpuNodes)),
+  isa: str('Instruction set. RTL, simulation and synthesis exist for RV32I and RV32IM; the others are estimates only', Object.keys(cpu.cpuIsas)),
+  stages: { type: 'number', enum: [1, 3, 5, 7], description: 'Pipeline stages. RTL, simulation and synthesis exist for 1 and 5' },
+  forwarding: bool('Forward results between pipeline stages (5 stages)'),
+  bpred: str('Branch predictor: fall-through, static backward-taken or a 2-bit table', ['none', 'static', 'bht2']),
+  targetMhz: num('Target clock, MHz', 1),
+  icacheKb: num('Instruction cache, KB (0 for none)'), dcacheKb: num('Data cache, KB (0 for none)'),
+  ways: { type: 'number', enum: [1, 2, 4, 8], description: 'Cache ways' }, lineBytes: { type: 'number', enum: [16, 32, 64], description: 'Cache line, bytes' },
+  missPenalty: num('Cycles to the first word of a missed line'),
+  ...Object.fromEntries(Object.entries(cpu.cpuUnitChoices).map(([k, v]) => [k, str({ adder: 'Adder', shifter: 'Shifter',
+    multiplier: 'RV32IM multiplier: native (one cycle, synthesis chooses), array (one cycle) or twocycle (holds execute one cycle per multiply)', replacement: 'Cache replacement' }[k], v)]))
+};
 
 const TOOLS = [
   ['evaluate_ota', 'Estimate OTA gain, bandwidth, phase margin, slew rate, power, offset, noise, output swing and input common-mode range at the nominal corner.',
@@ -64,7 +98,22 @@ const TOOLS = [
   ['synthesize_circuit', 'Build a Schematic Studio circuit (RC or Sallen-Key filter, LDO, mirror, 5T or Miller OTA), check and solve it, and export SPICE and KiCad. notChecked lists requirements it did not use.',
     obj({ spec: str('The circuit in words') }, ['spec']), a => synthesizeCircuit(a.spec)],
   ['codesign_system', 'Co-design an amplifier, ADC, anti-alias filter, PCB trace and patch antenna. assumed lists every value the spec left out.',
-    obj({ spec: str('The system in words') }, ['spec']), a => codesignSystem(a.spec)]
+    obj({ spec: str('The system in words') }, ['spec']), a => codesignSystem(a.spec)],
+  ['evaluate_cpu', 'RISC-V core clock (fmax, slack against the target, critical stage), CPI estimate, MIPS, CoreMark/MHz, area and power. Clock and area are Yosys + OpenSTA results before placement when this exact core was synthesized, otherwise estimates; CPI and power are always estimates.',
+    obj(core), a => cpuTools.evaluateCpu(a)],
+  ['simulate_cpu_program', 'Run a program on the RV32I or RV32IM pipeline simulator (1 or 5 stages) with its branch predictor and caches, and measure CPI split by cause: pipeline fill and branch flushes, data hazards, divides, multiplies and cache waits. Each commit is checked against a single-cycle reference.',
+    obj({ ...core, program: str('A sample program: ' + Object.entries(cpu.cpuSimPrograms).map(([k, p]) => k + ' (' + p.name + ')').join(', ')), asm: str('Your own RISC-V assembly instead of a sample') }),
+    a => cpuTools.simulateCpuProgram(a)],
+  ['synthesize_cpu', 'Synthesize the RV32I or RV32IM core with Yosys and time it with OpenSTA on the SKY130 or GF180 cells at the target clock, before placement: whether it closes, the worst slack, critical path and area. Needs yosys, sta and the PDK. RV32I takes seconds and RV32IM with the twocycle multiplier about a minute; with the native or array multiplier RV32IM takes up to 20 minutes.',
+    obj(core), a => cpuTools.synthesizeCpu(a)],
+  ['evaluate_gpu', 'GPU architecture estimate: clock (fmax against the target), FP32/FP16 peaks, DRAM and L2 bandwidth, the roofline bound and occupancy of one kernel, area and power, with throughput also measured on the warp scheduler. On SKY130 and GF180 the clock is the synthesized lane before placement (clock.source); area and power are estimates.',
+    obj(gpuArgs), a => gpuTools.evaluateGpu(a)],
+  ['simulate_gpu_kernel', 'Run the warp scheduler cycle by cycle on one compute unit for a kernel: issue slots used, idle slots split into waiting on a result, a global load or a barrier, and throughput scaled to all CUs. sweep adds issue slots used against resident warps (latency hiding).',
+    obj({ ...gpuArgs, warps: num('Resident warps per CU to simulate instead of the launch\'s occupancy', 1), cycles: num('Cycles to simulate, 1000 to 50000 (default 6000, a quarter of them warm-up)', 1000),
+      sweep: bool('Also measure issue slots used from 1 warp to the most a CU holds') }),
+    a => gpuTools.simulateGpuKernel(a)],
+  ['optimize_gpu', 'Search for GPUs that meet throughput, power and area limits on one kernel: the design with the most throughput, the lowest power, the smallest die and the best efficiency, or the closest design and what it misses. Give at least one limit. Every setting you give stays fixed, so give only what the user fixed; compute units, lanes, FMA stages, clock, memory channels and SRAM sizes left out may change. It is a search, not a proof of the optimum. Takes a few seconds.',
+    obj({ ...gpuArgs, anyMemory: bool('Also let the search change the DRAM type (default: keep it)') }), a => gpuTools.optimizeGpu(a)]
 ].map(([name, description, parameters, run]) => ({ name, description, parameters, run }));
 
 // Every problem at once, so a model can correct its call in one step.

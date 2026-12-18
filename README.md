@@ -332,6 +332,56 @@ SDC and, for SKY130 or GF180, LibreLane configuration.
   process corner and set `--node` and `--mhz`. Inspect `mapping.log` and
   `timing.log`. The temporary library copy is removed after the run.
 
+## GPU design
+
+Open **GPU Design**. Set the process, compute units, lanes per CU, target
+clock, memory, channels and kernel in the bar at the top. **More** holds the
+resident warps, register file, shared memory, L2 and matrix units. Start from
+**Teaching GPU**, **Edge GPU**, **Mobile GPU** or **Server GPU**; a preset
+keeps your limits.
+
+- **PPA & Roofline** judges throughput, power and area against your limits,
+  says why a limit misses and what to change, and plots every kernel on the
+  roofline. Leave a limit empty to skip it.
+- **Size buck converter** and **Create PCB load rail** on PPA & Roofline send
+  the core voltage and current to Board Analog and PCB Design. DRAM transfers
+  are left out, because they draw from the memory supply. The GPU and CPU keep
+  separate PCB rails; the regulator is sized for the chip that sent last.
+- **Design Search** looks for GPUs that meet the limits: the most throughput,
+  the lowest power, the smallest die and the best efficiency. Choose what it
+  may change, then **Use** a design or go back to the one before the search.
+  If nothing meets every limit it shows the closest design and what it misses.
+  Designs are judged on simulated throughput. The search is not exhaustive.
+- **Kernels** compares the seven kernels on this GPU. **Use** switches the
+  kernel the limits judge.
+- **Occupancy** sets the launch (threads, registers and shared memory per
+  block), names what limits blocks per CU and offers the change that adds one.
+- **Warp Scheduler** runs one CU cycle by cycle with greedy-then-oldest or
+  round-robin scheduling. It splits idle issue slots into waiting on a result,
+  a global load or a barrier, and measures issue slots used against resident
+  warps next to the estimate.
+- **Memory** shows bandwidth, latency, energy and area of each level and the
+  kernel's traffic.
+- **Review** lists what is still open. The clock passes when the synthesized
+  lane meets the target; on a process without a cell library it stays open
+  until you accept it with the result of your own flow.
+
+**Lane RTL (.sv)** on PPA & Roofline downloads one lane: the operand collector
+and an FP32 fused multiply-add with 4 or 6 pipeline stages (**FMA stages**).
+Six stages clock faster and take two more cycles per result. On SKY130 and
+GF180 the clock is that lane synthesized with Yosys and timed with OpenSTA at
+the typical corner, before placement. The schedulers, the crossbar between
+lanes and the wiring are not synthesized. Other processes take the stage depth
+measured on SKY130. Area and power are estimates from the process profile;
+throughput labeled **Measured** is the warp scheduler's cycle simulation of
+one CU scaled to all of them. It leaves out bank conflicts, the instruction
+cache and caches other than the L2.
+
+```sh
+node scripts/test-gpu.cjs /tmp/gpu             # with a folder: also run the lane RTL in Icarus, bit for bit against an exact FMA
+node scripts/gpu-calibrate.cjs --out /tmp/gpu-cal   # synthesize the lane again (--update saves the results)
+```
+
 ## Engineering Academy
 
 Choose **Academy** or append `#t=learn` to the page URL. The 80 lessons
@@ -358,7 +408,9 @@ and successful quick checks are saved in local browser storage when available.
 | `build_table.sh` | Bundles the element data, styles and all local scripts into the standalone HTML. |
 | `test-table.cjs` | Regression suite (Playwright + Chrome). |
 | `test_gen_data.py` | Offline tests for the data pipeline: redirect stubs, thermal rules. |
-| `check.sh` | Build + test in one command. |
+| `check.sh` | Build + test in one command, or one part of it (`ai`, `models`, `browser 2/4`). |
+| `scripts/assistant.cjs` | The agent behind the app's Assistant panel. |
+| `scripts/ci-run.cjs` | Runs a command in CI and puts its failed checks on the run page. |
 | `scripts/probe-calc.cjs` | Headless smoke probe for the calculators. |
 | `archive/` | One-off audit/QA scripts and artifacts from earlier sessions. |
 
@@ -369,7 +421,9 @@ but are unrelated; their files are at the root and in `REVIEW.md` / `todo.md`.
 
 ```sh
 sh check.sh                    # build bundle + generator tests + full suite
+sh check.sh browser 2/4        # one part, as the parallel CI jobs run it (also: ai, models)
 node test-table.cjs            # regression suite only (source file)
+TEST_SHOTS=tmp/shots node test-table.cjs   # ...and save a screenshot at each failed check
 node test-table.cjs --bundle   # ...and re-check the built bundle in a browser
 bash build_table.sh            # rebuild dist/periodic-table-standalone.html
 python3 test_gen_data.py       # data pipeline tests (no network needed)
@@ -548,3 +602,8 @@ words. Where the app cannot know a limit it refuses rather than guesses.
   computed result has an `isFinite` backstop before rendering.
 - Hash state (`#t=...&q=...&sel=Z`) is the share/link mechanism; writes are
   batched, `commitHash()` flushes when the URL is needed immediately.
+
+## Copyright
+
+Copyright (c) 2026 12995573 Canada Inc. All Rights Reserved.
+See [LICENSE](LICENSE), which also lists the third-party data this notice does not cover.

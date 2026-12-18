@@ -36,10 +36,10 @@ function run(cmd, args, cwd) {
 // The same, without blocking, so several cores can be synthesized at once. Each tool runs in its own process group,
 // stopped with this script.
 const running = new Set();
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => {
+const stopOnSignal = () => { for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => {
   for (const p of running) try { process.kill(-p.pid, 'SIGTERM'); } catch {}
   process.exit(1);
-});
+}); };
 function runAsync(cmd, args, cwd) {
   return new Promise((resolve, reject) => {
     const p = spawn(cmd, args, {cwd, detached: true}), out = [];
@@ -55,27 +55,51 @@ function runAsync(cmd, args, cwd) {
   });
 }
 
-// One core: map for a target period, buffer, time. Returns the worst slack at that period.
-async function closeAt(s, T, dir, lib, pins) {
+// Written in steps around the two tool runs, so the script runs cores in parallel and the AI tool runs one in place.
+function mapScript(s, T, dir, lib) {
   fs.mkdirSync(dir);
   fs.writeFileSync(path.join(dir, 'core.sv'), cpu.cpuRtl(s));
   fs.copyFileSync(lib, path.join(dir, 'cells.lib'));
   fs.writeFileSync(path.join(dir, 'map.ys'), ['read_verilog -sv core.sv', 'synth -top rv32i_core -flatten', 'dfflibmap -liberty cells.lib',
     ABC.replaceAll('{D}', String(Math.round(T * 600))), 'setundef -zero', 'splitnets', 'opt_clean -purge', CELLS[s.node].tie, 'opt_clean -purge',
     'tee -q -o stat.txt stat -liberty cells.lib', 'write_verilog -noattr -noexpr mapped.v'].join('\n') + '\n');
-  await runAsync('yosys', ['-q', 'map.ys'], dir);
+}
+function timingScript(s, T, dir, pins) {
   const b = bufferFanout(fs.readFileSync(path.join(dir, 'mapped.v'), 'utf8'), pins, 10);
   fs.writeFileSync(path.join(dir, 'buffered.v'), b.netlist);
   fs.writeFileSync(path.join(dir, 'core.sdc'), cpu.cpuExportCode({...s, targetMhz: 1000 / T}, 'sdc'));
   fs.writeFileSync(path.join(dir, 'sta.tcl'), ['read_liberty cells.lib', 'read_verilog buffered.v', 'link_design rv32i_core', 'read_sdc core.sdc',
     'report_checks -path_delay max -digits 3', 'report_worst_slack -max -digits 3', 'exit'].join('\n') + '\n');
-  const log = await runAsync('sta', ['-no_splash', '-exit', 'sta.tcl'], dir);
+  return b;
+}
+function timingResult(T, dir, log, b) {
   fs.writeFileSync(path.join(dir, 'sta.log'), log);
   const wns = +(log.match(/worst slack max (-?[\d.]+)/) || [])[1];
   if (!Number.isFinite(wns)) throw Error('No slack in ' + path.join(dir, 'sta.log'));
   const area = +(fs.readFileSync(path.join(dir, 'stat.txt'), 'utf8').match(/Chip area for (?:top )?module '\\?\w+': ([\d.]+)/) || [])[1];
+  // A path end is a port or a flop instance; a flop is named by the register its output drives (mul_b[16], my[31]).
+  const netlist = fs.readFileSync(path.join(dir, 'buffered.v'), 'utf8');
+  const name = point => {
+    if (!point) return null;
+    const at = netlist.indexOf(' ' + point + ' (');
+    const q = at < 0 ? null : netlist.slice(at, at + 400).match(/\.Q\(\\?([^ )]+)\s*\)/);
+    return q ? q[1] : point;
+  };
   return {T, wns, areaUm2: Math.round(area), buffers: b.buffers, dir: path.basename(dir),
-    start: (log.match(/Startpoint:\s*(\S+)/) || [])[1], end: (log.match(/Endpoint:\s*(\S+)/) || [])[1]};
+    start: name((log.match(/Startpoint:\s*(\S+)/) || [])[1]), end: name((log.match(/Endpoint:\s*(\S+)/) || [])[1])};
+}
+// One core: map for a target period, buffer, time. Returns the worst slack at that period.
+async function closeAt(s, T, dir, lib, pins) {
+  mapScript(s, T, dir, lib);
+  await runAsync('yosys', ['-q', 'map.ys'], dir);
+  const b = timingScript(s, T, dir, pins);
+  return timingResult(T, dir, await runAsync('sta', ['-no_splash', '-exit', 'sta.tcl'], dir), b);
+}
+function closeAtSync(s, T, dir, lib, pins) {
+  mapScript(s, T, dir, lib);
+  run('yosys', ['-q', 'map.ys'], dir);
+  const b = timingScript(s, T, dir, pins);
+  return timingResult(T, dir, run('sta', ['-no_splash', '-exit', 'sta.tcl'], dir), b);
 }
 
 // The shortest period that closes, starting from the app's estimate. Each try keeps its files in its own folder.
@@ -125,8 +149,22 @@ function cellsOf(node, lib = findCellLibrary(node), scratch) {
 }
 
 // Keeps the measurements only: the estimate columns would go stale at the next change to the estimate.
-function save(report) {
-  const cores = report.cores.map(({estimateNs, timingErrorPct, estimateKge, ...measured}) => measured);
+// With merge, the new cores replace saved cores of the same configuration and the rest stay, which needs the same
+// tools, libraries and cells as the saved run.
+const coreKey = c => [c.node, c.isa, c.stages, c.forwarding ? 'fwd' : 'nofwd', c.multiplier || 'native'].join('-');
+function save(report, merge = false) {
+  let cores = report.cores.map(({estimateNs, timingErrorPct, estimateKge, ...measured}) => measured);
+  if (merge) {
+    const old = JSON.parse(fs.readFileSync(SAVED, 'utf8'));
+    // Without --cells only the NAND2 area is measured: every value measured must match, and the saved ones stay.
+    const cellsAgree = Object.entries(report.cells).every(([node, c]) => old.cells[node] && Object.entries(c).every(([k, v]) => old.cells[node][k] === v));
+    for (const k of ['tools', 'libraries']) if (JSON.stringify(old[k]) !== JSON.stringify(report[k]))
+      throw Error('Cannot merge: ' + k + ' differ from ' + SAVED + '. Rerun every core with --update and no --only.');
+    if (!cellsAgree) throw Error('Cannot merge: cell measurements differ from ' + SAVED + '. Rerun every core with --update and no --only.');
+    report = {...report, cells: old.cells};
+    const fresh = new Set(cores.map(coreKey));
+    cores = [...old.cores.filter(c => !fresh.has(coreKey(c))), ...cores];
+  }
   fs.writeFileSync(SAVED, JSON.stringify({...report, cores}, null, 2) + '\n');
 }
 
@@ -134,10 +172,11 @@ function save(report) {
 const libraryName = lib => (lib.match(/(?:[\w.-]+\/)?(?:sky130A|gf180mcuD)\/.*$/) || [path.basename(lib)])[0];
 
 async function main() {
+  stopOnSignal();
   const {values: a} = parseArgs({options: {out: {type: 'string'}, only: {type: 'string'}, cells: {type: 'boolean'},
     jobs: {type: 'string'}, update: {type: 'boolean'}, help: {type: 'boolean'}}});
-  if (a.help || !a.out) return console.log('node scripts/cpu-calibrate.cjs --out NEW_DIR [--only sky130-RV32I-5] [--cells] [--jobs 4] [--update]');
-  if (a.update && a.only) throw Error('--update saves every core: leave out --only');
+  if (a.help || !a.out) return console.log('node scripts/cpu-calibrate.cjs --out NEW_DIR [--only sky130-RV32IM-5-fwd-twocycle] [--cells] [--jobs 4] [--update]\n' +
+    '  --update saves every core; with --only it replaces just those cores in the saved results.');
   const jobs = Math.max(1, +a.jobs || Math.ceil(os.availableParallelism() / 2));
   const out = path.resolve(a.out);
   fs.mkdirSync(out);
@@ -149,10 +188,10 @@ async function main() {
     report.libraries[node] = libraryName(lib);
     report.cells[node] = cellsOf(node, lib, a.cells ? path.join(out, node + '-cells') : null);
     const pins = libertyPins(fs.readFileSync(lib, 'utf8'));
-    for (const isa of ['RV32I', 'RV32IM']) for (const [stages, forwarding] of [[1, true], [5, true], [5, false]]) {
-      const name = [node, isa, stages, forwarding ? 'fwd' : 'nofwd'].join('-');
-      if (a.only && name !== a.only && !name.startsWith(a.only + '-')) continue;
-      todo.push({name, cfg: {node, isa, stages, forwarding}, lib, pins});
+    for (const [isa, multiplier] of [['RV32I'], ['RV32IM'], ['RV32IM', 'twocycle']]) for (const [stages, forwarding] of [[1, true], [5, true], [5, false]]) {
+      const name = [node, isa, stages, forwarding ? 'fwd' : 'nofwd', ...(multiplier ? [multiplier] : [])].join('-');
+      if (a.only && !a.only.split(',').some(o => name === o || name.startsWith(o + '-'))) continue;
+      todo.push({name, cfg: {node, isa, stages, forwarding, ...(multiplier ? {multiplier} : {})}, lib, pins});
     }
   }
   if (a.update && Object.keys(report.libraries).length < Object.keys(CELLS).length) throw Error('--update needs both cell libraries');
@@ -170,9 +209,9 @@ async function main() {
   const text = JSON.stringify(report, null, 2) + '\n';
   fs.writeFileSync(path.join(out, 'calibration.json'), text);
   console.log(path.join(out, 'calibration.json'));
-  if (a.update) { save(report); console.log('saved ' + SAVED); }
+  if (a.update) { save(report, !!a.only); console.log('saved ' + SAVED); }
 }
 if (require.main === module) {
   main().catch(e => { console.error(e.message); process.exitCode = 1; });
 }
-module.exports = {calibrate, cellsOf, save, SAVED};
+module.exports = {calibrate, closeAt, closeAtSync, cellsOf, save, SAVED, CELLS, ABC, run, runAsync, stopOnSignal, libraryName};

@@ -52,22 +52,39 @@ function icBindFrame(v){
   const bar=v.querySelector('.ic-stages'),tab=bar.querySelector('[aria-current]');
   bar.scrollLeft=tab.offsetLeft-bar.offsetLeft-(bar.clientWidth-tab.offsetWidth)/2;
 }
+// The process the numbers come from: a node preset, an imported kit or custom routing. Null means generic example devices.
+function icProcessName(s){ return icNodePresets[s.node]?.name.split(' (')[0]||s.kit?.name||(s.profile==='custom'?s.custom?.name||'Custom':null); }
 // Runs after every save, so the header, strip and panel follow edits made on any page.
 function icRefreshFrame(){
   if(state.tab!=='ic'||!ui('icContext')) return;
   const s=icState,v=s.values;
   ui('icBlockTitle').textContent=s.meta.name;
-  ui('icContext').textContent=[s.meta.rev,icBlocks[icBlockKind(s)].label,icNodePresets[s.node]?.name.split(' (')[0]||icProfile(s).name,
-    icFmt(v.vdd)+' V · '+icFmt(v.temp)+' °C',{sq:'Square-law',ekv:'EKV',lut:'gm/ID table'}[s.deviceModel]].join(' · ');
-  const strip=ui('icStrip'),stage=icStageOf(icTask).group;
+  const model={sq:'Square-law',ekv:'EKV',lut:'gm/ID table'}[s.deviceModel],proc=icProcessName(s),stage=icStageOf(icTask).group;
+  ui('icContext').textContent=[s.meta.rev,icBlocks[icBlockKind(s)].label,proc||'No process',icFmt(v.vdd)+' V · '+icFmt(v.temp)+' °C',model].join(' · ');
+  // Until a process is picked every number comes from generic example devices, so say so once, above the page.
+  const note=ui('icProcNote');
+  if(proc||stage==='Specs'||stage==='Reference') note.replaceChildren();
+  else{
+    note.innerHTML='<div class="ic-proc-note" role="note"><span><b>No process chosen</b> - estimates use generic example devices ('+model.toLowerCase().replace('gm/id','gm/ID')+' model).</span><button type="button" data-proc-pick>Choose a process →</button></div>';
+    note.querySelector('[data-proc-pick]').onclick=()=>{ icGoto('specs'); ui('icSpecNode').focus(); };
+  }
+  const strip=ui('icStrip');
   // Specs lists the same rows in full, and the schematic draws larger cards of its own.
-  if(stage==='Specs'||stage==='Reference'||icTask==='schematics') strip.replaceChildren();
+  // Elsewhere one line counts the results and opens the chips. Each chip shows the worst value,
+  // then its margin to the limit, so a margin is never read as the value.
+  if(stage==='Overview'||stage==='Specs'||stage==='Reference'||icTask==='schematics') strip.replaceChildren();
   else{
     const rows=icWithEvidence(s,icCheckAll(s).checks).filter(c=>c.key);
-    strip.innerHTML='<div class="ic-strip" role="group" aria-label="Spec margins">'+rows.map((c,i)=>
-      '<button type="button" data-ic-spec="'+i+'" data-status="'+(schSimulated(c)?c.sim.margin<0?'fail':'pass':c.status)+'" title="'+esc((schSimulated(c)?'Simulated '+icFmt(c.sim.value)+' '+c.unit+', estimated ':'Estimated ')+c.calc+' vs '+c.target+' at '+c.corner)+'"><small>'+esc(c.name.replace(/^OTA (.)/,(_,a)=>a.toUpperCase()))+
-      '</small><b>'+schMargin(schSimulated(c)?{...c,margin:c.sim.margin}:c)+'</b>'+schBadge(c)+'</button>').join('')+'</div>'+
+    const status=c=>schSimulated(c)?c.sim.margin<0?'fail':'pass':c.status;
+    const count=k=>rows.filter(c=>status(c)===k).length;
+    const sum=[['fail','fail'],['warn','marginal'],['pass','pass']].filter(([k])=>count(k)).map(([k,l])=>'<span data-status="'+k+'">'+count(k)+' '+l+'</span>').join(' · ');
+    strip.innerHTML='<button type="button" class="ic-strip-sum" aria-expanded="'+icStripOpen+'" aria-controls="icStripChips" title="'+(icStripOpen?'Hide':'Show')+' each spec\'s worst value and margin">'+
+      '<b>Specs</b> '+sum+'<span class="ic-strip-caret" aria-hidden="true">▾</span></button>'+
+      '<div class="ic-strip" id="icStripChips" role="group" aria-label="Spec margins"'+(icStripOpen?'':' hidden')+'>'+rows.map((c,i)=>
+      '<button type="button" data-ic-spec="'+i+'" data-status="'+status(c)+'" title="'+esc((schSimulated(c)?'Simulated '+icFmt(c.sim.value)+' '+c.unit+', estimated ':'Estimated ')+c.calc+' vs '+c.target+' at '+c.corner)+'"><small>'+esc(c.name.replace(/^OTA (.)/,(_,a)=>a.toUpperCase()))+
+      '</small><b>'+esc(schSimulated(c)?icFmt(c.sim.value)+(c.unit==='°'?'':' ')+c.unit:c.calc)+'</b><small>'+schMargin(schSimulated(c)?{...c,margin:c.sim.margin}:c)+' margin</small>'+schBadge(c)+'</button>').join('')+'</div>'+
       (icBlockKind(s)!=='ota'&&['corners','noise','ota','spice'].includes(icTask)?'<p class="sch-limit-note">This page works on the OTA model. The '+esc(icBlocks[icBlockKind(s)].label)+' limits above are already judged across every corner.</p>':'');
+    strip.querySelector('.ic-strip-sum').onclick=()=>{ icStripOpen=!icStripOpen; icRefreshFrame(); ui('icStrip').querySelector('.ic-strip-sum').focus({preventScroll:true}); };
     strip.querySelectorAll('[data-ic-spec]').forEach(b=>b.onclick=()=>{
       icSpecPick=rows[+b.dataset.icSpec].key; icSelDev=''; icGoto('schematics');
     });
@@ -91,7 +108,7 @@ function icGates(s){
   const sim=icSimValues(s),corner=sim.gainDb?.[1]==='PVT',key=icGateKey(s);
   const gates=Object.fromEntries(icFlow.map(k=>[k,[]]));
   const add=(stage,id,text,ok,detail,task,spec='')=>gates[stage].push({id,text,ok:!!ok,detail:ok&&!/^(Estimated|\d)/.test(detail)?'':detail,task,spec});   // advice is for open items
-  add('Specs','process','Process chosen',s.node||s.kit||s.profile==='custom','Pick a process so limits, supply and device models agree.','specs');
+  add('Specs','process','Process chosen',!!icProcessName(s),'Pick a process so limits, supply and device models agree.','specs');
   add('Specs','limits','Limits confirmed',p?.limitsKey===icLimitsKey(s),p?.limitsKey?'A limit or condition changed since it was confirmed.':'The starting limits are placeholders. Check them against your block requirements.','specs');
   const misses=keyed.filter(c=>c.status==='fail');
   if(!misses.length) add('Design','specs','Every estimated spec met at its worst case',true,keyed.length+' specs','schematics');
@@ -119,11 +136,27 @@ function icGates(s){
   gates.Review.push({id:'all',stage:'Review',text:'Every earlier stage settled',ok:!open,state:open?'open':'met',detail:open?open+' open '+(open===1?'item':'items')+' listed in the review.':'',task:'review',fixed:true});
   return gates;
 }
-function icGateList(items){
-  return '<ul class="ic-gate">'+items.map(i=>'<li data-state="'+i.state+'" data-gate="'+i.stage+'.'+i.id+'"><b>'+{met:'✓ Met',accepted:'✓ Accepted',open:'! Open'}[i.state]+'</b><span>'+esc(i.text)+
+// The review list every workbench uses: each item is met, accepted with a reason, or open with the buttons
+// actions(item) returns. key(item) names it in data-gate.
+function gateListHtml(items,key,actions){
+  return '<ul class="ic-gate">'+items.map(i=>'<li data-state="'+i.state+'" data-gate="'+key(i)+'"><b>'+{met:'✓ Met',accepted:'✓ Accepted',open:'! Open'}[i.state]+'</b><span>'+esc(i.text)+
     (i.detail?'<small>'+esc(i.detail)+'</small>':'')+(i.note!=null?'<small>'+(i.expired?'Earlier acceptance expired because the design changed: ':'Reason: ')+esc(i.note)+'</small>':'')+'</span>'+
-    (i.state==='open'?(i.id==='limits'?'<button type="button" data-confirm>Confirm limits</button>':'')+'<button type="button" data-go>'+(i.fixed?'Open review →':'Fix →')+'</button>'+(i.fixed||i.id==='limits'?'':'<button type="button" data-accept>Accept…</button>'):'')+
-    (i.state==='accepted'?'<button type="button" data-undo>Withdraw</button>':'')+'</li>').join('')+'</ul>';
+    (i.state==='open'?actions(i):'')+(i.state==='accepted'?'<button type="button" data-undo>Withdraw</button>':'')+'</li>').join('')+'</ul>';
+}
+// Asks for the reason under an Accept button and hands it to save.
+function gateAcceptForm(button,text,save){
+  const form=document.createElement('form');
+  form.innerHTML='<input required maxlength="200" aria-label="Reason for accepting: '+esc(text)+'" placeholder="Why is this acceptable?"><button>Accept</button>';
+  button.closest('li').append(form); button.hidden=true; form.firstChild.focus();
+  form.onsubmit=e=>{
+    e.preventDefault();
+    const note=form.firstChild.value.replace(/[<>"]/g,'').trim();
+    if(note) save(note);
+  };
+}
+function icGateList(items){
+  return gateListHtml(items,i=>i.stage+'.'+i.id,i=>(i.id==='limits'?'<button type="button" data-confirm>Confirm limits</button>':'')+
+    '<button type="button" data-go>'+(i.fixed?'Open review →':'Fix →')+'</button>'+(i.fixed||i.id==='limits'?'':'<button type="button" data-accept>Accept…</button>'));
 }
 function icBindGates(root,s,items,redraw){
   const find=el=>items.find(i=>i.stage+'.'+i.id===el.closest('[data-gate]').dataset.gate);
@@ -136,14 +169,8 @@ function icBindGates(root,s,items,redraw){
   root.querySelectorAll('[data-confirm]').forEach(b=>b.onclick=()=>{ icConfirmLimits(s); redraw(); });
   root.querySelectorAll('[data-undo]').forEach(b=>b.onclick=()=>save(b.closest('[data-gate]').dataset.gate));
   root.querySelectorAll('[data-accept]').forEach(b=>b.onclick=()=>{
-    const i=find(b),form=document.createElement('form');
-    form.innerHTML='<input required maxlength="200" aria-label="Reason for accepting: '+esc(i.text)+'" placeholder="Why is this acceptable?"><button>Accept</button>';
-    b.closest('li').append(form); b.hidden=true; form.firstChild.focus();
-    form.onsubmit=e=>{
-      e.preventDefault();
-      const note=form.firstChild.value.replace(/[<>"]/g,'').trim();
-      if(note) save(i.stage+'.'+i.id,{note,key:icGateKey(s),at:new Date().toISOString()});
-    };
+    const i=find(b);
+    gateAcceptForm(b,i.text,note=>save(i.stage+'.'+i.id,{note,key:icGateKey(s),at:new Date().toISOString()}));
   });
 }
 function icConfirmLimits(s){ const p=icActiveProject(); if(p){ p.limitsKey=icLimitsKey(s); icSaveStorage(); } }
@@ -189,9 +216,11 @@ function icDrawDock(s){
   // A marginal estimate is settled once every corner passes in simulation.
   const bad=c=>c.sim?.margin<0||(c.status!=='pass'&&!(c.status==='warn'&&schSimulated(c))), rank=c=>c.sim?.margin<0?-1:STATUS_RANK[c.status];
   const problems=checks.filter(bad).sort((a,b)=>rank(a)-rank(b)), history=icHistory();
-  const gates=icGates(s),stage=icStageOf(icTask).group,next=icFlow[icFlow.indexOf(stage)+1],open=gates[stage].filter(i=>i.state==='open').length;
+  // Overview is not a stage of the flow: it has no checklist of its own, and its next step is Specs.
+  const gates=icGates(s),stage=icStageOf(icTask).group,next=icFlow[icFlow.indexOf(stage)+1],open=(gates[stage]||[]).filter(i=>i.state==='open').length;
   icMarkStages(gates);
-  const tabs={problems:'Problems ('+problems.length+')',checklist:'Stage checklist ('+open+' open)',results:'Results',history:'History ('+history.length+')'};
+  const tabs={problems:'Problems ('+problems.length+')',...gates[stage]&&{checklist:'Stage checklist ('+open+' open)'},results:'Results',history:'History ('+history.length+')'};
+  if(!tabs[icDockTab]) icDockTab='problems';
   host.className='ic-dock';
   host.innerHTML='<div class="ic-dock-tabs" role="tablist" aria-label="Design panel">'+Object.entries(tabs).map(([k,label])=>
     '<button type="button" role="tab" data-ic-dock="'+k+'" aria-selected="'+(k===icDockTab)+'">'+label+'</button>').join('')+
@@ -298,10 +327,10 @@ function renderIcSpecs(box,s){
   box.innerHTML='<section class="ic-box"><div class="ic-title"><h3>Block specification</h3><button type="button" class="primary" data-next>Confirm limits and continue →</button></div>'+
     '<div class="ic-specs-head"><label>Block type<select id="icSpecBlock">'+Object.entries(icBlocks).map(([k,b])=>icOption(k,b.label,kind)).join('')+'</select></label>'+
       (kind==='ota'?'<label>Topology<select id="icSpecTopo">'+[['miller','Two-stage Miller'],['folded','Folded cascode'],['telescopic','Telescopic']].map(([k,l])=>icOption(k,l,s.ota.topo)).join('')+'</select></label>':'')+
-      '<label>Process<select id="icSpecNode">'+icOption('','Custom / current',s.node||'')+Object.entries(icNodePresets).map(([k,n])=>icOption(k,n.name,s.node||'')).join('')+'</select></label>'+
+      '<label>Process<select id="icSpecNode">'+icOption('',icProcessName(s)?'Custom / current':'None chosen',s.node||'')+Object.entries(icNodePresets).map(([k,n])=>icOption(k,n.name,s.node||'')).join('')+'</select></label>'+
       cond('icSpecVdd','Supply','V',v.vdd,icFields.vdd[3],icFields.vdd[4])+cond('icSpecTol','Supply tolerance','±%',c.vddTol,0,30)+
       cond('icSpecTmin','Coldest','°C',c.tMin,-55,25)+cond('icSpecTmax','Hottest','°C',c.tMax,25,175)+'</div>'+
-    '<div class="scroll-x"><table class="pb-table"><thead><tr><th>Spec</th><th>Limit</th><th class="num">Worst estimate</th><th class="num">Margin</th><th>Limiting condition</th><th class="num">Simulated</th><th>Status</th></tr></thead><tbody>'+
+    '<div class="scroll-x"><table class="pb-table ic-spec-table"><thead><tr><th>Spec</th><th>Limit</th><th class="num">Worst estimate</th><th class="num">Margin</th><th>Limiting condition</th><th class="num">Simulated</th><th>Status</th></tr></thead><tbody>'+
     checks.map((r,i)=>'<tr><td><b>'+esc(r.name)+'</b></td><td>'+(r.key?'<span class="ic-limit">'+(r.dir>0?'≥':'≤')+'<input type="number" step="any" min="0" data-limit="'+r.key+'" aria-label="'+esc(r.name)+' limit in '+esc(r.unit)+'" value="'+icLimitOf(s,r.key)+'"><small>'+esc(r.unit)+'</small></span>':esc(r.target))+'</td>'+
       '<td class="num">'+esc(r.calc)+'</td><td class="num">'+(r.margin==null?'-':schMargin(r))+'</td><td class="u-mut">'+esc(r.corner)+'</td>'+
       '<td class="num">'+(r.sim?icFmt(r.sim.value)+(r.unit==='°'?'':' ')+esc(r.unit)+' · '+r.sim.scope:'-')+'</td><td>'+schBadge(r)+'</td></tr>').join('')+
@@ -337,17 +366,59 @@ function icNewBlock(kind){
   });
   icGoto('specs');
 }
-function icRenderStart(view,after){
+// What the description set and what it could not read, shown on the new block's Overview until it is edited.
+const icDescribed=new Map();
+const icDescribedKey=s=>JSON.stringify([s.ota,s.values,s.corners,s.limits,s.node,s.block]);
+function icDescribedNote(box,s){
+  const d=icDescribed.get(s.meta.id);
+  if(!d) return;
+  if(d.key!==icDescribedKey(s)){ icDescribed.delete(s.meta.id); return; }
+  const note=document.createElement('p');
+  note.className='ic-described';
+  note.innerHTML=(d.unread.length?'<strong>Not understood, so not checked: '+esc(d.unread.join(' · '))+'.</strong> ':'')+
+    'Set from your description: '+esc(d.applied.join(' · '))+'. The OTA was sized against these limits at '+d.corners+' corners. '+
+    '<button type="button" data-ic-to="specs">Check the limits on Specs →</button>';
+  note.querySelector('[data-ic-to]').onclick=()=>icGoto('specs');
+  box.prepend(note);
+}
+// Describe the block, the most direct start: the words become limits, the sizes are searched against them, and
+// anything the words held that no check reads is named before any result.
+function icStartFromWords(text,status){
+  const s=icSkyOtaPreset();
+  const {state,applied,unread}=icParseSpecPrompt(text,s);
+  if(!applied.some(a=>/[≥≤=]/.test(a))) throw Error('No limit was read from that. Name the specs with numbers and units, for example: SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 400 uW.');
+  Object.assign(s,state);
+  s.meta={...s.meta,name:'Described OTA'};
+  status.textContent='Sizing against every corner…';
+  s.ota=icOptimize(s).ota;
+  startDesign('ic');
+  icCreateProject(()=>s);
+  icDescribed.set(icState.meta.id,{applied,unread,key:icDescribedKey(icState),corners:icCheckAll(icState).otaCorners.length});
+  icGoto('dashboard');
+}
+function icRenderStart(view,after,inBlock=false){
   const box=document.createElement('section');
   box.className='start-screen';
   box.setAttribute('aria-label','Start a design');
   const notes={ota:'Gain, bandwidth, stability',ldo:'Dropout, stability, PSRR',bgr:'Temperature drift, offset error',pll:'Jitter, lock time',sar:'Settling, noise, linearity'};
-  box.innerHTML='<h3>New block</h3><p>Choose a block. It opens on its spec page with editable limits on SKY130, then moves through design, simulation, verification and physical checks.</p>'+
+  box.innerHTML='<h3>Describe your block</h3><p>Write the specification in words. The limits are set from it, the OTA is sized against all 45 corners, and its overview opens. This runs on this computer.</p>'+
+    '<form class="start-describe" data-describe><input required aria-label="Block specification in words" placeholder="SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 400 uW -40 to 125 C">'+
+    '<button class="primary">Set limits and size it</button></form><p role="status" data-describe-status></p>'+
+    '<h3>Or choose a block</h3><p>It opens on its spec page with editable limits on SKY130, then moves through design, simulation, verification and physical checks.</p>'+
     '<div class="launch-grid start-blocks">'+Object.entries(icBlocks).map(([k,b])=>'<button type="button" data-new="'+k+'"><span>'+b.label+'<small>'+notes[k]+'</small></span></button>').join('')+'</div>'+
-    '<h3>Or begin with</h3><div class="launch-grid"><button type="button" data-example><span>Open the example OTA<small>A Miller OTA with failing specs to fix</small></span></button>'+
+    '<h3>Or begin with</h3><div class="launch-grid"><button type="button" data-sized><span>Open the sized SKY130 OTA<small>Meets every limit at 45 corners, some by about 3%</small></span></button>'+
+    '<button type="button" data-example><span>'+(inBlock?'Keep this example OTA':'Open the example OTA')+'<small>A Miller OTA with failing specs to fix</small></span></button>'+
     '<button type="button" data-import><span>Import a project<small>Open a saved project file</small></span></button></div>';
-  if(after) after.after(box); else view.append(box);
+  if(inBlock) view.prepend(box); else if(after) after.after(box); else view.append(box);
+  box.querySelector('[data-describe]').onsubmit=e=>{
+    e.preventDefault();
+    const status=box.querySelector('[data-describe-status]'),text=box.querySelector('[data-describe] input').value;
+    status.textContent='Reading…';
+    // Let the status paint before the corner search, which takes a moment.
+    setTimeout(()=>{ try{ icStartFromWords(text,status); }catch(err){ status.textContent=err.message; } },30);
+  };
   box.querySelectorAll('[data-new]').forEach(b=>b.onclick=()=>icNewBlock(b.dataset.new));
+  box.querySelector('[data-sized]').onclick=()=>{ startDesign('ic'); icCreateProject(icSkySizedOtaPreset); icGoto('dashboard'); };
   box.querySelector('[data-example]').onclick=()=>{
     startDesign('ic');
     // The first project starts as the example. Once edited it is the engineer's own, so the example opens beside it.

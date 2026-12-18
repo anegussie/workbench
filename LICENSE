@@ -1,0 +1,18 @@
+Copyright (c) 2026 12995573 Canada Inc. All Rights Reserved.
+
+This software, its source code and its documentation are the property of
+12995573 Canada Inc. No part of them may be copied, modified, distributed or
+used without its prior written permission, except where the law or the terms of
+the service that hosts them allow it.
+
+Third-party material
+
+This notice does not cover material that belongs to others, which stays under
+its own terms:
+
+- Element data and text taken from Wikipedia (data/ and elements.js), available
+  under the Creative Commons Attribution-ShareAlike license. Each element's
+  details link to its source article.
+- The Bowserinator Periodic-Table-JSON dataset (data/bowser.json), with the
+  image credits it lists.
+- Names and published parameters of third-party processes, devices and tools.

@@ -16,7 +16,7 @@ const CpuDraw=(()=>{
   const get=()=>d.find(m=>m.id===sheet);
   const find=id=>get()?.n.find(p=>p.id===id);
   const bind=(id,fn,event='onclick')=>{const el=ui('dg'+id);if(el)el[event]=fn;};
-  const button=(id,label,disabled=false)=>'<button id="dg'+id+'"'+(disabled?' disabled':'')+'>'+label+'</button>';
+  const button=(id,label,disabled=false)=>'<button id="dg'+id+'"'+(id==='Bridge'?' data-needs="iverilog"':'')+(disabled?' disabled':'')+'>'+label+'</button>';
   const text=(x,y,label,color='var(--text)',size=12)=>'<text x="'+x+'" y="'+y+'" font-size="'+size+'" fill="'+color+'">'+esc(label)+'</text>';
   const valOf=(ref,pr)=>ref&&pr?(ref.out&&pr.vo?.[ref.id]?pr.vo[ref.id][ref.out]:pr.v[ref.id])>>>0:0;
   const pinSig=(n,k,pr=probe)=>pr?.pin(n,k)>>>0;
@@ -183,7 +183,7 @@ const CpuDraw=(()=>{
     if (cpuSimObj&&run&&run.signature===config())return run;
     const alu=D.arithmetic(d),branch=D.branch(d),hazard=D.hazard(d),immgen=D.immgen(d),fullAlu=D.fullAlu(d);
     syncPpa();
-    const make=()=>cpuCreateSim(cpuSource(settings),settings.forwarding,settings.stages,settings.isa);
+    const make=()=>cpuCreateSim(cpuSource(settings),settings.forwarding,settings.stages,settings.isa,{multiplier:settings.multiplier});
     const sim=make(),ref=make();
     sim.arithmetic=alu.exec;
     if(branch) sim.branch=branch.exec;
@@ -1124,7 +1124,7 @@ const CpuDraw=(()=>{
         if(saved.length>550000){store().setItem(reportKey,'null');notice='Large report · session only';}
         else store().setItem(reportKey,saved);
       }catch{notice='Storage full · save evidence now';}
-    }catch(e){notice=e.message+' · Check node scripts/wb-bridge.cjs';}
+    }catch(e){notice=e instanceof TypeError?WbBridge.offline():e.message;}
     finally{
       busy=false;
       if(ui('dgBoard')){

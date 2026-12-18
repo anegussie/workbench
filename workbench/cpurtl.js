@@ -42,14 +42,37 @@ wire signbit=(op==OP_SRA || op==OP_SRAI) && a[31];
 ${add}
 ${shift}`;
   if (s.isa!=='RV32IM') return base+'\nwire hold=0;';
-  return base+'\n'+(s.multiplier==='array'?`
-wire [63:0] partial[0:32];
+  // Each multiplier gives the four results: the low word, and the high word for unsigned, signed by unsigned, and
+  // signed operands.
+  const product=s.multiplier==='twocycle'?`
+// Two-cycle multiplier (cpuMultiplyHold): operands are sign- or zero-extended to 33 bits, so one signed product gives
+// every high word with no correction. The first execute cycle latches a and the high half of b and multiplies a by
+// the low half; the second adds a times the high half. Execute holds for the first, so each carries half the multiply.
+wire mul_op=xv && (op==OP_MUL || op==OP_MULH || op==OP_MULHSU || op==OP_MULHU);
+wire signed [32:0] mul_x={(op==OP_MULH || op==OP_MULHSU) && a[31],a};
+wire signed [32:0] mul_y={op==OP_MULH && b[31],b};
+reg mul_done;
+reg signed [32:0] mul_a;
+reg signed [16:0] mul_bh;
+reg signed [49:0] mul_lo;
+wire mul_hold=mul_op && !mul_done;
+always @(posedge clk) begin
+if (!rst_n) mul_done<=0;
+else if (mul_done) mul_done<=0;
+else if (mul_op) begin mul_done<=1; mul_a<=mul_x; mul_bh<=mul_y[32:16]; mul_lo<=mul_x*$signed({1'b0,mul_y[15:0]}); end
+end
+wire signed [65:0] product=mul_lo+((mul_a*mul_bh)<<<16);
+wire [31:0] mul_lw=product[31:0],mul_hu=product[63:32],mul_hsu=product[63:32],mul_h=product[63:32];`:`
+${s.multiplier==='array'?`wire [63:0] partial[0:32];
 assign partial[0]=0;
 for(genvar l=0;l<32;l=l+1) begin: multiply
 assign partial[l+1]=partial[l]+(b[l]?({32'd0,a}<<l):64'd0);
 end
-wire [63:0] product=partial[32];`:'wire [63:0] product=a*b;')+`
+wire [63:0] product=partial[32];`:'wire [63:0] product=a*b;'}
 wire [31:0] hi=product[63:32]-(a[31]?b:0);
+wire [31:0] mul_lw=product[31:0],mul_hu=product[63:32],mul_hsu=hi,mul_h=hi-(b[31]?a:0);
+wire mul_hold=0;`;
+  return base+'\n'+product+`
 wire signed_op=op==OP_DIV || op==OP_REM;
 wire [31:0] mag1=signed_op && a[31]?-a:a;
 wire [31:0] mag2=signed_op && b[31]?-b:b;
@@ -59,7 +82,7 @@ reg div_busy,div_done,div_negq,div_negr,div_zero;
 reg [4:0] div_n;
 reg [31:0] div_q,div_r,div_d,div_a;
 wire [32:0] div_t={div_r,div_q[31]}-{1'b0,div_d};
-wire hold=div_op && !div_done;
+wire hold=(div_op && !div_done) || mul_hold;
 always @(posedge clk) begin
 if (!rst_n) begin div_busy<=0; div_done<=0; end
 else if (div_busy) begin
@@ -152,10 +175,10 @@ taken=0;
 y=0;
 case(op)
 OP_ADD,OP_ADDI,OP_SUB: y=${adder?'edited_sum':'sum'};
-${s.isa==='RV32IM'?`OP_MUL: y=product[31:0];
-OP_MULHU: y=product[63:32];
-OP_MULHSU: y=hi;
-OP_MULH: y=hi-(b[31]?a:0);
+${s.isa==='RV32IM'?`OP_MUL: y=mul_lw;
+OP_MULHU: y=mul_hu;
+OP_MULHSU: y=mul_hsu;
+OP_MULH: y=mul_h;
 OP_DIV,OP_DIVU: y=quotient;
 OP_REM,OP_REMU: y=remainder;`:''}
 OP_SLL,OP_SLLI: y=shl;
@@ -247,7 +270,7 @@ ${(()=>{const seen=new Set();return [adder,edited,u.immgen,u.branch,pipe?u.hazar
 
 // Record expected commit and store values alongside the optional Icarus trace.
 function cpuBench(s,asm,audit) {
-  const sim=cpuCreateSim(asm,s.forwarding,s.stages,s.isa);
+  const sim=cpuCreateSim(asm,s.forwarding,s.stages,s.isa,{multiplier:s.multiplier});
   const hex=n=>"32'h"+cpuHex(n);
   const checks=[];
   const traps=['','ILLEGAL','ECALL','EBREAK','PC alignment','Data alignment','Data range'];
