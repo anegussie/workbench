@@ -198,6 +198,9 @@ function check(name, cond, detail = '') {
       !/launch/.test(fill('evaluate_gpu', { kernel: 'stencil' }, gpuOpen)) && fill('evaluate_gpu', { preset: 'edge' }, gpuOpen) === '{"args":{"preset":"edge"},"filled":[]}' &&
       !/targetGain/.test(fill('run_pvt_45', { spec: 'SKY130 60 dB' }, icOpen)) && /targetGain/.test(fill('run_pvt_45', {}, icOpen)) && fill('optimize_ota', { spec: 'x' }, icOpen) === '{"args":{"spec":"x"},"filled":[]}' &&
       fill('evaluate_cpu', { stages: 1 }, gpuOpen) === '{"args":{"stages":1},"filled":[]}' && fill('run_ngspice_pvt_signoff', { spec: 'x', ngspice: '/bin/sh' }, null) === '{"args":{"spec":"x"},"filled":[]}');
+    const label = (tool, r) => proposalsOf(tool, { spec: 'SKY130 OTA' }, r)[0].label;
+    check('sizes that miss a limit say so before anyone applies them', label('optimize_ota', { ota: {}, gap: 0.2 }) === 'Closest sizes found, limits still missed' && label('optimize_ota', { ota: {}, gap: 0 }) === 'Sizes the assistant found' &&
+      /still missed/.test(label('explain_design', { afterFixPath: { stillMissed: ['PM'], ota: {} } })) && !/missed/.test(label('explain_design', { afterFixPath: { stillMissed: [], ota: {} } })));
     check('a sizing offered to the page says which process it is for', proposalsOf('optimize_ota', { spec: 'GF180 OTA 65 dB' }, { ota: { topo: 'miller', w1: 1 } })[0].node === 'gf180' && proposalsOf('optimize_ota', { spec: 'OTA 65 dB' }, { ota: { topo: 'miller', w1: 1 } })[0].node === '' && proposalsOf('evaluate_cpu', {}, { error: 'x' }).length === 0);
     // The whole way round: page request, bridge, agent process, real tool, scripted model.
     const http = require('http'), listen = s => new Promise(ok => s.listen(0, '127.0.0.1', () => ok(s.address().port)));
@@ -437,6 +440,12 @@ function check(name, cond, detail = '') {
       check('the open design, a follow-up and a vague question get the right tools', groupsFor('Why does it miss?', { open: 'gpu' }).join() === 'gpu' && groupsFor('And with more lanes?', { history: [{ role: 'user', content: 'How fast is a 28 nm GPU?' }] }).join() === 'gpu' &&
         groupsFor('What is the melting point of copper?').length === 0 && groupsFor('Make it faster').length === 4 && groupsFor('Simulate my OTA').join() === 'amplifier,simulation' && groupsFor('Simulate the program on my CPU').join() === 'cpu');
       const call = (name, args) => ({ name, arguments: JSON.stringify(args) });
+      seen.length = 0; replies.splice(0, replies.length, call('optimize_ota', { spec: spec + ' 2 foo' }), call('evaluate_ota', { spec: spec + ' 90 uVrms' }));
+      const reread = await runLocalAgent({ url: `http://127.0.0.1:${model.address().port}/v1/chat/completions`, model: 'fake', prompt: spec }), still = reread.reply.includes('could not read');
+      seen.length = 0; replies.splice(0, replies.length, call('evaluate_ota', { spec: spec + ' 5 mV' }), call('evaluate_ota', { spec: spec + ' 5 mV offset' }));
+      const settled = await runLocalAgent({ url: `http://127.0.0.1:${model.address().port}/v1/chat/completions`, model: 'fake', prompt: spec });
+      check('a part the model rewrote so the tools could read it is no longer reported as unread', still && settled.toolCalls.map(c => c.ok).join() === 'false,true' && !settled.reply.includes('could not read'), JSON.stringify([reread.reply, settled.toolCalls.map(c => c.ok), settled.reply]));
+      check('a bare µVrms is a noise limit', runTool('evaluate_ota', { spec: 'SKY130 Miller OTA 60 dB 40 MHz 2 pF 90 uVrms' }).ota.targetNoise === 90);
       seen.length = 0; replies.splice(0, replies.length, call('more_tools', { group: 'cpu' }), call('more_tools', { group: 'music' }), call('evaluate_cpu', {}), call('evaluate_gpu', { preset: 'tiny' }));
       const more = await runLocalAgent({ url: `http://127.0.0.1:${model.address().port}/v1/chat/completions`, model: 'fake', prompt: spec, maxTurns: 4 }), names = i => seen[i].tools.map(t => t.function.name);
       check('a model can fetch another group of tools, and one it names without fetching still runs', !names(0).includes('evaluate_cpu') && names(0).includes('more_tools') && names(1).includes('evaluate_cpu') &&

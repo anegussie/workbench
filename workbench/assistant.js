@@ -17,23 +17,23 @@ function asstDesign(tab=state.tab){
   return null;
 }
 const asstAsks={
-  cpu:['Why does this core miss its clock or limits?','Measure its CPI on the dot product program'],
+  cpu:['What limits the clock and CPI of this core?','Measure its CPI on the dot product program'],
   gpu:['What limits this GPU on its kernel?','Find a GPU with the same throughput at lower power'],
-  ic:['Why does this OTA miss its limits?','Size it to meet every limit over 45 corners'],
+  ic:['Which limits does this OTA miss, and why?','Size it to meet every limit over 45 corners'],
   '':['Size a SKY130 Miller OTA for 60 dB, 40 MHz, 60 deg, 2 pF, under 450 uW','What is the impedance of a 0.3 mm trace 0.2 mm above its plane, er 4.4?']
 };
 // Enough Markdown for a chat answer. Everything is escaped first, and the machine-readable block is left out.
 function asstText(md){
-  const inline=s=>esc(s).replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>');
+  const inline=s=>esc(s).replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/(^|[\s(])\*([^\s*][^*]*)\*(?=$|[\s.,;:!?)])/g,'$1<i>$2</i>');
   const out=[]; let table=null, code=null;
   const flush=()=>{ if(table){ out.push('<div class="scroll-x"><table>'+table.map((r,i)=>'<tr>'+r.map(c=>(i?'<td>':'<th>')+inline(c)+(i?'</td>':'</th>')).join('')+'</tr>').join('')+'</table></div>'); table=null; } };
-  for(const line of String(md).replace(/```json[\s\S]*?```/gi,'').trim().split('\n')){
+  for(const line of String(md).replace(/```json[\s\S]*?```/gi,'').replace(/[ \t]*\u2014[ \t]*/g,' - ').trim().split('\n')){
     if(/^\s*```/.test(line)){ flush(); if(code){ out.push('<pre>'+esc(code.join('\n'))+'</pre>'); code=null; } else code=[]; continue; }
     if(code){ code.push(line); continue; }
     if(/^\s*\|.*\|\s*$/.test(line)){ const cells=line.trim().slice(1,-1).split('|').map(c=>c.trim()); if(!cells.every(c=>/^:?-+:?$/.test(c))) (table??=[]).push(cells); continue; }
     flush();
-    const t=line.trim(), head=/^#{1,6}\s+(.*)/.exec(t), item=/^(?:[-*]|\d+\.)\s+(.*)/.exec(t);
-    if(t) out.push(head?'<h5>'+inline(head[1])+'</h5>':item?'<p class="as-item">'+inline(item[1])+'</p>':'<p>'+inline(t)+'</p>');
+    const t=line.trim(), head=/^#{1,6}\s+(.*)/.exec(t), item=/^([-*]|\d+\.)\s+(.*)/.exec(t);
+    if(t&&!/^([-*_])\1\1+$/.test(t)) out.push(head?'<h5>'+inline(head[1])+'</h5>':item?'<p class="as-item" data-n="'+(/\d/.test(item[1])?item[1]:'•')+'">'+inline(item[2])+'</p>':'<p>'+inline(t)+'</p>');
   }
   flush(); if(code) out.push('<pre>'+esc(code.join('\n'))+'</pre>');
   return out.join('');
@@ -60,7 +60,7 @@ function asstCandidate(p){
 // Before and after, from the page's own models with the user's own limits and conditions.
 function asstCompare(p,cand){
   if(p.kind==='ic'){
-    const rows=s=>icMarginRows(s,icCheckAll(s)), a=rows(icState), b=rows(cand);
+    const rows=s=>[...icMarginRows(s,icCheckAll(s)),...icNominalRows(s).map(r=>[r.limit+' (nominal)',r.target,r.nominal,r.worst])], a=rows(icState), b=rows(cand);
     return [['Worst of 45 corners','Limit','Now','After'],...b.map((r,i)=>[r[0],r[1],a[i]?.[3]??'-',r[3]])];
   }
   if(p.kind==='cpu'){
@@ -103,6 +103,11 @@ function asstPaint(scroll){
   ui('asModel').textContent=asst.note;
   if(scroll) log.scrollTop=log.scrollHeight;
 }
+// Puts a part of the conversation at the top of the panel, so a long answer is read from its start.
+function asstShowTop(sel){
+  const log=document.querySelector('#assistant .as-log'), el=[...log.querySelectorAll(sel)].at(-1);
+  if(el) log.scrollTop+=el.getBoundingClientRect().top-log.getBoundingClientRect().top;
+}
 async function asstCheck(){
   asst.note='Checking…'; asstPaint();
   try{
@@ -124,7 +129,7 @@ async function asstAsk(q){
       if(!s) t.steps.push(s={tool:e.tool});
       Object.assign(s,{ok:e.ok,error:e.error,evidence:e.evidence});
       // A later evaluation replaces an earlier one, so trying five variants leaves one card.
-      for(const p of e.proposals||[]){ const i=t.proposals.findIndex(x=>x.label===p.label); if(i<0) t.proposals.push(p); else t.proposals[i]=p; }
+      for(const p of e.proposals||[]){ const i=t.proposals.findIndex(x=>(x.slot||x.label)===(p.slot||p.label)); if(i<0) t.proposals.push(p); else t.proposals[i]=p; }
     }
     else if(e.type==='done'){ t.reply=e.reply; asst.note='Ready: '+e.model; }
     else if(e.type==='error') t.error=e.message;
@@ -144,7 +149,7 @@ async function asstAsk(q){
     }
     if(!t.reply&&!t.error) t.error='The assistant ended without an answer.';
   }catch(e){ t.error=e.name==='AbortError'?'Stopped.':e instanceof TypeError?'The bridge is not running. Start it with: '+wbStart:e.message; }
-  t.done=true; asst.busy=null; asstPaint(true);
+  t.done=true; asst.busy=null; asstPaint(true); asstShowTop('article');
 }
 function asstRedraw(kind){
   if(kind==='ic'){ icSaveStorage(); renderIC(); }
@@ -191,7 +196,7 @@ function asstInit(){
     const b=e.target.closest('button'), at=id=>{ const [i,j]=id.split('.'); return asst.log[i].proposals[j]; };
     if(!b) return;
     if(b.dataset.asAsk!==undefined) asstAsk(b.textContent);
-    else if(b.dataset.asPreview){ const p=at(b.dataset.asPreview); p.open=!p.open; asstPaint(); }
+    else if(b.dataset.asPreview){ const p=at(b.dataset.asPreview); p.open=!p.open; asstPaint(); if(p.open) asstShowTop('.as-card:has([data-as-preview="'+b.dataset.asPreview+'"])'); }
     else if(b.dataset.asApply) asstApply(at(b.dataset.asApply));
     else if(b.dataset.asUndo!==undefined) asstUndo();
   });

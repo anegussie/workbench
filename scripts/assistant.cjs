@@ -50,14 +50,18 @@ function proposalsOf(tool, args, result) {
   if (tool === 'evaluate_gpu') return [{ kind: 'gpu', label: 'Design the assistant evaluated', fields: pick(gpuState(args), GPU_FIELDS) }];
   if (tool === 'evaluate_cpu') return [{ kind: 'cpu', label: 'Core the assistant evaluated', fields: pick(cpuState(args), CPU_FIELDS) }];
   const ota = tool === 'explain_design' ? result.afterFixPath?.ota : ['optimize_ota', 'closed_loop_simulate_and_size', 'run_ngspice_pvt_signoff'].includes(tool) ? result.ota : null;
-  return ota ? [{ kind: 'ic', label: tool === 'explain_design' ? 'Sizes after the suggested fixes' : 'Sizes the assistant found', node: otaNode(args), load: ota.cl, fields: pick(ota, SIZES) }] : [];
+  const fixed = tool === 'explain_design', missed = fixed ? result.afterFixPath?.stillMissed?.length > 0 : result.gap > 0 || (result.margins || []).some(m => m.meets === false);
+  return ota ? [{ kind: 'ic', slot: fixed ? 'fixes' : 'sized', label: (fixed ? 'Sizes after the suggested fixes' : missed ? 'Closest sizes found' : 'Sizes the assistant found') + (missed ? ', limits still missed' : ''), node: otaNode(args), load: ota.cl, fields: pick(ota, SIZES) }] : [];
 }
 
+// The panel is narrow, and a local model takes seconds for every line it writes.
+const PANEL = 'Your answer is read in a narrow side panel. Start with the verdict in one or two sentences, then give the cause and the next step, in 120 words or fewer, with at most one table of up to 4 columns. ' +
+  'In it list only the limits that miss or are closest to missing, and say in words that the others are met. Say once whether the numbers are estimated or simulated, and over how many corners. Leave out the json block: the page shows the sizes.';
 function contextOf(design) {
-  if (!design) return '';
+  if (!design) return PANEL;
   const name = { ic: 'OTA on the IC page', cpu: 'RISC-V core on the CPU page', gpu: 'GPU on the GPU page' }[design.kind];
   return `The user has this design open, the ${name}, given as tool arguments: ${JSON.stringify(design.args)}. "It", "this" and "my design" mean this one. ` +
-    'Arguments you leave out are filled from it, and the result lists them in filledFromOpenDesign. You cannot change the design: the page shows the user each design you evaluate or find, to preview and apply.';
+    'Arguments you leave out are filled from it, and the result lists them in filledFromOpenDesign. You cannot change the design: the page shows the user each design you evaluate or find, to preview and apply. ' + PANEL;
 }
 
 async function runAssistant(req, emit) {

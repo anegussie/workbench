@@ -393,7 +393,8 @@ function icParseSpecPrompt(text,s){
   const cl=take(RegExp(N+'\\s*pf\\b'));
   if(cl&&+cl[1]>0){next.ota.cl=+cl[1];applied.push('CL = '+cl[1]+' pF');}
   for(const [key,label,u,word,show] of [['targetOffset','Offset','mv','offset',' mV'],['targetNoise','Noise','[uµμ]v(?:rms)?','noise',' µVrms']]){
-    const m=take(RegExp(N+'\\s*'+u+'\\s*(?:input[- ]referred\\s+|integrated\\s+)?'+word+'\\b'),RegExp('\\b'+word+'\\D{0,12}?'+N+'\\s*'+u+'\\b'));
+    const m=take(RegExp(N+'\\s*'+u+'\\s*(?:input[- ]referred\\s+|integrated\\s+)?'+word+'\\b'),RegExp('\\b'+word+'\\D{0,12}?'+N+'\\s*'+u+'\\b'),
+      ...(word==='noise'?[RegExp(N+'\\s*[uµμ]vrms\\b')]:[])); // only noise is given in µVrms
     if(m&&limit(key,label,'≤',show,+m[1])) read.add(word);
   }
   const range='(?:icmr|input\\s+(?:common[- ]mode\\s+)?range)';
@@ -577,6 +578,13 @@ function icRunMonteCarlo(s){
   const [pmMean,pm3Sig]=stats(pms), pmMin=Math.min(...pms),pmMax=Math.max(...pms),bins=Array(16).fill(0);
   for(const x of pms) bins[Math.min(15,Math.floor(16*(x-pmMin)/(pmMax-pmMin||1)))]++;
   return {pmYield:100*pmPass/N,joint:100*joint/N,pmMean,pm3Sig,pmMin,pmMax,bgr3SigMv:stats(bgrs)[1],inlYield:100*inlPass/N,bins};
+}
+// Offset and noise are judged at the nominal corner, so the 45-corner report does not hold them. A list of limits
+// without them reads as "all met" when one of them fails.
+function icNominalRows(s){
+  const e=icEvaluateOta(s), o=s.ota, num=v=>+v.toPrecision(4);
+  return [['Offset',e.sigVos3Mv,o.targetOffset||5,'mV'],['Noise',e.noiseUv,o.targetNoise||100,'µVrms']].map(([limit,v,max,unit])=>({
+    limit,target:'≤ '+max+' '+unit,nominal:num(v)+' '+unit,worst:num(v)+' '+unit,margin:num(max-v)+' '+unit,meets:v<=max*(1+1e-6),corner:'nominal'}));
 }
 // How much a relative miss counts in a search. It grows ever more slowly, so easing a limit that is far out of
 // reach does not pay for ruining another one, yet there is always something to gain by coming closer.

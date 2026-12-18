@@ -2376,6 +2376,23 @@ suite('Assistant panel: steps, preview, apply and undo', async () => {
     lines = [{ type: 'result', tool: 'optimize_ota', ok: true, evidence: 'e', proposals: [{ kind: 'ic', label: 'Sizes', node: 'sky130', load: 2, fields: { topo: 'miller', w1: 33 } }] }, { type: 'done', model: 'm', reply: 'ok' }];
     await ask('Size it'); await page.click('[data-as-preview]');
     check('sizes for another process cannot be applied', await page.locator('[data-as-apply]').count() === 0 && /Sized for SKY130.*GF180/.test(await page.locator('.as-card').innerText()));
+    lines = [{ type: 'done', model: 'm', reply: 'The *verdict* \u2014 met.\n\n2. Second\n\n- Point\n\n---\n' + 'A long line.\n\n'.repeat(80) }];
+    const top = sel => page.evaluate(q => { const log = document.querySelector('.as-log'); return [...log.querySelectorAll(q)].at(-1).getBoundingClientRect().top - log.getBoundingClientRect().top; }, sel);
+    await ask('Long?');
+    const start = await top('article');
+    check('a long answer is shown from its start, with its numbers, italics and plain dashes', Math.abs(start) < 2 && await page.evaluate(() => {
+      const a = [...document.querySelectorAll('.as-a')].at(-1), items = [...a.querySelectorAll('.as-item')].map(i => i.dataset.n).join();
+      return a.querySelector('i').innerText === 'verdict' && /^The verdict - met\./.test(a.innerText) && items === '2.,\u2022' && !/---/.test(a.innerText) || [items, a.innerText.slice(0, 80)];
+    }), String(start));
+    lines = [{ type: 'result', tool: 'optimize_ota', ok: true, evidence: 'e', proposals: [{ kind: 'ic', slot: 'sized', label: 'Closest sizes found, limits still missed', node: 'gf180', load: 2, fields: { topo: 'miller', w1: 31 } }] },
+      { type: 'result', tool: 'optimize_ota', ok: true, evidence: 'e', proposals: [{ kind: 'ic', slot: 'sized', label: 'Sizes the assistant found', node: 'gf180', load: 2, fields: { topo: 'miller', w1: 32 } }] }, { type: 'done', model: 'm', reply: 'A long line.\n\n'.repeat(80) }];
+    await ask('Sizes?');
+    const cards = page.locator('article').last().locator('.as-card');
+    check('sizes that meet the limits replace the closest ones', await cards.count() === 1 && /^Sizes the assistant found/.test(await cards.innerText()));
+    await cards.locator('[data-as-preview]').click();
+    check('opening a preview brings it into view', await page.evaluate(() => { const c = [...document.querySelectorAll('.as-card')].at(-1).getBoundingClientRect(), log = document.querySelector('.as-log').getBoundingClientRect(); return c.top >= log.top - 2 && (c.bottom <= log.bottom + 2 || c.top - log.top < 2) || [c.top, c.bottom, log.top, log.bottom]; }));
+    check('the preview compares offset and noise too', /Offset \(nominal\)\s+≤[\s\S]*Noise \(nominal\)\s+≤/.test(await cards.innerText()));
+    await page.evaluate(() => { asst.log = asst.log.slice(0, 1); });
     lines = null; await ask('Again');
     check('a missing bridge says how to start it, and the earlier answer was sent as history', /node scripts\/wb-bridge\.cjs/.test(await page.locator('article').last().innerText()) && asked.at(-1).history.length === 2);
     await page.setViewportSize({ width: 390, height: 844 });

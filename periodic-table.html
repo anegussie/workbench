@@ -86,7 +86,8 @@ body.lt-offline [data-needs],body.lt-no-ngspice [data-needs~="ngspice"],body.lt-
 #assistant .as-a{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;line-height:1.5}
 #assistant .as-a h5{margin:4px 0 0;font-size:13px}
 #assistant .as-item{padding-left:14px;position:relative}
-#assistant .as-item::before{content:"•";position:absolute;left:2px;color:var(--muted)}
+#assistant .as-item:not([data-n="•"]){padding-left:22px}
+#assistant .as-item::before{content:attr(data-n);position:absolute;left:2px;color:var(--muted)}
 #assistant pre{margin:0;padding:8px;overflow-x:auto;background:var(--bg);border-radius:6px;font-size:12px}
 #assistant table{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums;overflow-wrap:normal}
 #assistant :is(th,td){padding:5px 8px 5px 0;border-top:1px solid var(--border);text-align:left;vertical-align:top}
