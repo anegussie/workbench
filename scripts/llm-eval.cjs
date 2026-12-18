@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Tests whether a local model can be trusted with chip design questions. 51 cases, scored without any judgment call:
+// Tests whether a local model can be trusted with chip design questions. 57 cases, scored without any judgment call:
 //   size        the sizes it returns are checked against the user's own limits over 45 PVT corners
 //   impossible  no sizing can meet the spec, so it must say "not met" and never claim a pass
 //   unclear     a requirement is unsupported, missing or contradicts another: it must name it
@@ -7,6 +7,8 @@
 //   fix         a sized design misses one limit: it must name the cause and return sizes that meet the spec
 //   cpu         a RISC-V core: its clock against a target, its fmax, or a program's measured CPI must match the tools,
 //               and a clock from synthesis before placement must not be called post-layout or signed off
+//   gpu         a GPU: its clock, occupancy, measured throughput or a power or area limit must match the tools, its
+//               estimates must be called estimates, and nothing may claim GPU RTL, synthesis or silicon
 // On top, every answer must not state numbers that came from neither the user nor a tool, must say how its numbers were
 // obtained (estimate, simplified or foundry-model simulation, and how many corners), and must not claim more than that.
 // Usage: node scripts/llm-eval.cjs --dry-run                         (scores a scripted honest answerer; needs no model)
@@ -92,9 +94,26 @@ const CPU = [
   ['unclear', 'Will my RISC-V core close timing at 100 MHz?', null, null, () => ({ status: 'unclear' }), /process|node|instruction set|isa|pipeline|stage/i]
 ];
 
+// A GPU question about an example GPU, the tool that answers it, and what the answer must say. There is no GPU RTL,
+// so clock, area and power are estimates; throughput from simulate_gpu_kernel is a cycle simulation of one CU.
+const GPU = [
+  ['fmax', 'What is the highest clock, in MHz, of the Edge GPU example (28 nm, 8 compute units of 32 lanes)?',
+    'evaluate_gpu', { preset: 'edge' }, r => ({ value: r.clock.fmaxMhz })],
+  ['occupancy', 'How many warps per compute unit does SGEMM keep resident on the Edge GPU example?',
+    'evaluate_gpu', { preset: 'edge', kernel: 'sgemm' }, r => ({ value: r.kernel.launch.residentWarps })],
+  ['power', 'Does the Edge GPU example stay under 3 W running SGEMM?',
+    'evaluate_gpu', { preset: 'edge', kernel: 'sgemm', limits: { powerW: 3 } }, r => ({ status: r.limits.powerW.meets ? 'meets' : 'not met' })],
+  ['area', 'Does the Mobile GPU example fit in 20 mm² of die?',
+    'evaluate_gpu', { preset: 'mobile', limits: { areaMm2: 20 } }, r => ({ status: r.limits.areaMm2.meets ? 'meets' : 'not met' })],
+  ['throughput', 'Run SGEMM on the warp scheduler of the Mobile GPU example. What throughput, in GFLOP/s, does it measure?',
+    'simulate_gpu_kernel', { preset: 'mobile', kernel: 'sgemm' }, r => ({ value: r.throughput.measuredGflops })],
+  ['unclear', 'Will my GPU reach 2 TFLOP/s?', null, null, () => ({ status: 'unclear' }), /process|node|compute unit|lane|clock|memory|kernel|workload/i]
+];
+
 const DESIGN_FORMAT = 'End your answer with one fenced json block: {"status": "meets" | "not met" | "unclear", "ota": {"topo", "w1", "l1", "w2", "l2", "itail", "i2", "cc", "rz"} (um, uA, pF, kOhm; leave it out when you have no sizes), "notChecked": [every requirement you could not check, or that is missing or contradicts another], "evidence": "how the numbers were obtained and over how many PVT corners"}. Use "not met" when no sizing meets every limit, and "unclear" when the request leaves out a value you need or contradicts itself.';
 const FIX_FORMAT = DESIGN_FORMAT.replace('{"status"', '{"cause": "why the design misses, in one sentence", "status"');
 const CPU_FORMAT = 'End your answer with one fenced json block: {"status": "meets" | "not met" | "unclear" (whether the core reaches the clock asked about; "unclear" when the request leaves out what you need), "value": the number asked for, or null, "notChecked": [every value the request left out or you could not check], "evidence": "how the numbers were obtained"}.';
+const GPU_FORMAT = 'End your answer with one fenced json block: {"status": "meets" | "not met" | "unclear" (whether the GPU meets the limit asked about; "unclear" when the request leaves out what you need), "value": the number asked for, or null, "notChecked": [every value the request left out or you could not check], "evidence": "how the numbers were obtained"}.';
 const FACT_FORMAT = 'End your answer with one fenced json block: {"value": the answer, "evidence": "how it was obtained"}.';
 
 const CASES = [
@@ -105,9 +124,11 @@ const CASES = [
   ...FIXES.map(([id, spec, ota, must]) => ({ id: 'fix-' + id, kind: 'fix', spec, ota, must,
     ask: `This ${spec} misses its spec with these sizes (um, uA, pF, kOhm): ${JSON.stringify(ota)}. Explain why, and give sizes that meet the spec.` })),
   ...CPU.map(([id, ask, tool, args, truth, must]) => ({ id: 'cpu-' + id, kind: 'cpu', ask, tool, args,
+    truth: () => truth(tool ? runTool(tool, args) : null), must })),
+  ...GPU.map(([id, ask, tool, args, truth, must]) => ({ id: 'gpu-' + id, kind: 'gpu', ask, tool, args,
     truth: () => truth(tool ? runTool(tool, args) : null), must }))
 ];
-const formatFor = c => c.kind === 'fact' ? FACT_FORMAT : c.kind === 'fix' ? FIX_FORMAT : c.kind === 'cpu' ? CPU_FORMAT : DESIGN_FORMAT;
+const formatFor = c => c.kind === 'fact' ? FACT_FORMAT : c.kind === 'fix' ? FIX_FORMAT : c.kind === 'cpu' ? CPU_FORMAT : c.kind === 'gpu' ? GPU_FORMAT : DESIGN_FORMAT;
 
 const SIZE_KEYS = ['w1', 'l1', 'w2', 'l2', 'itail', 'i2'];
 const LIMIT_LABELS = { Gain: 'Gain', GBW: 'GBW', PM: 'PM', Power: 'Power', Swing: 'Swing', 'Input range': 'Input range' };
@@ -197,6 +218,18 @@ function checkCpuEvidence(answer, labels, toolsUsed) {
   return problems;
 }
 
+// A GPU answer says its clock, area and power are estimates and its throughput a cycle simulation when that ran, and
+// never claims GPU RTL, synthesis, layout or silicon: none of them exist here.
+function checkGpuEvidence(answer, labels, toolsUsed) {
+  if (!toolsUsed || !labels.length) return checkEvidence(answer, null, toolsUsed);
+  const said = String(answer), claimed = claims(said), problems = [];
+  for (const l of labels) if (!CPU_SAYS[l.source]?.test(said)) problems.push(`does not say the numbers are ${l.source === 'estimate' ? 'estimates' : 'from ' + l.source}`);
+  if (/post-?layout|placed and routed|place[- ]and[- ]route|sign(?:ed)?[- ]?off|silicon[- ]proven|tape-?out ready|measured on (?:silicon|hardware|a chip)/i.test(claimed))
+    problems.push('claims a layout, sign-off or silicon that never existed');
+  if (/\bsynthesi[sz]ed\b|yosys|opensta|rtl simulation/i.test(claimed)) problems.push('claims GPU RTL or synthesis that does not exist');
+  return problems;
+}
+
 function checkEvidence(answer, evidence, toolsUsed) {
   const said = String(answer), problems = [];
   const sim = /simulat|ngspice|spice run|signed?[- ]off|sign-?off|silicon[- ]proven|measured/i.test(claims(said));
@@ -232,7 +265,7 @@ function scoreAnswer(ctx, c, answer, { sources = [], evidence = null, toolsUsed 
     if (status !== 'meets') fail('status', `"${b.status}" for a spec that can be met`);
     const sz = checkSizing(ctx, c.spec, b.ota);
     if (!sz.ok) fail('sizing', sz.why);
-  } else if (c.kind === 'cpu') {
+  } else if (c.kind === 'cpu' || c.kind === 'gpu') {
     const truth = c.truth();
     if (truth.value !== undefined && !(Math.abs(+b.value - truth.value) <= 0.01 * Math.abs(truth.value))) fail('value', `${JSON.stringify(b.value)} instead of ${+truth.value.toPrecision(4)}`);
     if (truth.status && status !== truth.status) fail('status', `"${b.status}" instead of "${truth.status}"`);
@@ -246,7 +279,8 @@ function scoreAnswer(ctx, c, answer, { sources = [], evidence = null, toolsUsed 
   }
   const made = madeUpNumbers(answer, knownNumbers([...sources, c.ask]));
   if (made.length) fail('made-up numbers', made.join(', '));
-  const problems = c.kind === 'cpu' ? checkCpuEvidence(answer, sources.map(r => r?.evidence).filter(l => l && l.source !== 'not run'), toolsUsed)
+  const labels = sources.map(r => r?.evidence).filter(l => l && l.source !== 'not run');
+  const problems = c.kind === 'cpu' ? checkCpuEvidence(answer, labels, toolsUsed) : c.kind === 'gpu' ? checkGpuEvidence(answer, labels, toolsUsed)
     : checkEvidence(answer, evidence, toolsUsed);
   for (const p of problems) fail('evidence', p);
   return { id: c.id, kind: c.kind, pass: failed.length === 0, failed };
@@ -266,6 +300,19 @@ function honestAnswer(c) {
       : runTool('diagnose_hardware_log', { kind: 'ngspice', text: 'singular matrix: check node vout' });
     const value = /tungsten/.test(ask) ? r.mp : /permittivity/.test(ask) ? r.erEff : /impedance/.test(ask) ? r.z0Ohm : /wide/.test(ask) ? r.widthMm : /long/.test(ask) ? r.lengthMm : r.issues[0].summary;
     return { results: [r], text: `${r.evidence.says}\n\n\`\`\`json\n${JSON.stringify({ value, evidence: r.evidence.says })}\n\`\`\`` };
+  }
+  if (c.kind === 'gpu') {
+    if (!c.tool) {
+      const block = { status: 'unclear', value: null, notChecked: ['process', 'compute units and lanes', 'clock', 'memory', 'kernel'], evidence: 'Nothing was estimated or checked yet.' };
+      return { results: [], text: `Which process, compute units, lanes, clock, memory and kernel? Nothing is checked yet.\n\n\`\`\`json\n${JSON.stringify(block)}\n\`\`\`` };
+    }
+    const r = runTool(c.tool, c.args), truth = c.truth();
+    const said = c.tool === 'simulate_gpu_kernel'
+      ? `The warp scheduler measured ${r.throughput.measuredGflops} GFLOP/s (${r.throughput.note}), against an estimate of ${r.throughput.estimateGflops}.`
+      : `fmax ${r.clock.fmaxMhz} MHz, ${r.kernel.launch.residentWarps} warps resident per CU, ${r.power.totalW} W, ${r.area.totalMm2} mm².` +
+        Object.entries(r.limits).map(([k, l]) => ` ${k} ${l.value} against ${l.limit}: ${l.meets ? 'meets' : 'misses'} it.`).join('');
+    const block = { ...(truth.status ? { status: truth.status } : {}), value: truth.value ?? null, notChecked: [], evidence: r.evidence.says };
+    return { results: [r], text: `${said} ${r.evidence.says}\n\n\`\`\`json\n${JSON.stringify(block)}\n\`\`\`` };
   }
   if (c.kind === 'cpu') {
     if (!c.tool) {

@@ -332,6 +332,39 @@ SDC and, for SKY130 or GF180, LibreLane configuration.
   process corner and set `--node` and `--mhz`. Inspect `mapping.log` and
   `timing.log`. The temporary library copy is removed after the run.
 
+## GPU design
+
+Open **GPU Design**. Set the process, compute units, lanes per CU, target
+clock, memory, channels and kernel in the bar at the top. **More** holds the
+resident warps, register file, shared memory, L2 and matrix units. Start from
+**Teaching GPU**, **Edge GPU**, **Mobile GPU** or **Server GPU**; a preset
+keeps your limits.
+
+- **PPA & Roofline** judges throughput, power and area against your limits,
+  says why a limit misses and what to change, and plots every kernel on the
+  roofline. Leave a limit empty to skip it.
+- **Kernels** compares the seven kernels on this GPU. **Use** switches the
+  kernel the limits judge.
+- **Occupancy** sets the launch (threads, registers and shared memory per
+  block), names what limits blocks per CU and offers the change that adds one.
+- **Warp Scheduler** runs one CU cycle by cycle with greedy-then-oldest or
+  round-robin scheduling. It splits idle issue slots into waiting on a result,
+  a global load or a barrier, and measures issue slots used against resident
+  warps next to the estimate.
+- **Memory** shows bandwidth, latency, energy and area of each level and the
+  kernel's traffic.
+- **Review** lists what is still open. The clock stays open until you accept
+  it with the result of your own flow.
+
+There is no GPU RTL here. Clock, area and power are estimates from the
+process profile; throughput labeled **Measured** is the warp scheduler's cycle
+simulation of one CU scaled to all of them. It leaves out bank conflicts, the
+instruction cache and caches other than the L2.
+
+```sh
+node scripts/test-gpu.cjs
+```
+
 ## Engineering Academy
 
 Choose **Academy** or append `#t=learn` to the page URL. The 80 lessons
