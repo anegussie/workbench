@@ -1,6 +1,8 @@
 {
   "name": "engineering-workbench",
   "private": true,
+  "license": "UNLICENSED",
+  "author": "12995573 Canada Inc.",
   "devDependencies": {
     "terser": "5.44.1"
   }

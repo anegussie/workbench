@@ -601,3 +601,8 @@ words. Where the app cannot know a limit it refuses rather than guesses.
   computed result has an `isFinite` backstop before rendering.
 - Hash state (`#t=...&q=...&sel=Z`) is the share/link mechanism; writes are
   batched, `commitHash()` flushes when the URL is needed immediately.
+
+## Copyright
+
+Copyright (c) 2026 12995573 Canada Inc. All Rights Reserved.
+See [LICENSE](LICENSE), which also lists the third-party data this notice does not cover.

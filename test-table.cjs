@@ -10472,6 +10472,7 @@ suite('no duplicate element ids or top-level function names in the source', asyn
 
   const ids = [...src.matchAll(/id="([A-Za-z0-9_-]+)"/g)].map(m => m[1]);
   const dupIds = [...new Set(ids)].filter(id => (src.match(new RegExp('id="' + id.replace(/[-]/g, '\\-') + '"', 'g')) || []).length > 1);
+  check('the copyright notice is on the page and in LICENSE', (n => src.includes('<footer class="wb-legal">' + n + '</footer>') && fs.readFileSync(path.join(ROOT, 'LICENSE'), 'utf8').startsWith(n))('Copyright (c) 2026 12995573 Canada Inc. All Rights Reserved.'));
   check('no element id is declared twice across ' + ids.length + ' ids',
     dupIds.length === 0, dupIds.join(', ') || 'clean');
 

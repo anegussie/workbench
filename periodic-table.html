@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Engineering Workbench</title>
+<meta name="copyright" content="Copyright (c) 2026 12995573 Canada Inc. All Rights Reserved.">
 <!--
   Single-file periodic table reference. Element data pipeline:
   gen_data.py -> data/*.json -> elements.js (inlined into dist/ by build_table.sh).
@@ -1540,6 +1541,8 @@ body.studio-compact #workbar{padding-bottom:4px;margin-bottom:5px}
 .wb-statusbar .wb-bad{color:#ff8a71;font-weight:600}
 .wb-statusbar .wb-warn{color:#e5ad50;font-weight:600}
 .wb-statusbar .wb-right{margin-left:auto}
+.wb-legal{padding:10px 12px 0;text-wrap:balance;font-size:12px;color:var(--muted);text-align:center}
+#home-view{padding-bottom:20px}
 #studio-view [data-st=bom]{margin-top:8px}
 #studio-view [data-st=issues]{margin:4px 0;max-height:94px;overflow:auto;font-size:12px}
 #studio-view .st-analysis{padding:7px;resize:none}
@@ -2041,6 +2044,7 @@ body[data-theme=light] .flag{color:var(--text)}
   <div id="cc"></div>
 </section>
 <div id="wbStatus" class="wb-statusbar" role="status" aria-label="Workbench status bar"></div>
+<footer class="wb-legal">Copyright (c) 2026 12995573 Canada Inc. All Rights Reserved.</footer>
 </main>
 <aside id="projectPanel" aria-label="Workspace settings" hidden>
   <div id="panelGrip" role="separator" aria-label="Workspace panel width" aria-orientation="vertical" tabindex="0"></div>
