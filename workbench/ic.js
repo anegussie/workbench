@@ -581,22 +581,36 @@ function icRunMonteCarlo(s){
 // How much a relative miss counts in a search. It grows ever more slowly, so easing a limit that is far out of
 // reach does not pay for ruining another one, yet there is always something to gain by coming closer.
 function icMissCost(m){ return Math.log1p(m); }
-// Two-stage coarse-to-fine search over all 45 corners with minimum-geometry and noise/offset penalties.
-function icOptimize(s){
-  const o=s.ota, specs=icSpecs(s), cases=icCornerList(s).map(c=>icApplyCorner(s,c)), minW=0.4;
-  // gap is the largest miss, miss the summed cost over specs: progress on one spec counts even while another is worse.
-  // A candidate already worse than limit is dropped, and the corner that showed it is tried first on the next one.
-  const evalCand=(ota,limit=Infinity)=>{
-    const nom=icEvaluateOta({...s,ota}), worst=specs.map(()=>0), sum=a=>a.reduce((x,y)=>x+icMissCost(y),0);
-    const offset=Math.max(0,nom.sigVos3Mv/(o.targetOffset||5)-1);
+// Scores candidate sizes over all 45 corners: gap is the largest relative miss, miss the summed cost of them all, so
+// progress on one limit counts while another is worse. A caller that only asks whether a candidate beats what it has
+// passes that miss, and the power once nothing is missed, and gets null as soon as the candidate cannot. A miss only
+// grows from corner to corner, so this never changes the answer. What ruled out the last one is tried first.
+function icCandidateScorer(s){
+  const o=s.ota, specs=icSpecs(s), cases=icCornerList(s).map(c=>icApplyCorner(s,c)), slow=specs.map(([,k])=>/^(psrr|cmrr)Db$/.test(k));
+  const sum=a=>a.reduce((x,y)=>x+icMissCost(y),0);
+  let noisy=false;
+  return (ota,limit=Infinity,power=Infinity)=>{
+    const nom=icEvaluateOta({...s,ota}), worst=specs.map(()=>0), most=limit*(1+1e-12), offset=Math.max(0,nom.sigVos3Mv/(o.targetOffset||5)-1);
+    if(nom.powerUw>power||icMissCost(offset)>most) return null;
+    const over=()=>Math.max(0,nom.noiseUv/(o.targetNoise||100)-1); // takes longest, so it comes last unless it is what fails
+    let noise=noisy&&limit<Infinity?over():null;
+    const rest=icMissCost(offset)+icMissCost(noise||0);
+    if(rest>most) return null;
     for(let i=0;i<cases.length;i++){
       const r=icEvaluateOta({...cases[i],ota});
-      specs.forEach(([,k,t,,d=1],n)=>{ worst[n]=Math.max(worst[n],d*(t-r[k])/Math.max(.1,t)); });
-      if(sum(worst)+icMissCost(offset)>limit){ cases.unshift(...cases.splice(i,1)); return null; }
+      for(const late of [false,true]){ // rejection costs as much as the rest together
+        specs.forEach(([,k,t,,d=1],n)=>{ if(slow[n]===late) worst[n]=Math.max(worst[n],d*(t-r[k])/Math.max(.1,t)); });
+        if(sum(worst)+rest>most){ cases.unshift(...cases.splice(i,1)); return null; }
+      }
     }
-    worst.push(Math.max(0,nom.noiseUv/(o.targetNoise||100)-1),offset); // noise takes longest, so it comes last
+    noise??=over(); noisy=noise>0;
+    worst.push(noise,offset);
     return {ota,gap:Math.max(...worst),miss:sum(worst),power:nom.powerUw};
   };
+}
+// Two-stage coarse-to-fine search over all 45 corners with minimum-geometry and noise/offset penalties.
+function icOptimize(s){
+  const o=s.ota, evalCand=icCandidateScorer(s), minW=0.4;
   const better=(a,b)=>a&&(!b||a.miss<b.miss||(a.miss===b.miss&&a.power<b.power));
   let best=null;
   const search=(base,fW,fI,fC)=>{
@@ -604,7 +618,7 @@ function icOptimize(s){
       for(const cc of (o.topo==='folded'?[1]:fC)) for(const rz of (o.topo==='folded'?[1]:fC)){
         const ota={...base,w1:Math.max(minW,base.w1*w),w2:Math.max(minW,base.w2*b),itail:Math.max(1,base.itail*i),i2:Math.max(1,base.i2*j),cc:Math.max(0.05,base.cc*cc),rz:Math.max(0,base.rz*rz)};
         for(const k of ['w1','w2','itail','i2','cc','rz']) ota[k]=+ota[k].toPrecision(4);
-        const cand=evalCand(ota,best?.miss);
+        const cand=evalCand(ota,best?.miss,best?.miss===0?best.power:Infinity);
         if(better(cand,best)) best=cand;
       }
   };
@@ -625,7 +639,8 @@ function icOptimize(s){
     return from;
   };
   best=walk(best);
-  for(let n=0;n<4&&best.miss>0;n++){ // stuck: walk again from the best of a wide sample
+  // Stuck: walk again from the best of a wide sample. Once is enough when a limit is still missed by more than half.
+  for(let n=0;n<(best.gap>.5?1:4)&&best.miss>0;n++){
     let wide=null;
     for(let i=0;i<300;i++){
       const ota={...o};

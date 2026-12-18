@@ -88,7 +88,7 @@ function check(name, cond, detail = '') {
   }
 
   // 4b. The optimizer's shortcuts: the fast response formulas agree with the full one, and dropping a beaten candidate
-  // early gives the sizes that scoring every candidate in full gave before the shortcuts existed.
+  // early gives the sizes that scoring every candidate in full gives.
   {
     const ctx = require('./ic-cli.cjs').loadIcRuntime(), { optimizeContinuous } = require('./ic-opt.cjs');
     let off = 0;
@@ -102,8 +102,12 @@ function check(name, cond, detail = '') {
     }
     check('the fast amplifier response formulas agree with the full one', off < 1e-9, String(off));
     const sized = spec => { const r = optimizeContinuous(ctx, ctx.icParseSpecPrompt(spec, ctx.icDefaults()).state).ota; return [r.w1, r.l1, r.w2, r.l2, r.itail, r.i2, r.cc, r.rz].join(); };
-    const got = [sized('SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW'), sized('SKY130 Folded OTA 55 dB 40 MHz 60 deg 2 pF 600 uW 10 mV offset')];
-    check('dropping beaten candidates early keeps the optimizer\'s answers', got[0] === '73.85,0.6285,64.4,0.5,78.5,122.9,2.51,2.23' && got[1] === '55.17,0.5,59.15,0.5,73.43,28.59,0.8,1.2', got.join(' | '));
+    const both = () => ['SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW', 'SKY130 Folded OTA 55 dB 40 MHz 60 deg 2 pF 600 uW 10 mV offset'].map(sized).join(' | ');
+    const got = both(), scorer = ctx.icCandidateScorer;
+    ctx.icCandidateScorer = s => { const score = scorer(s); return ota => score(ota); }; // the same search, scoring every candidate in full
+    const full = both();
+    ctx.icCandidateScorer = scorer;
+    check('dropping beaten candidates early keeps the optimizer\'s answers', got === full, got + ' instead of ' + full);
   }
 
   // 5. LLM eval harness (dry-run baseline)
