@@ -396,14 +396,14 @@ function cpuBindConfig(s) {
   ui('cpuBpred').onchange=e=>{ s.bpred=e.target.value; cpuSimObj=null; renderCpu(); };
   ui('cpuFwd').onchange=e=>{ s.forwarding=e.target.checked; cpuSimObj=null; renderCpu(); };
   // Number fields commit on Tab too, so redraw once focus has reached the next control.
-  ui('cpuMhz').onchange=e=>{ if (e.target.valueAsNumber>0) { s.targetMhz=e.target.valueAsNumber; setTimeout(renderCpu); } };
+  ui('cpuMhz').onchange=e=>{ if (e.target.valueAsNumber>0) { s.targetMhz=e.target.valueAsNumber; e.target.dataset.saved=''; redrawAfterEdit(renderCpu); } };
   if (ui('cpuCfgProg')) ui('cpuCfgProg').onchange=e=>{
     if (!e.target.value) return;
     s.simProg=e.target.value; if (s.simProg==='dot') s.isa='RV32IM'; delete s.asm; cpuSimObj=null; renderCpu();
   };
   if (ui('cpuCfgCache')) ui('cpuCfgCache').onclick=()=>cpuGo('cache');
   ui('cpuMoreBtn').onclick=()=>{ cpuMoreOpen=!cpuMoreOpen; renderCpu(); };
-  ui('cpuAlpha').onchange=e=>{ if (e.target.valueAsNumber > 0) { s.alpha = e.target.valueAsNumber; setTimeout(renderCpu); } };
+  ui('cpuAlpha').onchange=e=>{ if (e.target.valueAsNumber > 0) { s.alpha = e.target.valueAsNumber; e.target.dataset.saved=''; redrawAfterEdit(renderCpu); } };
   cpuBindFields(bar,s,()=>{ cpuSimObj=null; renderCpu(); });
   cpuBindFields(ui('cpuMore'),s,renderCpu);
 }
@@ -521,6 +521,15 @@ function cpuLimitsHtml(s,ev) {
     (set.length<rows.length?'<p class="u-mut cpu-limit-note">An empty limit is not checked. Set the limits the core must meet; the Review tab lists what is still open.</p>':'')+
     '</section>';
 }
+// Redraws once focus has moved on from an edited field. A field someone has already started typing in is left alone: the
+// redraw would replace it and drop those characters. Its own change redraws, or leaving it does.
+function redrawAfterEdit(render) {
+  setTimeout(()=>{
+    const el=document.activeElement, typed=el?.matches('input:not([type=checkbox])')&&!el.hasAttribute('data-saved')&&(el.value!==el.defaultValue||el.validity.badInput);
+    if (typed) el.addEventListener('blur',()=>setTimeout(()=>{ if (el.isConnected) redrawAfterEdit(render); }),{once:true});
+    else render();
+  });
+}
 function cpuBindLimits(root,s) {
   root.querySelectorAll('[data-limit]').forEach(input=>input.onchange=()=>{
     const v=input.value.trim()===''?null:input.valueAsNumber;
@@ -528,7 +537,8 @@ function cpuBindLimits(root,s) {
     input.setCustomValidity('');
     s.limits={...cpuDefaults().limits,...s.limits,[input.dataset.limit]:v};
     // Render after focus has moved, then return it to the field it moved to.
-    setTimeout(()=>{ const next=document.activeElement?.dataset?.limit; renderCpu(); if (next) document.querySelector('#cpu-view [data-limit="'+next+'"]')?.focus(); });
+    input.dataset.saved='';
+    redrawAfterEdit(()=>{ const next=document.activeElement?.dataset?.limit; renderCpu(); if (next) document.querySelector('#cpu-view [data-limit="'+next+'"]')?.focus(); });
   });
 }
 // The reference RTL of this configuration as the RTL page last ran it: its test programs in Icarus and Verilator lint.

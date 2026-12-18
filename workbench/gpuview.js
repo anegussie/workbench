@@ -65,12 +65,12 @@ function gpuConfigBar(s) {
       '<p>Register file and shared memory are per compute unit; the L2 is shared by all of them.</p></section>';
 }
 function gpuBindConfig(s) {
-  const redraw = () => setTimeout(renderGpu);   // after focus has moved on, so Tab keeps going
+  const redraw = () => redrawAfterEdit(renderGpu);   // after focus has moved on, so Tab keeps going
   const numeric = (id, k) => ui(id).onchange = e => {
     const v = e.target.valueAsNumber, [lo, hi, int] = gpuRanges[k];
     if (!(v >= lo && v <= hi) || (int && !Number.isInteger(v))) { e.target.setCustomValidity('Use ' + (int ? 'a whole number ' : '') + 'from ' + lo + ' to ' + (k === 'channels' ? gpuMems[s.mem].max : hi)); e.target.reportValidity(); return; }
     if (k === 'channels' && v > gpuMems[s.mem].max) { e.target.setCustomValidity(gpuMems[s.mem].name + ' allows up to ' + gpuMems[s.mem].max); e.target.reportValidity(); return; }
-    e.target.setCustomValidity(''); s[k] = v; redraw();
+    e.target.setCustomValidity(''); s[k] = v; e.target.dataset.saved = ''; redraw();
   };
   [['gpuCus', 'cus'], ['gpuMhz', 'targetMhz'], ['gpuChannels', 'channels'], ['gpuWarps', 'maxWarps'], ['gpuRegKb', 'regKb'], ['gpuSmemKb', 'smemKb'], ['gpuL2Kb', 'l2Kb']].forEach(([id, k]) => numeric(id, k));
   ui('gpuNode').onchange = e => { s.node = e.target.value; renderGpu(); };
@@ -151,7 +151,8 @@ function gpuBindLimits(root, s) {
     if (v !== null && !(v > 0)) { input.setCustomValidity('Use a positive number, or leave it empty for no limit'); input.reportValidity(); return; }
     input.setCustomValidity('');
     s.limits = { ...gpuDefaults().limits, ...s.limits, [input.dataset.limit]: v };
-    setTimeout(() => { const next = document.activeElement?.dataset?.limit; renderGpu(); if (next) document.querySelector('#gpu-view [data-limit="' + next + '"]')?.focus(); });
+    input.dataset.saved = '';
+    redrawAfterEdit(() => { const next = document.activeElement?.dataset?.limit; renderGpu(); if (next) document.querySelector('#gpu-view [data-limit="' + next + '"]')?.focus(); });
   });
 }
 
@@ -321,12 +322,12 @@ function gpuOccupancyPage(body, s, ev) {
     const next = { ...l, ...patch }, def = gpuKernels[s.kernel].launch;
     s.launch = { ...s.launch };
     if (next.threads === def.threads && next.regs === def.regs && next.smem === def.smem) delete s.launch[s.kernel]; else s.launch[s.kernel] = next;
-    gpuSaveState(); setTimeout(renderGpu);
+    gpuSaveState(); redrawAfterEdit(renderGpu);
   };
   const int = (id, field, lo, hi) => ui(id).onchange = e => {
     const v = e.target.valueAsNumber;
     if (!Number.isInteger(v) || v < lo || v > hi) { e.target.setCustomValidity('Use a whole number from ' + lo + ' to ' + hi); e.target.reportValidity(); return; }
-    e.target.setCustomValidity(''); set({ [field]: v });
+    e.target.setCustomValidity(''); e.target.dataset.saved = ''; set({ [field]: v });
   };
   ui('gpuThreads').onchange = e => set({ threads: +e.target.value });
   int('gpuRegs', 'regs', 16, 255); int('gpuSmem', 'smem', 0, 262144);

@@ -2369,6 +2369,24 @@ suite('CPU limits and review', async () => {
       const input = document.querySelector('[data-limit="areaMm2"]'); input.value = '0'; input.dispatchEvent(new Event('change'));
       return refused && cpuState.limits.areaMm2 === 0.2 && !input.validity.valid;
     }));
+    check('typing already started in the next limit survives the redraw of the last one, on the CPU and GPU pages', await (async () => {
+      const out = [];
+      for (const [tab, first, next] of [['cpu', 'powerMw', 'areaMm2'], ['gpu', 'powerW', 'areaMm2']]) {
+        const field = k => '#' + tab + '-view [data-limit="' + k + '"]', limits = () => page.evaluate(t => JSON.stringify((t === 'cpu' ? cpuState : gpuState).limits), tab);
+        await page.evaluate(t => (t === 'cpu' ? cpuGo : gpuGo)('dashboard'), tab);
+        const before = await page.evaluate(([t, a, b]) => { const l = (t === 'cpu' ? cpuState : gpuState).limits; return [l[a], l[b]]; }, [tab, first, next]);
+        // Hold the redraw while the keys land, as a busy machine does.
+        await page.evaluate(() => { window.heldRedraws = []; window.realTimeout = window.setTimeout; window.setTimeout = (f, ms, ...a) => ms ? realTimeout(f, ms, ...a) : (heldRedraws.push(() => f(...a)), 0); });
+        await page.fill(field(first), '1.4'); await page.click(field(next)); await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.type('0.');
+        await page.evaluate(() => { window.setTimeout = realTimeout; heldRedraws.forEach(f => f()); });
+        await page.keyboard.type('3'); await page.keyboard.press('Enter');
+        const got = JSON.parse(await limits()); out.push([got[first], got[next]]);
+        await page.waitForFunction(([s]) => document.querySelector(s).defaultValue === '0.3', [field(next)]);
+        for (const [k, v] of [[first, before[0]], [next, before[1]]]) { await page.fill(field(k), v === null ? '' : String(v)); await page.keyboard.press('Enter'); await page.waitForTimeout(30); }
+      }
+      await page.evaluate(() => cpuGo('dashboard'));
+      return JSON.stringify(out) === '[[1.4,0.3],[1.4,0.3]]' || out;
+    })());
     await page.reload(); await page.waitForSelector('#pt .cell', { state: 'attached' });
     check('limits are saved, and an example core keeps them', await page.evaluate(() => {
       const saved = JSON.stringify(cpuState.limits);
