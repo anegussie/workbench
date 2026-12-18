@@ -48,6 +48,31 @@ function icOtaBodeAt(s,freqs,ev=icEvaluateOta(s)){
     return [f,20*Math.log10(Math.max(1e-6,ev.av0*mag/Math.hypot(1,k))),ph-Math.atan(k)*180/Math.PI];
   });
 }
+// The estimated Bode plot drawn at the pixel width it is shown at, so its 12 px labels stay 12 px. Decades from
+// 100 Hz to 1 GHz, gain on the left, phase on the right, and the unity-gain crossover with its phase margin.
+function icBodeSvg(s,width){
+  const ev=icEvaluateOta(s), W=Math.max(320,Math.round(width||640)), H=260, L=50, R=W-50, T=14, B=H-44, f0=100, f1=1e9;
+  const x=f=>L+(R-L)*Math.log10(f/f0)/Math.log10(f1/f0), top=Math.max(100,Math.ceil(ev.gainDb/20)*20), bot=-40;
+  const yd=db=>T+(B-T)*(top-Math.max(bot,Math.min(top,db)))/(top-bot), yp=ph=>T+(B-T)*(-Math.max(-180,Math.min(0,ph)))/180;
+  const n=Math.min(400,Math.round((R-L)/2)), pts=icOtaBodeAt(s,Array.from({length:n+1},(_,i)=>f0*(f1/f0)**(i/n)),ev);
+  const path=k=>pts.map(([f,...v],i)=>(i?'L':'M')+x(f).toFixed(1)+' '+(k?yp(v[1]):yd(v[0])).toFixed(1)).join('');
+  const txt=(X,Y,t,c='var(--muted)',a='middle')=>'<text x="'+X+'" y="'+Y+'" fill="'+c+'" text-anchor="'+a+'">'+t+'</text>';
+  let g='';
+  ['100','1k','10k','100k','1M','10M','100M','1G'].forEach((t,i)=>{ const X=x(100*10**i).toFixed(1);
+    g+='<line x1="'+X+'" y1="'+T+'" x2="'+X+'" y2="'+B+'" stroke="var(--border)"/>'+txt(X,B+16,t); });
+  for(let d=bot;d<=top;d+=20) g+='<line x1="'+L+'" y1="'+yd(d)+'" x2="'+R+'" y2="'+yd(d)+'" stroke="var(--border)"'+(d===0?' stroke-dasharray="4 3" stroke-width="1.5"':'')+'/>'+txt(L-6,yd(d)+4,d,'var(--cyan)','end');
+  for(const p of [0,-45,-90,-135,-180]) g+=txt(R+6,yp(p)+4,p+'°','var(--orange)','start');
+  const fu=ev.gbwMhz*1e6, X=x(fu), Y=yp(ev.pmDeg-180), inside=fu>=f0&&fu<=f1;
+  const mark=inside?'<line x1="'+X+'" y1="'+T+'" x2="'+X+'" y2="'+B+'" stroke="var(--text)" stroke-dasharray="2 3" opacity=".7"/>'+
+    '<line x1="'+X+'" y1="'+yp(-180)+'" x2="'+X+'" y2="'+Y+'" stroke="var(--orange)" stroke-width="3" opacity=".55"/>'+
+    '<circle cx="'+X+'" cy="'+yd(0)+'" r="4" fill="var(--cyan)"/><circle cx="'+X+'" cy="'+Y+'" r="4" fill="var(--orange)"/>'+
+    txt(X+(X>R-150?-8:8),T+12,'PM '+icFmt(ev.pmDeg)+'° at '+icFmt(ev.gbwMhz)+' MHz','var(--text)',X>R-150?'end':'start'):'';
+  return '<p class="ic-bode-key"><span class="ic-key-mag">|A(f)| dB</span> <span class="ic-key-ph">Phase</span> · <i>estimate at TT, '+icFmt(s.values.vdd)+' V, '+icFmt(s.values.temp)+' °C</i> · <i>DC gain '+icFmt(ev.gainDb)+' dB</i></p>'+
+    '<svg viewBox="0 0 '+W+' '+H+'" width="'+W+'" height="'+H+'" font-size="12" role="img" aria-label="OTA Bode plot: gain and phase from 100 Hz to 1 GHz, phase margin '+icFmt(ev.pmDeg)+' degrees at '+icFmt(ev.gbwMhz)+' MHz" style="display:block;max-width:100%">'+
+    '<rect x="'+L+'" y="'+T+'" width="'+(R-L)+'" height="'+(B-T)+'" fill="var(--bg)"/>'+g+
+    '<path d="'+path(0)+'" fill="none" stroke="var(--cyan)" stroke-width="2.2"/><path d="'+path(1)+'" fill="none" stroke="var(--orange)" stroke-width="1.8" stroke-dasharray="5 3"/>'+mark+
+    '<rect x="'+L+'" y="'+T+'" width="'+(R-L)+'" height="'+(B-T)+'" fill="none" stroke="var(--border)"/>'+txt((L+R)/2,H-6,'Frequency (Hz)')+'</svg>';
+}
 function icOtaMargins(s, cases){
   return icSpecs(s).map(([label,key,target,unit,direction=1])=>{
     const worst=cases.reduce((a,b)=>direction*b.r[key]<direction*a.r[key]?b:a);
@@ -519,6 +544,20 @@ function icBindTrials(box,s,rows){
   ui('icCsv').onclick=()=>downloadText('ota-pvt.csv',['process,VDD_V,temp_C,load_pF,gain_dB,GBW_MHz,PM_deg,power_uW,headroom_V,swing_V,input_range_V,meets_targets',
     ...rows.map(({cn,ota})=>[cn.name,cn.vdd,cn.temp,s.ota.cl,ota.gainDb,ota.gbwMhz,ota.pmDeg,ota.powerUw,ota.headMargin,ota.swingV,ota.cmV,
       icSpecs(s).every(([,k,t,,d=1])=>d*(ota[k]-t)>=0)].join(','))].join('\n'),'text/csv');
+}
+// The Monte Carlo phase margins as an HTML histogram: text at table size, an axis in degrees, and the limit marked
+// where it falls inside the samples or named when every sample is on one side of it.
+function icPmHistogram(mc,limit,trials){
+  const lo=mc.pmMin, hi=mc.pmMax>lo?mc.pmMax:lo+1, span=hi-lo, max=Math.max(1,...mc.bins), at=v=>(100*(v-lo)/span).toFixed(2)+'%';
+  const raw=span/6, p=10**Math.floor(Math.log10(raw)), m=raw/p, step=p*(m<=1?1:m<=2?2:m<=5?5:10);
+  const ticks=[]; for(let v=Math.ceil(lo/step)*step;v<=hi+1e-9;v+=step) ticks.push(+v.toPrecision(6));
+  const inside=limit>lo&&limit<hi;
+  const note=inside?'Dashed line: the '+limit+'° limit':mc.pmMax<limit?'Every sample is below the '+limit+'° limit':'Every sample clears the '+limit+'° limit';
+  return '<div class="ic-hist" role="img" aria-label="Phase margin of '+trials+' Monte Carlo samples from '+icFmt(lo)+' to '+icFmt(hi)+' degrees. '+note+'">'+
+    '<div class="ic-hist-bars">'+mc.bins.map((n,i)=>'<i style="height:'+(100*n/max).toFixed(1)+'%" title="'+icFmt(lo+span*i/16)+'° to '+icFmt(lo+span*(i+1)/16)+'°: '+n+' samples"></i>').join('')+
+      (inside?'<b style="left:'+at(limit)+'"></b>':'')+'</div>'+
+    '<div class="ic-hist-axis">'+ticks.map(v=>'<small style="left:'+at(v)+'">'+v+'°</small>').join('')+'</div>'+
+    '<p class="ic-hist-note">Phase margin across '+trials+' samples · '+note+(inside?'':' ('+(mc.pmMax<limit?'highest':'lowest')+' '+icFmt(mc.pmMax<limit?mc.pmMax:mc.pmMin)+'°)')+'</p></div>';
 }
 function icRunMonteCarlo(s){
   const c=s.corners, o=s.ota, specs=icSpecs(s), N=c.trials, p=s.values;
@@ -1279,7 +1318,7 @@ function icOtaSchematicSvg(s,op,interactive=false){
     label(582,low+33,'out','#5de5da')+label(610,low+57,'CL '+o.cl+'p')+'</g></g>';
   return icSchemWrap('icSvgOta','OTA · '+(op?'DC current':'W/L in µm')+' · matching labels share a net',body,h,686);
 }
-function icOtaDesk(box,s,bode){
+function icOtaDesk(box,s){
   const all=icOtaDevices(s),run=icCurrentResults(s),op=run?.op,profile=icProfile(s);
   const state=icViews.get('otaDesk')||{dev:'M1',tab:'op'};
   icViews.set('otaDesk',state);
@@ -1327,7 +1366,7 @@ function icOtaDesk(box,s,bode){
     state.tab=tab;
     desk.querySelectorAll('[data-icplot]').forEach(el=>el.setAttribute('aria-pressed',el.dataset.icplot===tab));
     const div=ui('icOtaPlot'),t=run?.[tab];
-    if(tab==='bode')div.innerHTML=bode;
+    if(tab==='bode')div.innerHTML=icBodeSvg(s,div.clientWidth);
     else if(tab==='op'){
       const rows=all.map(d=>[d.name,...stat(d).fields.map(a=>a[1])]);
       div.innerHTML=op?'<p>'+esc(run.sources.Op?run.sources.Op.name+' · '+run.sources.Op.stage:'Stability deck · DC feedback')+' · '+op.length+' records · Supply '+icFmt(run.power)+' µW</p>'+

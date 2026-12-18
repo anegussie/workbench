@@ -417,6 +417,31 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 #cpu-view [role=alert]{color:#f59e0b}
 #cpu-view .cpu-evidence{margin:0 0 10px;font-size:13px;line-height:1.45;color:var(--muted)}
 #cpu-view .cpu-unchecked{color:#f59e0b}
+#cpu-view .cpu-bars{display:grid;grid-template-columns:max-content minmax(120px,1fr) max-content;gap:8px 12px;align-items:center;margin:12px 0 6px;font-size:13px}
+#cpu-view .cpu-bar-name{text-align:right;white-space:nowrap}
+#cpu-view .cpu-bar-track{position:relative;display:flex;height:20px}
+#cpu-view .cpu-bar-track i{display:block;height:100%;opacity:.85}
+#cpu-view .cpu-bar-track i:first-child{border-radius:4px 0 0 4px}
+#cpu-view .cpu-bar-track i:last-of-type{border-radius:0 4px 4px 0}
+#cpu-view .cpu-bar-target{position:absolute;top:-5px;bottom:-5px;border-left:2px dashed #f59e0b;margin-left:-1px}
+#cpu-view .cpu-bar-val{color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+#cpu-view .cpu-bar-axis{position:relative;height:16px;border-top:1px solid var(--border)}
+#cpu-view .cpu-bar-axis small{position:absolute;top:2px;transform:translateX(-50%);color:var(--muted);font-size:11.5px;font-variant-numeric:tabular-nums}
+#cpu-view .cpu-bar-axis small:first-child{transform:none}
+#cpu-view .cpu-bar-unit{color:var(--muted);font-size:11.5px;padding-left:12px}
+#cpu-view .cpu-bar-note{color:#f59e0b;font-size:12px}
+#cpu-view .cpu-regs{margin-top:12px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+#cpu-view .cpu-reg{padding:5px 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg);font-variant-numeric:tabular-nums;min-width:0}
+#cpu-view .cpu-reg small{display:block;color:var(--muted);font-size:11px}
+#cpu-view .cpu-reg small span{opacity:.75}
+#cpu-view .cpu-reg b{font:500 13px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace}
+#cpu-view .cpu-reg-zero b{color:var(--muted);opacity:.6}
+#cpu-view .cpu-reg.cpu-reg-new{border-color:var(--cyan);background:#123532}
+#cpu-view .cpu-reg-key{font-size:12px;color:var(--muted);margin:8px 0 0}
+#cpu-view .cpu-reg-key-new{color:var(--cyan)}
+#cpu-view .cpu-empty{margin-top:12px!important;color:var(--muted);padding:18px;border:1px dashed var(--border);border-radius:8px;margin:0}
+#cpu-view .cpu-measured{margin:0 0 8px;font-size:13px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+@media(max-width:520px){#cpu-view .cpu-regs{grid-template-columns:repeat(2,minmax(0,1fr))}#cpu-view .cpu-bar-axis small:nth-child(even){visibility:hidden}}
 #cpu-view .cpu-config{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 14px;margin:0 0 14px;padding:12px 14px;background:var(--bg2);border:var(--edge);border-radius:10px}
 #cpu-view .cpu-config>:is(label,.cpu-cfg-field){display:grid;gap:4px;font-size:12px;color:var(--muted);flex:0 1 auto}
 #cpu-view .cpu-config :is(select,input:not([type=checkbox]),.cpu-cache-link){width:auto;min-width:0;margin-top:0;padding:0 8px;height:36px;box-sizing:border-box}
@@ -652,6 +677,19 @@ body:has(#cpu-view:not([style*="display: none"]) .dg-studio){overflow:hidden}
 .ic-diagram{min-width:0;overflow:auto}
 .ic-diagram svg{min-width:480px}
 .ic-diagram g[data-icdev]{cursor:pointer;pointer-events:bounding-box}
+#ic-view .ic-hist{margin-top:10px;padding:12px 14px 4px;background:var(--bg);border:var(--edge);border-radius:8px}
+#ic-view .ic-hist-bars{position:relative;display:flex;align-items:flex-end;gap:3px;height:96px;border-bottom:1px solid var(--border)}
+#ic-view .ic-hist-bars i{flex:1;background:var(--cyan);opacity:.85;border-radius:2px 2px 0 0;min-height:1px}
+#ic-view .ic-hist-bars b{position:absolute;top:-4px;bottom:0;border-left:2px dashed #f59e0b}
+#ic-view .ic-hist-axis{position:relative;height:18px}
+#ic-view .ic-hist-axis small{position:absolute;top:3px;transform:translateX(-50%);color:var(--muted);font-size:11.5px;font-variant-numeric:tabular-nums}
+#ic-view .ic-hist-note{font-size:12.5px;color:var(--muted);margin:2px 0 6px}
+#ic-view .ic-bode-key{font-size:12.5px;color:var(--muted);margin:8px 0 4px}
+#ic-view .ic-bode-key span::before{content:'';display:inline-block;width:18px;margin-right:5px;vertical-align:middle;border-top:2.5px solid var(--cyan)}
+#ic-view .ic-bode-key .ic-key-ph{margin-left:10px}
+#ic-view .ic-bode-key i{font-style:normal;white-space:nowrap}
+#ic-view .ic-bode-key span{white-space:nowrap}
+#ic-view .ic-bode-key .ic-key-ph::before{border-top:2px dashed var(--orange)}
 #ic-view .ic-desk .ic-check{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
 #ic-view #icDeskTools{align-items:flex-end}
 .ic-tree h3+button{margin-top:0}.ic-tree button+h3{margin-top:8px}
@@ -11207,8 +11245,6 @@ function renderIcCorners(box,s){
     '</section></div>'+
     (function(){
       const mc=icRunMonteCarlo(s);
-      const maxB=Math.max(1,...mc.bins), W=460, H=84;
-      const bars=mc.bins.map((n,i)=>'<rect x="'+(24+i*26)+'" y="'+(72-n/maxB*58).toFixed(1)+'" width="22" height="'+(n/maxB*58).toFixed(1)+'" rx="2" fill="var(--cyan)" opacity="0.85"/>').join('');
       return '<section class="ic-box" style="margin-top:10px"><h3>Estimated Monte Carlo · '+c.trials+' trials · '+icFmt(mc.joint)+'% meet all OTA targets</h3>'+
         '<div class="pb-kpi-grid">'+
           '<div class="pb-kpi"><small>PM ≥ '+s.ota.targetPm+'°</small><strong>'+icFmt(mc.pmYield)+'% '+boardBadge(mc.pmYield>=c.goal?'pass':'warn')+'</strong></div>'+
@@ -11216,8 +11252,7 @@ function renderIcCorners(box,s){
           '<div class="pb-kpi"><small>Bandgap Vref (3σ)</small><strong>±'+icFmt(mc.bgr3SigMv)+' mV</strong></div>'+
           '<div class="pb-kpi"><small>SAR ADC INL Yield (≤0.5 LSB)</small><strong>'+icFmt(mc.inlYield)+'%</strong></div>'+
         '</div>'+
-        '<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;max-height:92px;display:block;margin-top:6px;background:var(--bg);border:var(--edge);border-radius:6px" role="img" aria-label="Monte Carlo OTA phase margin histogram">'+
-          bars+'<text x="230" y="81" text-anchor="middle" fill="var(--muted)" font-size="9.5">OTA Phase Margin Distribution ('+icFmt(mc.pmMin)+'° to '+icFmt(mc.pmMax)+'°)</text></svg></section>';
+        icPmHistogram(mc,s.ota.targetPm,c.trials)+'</section>';
     })();
   icBindTrials(box,s,rows);
 }
@@ -11439,28 +11474,6 @@ function icSarSchematicSvg(pl, ev){
 
 function renderIcOta(box,s){
   const o = s.ota, ev = icEvaluateOta(s);
-  // Bode plot SVG (100 Hz to 1 GHz)
-  const W=520, H=190, f0=100, f1=1e9, nP=80;
-  let magPts='', phPts='';
-  for(let i=0;i<=nP;i++){
-    const [,gain,ph] = icOtaBodeAt(s,[f0*(f1/f0)**(i/nP)],ev)[0], db = Math.max(-40, Math.min(100, gain));
-    const x = 48 + 440*(i/nP);
-    const ym = 16 + 148*(100 - db)/140;
-    const yp = 16 + 148*(0 - Math.max(-180,Math.min(0,ph)))/180;
-    magPts += (i?'L':'M')+x+' '+ym+' ';
-    phPts += (i?'L':'M')+x+' '+yp+' ';
-  }
-  const y0db = 16 + 148*(100/140);
-  const bode = '<svg viewBox="0 0 '+W+' '+H+'" class="u-blk" role="img" aria-label="OTA Bode magnitude and phase plot">'+
-    '<rect x="48" y="16" width="440" height="148" fill="var(--bg)" stroke="var(--border)"/>'+
-    '<line x1="48" y1="'+y0db+'" x2="488" y2="'+y0db+'" stroke="var(--border)" stroke-dasharray="4 3"/>'+
-    '<path d="'+magPts+'" fill="none" stroke="var(--cyan)" stroke-width="2.2"/>'+
-    '<path d="'+phPts+'" fill="none" stroke="var(--orange)" stroke-width="1.8" stroke-dasharray="5 3"/>'+
-    '<text x="42" y="22" text-anchor="end" fill="var(--cyan)" font-size="10.5">100 dB</text>'+
-    '<text x="42" y="'+(y0db+4)+'" text-anchor="end" fill="var(--muted)" font-size="10.5">0 dB</text>'+
-    '<text x="494" y="22" fill="var(--orange)" font-size="10.5">0°</text>'+
-    '<text x="494" y="162" fill="var(--orange)" font-size="10.5">−180°</text>'+
-    '<text x="268" y="182" text-anchor="middle" fill="var(--muted)" font-size="11">Cyan: |A(f)| dB · Orange dashed: Phase (°) · 100 Hz – 1 GHz</text></svg>';
   // Sizes and currents are edited on the part in the drawing above; limits are edited on Specs.
   box.innerHTML = '<div>'+
     // Nominal values: the worst case over the corners is in the spec chips above the page, so say which this is.
@@ -11477,7 +11490,7 @@ function renderIcOta(box,s){
         '<div class="pb-kpi"><small>Integrated Noise</small><strong>'+icFmt(ev.noiseUv)+' µVrms</strong></div>'+
       '</div>'+
     '</section></div>';
-  icOtaDesk(box,s,bode);
+  icOtaDesk(box,s);
   icOptimizer(box,s);
   icOtaSweepPanel(box,s);
   if(typeof EngAnalysis!=='undefined') EngAnalysis.mountIc(box,s);

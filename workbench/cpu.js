@@ -452,28 +452,33 @@ function cpuGo(task) {
   else { renderCpu(); updateHash(); }
 }
 
+// A bar chart in HTML, so its text stays the size of the tables at any width. Each row has a name, stacked
+// segments on one scale and its value; the axis ticks are round numbers in the chart's unit, and an optional target
+// line crosses every row.
+function cpuNiceStep(span) {
+  // The smallest 1, 2 or 5 step that keeps the axis to six intervals, so its labels never crowd.
+  const raw=span/6, p=10**Math.floor(Math.log10(raw)), m=raw/p;
+  return p*(m<=1?1:m<=2?2:m<=5?5:10);
+}
+function cpuBarChart({rows,unit,label,target,top}) {
+  const step=cpuNiceStep(top), max=Math.ceil(top/step-1e-9)*step, pct=v=>(100*v/max).toFixed(2)+'%';
+  const ticks=[]; for (let v=0;v<=max+1e-9;v+=step) ticks.push(+v.toPrecision(6));
+  const line=target?'<b class="cpu-bar-target" style="left:'+pct(target.value)+'"></b>':'';
+  return '<div class="cpu-bars" role="img" aria-label="'+esc(label)+'">'+
+    rows.map(r=>'<span class="cpu-bar-name">'+esc(r.name)+'</span><span class="cpu-bar-track">'+
+      r.segs.map(g=>'<i style="width:'+pct(g.value)+';background:'+g.color+'"'+(g.title?' title="'+esc(g.title)+'"':'')+'></i>').join('')+line+
+      '</span><span class="cpu-bar-val">'+esc(r.text)+'</span>').join('')+
+    '<span></span><span class="cpu-bar-axis">'+ticks.map(v=>'<small style="left:'+pct(v)+'">'+v+'</small>').join('')+'</span><span class="cpu-bar-unit">'+esc(unit)+'</span>'+
+    (target?'<span></span><span class="cpu-bar-note">'+esc(target.text)+'</span><span></span>':'')+'</div>';
+}
 function cpuStageSvg(ev) {
-  // Bars use 280 px so the longest one keeps room for its label, and the target label stays inside the chart.
-  const W = 540, H = 36 + ev.stageMap.length * 34, S = 280, X = 112;
-  const maxNs = Math.max(ev.targetNs * 1.15, ev.critNs * 1.15, 1);
-  const tx = X + S * (ev.targetNs / maxNs);
-  const target = 'Target '+ev.targetNs.toFixed(2)+' ns ('+(ev.fmaxMhz>=1000?(ev.fmaxMhz/1000).toFixed(2)+' GHz':ev.fmaxMhz.toFixed(0)+' MHz max')+')';
-  const tEnd = tx + 4 + 6 * target.length > W;
-  const bars = ev.stageMap.map((st, i) => {
-    const ns = cpuStagePs(ev.nd, st.fo4, ev.stageMap.length === 1) * ev.stageScale / 1000;
-    const w = Math.max(4, S * (ns / maxNs));
-    const y = 18 + i * 34;
-    const col = ns > ev.targetNs ? '#ef4444' : ns > ev.targetNs * 0.85 ? '#f59e0b' : 'var(--cyan)';
-    const label = st.fo4+' FO4 · '+ns.toFixed(2)+' ns';
-    return '<text x="'+(X-7)+'" y="'+(y+16)+'" text-anchor="end" fill="var(--text)" font-size="12">'+esc(st.name)+'</text>'+
-      '<rect x="'+X+'" y="'+(y+3)+'" width="'+w.toFixed(1)+'" height="18" rx="4" fill="'+col+'" opacity="0.85"/>'+
-      '<rect x="'+(X+3+w).toFixed(1)+'" y="'+(y+4)+'" width="'+(6.3*label.length+6).toFixed(0)+'" height="16" fill="var(--bg2)"/>'+
-      '<text x="'+(X+6+w).toFixed(1)+'" y="'+(y+16)+'" fill="var(--muted)" font-size="11">'+label+'</text>';
-  }).join('');
-  // The target line goes under the bars' labels, which sit on the panel colour so the line never runs through them.
-  return '<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Pipeline stage timing" style="width:100%;max-width:640px">'+
-    '<line x1="'+tx.toFixed(1)+'" y1="10" x2="'+tx.toFixed(1)+'" y2="'+(H-12)+'" stroke="#f59e0b" stroke-width="1.8" stroke-dasharray="4 3"/>'+bars+
-    '<text x="'+(tEnd?tx-4:tx+4).toFixed(1)+'" y="'+(H-2)+'"'+(tEnd?' text-anchor="end"':'')+' fill="#f59e0b" font-size="11">'+target+'</text></svg>';
+  const rows=ev.stageMap.map(st=>{
+    const ns=cpuStagePs(ev.nd,st.fo4,ev.stageMap.length===1)*ev.stageScale/1000;
+    const col=ns>ev.targetNs?'#ef4444':ns>ev.targetNs*0.85?'#f59e0b':'var(--cyan)';
+    return {name:st.name,segs:[{value:ns,color:col}],text:st.fo4+' FO4 · '+ns.toFixed(2)+' ns'};
+  });
+  return cpuBarChart({rows,unit:'ns',label:'Pipeline stage timing',top:Math.max(ev.targetNs,ev.critNs)*1.08,
+    target:{value:ev.targetNs,text:'Target '+ev.targetNs.toFixed(2)+' ns · fmax '+(ev.fmaxMhz>=1000?(ev.fmaxMhz/1000).toFixed(2)+' GHz':ev.fmaxMhz.toFixed(0)+' MHz')}});
 }
 
 function renderCpu() {
@@ -606,12 +611,13 @@ function cpuEditor(body,s) {
       const asm=cpuElf(new Uint8Array(await elf.arrayBuffer()));
       if (!edit.isConnected) return;
       edit.value=asm; edit.oninput(); run(0);
-      if (cpuSimObj) ui('cpuNotice').textContent='Loaded '+elf.name+' · select the matching ISA on the dashboard.';
+      if (cpuSimObj) ui('cpuNotice').textContent='Loaded '+elf.name+' · select the matching ISA in the core bar above.';
     } catch(e) { if (edit.isConnected) ui('cpuNotice').textContent=e.message; }
     file.value='';
   };
+  let shownRegs=null;
   function clear() {
-    cpuSimObj=null;
+    cpuSimObj=null; shownRegs=null;
     for(const id of ['Words','Diagram','Values','History']) ui('cpu'+id).textContent='';
   }
   edit.oninput=()=>{
@@ -632,9 +638,16 @@ function cpuEditor(body,s) {
       ui('cpuNotice').textContent=notice;
       cpuDiagram(sim,s);
       const val=n=>cpuHex(n);
-      ui('cpuValues').innerHTML=icTable(['Reg','Hex','Reg','Hex'],Array.from({length:16},(_,i)=>['x'+i,val(sim.regs[i]),'x'+(16+i),val(sim.regs[16+i])]))+
-        icTable(['Byte address','Word'],Array.from(sim.mem,(v,i)=>v||!i?[val(i*4),val(v)]:null).filter(Boolean));
-      CpuDraw.trace(ui('cpuHistory'),run);
+      // Registers that changed since the values last shown are marked, so a step shows what it wrote.
+      const changed=shownRegs?Array.from(sim.regs,(v,i)=>v!==shownRegs[i]):[];
+      shownRegs=Array.from(sim.regs);
+      const words=Array.from(sim.mem,(v,i)=>v?[val(i*4),val(v),v|0]:null).filter(Boolean);
+      ui('cpuValues').innerHTML='<div class="cpu-regs">'+Array.from({length:32},(_,i)=>'<div class="cpu-reg'+(changed[i]?' cpu-reg-new':'')+(sim.regs[i]?'':' cpu-reg-zero')+
+          '" title="x'+i+' ('+cpuAbiNames[i]+') = '+(sim.regs[i]|0)+'"><small>x'+i+' <span>'+cpuAbiNames[i]+'</span></small><b>'+val(sim.regs[i])+'</b></div>').join('')+'</div>'+
+        '<p class="cpu-reg-key"><span class="cpu-reg-key-new">Changed by the last step</span> · zero values are dimmed · hover a register for its signed value</p>'+
+        '<h4>Data memory</h4>'+(words.length?icTable(['Byte address','Word','Signed'],words):'<p class="u-mut">Every word is zero.</p>');
+      if (sim.cycle) CpuDraw.trace(ui('cpuHistory'),run);
+      else ui('cpuHistory').innerHTML='<p class="cpu-empty">Step or Run to fill the pipeline. Each row is an instruction and each column a cycle; held, flushed and forwarded stages are marked.</p>';
     } catch(e) { clear(); ui('cpuNotice').textContent=e.message; }
   }
   ui('cpuStep').onclick=()=>run(1);
@@ -644,6 +657,16 @@ function cpuEditor(body,s) {
   run(0);
 }
 
+const cpuAbiNames=['zero','ra','sp','gp','tp','t0','t1','t2','s0','s1','a0','a1','a2','a3','a4','a5','a6','a7','s2','s3','s4','s5','s6','s7','s8','s9','s10','s11','t3','t4','t5','t6'];
+// The whole program run to completion on this core and its caches, once per program and configuration.
+const cpuMeasureCache=new Map();
+function cpuMeasuredLine(s) {
+  const key=JSON.stringify([cpuSource(s),s.isa,s.stages,s.forwarding,s.bpred,s.multiplier,s.icacheKb,s.dcacheKb,s.ways,s.lineBytes,s.busBytes,s.replacement,s.missPenalty]);
+  if (!cpuMeasureCache.has(key)) { let m=null; try { m=cpuMeasure(s); } catch {} cpuMeasureCache.clear(); cpuMeasureCache.set(key,m); }
+  const m=cpuMeasureCache.get(key);
+  return m?'<p class="cpu-measured">'+cpuBasis('Measured','').html+'<strong>'+m.cpi.toFixed(2)+' CPI</strong> for the whole program with cache waits · '+
+    m.coreCpi.toFixed(2)+' without · '+m.retired+' instructions'+(m.trap?' · stops on '+esc(m.trap):'')+'</p>':'';
+}
 function cpuDiagram(sim,s) {
   const box=ui('cpuDiagram'), ev=cpuEvaluate(s);
   const keys=['IF','ID','EX','MEM','WB'], names=['Fetch','Decode','ALU','Data RAM','Writeback'];
@@ -668,7 +691,7 @@ function cpuDiagram(sim,s) {
     if (e.taken) signals.push(['Target',e.target]);
     if (e.rd && e.val!=null && !e.trap && !(e.size&&selected==='EX')) signals.push(['→ x'+e.rd,e.val]);
   }
-  box.innerHTML='<p aria-live="polite"><strong>'+(sim.done?sim.trap?'Trapped':'Complete':sim.cycle?'Paused':'Ready')+'</strong> · Cycle '+sim.cycle+' · Retired '+sim.retired+' · Stalls '+sim.stalls+' · Flushes '+sim.flushes+' · CPI '+(sim.retired?(sim.cycle/sim.retired).toFixed(2):'—')+'</p>'+
+  box.innerHTML='<p aria-live="polite"><strong>'+(sim.done?sim.trap?'Trapped':'Complete':sim.cycle?'Paused':'Ready')+'</strong> · Cycle '+sim.cycle+' · Retired '+sim.retired+' · Stalls '+sim.stalls+' · Flushes '+sim.flushes+' · CPI so far '+(sim.retired?(sim.cycle/sim.retired).toFixed(2):'-')+'</p>'+cpuMeasuredLine(s)+
     '<div class="scroll-x"><svg class="cpu-map" viewBox="0 0 642 174" font-size="12" text-anchor="middle" aria-label="RV32I datapath">'+
     arrow('M321 38V12H61V36l-4 -5m4 5l4 -5',active.EX?.taken)+
     map+arrow('M581 126V154H191V128l-4 5m4 -5l4 5',active.WB?.rd && !active.WB.trap)+

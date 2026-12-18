@@ -1961,10 +1961,44 @@ suite('CPU & Digital Processor workspace', async () => {
   page.setDefaultTimeout(5000);
   try {
     await visitTab(page, 'cpu');
-    check('CPU dashboard renders FO4 timing SVG and PPA metrics', await page.evaluate(() => {
-      const ev = cpuEvaluate(cpuState);
-      return !!document.querySelector('#cpu-view svg') &&
+    check('CPU dashboard renders the stage timing chart and PPA metrics', await page.evaluate(() => {
+      cpuGo('dashboard'); const ev = cpuEvaluate(cpuState);
+      return !!document.querySelector('#cpu-view .cpu-bars') &&
         ev.fmaxMhz > 50 && ev.cpi > 1 && ev.totalAreaMm2 > 0 && ev.totalMw > 0;
+    }));
+    check('the stage and design charts keep table-size text on an ns or cycles axis that covers every bar', await page.evaluate(() => {
+      const read = () => {
+        const chart = document.querySelector('#cpu-view .cpu-bars');
+        const ticks = [...chart.querySelectorAll('.cpu-bar-axis small')].map(t => +t.textContent);
+        const bars = [...chart.querySelectorAll('.cpu-bar-track')].map(b => [...b.querySelectorAll('i')].reduce((a, i) => a + parseFloat(i.style.width), 0));
+        const sizes = [...chart.querySelectorAll('.cpu-bar-name,.cpu-bar-val')].map(e => parseFloat(getComputedStyle(e).fontSize));
+        return { unit: chart.querySelector('.cpu-bar-unit').textContent, ticks, bars, small: Math.min(...sizes),
+          even: ticks.every((v, i) => !i || Math.abs(v - ticks[i - 1] - (ticks[1] - ticks[0])) < 1e-9) && ticks[0] === 0 && ticks.length >= 3 && ticks.length <= 7,
+          fits: bars.every(w => w > 0 && w <= 100.01) };
+      };
+      cpuGo('dashboard'); const stage = read();
+      const target = document.querySelector('#cpu-view .cpu-bar-target'), note = document.querySelector('#cpu-view .cpu-bar-note').textContent;
+      cpuGo('compare'); const cmp = read();
+      return stage.unit === 'ns' && cmp.unit === 'cycles' && stage.even && cmp.even && stage.fits && cmp.fits && stage.small >= 13 && cmp.small >= 13 &&
+        !!target && /^Target 20\.00 ns · fmax \d+ MHz$/.test(note) && cmp.bars.length >= 4 || [stage, cmp, note];
+    }));
+    await page.evaluate(() => cpuGo('sim'));
+    check('the program page starts with a register grid, a pipeline prompt and the measured CPI of the whole program', await page.evaluate(() => {
+      const regs = document.querySelectorAll('#cpuValues .cpu-reg'), m = cpuMeasure(cpuState);
+      const line = document.querySelector('#cpuDiagram .cpu-measured')?.textContent || '';
+      return regs.length === 32 && /^x10 a0/.test(regs[10].textContent) && document.querySelectorAll('#cpuValues .cpu-reg-new').length === 0 &&
+        /Step or Run to fill the pipeline/.test(ui('cpuHistory').textContent) && !ui('cpuHistory').querySelector('table,svg,input') &&
+        line.includes(m.cpi.toFixed(2) + ' CPI for the whole program') && line.includes(m.coreCpi.toFixed(2) + ' without') && /^Measured/.test(line) &&
+        /CPI so far -/.test(ui('cpuDiagram').textContent) || [regs.length, ui('cpuHistory').textContent, line];
+    }));
+    await page.click('#cpuStep'); await page.click('#cpuStep'); await page.click('#cpuStep'); await page.click('#cpuStep');
+    check('a step marks only the registers it changed', await page.evaluate(() => {
+      const marked = () => [...document.querySelectorAll('#cpuValues .cpu-reg-new')].map(r => r.querySelector('small').textContent.split(' ')[0]);
+      // The 5-stage core writes ADDI x1 back on cycle 5 and ADDI x2 on cycle 6.
+      const before = marked();
+      ui('cpuStep').click(); const first = marked();
+      ui('cpuStep').click(); const second = marked();
+      return before.length === 0 && first.join() === 'x1' && second.join() === 'x2' && cpuSimObj.regs[1] === 10 && ui('cpuHistory').querySelector('[data-seek]') && !/Step or Run/.test(ui('cpuHistory').textContent) || [before, first, second];
     }));
     await page.evaluate(() => cpuGo('dashboard'));
     // Yosys + OpenSTA on sky130_fd_sc_hd (TT, buffered, before placement) closes this core at 10.656 ns in 21.8 kGE,
@@ -9450,6 +9484,26 @@ suite('chip design flow: start screen, stages, specs, evidence, history', async 
       edit.click();
       const focused = document.activeElement;
       return focused?.hasAttribute('data-sch-lever') && ui('icInspector').contains(focused) || [edit.textContent, focused?.outerHTML];
+    }));
+    check('the Bode plot is drawn at its shown width with decade ticks and marks the phase margin it reports', await page.evaluate(() => {
+      icGoto('ota'); document.querySelector('[data-icplot="bode"]').click();
+      const svg = ui('icOtaPlot').querySelector('svg'), ev = icEvaluateOta(icState), r = svg.getBoundingClientRect();
+      const labels = [...svg.querySelectorAll('text')].map(t => t.textContent);
+      const decades = ['100', '1k', '10k', '100k', '1M', '10M', '100M', '1G'].every(d => labels.includes(d));
+      const mark = labels.find(l => /^PM /.test(l));
+      return Math.abs(r.width - +svg.getAttribute('width')) < 1 && svg.getAttribute('font-size') === '12' && decades &&
+        labels.includes('0') && labels.includes('-180°') && mark === 'PM ' + icFmt(ev.pmDeg) + '° at ' + icFmt(ev.gbwMhz) + ' MHz' || [r.width, svg.getAttribute('width'), labels];
+    }));
+    check('the Monte Carlo histogram has a degree axis and says where the PM limit falls', await page.evaluate(() => {
+      const keep = JSON.stringify(icState.ota);
+      const read = () => { icGoto('corners'); const h = ui('icCustom').querySelector('.ic-hist'); return { bars: h.querySelectorAll('.ic-hist-bars i').length, ticks: [...h.querySelectorAll('.ic-hist-axis small')].map(t => t.textContent),
+        line: !!h.querySelector('.ic-hist-bars b'), note: h.querySelector('.ic-hist-note').textContent, size: parseFloat(getComputedStyle(h.querySelector('.ic-hist-note')).fontSize) }; };
+      const mc = icRunMonteCarlo(icState), now = read();
+      icState.ota.targetPm = Math.round((mc.pmMin + mc.pmMax) / 2); const mid = read();
+      icState.ota = JSON.parse(keep); icSaveStorage();
+      return now.bars === 16 && now.ticks.length >= 2 && now.ticks.every(t => /^-?\d+(\.\d+)?°$/.test(t)) && now.size >= 12 &&
+        (mc.pmMax < icState.ota.targetPm ? /Every sample is below the \d+° limit \(highest /.test(now.note) : true) &&
+        mid.line && /Dashed line: the \d+° limit/.test(mid.note) || [now, mid, mc.pmMin, mc.pmMax];
     }));
     check('the sized SKY130 example meets every limit at every corner', await page.evaluate(() => {
       const rep = icCheckAll(icSkySizedOtaPreset());

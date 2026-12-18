@@ -326,13 +326,11 @@ function cpuExplorer(body,s) {
       const {ic,dc,rows}=cpuCompare(s);
       const max=Math.max(...rows.map(r=>r.cycles));
       const wait=ic.wait+dc.wait,first=rows[0];
-      const bars=rows.map((r,i)=>{
-        const y=i*28+6,x=150+405*r.base/max;
-        return '<text x="0" y="'+(y+13)+'">'+title(r)+'</text><rect x="150" y="'+y+'" height="16" width="'+(x-150)+'" fill="var(--cyan)"/><rect x="'+x+'" y="'+y+'" height="16" width="'+(405*wait/max)+'" fill="#e5ad50"/><text x="'+(x+405*wait/max+7)+'" y="'+(y+13)+'">'+r.cycles+'</text>';
-      }).join('');
+      const bars=cpuBarChart({label:'Core and memory cycles by design',unit:'cycles',top:max,
+        rows:rows.map(r=>({name:title(r),text:String(r.cycles),segs:[{value:r.base,color:'var(--cyan)',title:r.base+' core cycles'},{value:wait,color:'#e5ad50',title:wait+' memory wait cycles'}]}))});
       result.innerHTML='<div class="pb-split" style="margin:12px 0"><section class="ic-box"><h3>Cycles by design</h3>'+
         '<p><strong style="color:var(--cyan)">Core</strong> + <strong style="color:#e5ad50">memory wait</strong> · '+first.retired+' retired · '+(first.trap?'stopped on '+first.trap:'matching final state')+'</p>'+
-        '<svg viewBox="0 0 620 176" width="100%" fill="var(--text)" font-size="13" role="img" aria-label="Core and memory cycles">'+bars+'</svg></section>'+
+        bars+'</section>'+
         '<section class="ic-box"><h3>Memory trace</h3>'+
         icTable(['L1','Hits','Misses','Evicted','Dirty writes','Wait'],[ic,dc].map((c,i)=>[i?'D':'I',c.hits,c.misses,c.evictions,c.writebacks,c.wait]))+
         '<p>Memory adds <strong>'+wait+' cycles</strong> per design. The 5-stage variants use the same load-use interlock with forwarding, except the interlocked row which disables forwarding. Backward predicts backward branches taken. BHT and GShare use 64 two-bit counters, initially weakly not taken. GShare uses six history bits.</p></section></div>'+
