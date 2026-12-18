@@ -382,6 +382,43 @@ node scripts/test-gpu.cjs /tmp/gpu             # with a folder: also run the lan
 node scripts/gpu-calibrate.cjs --out /tmp/gpu-cal   # synthesize the lane again (--update saves the results)
 ```
 
+## AI assistant and agents
+
+The app never contacts a model by itself. To ask one about the open design:
+
+1. Start a model server on this computer with an OpenAI-compatible address.
+   The default is `http://127.0.0.1:1235/v1/chat/completions`.
+2. Run `node scripts/wb-bridge.cjs`.
+3. Select **Assistant** at the top of the app, open **Model on this computer**
+   and choose **Check**. Then ask about the open amplifier, CPU or GPU.
+
+The panel shows each tool the model ran and whether its numbers are an
+estimate or a simulation. A proposed design can be previewed, applied and
+undone. Nothing changes until you apply it. The bridge accepts only pages and
+model servers on this computer.
+
+**When a request is unclear.** A request that gives two values for one thing,
+such as Miller and folded, or 2 pF and 5 pF, is not sized. The assistant asks
+which one you want. If you leave out a limit such as noise or swing, the tools
+use a default and list it under `assumed`. Check those values before you use
+the sizes. The description box in **IC Design** uses the first of two values
+and says **Given twice, so check which you meant**.
+
+**Other agents.** Claude Code, Codex, Cursor, opencode and Pi can use the same
+tools through `scripts/ic-mcp.cjs`. See `AGENTS.md` for the setup, the tools and
+the rules for reporting their numbers.
+
+**Testing a model.** `scripts/llm-eval.cjs` asks 62 questions and checks the
+answers against the tools. Add `--per-kind 2` for a 14-question sample and
+`--replies` to save each answer. Read the failed answers before trusting a
+score, because the scorer can misjudge wording.
+
+```sh
+node scripts/llm-eval.cjs --dry-run                              # no model needed
+node scripts/llm-eval.cjs --with-tools --per-kind 2 --replies    # the local model on port 1235
+node scripts/llm-eval.cjs --claude --per-kind 2 --replies        # Claude Code: sends the questions to Anthropic
+```
+
 ## Engineering Academy
 
 Choose **Academy** or append `#t=learn` to the page URL. The 80 lessons
@@ -409,6 +446,8 @@ and successful quick checks are saved in local browser storage when available.
 | `test-table.cjs` | Regression suite (Playwright + Chrome). |
 | `test_gen_data.py` | Offline tests for the data pipeline: redirect stubs, thermal rules. |
 | `check.sh` | Build + test in one command, or one part of it (`ai`, `models`, `browser 2/4`). |
+| `scripts/tools.cjs` | The tools every AI agent uses: names, arguments and handlers. |
+| `scripts/llm-eval.cjs` | Scores a model's answers against the tools. |
 | `scripts/assistant.cjs` | The agent behind the app's Assistant panel. |
 | `scripts/ci-run.cjs` | Runs a command in CI and puts its failed checks on the run page. |
 | `scripts/probe-calc.cjs` | Headless smoke probe for the calculators. |
