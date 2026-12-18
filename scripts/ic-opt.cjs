@@ -25,6 +25,7 @@ function optimizeContinuous(ctx, s) {
 
   // A caller that only asks whether a candidate beats `limit` gets null as soon as it cannot. A miss only grows from
   // corner to corner, so this never changes the answer, and the corner that showed it goes first for the next one.
+  const cost = misses => misses.reduce((a, m) => a + ctx.icMissCost(m), 0);
   const dropped = limit => limit * (1 + 1e-12);
   function score(ota, limit = Infinity) {
     const nom = ctx.icEvaluateOta({ ...s, ota }), worst = specs.map(() => 0);
@@ -33,11 +34,11 @@ function optimizeContinuous(ctx, s) {
     for (let c = 0; c < cases.length; c++) {
       const r = ctx.icEvaluateOta({ ...cases[c], ota });
       specs.forEach(([, k, t, , d = 1], i) => { worst[i] = Math.max(worst[i], d * (t - r[k]) / Math.max(0.1, t)); });
-      const so = worst.reduce((a, b) => a + b) + offset;
+      const so = cost(worst) + ctx.icMissCost(offset);
       if (so > 0 && 1e6 * (1 + so) > dropped(limit)) { cases.unshift(...cases.splice(c, 1)); return null; }
     }
     worst.push(Math.max(0, nom.noiseUv / (o.targetNoise || 100) - 1), offset); // noise takes longest, so it comes last
-    const totalGap = Math.max(...worst), miss = worst.reduce((a, b) => a + b);
+    const totalGap = Math.max(...worst), miss = cost(worst);
     // Objective: remove every spec miss (summed, so progress on one counts while another is worse), then minimize power.
     const obj = miss > 0 ? 1e6 * (1 + miss) : nom.powerUw; // any miss ranks below every passing design
     return { ota, gap: totalGap, power: nom.powerUw, obj };

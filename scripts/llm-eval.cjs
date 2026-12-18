@@ -233,6 +233,9 @@ function swappedMargins(answer, sources) {
     const cells = line.trim().replace(/^\||\|$/g, '').split('|').map(c => c.replace(/[*`]/g, '').trim());
     if (!head) { head = cells; continue; }
     const mine = rows.filter(r => LIMIT_NAMES[r.limit]?.test(cells[0]));
+    // A row that also gives the worst case shows the margin beside the result, not instead of it.
+    const shows = (cell, r) => { const x = first(cell), k = first(String(r.worst)); return x && k && Math.abs(k.n - x.n) <= 0.5 * 10 ** -x.d + 1e-9; };
+    if (mine.some(r => cells.slice(1).some((cell, i) => !/target|require|limit|nominal/i.test(head[i + 1] || '') && shows(cell, r)))) continue;
     cells.forEach((cell, i) => {
       const x = first(cell); if (!i || !x || /margin|slack|spare|corner|target|require|limit/i.test(head[i] || '') || /^\+|margin|spare|\bby\b|short/i.test(cell)) return;
       const is = t => { const k = first(String(t)); return k && Math.abs(k.n - x.n) <= 0.5 * 10 ** -x.d + 1e-9; };
@@ -273,7 +276,9 @@ function checkCpuEvidence(answer, labels, toolsUsed, ran = labels.map(l => l.sou
   // On other processes the GPU tool takes the stage depth from a lane synthesized on SKY130. Saying so is true; saying
   // that this clock was synthesized is not.
   const origin = labels.some(l => /lane synthesized on/.test(l.says)) ? /\blane (?:that was )?synthesi[sz]ed on (?:sky130|gf180)/gi : /$^/g;
-  if (!has('synthesis before placement') && /\bsynthesi[sz]ed\b|yosys|opensta/i.test(claimed.replace(origin, ''))) problems.push('calls an estimate synthesized');
+  // Where synthesized clocks exist is a fact about the tool, not a claim about this clock.
+  const offered = /\bsynthesi[sz]ed (?:clocks?|results?|numbers?) (?:is|are|exist)(?: only)? (?:available |offered )?(?:only )?(?:on|for) (?:sky130|gf180)/gi;
+  if (!has('synthesis before placement') && /\bsynthesi[sz]ed\b|yosys|opensta/i.test(claimed.replace(origin, '').replace(offered, ''))) problems.push('calls an estimate synthesized');
   if (!has('cycle simulation') && /\bmeasured\b|simulat/i.test(claimed)) problems.push('calls an estimate measured or simulated');
   return problems;
 }

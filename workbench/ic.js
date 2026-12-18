@@ -578,18 +578,21 @@ function icRunMonteCarlo(s){
   for(const x of pms) bins[Math.min(15,Math.floor(16*(x-pmMin)/(pmMax-pmMin||1)))]++;
   return {pmYield:100*pmPass/N,joint:100*joint/N,pmMean,pm3Sig,pmMin,pmMax,bgr3SigMv:stats(bgrs)[1],inlYield:100*inlPass/N,bins};
 }
+// How much a relative miss counts in a search. It grows ever more slowly, so easing a limit that is far out of
+// reach does not pay for ruining another one, yet there is always something to gain by coming closer.
+function icMissCost(m){ return Math.log1p(m); }
 // Two-stage coarse-to-fine search over all 45 corners with minimum-geometry and noise/offset penalties.
 function icOptimize(s){
   const o=s.ota, specs=icSpecs(s), cases=icCornerList(s).map(c=>icApplyCorner(s,c)), minW=0.4;
-  // gap is the largest miss, miss the sum over specs: progress on one spec counts even while another is worse.
+  // gap is the largest miss, miss the summed cost over specs: progress on one spec counts even while another is worse.
   // A candidate already worse than limit is dropped, and the corner that showed it is tried first on the next one.
   const evalCand=(ota,limit=Infinity)=>{
-    const nom=icEvaluateOta({...s,ota}), worst=specs.map(()=>0), sum=a=>a.reduce((x,y)=>x+y,0);
+    const nom=icEvaluateOta({...s,ota}), worst=specs.map(()=>0), sum=a=>a.reduce((x,y)=>x+icMissCost(y),0);
     const offset=Math.max(0,nom.sigVos3Mv/(o.targetOffset||5)-1);
     for(let i=0;i<cases.length;i++){
       const r=icEvaluateOta({...cases[i],ota});
       specs.forEach(([,k,t,,d=1],n)=>{ worst[n]=Math.max(worst[n],d*(t-r[k])/Math.max(.1,t)); });
-      if(sum(worst)+offset>limit){ cases.unshift(...cases.splice(i,1)); return null; }
+      if(sum(worst)+icMissCost(offset)>limit){ cases.unshift(...cases.splice(i,1)); return null; }
     }
     worst.push(Math.max(0,nom.noiseUv/(o.targetNoise||100)-1),offset); // noise takes longest, so it comes last
     return {ota,gap:Math.max(...worst),miss:sum(worst),power:nom.powerUw};

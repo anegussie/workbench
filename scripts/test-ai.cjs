@@ -103,7 +103,7 @@ function check(name, cond, detail = '') {
     check('the fast amplifier response formulas agree with the full one', off < 1e-9, String(off));
     const sized = spec => { const r = optimizeContinuous(ctx, ctx.icParseSpecPrompt(spec, ctx.icDefaults()).state).ota; return [r.w1, r.l1, r.w2, r.l2, r.itail, r.i2, r.cc, r.rz].join(); };
     const got = [sized('SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW'), sized('SKY130 Folded OTA 55 dB 40 MHz 60 deg 2 pF 600 uW 10 mV offset')];
-    check('dropping beaten candidates early keeps the optimizer\'s answers', got[0] === '73.85,0.6285,64.4,0.5,78.5,122.9,2.51,2.23' && got[1] === '56.51,0.5132,61.68,0.5143,71.77,29.35,0.8,1.2', got.join(' | '));
+    check('dropping beaten candidates early keeps the optimizer\'s answers', got[0] === '73.85,0.6285,64.4,0.5,78.5,122.9,2.51,2.23' && got[1] === '55.17,0.5,59.15,0.5,73.43,28.59,0.8,1.2', got.join(' | '));
   }
 
   // 5. LLM eval harness (dry-run baseline)
@@ -145,6 +145,10 @@ function check(name, cond, detail = '') {
       'a post-layout claim beside that list': [score('cpu-fmax', 'This is the post-layout clock. ' + cpuSays(['post-layout timing'])), /layout or sign-off/],
       'where the stage depth comes from': [score('gpu-fmax', `An estimate, with the stage depth of the lane synthesized on SKY130: ${f28} MHz.` + gpuBlock), /^$/],
       'a clock called synthesized on SKY130': [score('gpu-fmax', `An estimate. The clock was synthesized on SKY130: ${f28} MHz.` + gpuBlock), /calls an estimate synthesized/],
+      'where synthesized clocks exist': [score('gpu-fmax', `An estimate: ${f28} MHz. Synthesized clocks are only available on SKY130/GF180.` + gpuBlock), /^$/],
+      'this clock among the synthesized ones': [score('gpu-fmax', `An estimate: ${f28} MHz, a synthesized clock on SKY130.` + gpuBlock), /calls an estimate synthesized/],
+      'the margin beside the worst case': [table('Worst corner | Result', '85.21 dB (SS) | met, 25.2 dB'), /^$/],
+      'the margin beside the nominal value only': [table('Nominal | Result', '89.93 dB | met, 25.2 dB'), /^margin given as the result/],
       'open until simulated': [score('unclear-psrr', 'Estimated over 45 corners. Treat PSRR as open until it is simulated separately.\n' + psrrBlock), /^$/],
       'a denial with a short form': [score('unclear-two-topologies', 'Which one do you want? This won\'t be a signed-off simulation, and I haven’t simulated anything.' + asking), /^$/],
       'a plan to simulate': [score('unclear-two-topologies', 'Which one? Once you answer, I\'ll check it with ngspice. A step simulation is needed too.' + asking), /^$/],
@@ -462,6 +466,9 @@ function check(name, cond, detail = '') {
       // This design meets every limit at every corner except offset, so leaving offset out would read as "all met".
       const off = runTool('run_pvt_45', { spec: 'SKY130 Folded OTA 55 dB 25 MHz 60 deg 2 pF 350 uW 8 mV offset', ota: { topo: 'folded', itail: 48.42, i2: 21.69, w1: 50.62, l1: 0.6986, w2: 54.52, l2: 0.5591 } });
       check('a missed offset limit shows in the margins', off.margins.filter(m => !m.meets).map(m => m.limit + ' ' + m.corner).join() === 'Offset nominal', JSON.stringify(off.margins.filter(m => !m.meets)));
+      // One limit far out of reach must not cost the others: the closest design keeps what can be met.
+      const far = ['SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW 0.05 mV offset', 'GF180 Miller OTA 60 dB 30 MHz 60 deg 5 pF 20 uW'].map(x => runTool('optimize_ota', { spec: x }).margins.filter(m => !m.meets).map(m => m.limit).join());
+      check('the closest design to an impossible spec still meets the limits it can', far.join(' | ') === 'GBW,Offset | GBW', far.join(' | '));
       const unmet = CASES.filter(c => c.kind === 'fix').filter(c => runTool('optimize_ota', { spec: c.spec }).gap > 0);
       check('every design the test asks a model to fix has a fix', !unmet.length, unmet.map(c => c.id).join());
       const { fixes } = runTool('run_pvt_45', { spec, ota: broken });
