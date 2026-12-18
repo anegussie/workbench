@@ -51,7 +51,7 @@ node scripts/llm-eval.cjs --url http://127.0.0.1:1235/v1/chat/completions --with
 node scripts/llm-eval.cjs --claude --per-kind 2 --parallel 3   # the same cases through headless Claude Code with only these tools: uses your Claude plan, sends the questions to Anthropic
 node scripts/local-agent.cjs --prompt "Optimize a SKY130 Miller OTA for 60 dB, 40 MHz, 60 deg, 2 pF, under 400 uW"
 node scripts/pdf-to-ic.cjs --file datasheet.pdf --mode spec
-node scripts/wb-bridge.cjs --port 8765   # Optional loopback bridge: one-click local ngspice, Yosys/OpenSTA and layout sign-off from the browser UI
+node scripts/wb-bridge.cjs --port 8765   # Optional loopback bridge: one-click local ngspice, Yosys/OpenSTA, layout sign-off and the Assistant panel from the browser UI
 ```
 
 ## Local MCP Server (`scripts/ic-mcp.cjs`)

@@ -126,6 +126,42 @@ function check(name, cond, detail = '') {
       JSON.stringify({ type: 'result', subtype: 'success', result: 'Done.', total_cost_usd: 0.01 })]);
     check('a Claude Code session gives its tools, whole results, errors and answer', session.reply === 'Done.' && session.error === null && session.toolCalls.map(t => t.tool + t.ok).join() === 'lookup_elementtrue,evaluate_cpufalse' &&
       session.results[0].mp === 3695 && /isa must/.test(session.results[1].error), JSON.stringify(session).slice(0, 400));
+    {
+    // The Assistant panel's agent: what a call leaves out comes from the open design, and each design found can be previewed.
+    const { fillFromDesign, proposalsOf, runAssistant } = require('./assistant.cjs');
+    const cpuOpen = { kind: 'cpu', args: { node: 'gf180', isa: 'RV32IM', stages: 5, targetMhz: 30 } }, gpuOpen = { kind: 'gpu', args: { node: 'n7', cus: 16, kernel: 'sgemm', mem: 'hbm3', launch: { threads: 256, regs: 32, smem: 0 }, limits: { powerW: 9 } } };
+    const icOpen = { kind: 'ic', args: { node: 'sky130', ota: { topo: 'miller', w1: 20, targetGain: 70 } } }, fill = (t, a, d) => JSON.stringify(fillFromDesign(t, a, d));
+    check('the assistant fills a call from the open design, never from tool defaults', fill('evaluate_cpu', { stages: 1 }, cpuOpen) === '{"args":{"node":"gf180","isa":"RV32IM","targetMhz":30,"stages":1},"filled":["node","isa","targetMhz"]}' &&
+      !/cus/.test(fill('optimize_gpu', {}, gpuOpen)) && /"mem":"hbm3"/.test(fill('optimize_gpu', {}, gpuOpen)) && !/"mem"/.test(fill('optimize_gpu', { anyMemory: true }, gpuOpen)) &&
+      !/launch/.test(fill('evaluate_gpu', { kernel: 'stencil' }, gpuOpen)) && fill('evaluate_gpu', { preset: 'edge' }, gpuOpen) === '{"args":{"preset":"edge"},"filled":[]}' &&
+      !/targetGain/.test(fill('run_pvt_45', { spec: 'SKY130 60 dB' }, icOpen)) && /targetGain/.test(fill('run_pvt_45', {}, icOpen)) && fill('optimize_ota', { spec: 'x' }, icOpen) === '{"args":{"spec":"x"},"filled":[]}' &&
+      fill('evaluate_cpu', { stages: 1 }, gpuOpen) === '{"args":{"stages":1},"filled":[]}' && fill('run_ngspice_pvt_signoff', { spec: 'x', ngspice: '/bin/sh' }, null) === '{"args":{"spec":"x"},"filled":[]}');
+    check('a sizing offered to the page says which process it is for', proposalsOf('optimize_ota', { spec: 'GF180 OTA 65 dB' }, { ota: { topo: 'miller', w1: 1 } })[0].node === 'gf180' && proposalsOf('optimize_ota', { spec: 'OTA 65 dB' }, { ota: { topo: 'miller', w1: 1 } })[0].node === '' && proposalsOf('evaluate_cpu', {}, { error: 'x' }).length === 0);
+    // The whole way round: page request, bridge, agent process, real tool, scripted model.
+    const http = require('http'), listen = s => new Promise(ok => s.listen(0, '127.0.0.1', () => ok(s.address().port)));
+    let asked = null;
+    const model = http.createServer((q, r) => { let b = ''; q.on('data', d => { b += d; }).on('end', () => {
+      r.setHeader('Content-Type', 'application/json');
+      if (q.url === '/v1/models') return r.end('{"data":[{"id":"scripted"}]}');
+      const m = JSON.parse(b).messages; asked = m;
+      if (m.at(-1).content === 'wait') return;
+      r.end(JSON.stringify({ choices: [{ message: m.at(-1).role === 'tool' ? { role: 'assistant', content: 'Done.' } : { role: 'assistant', content: null, tool_calls: [{ id: '1', type: 'function', function: { name: 'evaluate_cpu', arguments: '{"stages":1}' } }] } }] }));
+    }); });
+    const bridge = require('./wb-bridge.cjs').createBridgeServer({}), url = `http://127.0.0.1:${await listen(model)}/v1/chat/completions`, at = `http://127.0.0.1:${await listen(bridge)}`;
+    const post = (p, body, headers = {}, signal) => fetch(at + p, { method: 'POST', body: JSON.stringify(body), headers, signal });
+    const events = (await (await post('/assistant', { prompt: 'Why?', url, design: cpuOpen }, { Origin: 'null' })).text()).trim().split('\n').map(l => JSON.parse(l));
+    check('the bridge streams each step, the design and the answer', events.map(e => e.type).join() === 'call,result,done' && events[0].args.node === 'gf180' && events[1].proposals[0].fields.stages === 1 && events[1].proposals[0].fields.isa === 'RV32IM' &&
+      events[1].evidence.length > 20 && events[2].reply.startsWith('Done.') && /open, the RISC-V core/.test(asked[0].content) && /filledFromOpenDesign/.test(asked.at(-1).content), JSON.stringify(events).slice(0, 500));
+    const away = await post('/assistant', { prompt: 'x', url }, { Origin: 'https://example.com' }), remote = await post('/assistant', { prompt: 'x', url: 'https://example.com/v1/chat/completions' });
+    check('the assistant refuses other sites and model servers that are not on this computer', away.status === 403 && remote.status === 400);
+    const ctl = new AbortController(), held = post('/assistant', { prompt: 'wait', url }, {}, ctl.signal), first = await held;
+    const second = await post('/assistant', { prompt: 'x', url }); ctl.abort();
+    let again; for (let i = 0; i < 50 && (!again || again.status === 409); i++) { await new Promise(ok => setTimeout(ok, 100)); again = await post('/assistant', { prompt: 'Why?', url }); if (again.status !== 409) await again.text(); }
+    check('one question at a time, and Stop frees the assistant', first.status === 200 && second.status === 409 && again.status === 200);
+    const gone = http.createServer(), gonePort = await listen(gone); await new Promise(ok => gone.close(ok));
+    check('a missing model server is named', /No model server/.test((await (await post('/assistant-model', { url: `http://127.0.0.1:${gonePort}/v1/chat/completions` })).json()).error || '') && (await (await post('/assistant-model', { url })).json()).model === 'scripted');
+    model.closeAllConnections(); model.close(); bridge.closeAllConnections(); bridge.close();
+    }
     const why = runTool('explain_design', { spec: 'SKY130 Miller OTA 75 dB 25 MHz 60 deg 2 pF 500 uW', ota: get('fix-gain').ota });
     check('explain_design names the weak stage and finds a checked fix', why.evidence.source === 'estimate' && why.limits.length === 1 && why.limits[0].limit === 'Gain' &&
       /21\.5 dB \(gm5·ro5, λ 0\.667\/V at L2 0\.15 µm\)/.test(why.limits[0].cause) && why.fixPath.length >= 1 && why.afterFixPath.stillMissed.length === 0, JSON.stringify(why.limits));

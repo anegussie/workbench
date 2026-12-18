@@ -409,6 +409,7 @@ and successful quick checks are saved in local browser storage when available.
 | `test-table.cjs` | Regression suite (Playwright + Chrome). |
 | `test_gen_data.py` | Offline tests for the data pipeline: redirect stubs, thermal rules. |
 | `check.sh` | Build + test in one command, or one part of it (`ai`, `models`, `browser 2/4`). |
+| `scripts/assistant.cjs` | The agent behind the app's Assistant panel. |
 | `scripts/ci-run.cjs` | Runs a command in CI and puts its failed checks on the run page. |
 | `scripts/probe-calc.cjs` | Headless smoke probe for the calculators. |
 | `archive/` | One-off audit/QA scripts and artifacts from earlier sessions. |

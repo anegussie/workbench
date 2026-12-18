@@ -2338,6 +2338,54 @@ suite('Local tools indicator and the buttons that need them', async () => {
   } finally { await browser.close(); }
 });
 
+suite('Assistant panel: steps, preview, apply and undo', async () => {
+  const { browser, page, errs } = await launch(TARGET);
+  page.setDefaultTimeout(20000);
+  const asked = [];
+  let lines = [];
+  await page.route('http://127.0.0.1:8765/**', route => {
+    if (!/\/assistant/.test(route.request().url())) return route.abort('connectionrefused');
+    asked.push(route.request().postDataJSON());
+    return lines ? route.fulfill({ contentType: 'application/x-ndjson', body: lines.map(l => JSON.stringify(l)).join('\n') + '\n' }) : route.abort('connectionrefused');
+  });
+  const ask = async q => { await page.fill('#asInput', q); await page.keyboard.press('Enter'); await page.waitForFunction(() => !asst.busy); };
+  try {
+    await page.evaluate(() => { cpuPreset('bal'); cpuGo('dashboard'); });
+    await page.click('#assistantBtn');
+    check('opening the panel contacts nothing and puts the cursor in the question', asked.length === 0 && await page.evaluate(() => document.activeElement.id === 'asInput' && /open CPU core/.test(document.querySelector('.as-context').innerText)));
+    check('on a desktop the page makes room for the panel', await page.evaluate(() => document.querySelector('#cpu-view').getBoundingClientRect().right <= ui('assistant').getBoundingClientRect().left && document.documentElement.scrollWidth <= innerWidth));
+    check('beside the panel the settings bar wraps instead of cutting off its values', await page.evaluate(() => [...document.querySelectorAll('#cpu-view .cpu-config:not(.cpu-more) select')].every(s => s.id === 'cpuCfgProg' || s.getBoundingClientRect().width >= 70) && ui('cpuStages').getBoundingClientRect().width > 90));
+    const fields = await page.evaluate(() => ({ ...asstDesign().args, stages: 1, forwarding: false }));
+    lines = [{ type: 'call', tool: 'evaluate_cpu', args: {} }, { type: 'result', tool: 'evaluate_cpu', ok: true, evidence: 'Estimate only.', proposals: [{ kind: 'cpu', label: 'Core', fields }] },
+      { type: 'done', model: 'm', reply: '**Bold** <img src=x onerror=alert(1)>\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n```json\n{"x":1}\n```' }];
+    await ask('Why?');
+    check('a step shows what its numbers rest on, and the answer is formatted but never run as HTML', await page.evaluate(() => {
+      const a = document.querySelector('.as-a');
+      return /evaluate cpu Estimate only\./.test(document.querySelector('.as-steps').innerText) && a.querySelector('b').innerText === 'Bold' && !a.querySelector('img') && a.querySelectorAll('td').length === 2 && !/json|"x"/.test(a.innerText) || a.innerHTML;
+    }));
+    check('the open design goes with the question', asked[0].design.kind === 'cpu' && asked[0].design.args.stages === 5 && asked[0].prompt === 'Why?');
+    await page.click('[data-as-preview]');
+    check('the preview lists only what changes, and changes nothing', await page.evaluate(() => /Pipeline stages\s+5\s+1/.test(document.querySelector('.as-card').innerText) && !/Process/.test(document.querySelector('.as-card').innerText) && cpuState.stages === 5 || document.querySelector('.as-card').innerText));
+    await page.click('[data-as-apply]');
+    const applied = await page.evaluate(() => cpuState.stages === 1 && ui('cpuStages').value === '1');
+    await page.click('[data-as-undo]');
+    check('apply changes the open core and undo restores it', applied && await page.evaluate(() => cpuState.stages === 5 && cpuState.forwarding && ui('cpuStages').value === '5'));
+    await page.click('[data-as-preview]'); await page.click('[data-as-apply]'); await page.evaluate(() => { cpuState.stages = 7; asstPaint(); });
+    check('undo is withdrawn once the design has been edited', await page.locator('[data-as-undo]').count() === 0);
+    await page.evaluate(() => { cpuPreset('bal'); icState.node = 'gf180'; switchTab('ic'); asst.log = []; });
+    lines = [{ type: 'result', tool: 'optimize_ota', ok: true, evidence: 'e', proposals: [{ kind: 'ic', label: 'Sizes', node: 'sky130', load: 2, fields: { topo: 'miller', w1: 33 } }] }, { type: 'done', model: 'm', reply: 'ok' }];
+    await ask('Size it'); await page.click('[data-as-preview]');
+    check('sizes for another process cannot be applied', await page.locator('[data-as-apply]').count() === 0 && /Sized for SKY130.*GF180/.test(await page.locator('.as-card').innerText()));
+    lines = null; await ask('Again');
+    check('a missing bridge says how to start it, and the earlier answer was sent as history', /node scripts\/wb-bridge\.cjs/.test(await page.locator('article').last().innerText()) && asked.at(-1).history.length === 2);
+    await page.setViewportSize({ width: 390, height: 844 });
+    check('on a phone the panel fills the width without side scrolling', await page.evaluate(() => ui('assistant').getBoundingClientRect().width === 390 && document.documentElement.scrollWidth === 390 && document.querySelector('.as-log').scrollWidth <= document.querySelector('.as-log').clientWidth));
+    await page.focus('#asInput'); await page.keyboard.press('Escape');
+    check('Escape closes the panel', await page.locator('#assistant').isHidden());
+    check('the assistant ran without exceptions', !errs.length, errs.join('; '));
+  } finally { await browser.close(); }
+});
+
 suite('CPU limits and review', async () => {
   const { browser, page, errs } = await launch(TARGET);
   page.setDefaultTimeout(5000);

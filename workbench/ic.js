@@ -451,15 +451,10 @@ function icMarginPanel(box,s,rep){
         (j===0?'<b>'+esc(x)+'</b>':j===4?schMargin({margin:base[i].margin,unit:base[i].unit}):esc(x))+'</td>').join('')+
       '<td>'+schBadge(statuses[i])+'</td><td class="u-mut">'+esc(statuses[i].hint)+' →</td></tr>').join('')+'</tbody></table></div>'+(icPinned?'<p>Pinned revision '+esc(icPinned.meta.rev)+' uses its saved operating conditions.</p>':'')+'</details>'+
     (canUndo?'<button id="icUndoCandidate">Undo applied candidate</button>':'')+fixHtml+
-    '<details style="margin-top:10px"><summary>AI Spec-to-Design &amp; Optional Local LLM Copilot</summary>'+
+    '<details style="margin-top:10px"><summary>Design from a written spec or ask the assistant</summary>'+
     '<div style="margin-top:8px"><label>Natural-language design specification (runs offline)<input id="icNlSpec" aria-label="Natural-language design specification" type="text" placeholder="e.g. SKY130 Miller OTA 65 dB 40 MHz 60 deg 3 pF 350 uW -40 to 125 C" style="width:100%"></label>'+
     '<div class="ic-actions" style="margin-top:6px"><button id="icNlApply">Parse &amp; optimize</button><span id="icNlStatus" role="status"></span></div>'+
-    '<div class="ic-fields" style="margin-top:8px"><label>Local LLM endpoint (opt-in)<input id="icLlmUrl" aria-label="Local LLM endpoint" type="url" value="http://127.0.0.1:1235/v1/chat/completions" placeholder="http://127.0.0.1:1235/v1/chat/completions"></label>'+
-    '<label>Model<input id="icLlmModel" aria-label="Local LLM model" type="text" value="qwen4-35b-a3b-gsq-iq2-s-splash"></label>'+
-    '<label>Reasoning<select id="icLlmEff" aria-label="Reasoning effort"><option value="low">low</option><option value="high">high</option><option value="xhigh">xhigh</option></select></label>'+
-    '<label>API key (optional, memory only)<input id="icLlmKey" aria-label="Local LLM API key" type="password" placeholder="optional"></label></div>'+
-    '<div class="ic-actions" style="margin-top:6px"><button id="icLlmDetect">Detect local AI</button><input id="icLlmQ" aria-label="Question for local LLM" type="text" placeholder="Ask about PVT failures, compensation, or SPICE triage..." style="flex:1;min-width:220px"><button id="icLlmAsk">Ask local LLM</button></div>'+
-    '<pre id="icLlmReply" style="white-space:pre-wrap;max-height:220px;overflow:auto;margin-top:6px">Offline until you click Ask local LLM.</pre><div id="icLlmProp"></div></div></details>'+
+    '<div class="ic-actions" style="margin-top:8px"><button type="button" id="icAskAssistant">Ask the assistant about this OTA</button></div></div></details>'+
     '<p>Positive margins meet target. OTA uses '+(s.deviceModel==='lut'?'imported gm/ID surrogate':s.deviceModel==='ekv'?'EKV':'square-law')+' estimates'+(s.ota.parasitics?' with layout parasitics':'')+'. Verify with foundry models before layout.</p></section>');
   ui('icReview').onclick=()=>icGoto('results');
   ui('icCopyBrief').onclick=()=>{navigator.clipboard?.writeText(icAiBrief(s));ui('icCopyBrief').textContent='Copied';setTimeout(()=>{if(ui('icCopyBrief'))ui('icCopyBrief').textContent='Copy AI brief';},1200);};
@@ -489,42 +484,7 @@ function icMarginPanel(box,s,rep){
       ui('icNlStatus').innerHTML=(unread.length?'<strong>Not understood, so not checked: '+esc(unread.join(' · '))+'.</strong> ':'')+'Applied: '+esc(applied.join(' · '));
     }catch(err){ui('icNlStatus').textContent=err.message;}
   };
-  const showProposal=reply=>{
-    const m=reply.match(/```json\s*([\s\S]*?)```/i);
-    if(!m||!ui('icLlmProp')) return;
-    try{
-      const raw=JSON.parse(m[1]), cand=icValidate({...structuredClone(s),ota:{...s.ota,...(raw.ota||raw)}});
-      ui('icLlmProp').innerHTML='<h4>Validated AI Proposal (45-corner preview)</h4>'+
-        icTable(['Spec','Target','Nominal','Worst','Margin','Limiting case'],icMarginRows(cand,icCheckAll(cand)).map(r=>r.slice(0,6)))+
-        '<button id="icLlmApply">Pin current &amp; apply AI proposal</button>';
-      ui('icLlmApply').onclick=()=>{icPinned=structuredClone(s);s.ota=cand.ota;icSaveStorage();renderIcDashboard(box,s);};
-    }catch{ui('icLlmProp').textContent='JSON block in reply did not pass IC validation and was blocked.';}
-  };
-  ui('icLlmDetect').onclick=async()=>{
-    ui('icLlmReply').textContent='Probing local AI servers (127.0.0.1:1235, 11434)...';
-    for(const [probe,chat] of [['http://127.0.0.1:1235/v1/models','http://127.0.0.1:1235/v1/chat/completions'],['http://127.0.0.1:11434/api/tags','http://127.0.0.1:11434/api/chat']]){
-      try{
-        const r=await fetch(probe); if(!r.ok) continue;
-        const d=await r.json(), id=d.data?.[0]?.id||d.models?.[0]?.name;
-        if(id){ ui('icLlmUrl').value=chat; ui('icLlmModel').value=id; ui('icLlmReply').textContent='Detected '+id+' at '+chat; return; }
-      }catch{}
-    }
-    ui('icLlmReply').textContent='No local AI server detected on ports 1235 or 11434.';
-  };
-  ui('icLlmAsk').onclick=async()=>{
-    const q=ui('icLlmQ').value.trim(), url=ui('icLlmUrl').value.trim(), model=ui('icLlmModel').value.trim(), key=ui('icLlmKey').value.trim(), eff=ui('icLlmEff')?.value||'low';
-    if(!q||!url){ui('icLlmReply').textContent='Enter a question and local LLM endpoint.';return;}
-    ui('icLlmReply').textContent='Querying '+url+' ...'; ui('icLlmProp').innerHTML='';
-    try{
-      const isOllama=/\/api\/chat/i.test(url), headers={'Content-Type':'application/json',...(key?{Authorization:'Bearer '+key}:{})};
-      const msgs=[{role:'system',content:'You are an IC design assistant. Use only the provided verified numbers. If proposing OTA sizing changes, include a ```json {"ota":{...}} ``` block.\n'+icAiBrief(s)},{role:'user',content:q}];
-      const res=await fetch(url,{method:'POST',headers,body:JSON.stringify(isOllama?{model,messages:msgs,stream:false}:{model,messages:msgs,reasoning_effort:eff})});
-      if(!res.ok) throw Error('HTTP '+res.status);
-      const data=await res.json();
-      const txt=data.message?.content||data.choices?.[0]?.message?.content||JSON.stringify(data,null,2);
-      ui('icLlmReply').textContent=txt; showProposal(txt);
-    }catch(err){ui('icLlmReply').textContent='Local LLM unavailable ('+err.message+'). Use Copy AI brief for external assistants.';}
-  };
+  ui('icAskAssistant').onclick=()=>asstOpen(true);
 }
 function icTrialInputs(s){
   const c=s.corners;

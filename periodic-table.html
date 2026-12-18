@@ -65,6 +65,51 @@ body{--bar:60px;--rail:182px;color-scheme:dark}
 #localTools .lt-note code{font-size:11.5px}
 #localTools .lt-actions{display:flex;justify-content:flex-end}
 body.lt-offline [data-needs],body.lt-no-ngspice [data-needs~="ngspice"],body.lt-no-iverilog [data-needs~="iverilog"],body.lt-no-verilator [data-needs~="verilator"],body.lt-no-yosys [data-needs~="yosys"],body.lt-no-sta [data-needs~="sta"],body.lt-no-cells [data-needs~="cells"],body.lt-no-layout [data-needs~="layout"]{opacity:.55;cursor:help}
+#assistant{position:fixed;top:var(--bar);right:0;bottom:0;z-index:55;width:min(440px,100vw);box-sizing:border-box;display:flex;flex-direction:column;gap:10px;padding:14px 16px;background:var(--bg2);border-left:1px solid var(--border);box-shadow:-12px 0 32px #0006;font-size:13px}
+#assistant[hidden]{display:none}
+#assistant header{display:flex;align-items:center;gap:8px}
+#assistant h2{flex:1;margin:0;font-size:16px}
+#assistant p{margin:0}
+#assistant .as-context,#assistant .as-wait,#asModel{color:var(--muted);font-size:12px}
+#asModel:empty{display:none}
+#assistant .as-log{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:18px;overflow-wrap:anywhere}
+#assistant .as-log>*{flex:none}
+#assistant .as-asks{display:grid;gap:8px}
+#assistant .as-asks button{text-align:left;white-space:normal;padding:9px 11px;line-height:1.4}
+#assistant article{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+#assistant .as-q{justify-self:end;max-width:88%;padding:8px 11px;border-radius:10px;background:var(--bg3);white-space:pre-wrap}
+#assistant .as-steps{margin:0;padding:0;list-style:none;display:grid;gap:6px;font-size:12px;color:var(--muted)}
+#assistant .as-steps li{padding-left:10px;border-left:2px solid var(--border)}
+#assistant .as-steps li[data-ok=true]{border-color:#22c55e}
+#assistant .as-steps li[data-ok=false]{border-color:#f59e0b}
+#assistant .as-steps b{color:var(--text);font-weight:600}
+#assistant .as-a{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;line-height:1.5}
+#assistant .as-a h5{margin:4px 0 0;font-size:13px}
+#assistant .as-item{padding-left:14px;position:relative}
+#assistant .as-item::before{content:"•";position:absolute;left:2px;color:var(--muted)}
+#assistant pre{margin:0;padding:8px;overflow-x:auto;background:var(--bg);border-radius:6px;font-size:12px}
+#assistant table{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums;overflow-wrap:normal}
+#assistant :is(th,td){padding:5px 8px 5px 0;border-top:1px solid var(--border);text-align:left;vertical-align:top}
+#assistant th{color:var(--muted);font-weight:600;border-top:0}
+#assistant .as-card{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:10px 12px;background:var(--bg);border:1px solid var(--border);border-radius:8px}
+#assistant .as-card>button{justify-self:start}
+#assistant .as-card-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#assistant .as-card-head button{flex:none}
+#assistant .as-warn{color:#f59e0b}
+#assistant .as-ok{color:#4ade80}
+#assistant .as-actions{display:flex;justify-content:flex-end}
+#assistant .as-main{background:#123532;border-color:var(--cyan);color:var(--text)}
+#assistant form{display:flex;gap:8px;align-items:stretch}
+#assistant textarea{flex:1;min-width:0;resize:none;padding:8px 10px;font:inherit;background:var(--bg);color:var(--text);border:1px solid #3b4756;border-radius:6px}
+#assistant .as-set>summary{border:0;background:none;padding:0;color:var(--muted);cursor:pointer;font-size:12px}
+#assistant .as-set[open]>*+*{margin-top:8px}
+#assistant .as-set label{display:grid;gap:4px;font-size:12px;color:var(--muted)}
+#assistant .as-set input{width:100%;box-sizing:border-box}
+#assistant .as-row{display:grid;grid-template-columns:110px minmax(0,1fr);gap:8px}
+#assistant .as-set>summary::before{content:"▸ "}
+#assistant .as-set[open]>summary::before{content:"▾ "}
+@media(min-width:1200px){body.as-open{padding-right:440px}body.as-open .header{margin-right:-440px}}
+@media print{#assistant{display:none}}
 @media(max-width:900px){#localTools [data-lt-label]{display:none}#localTools>summary{padding:6px}}
 .flyout #shortcutsMenu button{justify-content:flex-start;gap:9px}
 .header :is(#navToggle,#pinPage,#shortcutsMenu button,details>summary):hover{background:var(--bg3);color:var(--text)}
@@ -480,7 +525,7 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 :is(#cpu-view,#gpu-view) .cpu-config :is(select,input:not([type=checkbox]),.cpu-cache-link){width:auto;min-width:0;margin-top:0;padding:0 8px;height:36px;box-sizing:border-box}
 :is(#cpu-view,#gpu-view) .cpu-config #cpuMhz{width:90px}
 /* One row on a desktop in any font: where text is wider, as with the default fonts of Linux, the lists give way. */
-@media (min-width:1400px){:is(#cpu-view,#gpu-view) .cpu-config:not(.cpu-more){flex-wrap:nowrap}:is(#cpu-view,#gpu-view) .cpu-config:not(.cpu-more)>*{flex-shrink:0}:is(#cpu-view,#gpu-view) .cpu-config:not(.cpu-more)>label:has(select){flex-shrink:1;min-width:0;grid-template-columns:minmax(0,1fr)}:is(#cpu-view,#gpu-view) .cpu-config:not(.cpu-more)>label>select{max-width:100%}}
+@media (min-width:1400px){body:not(.as-open) :is(#cpu-view,#gpu-view) .cpu-config:not(.cpu-more){flex-wrap:nowrap}:is(#cpu-view,#gpu-view) .cpu-config:not(.cpu-more)>*{flex-shrink:0}body:not(.as-open) :is(#cpu-view,#gpu-view) .cpu-config:not(.cpu-more)>label:has(select){flex-shrink:1;min-width:0;grid-template-columns:minmax(0,1fr)}:is(#cpu-view,#gpu-view) .cpu-config:not(.cpu-more)>label>select{max-width:100%}}
 :is(#cpu-view,#gpu-view) .cpu-config .cpu-check{display:flex;align-items:center;gap:6px;height:36px;color:var(--text);font-size:13px}
 :is(#cpu-view,#gpu-view) .cpu-config #cpuCfgProg{max-width:170px}
 :is(#cpu-view,#gpu-view) .cpu-config:has(+.cpu-more:not([hidden])){margin-bottom:0;border-bottom-left-radius:0;border-bottom-right-radius:0}
@@ -1861,6 +1906,7 @@ body[data-theme=light] .flag{color:var(--text)}
   </div>
   <details id="localTools" hidden><summary aria-haspopup="dialog"><i class="lt-dot" aria-hidden="true"></i><span data-lt-label>Local tools</span></summary><div class="flyout lt-panel" role="dialog" aria-label="Local tools"></div></details>
   <div id="shortcutsMenu">
+    <button id="assistantBtn" type="button" title="Ask a model on this computer about the open design" aria-expanded="false" aria-controls="assistant">Assistant</button>
     <button id="openProblems" type="button" title="Shared problems panel across all disciplines">Problems</button>
     <button id="cmdJumpBtn" type="button" title="Quick jump (⌘⇧K)" aria-label="Quick Jump Command Palette"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3Z"/></svg><span>Quick jump</span></button>
     <button id="keysBtn" type="button" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.4 9a2.65 2.65 0 1 1 4.1 2.2Q12 12 12 13.5M12 17h.01"/></svg><span>Keyboard shortcuts</span></button>
@@ -2043,6 +2089,7 @@ body[data-theme=light] .flag{color:var(--text)}
   <div class="section-head"><h3>Comparison</h3><button id="dockCompare" aria-pressed="false">Dock</button><button id="closeCompare">Close</button></div>
   <div id="cc"></div>
 </section>
+<aside id="assistant" role="dialog" aria-label="Assistant" hidden></aside>
 <div id="wbStatus" class="wb-statusbar" role="status" aria-label="Workbench status bar"></div>
 <footer class="wb-legal">Copyright (c) 2026 12995573 Canada Inc. All Rights Reserved.</footer>
 </main>
@@ -2080,6 +2127,7 @@ body[data-theme=light] .flag{color:var(--text)}
 <script src="workbench/gpusearch.js"></script>
 <script src="workbench/gpurtl.js"></script>
 <script src="workbench/gpuview.js"></script>
+<script src="workbench/assistant.js"></script>
 <script src="workbench/projects.js"></script>
 <script src="workbench/analysis.js"></script>
 <script src="workbench/rtl.js"></script>
@@ -21644,6 +21692,7 @@ function switchTab(tab){
   // units on every field, so the controls would change nothing there.
   document.querySelectorAll('.header .cg').forEach(group => group.hidden = !['table','trends','chem','phys','data','mats','eng','shop','tools'].includes(tab));
   if(typeof WbBridge!=='undefined') WbBridge.visible(tab);
+  if(typeof asstPaint==='function') asstPaint();
   document.querySelector('.table-layout').hidden = tab !== 'table';
   ui('cp').hidden = tab !== 'table';
   ui('filterMenu').open = false;
@@ -22192,6 +22241,7 @@ function bindWorkspace(){
   ui('openProblems').onclick=()=>WorkbenchHub.openProblems();
   if(typeof WorkbenchHub!=='undefined') setTimeout(()=>WorkbenchHub.refreshProblemCount(),2500);
   if(typeof WbBridge!=='undefined'){ WbBridge.init(); WbBridge.visible(state.tab); }
+  if(typeof asstInit==='function') asstInit();
   if(typeof WorkbenchHub!=='undefined'){
     WorkbenchHub.refreshStatusBar(true); setInterval(()=>WorkbenchHub.refreshStatusBar(),15000);
     // An edit can start a design or change its problems: count again once it has been applied (about 2 ms).

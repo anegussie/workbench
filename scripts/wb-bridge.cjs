@@ -9,7 +9,7 @@ const http = require('http');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFileSync, spawnSync } = require('child_process');
+const { execFileSync, spawn, spawnSync } = require('child_process');
 const { runPvtSignoffAgent } = require('./ic-signoff-agent.cjs');
 const { codesignSystem } = require('./sys-agent.cjs');
 const { runFlow, runDse, runFormal, runFormalAsync, parseFsm, pdnProposal, discoverLibraries, findCellLibrary } = require('./eda-flow.cjs');
@@ -232,7 +232,7 @@ function createBridgeServer(opts = {}) {
       fs.rmSync(dir, {recursive: true, force: true});
     }
   }
-  const jobs = new Map(); let jobSeq = 0;
+  const jobs = new Map(); let jobSeq = 0, assistantBusy = false;
   let lastPowerBasis = null;
   const server = http.createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -468,6 +468,33 @@ function createBridgeServer(opts = {}) {
       }
       // The generated CPU core on the foundry cells at its target clock, as the synthesize_cpu tool runs it. One at a
       // time: an RV32IM core with a one-cycle multiplier takes up to 20 minutes and the bridge keeps serving meanwhile.
+      // The Assistant panel. It drives the user's own model, so unlike the calculators it answers only this computer's
+      // pages (a file has the origin "null") and talks only to a model server on this computer.
+      if (req.method === 'POST' && (req.url === '/assistant' || req.url === '/assistant-model')) {
+        const from = req.headers.origin;
+        if (from && from !== 'null' && !/^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(from)) return send(403, { error: 'The assistant answers only pages opened on this computer.' });
+        const body = await readJson(req);
+        let host = '';
+        try { const u = new URL(body.url); if (/^https?:$/.test(u.protocol)) host = u.hostname; } catch {}
+        if (!['localhost', '127.0.0.1', '[::1]'].includes(host)) return send(400, { error: 'Use a model server on this computer, such as http://127.0.0.1:1235/v1/chat/completions.' });
+        if (req.url === '/assistant-model') {
+          try { return send(200, { model: await require('./local-agent.cjs').detectModel(body.url) }); }
+          catch (e) { return send(200, { error: e.cause?.code === 'ECONNREFUSED' ? 'No model server is running at that address.' : e.message }); }
+        }
+        if (typeof body.prompt !== 'string' || !body.prompt.trim()) return send(400, { error: 'Ask a question first.' });
+        if (assistantBusy) return send(409, { error: 'The assistant is still answering another question.' });
+        assistantBusy = true;
+        res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store' });
+        res.flushHeaders();   // the page learns at once that the question was accepted
+        const child = spawn(process.execPath, [path.join(__dirname, 'assistant.cjs')], { stdio: ['pipe', 'pipe', 'ignore'] });
+        const stop = () => child.kill();
+        res.on('close', stop);
+        child.stdin.on('error', () => {});
+        child.stdout.pipe(res);
+        child.on('error', () => { assistantBusy = false; res.end(); });
+        child.on('close', () => { assistantBusy = false; res.off('close', stop); });
+        return child.stdin.end(JSON.stringify(body));
+      }
       if (req.method === 'POST' && req.url === '/cpu-synth') {
         const body = await readJson(req);
         if (!body.state || typeof body.state !== 'object') return send(400, { error: 'Missing CPU design state' });

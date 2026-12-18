@@ -24,7 +24,8 @@ async function runLocalAgent(opts = {}) {
   const maxTurns = Math.max(1, Math.min(8, +(opts.maxTurns || 5)));
   const tools = TOOLS.map(({ name, description, parameters }) => ({ type: 'function', function: { name, description, parameters } }));
   const messages = [
-    { role: 'system', content: SYSTEM_PROMPT },
+    { role: 'system', content: SYSTEM_PROMPT + (opts.context ? '\n\n' + opts.context : '') },
+    ...(opts.history || []),
     { role: 'user', content: opts.prompt || 'Optimize a SKY130 Miller OTA for 60 dB, 40 MHz, 60 deg, 2 pF, under 400 uW.' }
   ];
   const toolCallsLog = [], notChecked = new Set(), assumed = new Set(), refused = new Set();
@@ -51,7 +52,15 @@ async function runLocalAgent(opts = {}) {
         if (fnName === 'optimize_ota' && !broken && args && typeof args === 'object' && typeof args.spec === 'string' && opts.prompt &&
           /folded/i.test(opts.prompt) && !/miller|two[- ]?stage|telescop/i.test(opts.prompt) && !/folded/i.test(args.spec)) args.spec = 'Folded ' + args.spec.replace(/\b(?:miller|two[- ]?stage|telescop\w*)\b/gi, '');
         let out;
-        try { if (broken) throw new Error(broken); out = runTool(fnName, args); } catch (e) { out = { error: e.message }; for (const item of e.unread || []) refused.add(item); }
+        try {
+          if (broken) throw new Error(broken);
+          // A caller may complete the arguments, from a design the user has open for example; the model is told which.
+          const ready = opts.prepare ? opts.prepare(fnName, args) : { args, filled: [] };
+          args = ready.args;
+          opts.onCall?.(fnName, args);
+          out = runTool(fnName, args);
+          if (ready.filled.length) out = { filledFromOpenDesign: ready.filled, ...out };
+        } catch (e) { out = { error: e.message }; for (const item of e.unread || []) refused.add(item); }
         opts.onResult?.(fnName, args, out);
         if (fnName === 'optimize_ota' && out?.ota && out.gap <= lastOptGap) { lastOptOta = out.ota; lastOptGap = out.gap; }
         for (const item of out?.notChecked || []) notChecked.add(item);
