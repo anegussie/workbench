@@ -66,7 +66,7 @@ const core = {
 const TOOLS = [
   ['evaluate_ota', 'Estimate OTA gain, bandwidth, phase margin, slew rate, power, offset, noise, output swing, input common-mode range, PSRR and CMRR at the nominal corner.',
     obj({ ...design, ota }), a => runCommand('evaluate', a)],
-  ['run_pvt_45', `Estimate ${SPECS} over 45 PVT corners (5 processes x 3 supplies x 3 temperatures). Returns worst-case margins and suggested fixes.`,
+  ['run_pvt_45', `Estimate ${SPECS} over 45 PVT corners (5 processes x 3 supplies x 3 temperatures). Returns worst-case margins, with offset and noise at the nominal corner, and suggested fixes.`,
     obj({ ...design, ota }), a => runCommand('pvt', a)],
   ['optimize_ota', `Size an OTA so the estimates meet ${SPECS} over 45 PVT corners, plus nominal offset and noise. Returns sizes, margins and a power against bandwidth front. gap is 0 only when every limit is met.`,
     obj({ ...design, ota }), a => runCommand('optimize', a)],

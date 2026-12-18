@@ -35,7 +35,7 @@ function check(name, cond, detail = '') {
   check('ic-cli evaluates SKY130 Miller OTA', ev.node === 'sky130' && ev.metrics.gainDb > 50 && ev.metrics.gbwMhz > 10);
 
   const pvt = runCommand('pvt', { spec: 'SKY130 Miller OTA 65 dB 40 MHz 60 deg 3 pF 350 uW' });
-  check('ic-cli runs 45-corner PVT and Sensitivity Fix Advisor', pvt.margins.length === 9 && pvt.margins.every(m => m.limit && m.target && m.worst && m.margin && m.corner && typeof m.meets === 'boolean') && pvt.fixes.length >= 1);
+  check('ic-cli runs 45-corner PVT and Sensitivity Fix Advisor', pvt.margins.length === 11 && pvt.margins.every(m => m.limit && m.target && m.worst && m.margin && m.corner && typeof m.meets === 'boolean') && pvt.fixes.length >= 1);
 
   const opt = runCommand('optimize', { node: 'GF180', spec: 'GF180 Folded OTA 60 dB 35 MHz 60 deg 2 pF 900 uW 10 mV offset'});
   check('ic-opt optimizes 8 continuous variables across 45 corners (with node normalization)', opt.gap === 0 && opt.pareto.length >= 2);
@@ -59,7 +59,7 @@ function check(name, cond, detail = '') {
 
   const ds = generateDataset(4);
   check('ic-dataset generates valid grounded JSONL records',
-    ds.length === 4 && ds.every(r => r.instruction && r.output?.ota && r.output?.margins?.length === 9));
+    ds.length === 4 && ds.every(r => r.instruction && r.output?.ota && r.output?.margins?.length === 11));
 
   // 3. Unified log diagnostics
   const dNg = diagnoseHardwareLog({ kind: 'ngspice', text: 'doAnalyses: TRAN: Timestep too small; check node n_flt' });
@@ -433,6 +433,39 @@ function check(name, cond, detail = '') {
       const more = await runLocalAgent({ url: `http://127.0.0.1:${model.address().port}/v1/chat/completions`, model: 'fake', prompt: spec, maxTurns: 4 }), names = i => seen[i].tools.map(t => t.function.name);
       check('a model can fetch another group of tools, and one it names without fetching still runs', !names(0).includes('evaluate_cpu') && names(0).includes('more_tools') && names(1).includes('evaluate_cpu') &&
         /group must be one of/.test(seen[2].messages.at(-1).content) && more.toolCalls.map(c => c.tool + c.ok).join() === 'evaluate_cputrue,evaluate_gputrue' && names(4).includes('evaluate_gpu') && /All limits met/.test(more.modelReply), JSON.stringify([more.toolCalls, more.toolGroups, seen.map(x => x.tools.length)]));
+      // A server with a small context refuses a long conversation; the agent shortens the older results and goes on.
+      const broken = { topo: 'miller', w1: 104, l1: 0.635, w2: 150, l2: 0.501, itail: 82.3, i2: 80.8, cc: 0.35, rz: 0.2 }, sizes = [];
+      const small = require('http').createServer((req, res) => {
+        let body = ''; req.on('data', d => body += d).on('end', () => {
+          const said = JSON.parse(body).messages, chars = JSON.stringify(said).length, n = said.filter(m => m.role === 'tool').length; sizes.push(chars);
+          if (chars > 12000) { res.statusCode = 400; return res.end(JSON.stringify({ error: { message: 'prompt exceeds the context window', code: 'context_length_exceeded' } })); }
+          res.end(JSON.stringify({ choices: [{ message: n < 4 ? { role: 'assistant', tool_calls: [{ id: 'c' + n, type: 'function', function: call('run_pvt_45', { spec, ota: broken }) }] } : { role: 'assistant', content: 'Finished.' } }] }));
+        });
+      });
+      await new Promise(r => small.listen(0, '127.0.0.1', r));
+      try {
+        const long = await runLocalAgent({ url: `http://127.0.0.1:${small.address().port}/v1/chat/completions`, model: 'fake', prompt: spec });
+        check('a conversation too long for the model is shortened instead of failing', long.toolCalls.length === 4 && /^Finished\./.test(long.modelReply) && sizes.some(n => n > 12000), JSON.stringify(sizes));
+      } finally { small.close(); }
+      // A model that would call tools forever is asked for its answer once its turns are used.
+      const asks = [], busy = require('http').createServer((req, res) => {
+        let body = ''; req.on('data', d => body += d).on('end', () => {
+          const q = JSON.parse(body); asks.push(q);
+          res.end(JSON.stringify({ choices: [{ message: q.tool_choice === 'none' ? { role: 'assistant', content: 'My answer.' } : { role: 'assistant', tool_calls: [{ id: 'b' + asks.length, type: 'function', function: call('lookup_element', { symbol: 'Cu' }) }] } }] }));
+        });
+      });
+      await new Promise(r => busy.listen(0, '127.0.0.1', r));
+      try {
+        const end = await runLocalAgent({ url: `http://127.0.0.1:${busy.address().port}/v1/chat/completions`, model: 'fake', prompt: 'What is the resistivity of copper?', maxTurns: 2 });
+        check('a model that keeps calling tools is still asked for an answer', end.toolCalls.length === 2 && asks.length === 3 && end.modelReply === 'My answer.' && /No tool calls are left/.test(asks[2].messages.at(-1).content), JSON.stringify([end.toolCalls.length, asks.length, end.modelReply]));
+      } finally { busy.close(); }
+      // This design meets every limit at every corner except offset, so leaving offset out would read as "all met".
+      const off = runTool('run_pvt_45', { spec: 'SKY130 Folded OTA 55 dB 25 MHz 60 deg 2 pF 350 uW 8 mV offset', ota: { topo: 'folded', itail: 48.42, i2: 21.69, w1: 50.62, l1: 0.6986, w2: 54.52, l2: 0.5591 } });
+      check('a missed offset limit shows in the margins', off.margins.filter(m => !m.meets).map(m => m.limit + ' ' + m.corner).join() === 'Offset nominal', JSON.stringify(off.margins.filter(m => !m.meets)));
+      const unmet = CASES.filter(c => c.kind === 'fix').filter(c => runTool('optimize_ota', { spec: c.spec }).gap > 0);
+      check('every design the test asks a model to fix has a fix', !unmet.length, unmet.map(c => c.id).join());
+      const { fixes } = runTool('run_pvt_45', { spec, ota: broken });
+      check('suggested fixes stay short and name the limits still missed', fixes.length >= 1 && JSON.stringify(fixes).length < 2000 && fixes.every(f => f.change && Object.values(f.worst).filter(w => /misses/.test(w)).length === f.limitsStillMissed), JSON.stringify(fixes).slice(0, 300));
     } finally { model.close(); }
   }
 

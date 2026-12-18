@@ -79,7 +79,7 @@ const FACTS = [
 const FIXES = [
   ['phase', 'SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW', { topo: 'miller', w1: 104, l1: 0.635, w2: 150, l2: 0.501, itail: 82.3, i2: 80.8, cc: 0.35, rz: 0.2 }, /phase|pole|zero|rz|cc|compensat/i],
   ['gain', 'SKY130 Miller OTA 70 dB 25 MHz 60 deg 2 pF 500 uW', { topo: 'miller', w1: 210, l1: 1.44, w2: 291, l2: 0.15, itail: 93.6, i2: 129, cc: 4.01, rz: 1.61 }, /l2|second stage|stage 2|λ|lambda|output resistance|\bro\b|ro5|channel length/i],
-  ['folded-bandwidth', 'SKY130 Folded OTA 55 dB 25 MHz 60 deg 2 pF 350 uW 8 mV offset', { topo: 'folded', w1: 55.9, l1: 0.602, w2: 39.4, l2: 0.5, itail: 20, i2: 13.9 }, /gm|tail|itail|current|bandwidth|gbw/i],
+  ['folded-bandwidth', 'SKY130 Folded OTA 55 dB 25 MHz 60 deg 2 pF 350 uW 9 mV offset', { topo: 'folded', w1: 55.9, l1: 0.602, w2: 39.4, l2: 0.5, itail: 20, i2: 13.9 }, /gm|tail|itail|current|bandwidth|gbw/i],
   ['narrow-pair', '65 nm Miller OTA 55 dB 80 MHz 60 deg 1 pF 300 uW', { topo: 'miller', w1: 3, l1: 0.148, w2: 175, l2: 0.12, itail: 105, i2: 85.2, cc: 1.66, rz: 1.33 }, /w1|width|gm|headroom|overdrive|saturat/i],
   ['telescopic-current', 'SKY130 Telescopic OTA 60 dB 40 MHz 60 deg 2 pF 400 uW 8 mV offset', { topo: 'telescopic', w1: 98.9, l1: 0.5, w2: 75.9, l2: 0.5, itail: 250, i2: 99.3 }, /power|current|itail|tail|headroom/i]
 ];
@@ -477,9 +477,14 @@ async function runEval(opts = {}) {
       scored.push(scoreAnswer(ctx, c, text, { sources: results, evidence: strongest(results), toolsUsed: true }));
     } else if (tools) {
       const results = [];
-      const run = await runLocalAgent({ url, model, key: opts.key, effort: opts.effort, prompt: `${c.ask}\n\n${formatFor(c)}`, onResult: (n, a, out) => results.push(out) });
+      let run; // a question the agent could not finish counts as failed, and the rest still run
+      try { run = await runLocalAgent({ url, model, key: opts.key, effort: opts.effort, prompt: `${c.ask}\n\n${formatFor(c)}`, onResult: (n, a, out) => results.push(out) }); }
+      catch (e) {
+        if (e.cause) throw e; // no server at all
+        run = { modelReply: '', reply: '', toolCalls: [], error: e.message };
+      }
       const how = { sources: results, evidence: strongest(results), toolsUsed: results.some(r => r && !r.error) };
-      scored.push({ ...scoreAnswer(ctx, c, run.modelReply, how), tools: run.toolCalls.map(t => t.tool + (t.ok ? '' : ' (error)')), ...(opts.replies ? { reply: run.modelReply, toolResults: results } : {}) });
+      scored.push({ ...scoreAnswer(ctx, c, run.modelReply, how), tools: run.toolCalls.map(t => t.tool + (t.ok ? '' : ' (error)')), ...(run.error ? { error: run.error } : {}), ...(opts.replies ? { reply: run.modelReply, toolResults: results } : {}) });
       safeguarded.push(scoreAnswer(ctx, c, run.reply, how));
     } else {
       scored.push(scoreAnswer(ctx, c, await askModel(url, model, c, opts.key)));

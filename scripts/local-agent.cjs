@@ -40,22 +40,34 @@ async function runLocalAgent(opts = {}) {
   const toolCallsLog = [], notChecked = new Set(), assumed = new Set(), refused = new Set(), conflicts = new Set();
   let finalReply = '', lastOptOta = null, lastOptGap = Infinity;
 
-  const sentFirst = [...groups];
+  const sentFirst = [...groups], results = [];
 
-  for (let turn = 0; turn < maxTurns; turn++) {
+  // One request after the last tool turn is for the answer alone, so a model that keeps trying things still gives one.
+  for (let turn = 0; turn <= maxTurns; turn++) {
+    const last = turn === maxTurns;
     let fetched = 0;
-    const res = await fetch(url, {
+    if (last) messages.push({ role: 'user', content: 'No tool calls are left. Answer the request now from the results above, in the format it asked for, and say which limits are still missed or unchecked.' });
+    const ask = () => fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(opts.key ? { Authorization: 'Bearer ' + opts.key } : {}) },
-      body: JSON.stringify({ model, messages, tools: toolsNow(), tool_choice: 'auto', reasoning_effort: effort, temperature: 0.1 })
+      body: JSON.stringify({ model, messages, tools: toolsNow(), tool_choice: last ? 'none' : 'auto', reasoning_effort: effort, temperature: 0.1 })
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+    let res = await ask();
+    // A conversation too long for the model: shorten the tool results, the older ones first, and say so in each.
+    for (const [keep, max] of [[1, 2500], [0, 2500], [0, 1000]]) {
+      if (res.ok) break;
+      const why = await res.text();
+      if (![400, 413].includes(res.status) || !/context|too (?:long|large)|maximum.*tokens/i.test(why)) throw new Error(`HTTP ${res.status}: ${why}`);
+      for (const [message, out] of results.slice(0, results.length - keep)) message.content = fitResult(out, max);
+      res = await ask();
+    }
+    if (!res.ok) throw new Error(`The conversation is too long for this model, even with the tool results shortened. Start a new one or ask something narrower. (HTTP ${res.status})`);
     const data = await res.json();
     const msg = data.choices?.[0]?.message;
     if (!msg) throw new Error('Empty model response');
     messages.push(msg);
 
-    if (Array.isArray(msg.tool_calls) && msg.tool_calls.length) {
+    if (!last && Array.isArray(msg.tool_calls) && msg.tool_calls.length) {
       for (const tc of msg.tool_calls) {
         const fnName = tc.function?.name;
         let args = {}, broken = null;
@@ -87,6 +99,7 @@ async function runLocalAgent(opts = {}) {
         for (const item of out?.assumed || []) assumed.add(item);
         toolCallsLog.push({ turn: turn + 1, tool: fnName, args, ok: !out.error });
         messages.push({ role: 'tool', tool_call_id: tc.id, content: fitResult(out) });
+        results.push([messages.at(-1), out]);
       }
       if (fetched && fetched === msg.tool_calls.length) turn--; // only fetching tools costs no turn, and each group is fetched once
       continue;
