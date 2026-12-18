@@ -48,6 +48,7 @@ node scripts/ic-bench.cjs
 node scripts/ic-dataset.cjs --count 20 --out /tmp/ic-dataset.jsonl
 node scripts/llm-eval.cjs --dry-run
 node scripts/llm-eval.cjs --url http://127.0.0.1:1235/v1/chat/completions --with-tools   # 60 cases; --only size,impossible,unclear,fact,fix,cpu,gpu
+node scripts/llm-eval.cjs --claude --per-kind 2 --parallel 3   # the same cases through headless Claude Code with only these tools: uses your Claude plan, sends the questions to Anthropic
 node scripts/local-agent.cjs --prompt "Optimize a SKY130 Miller OTA for 60 dB, 40 MHz, 60 deg, 2 pF, under 400 uW"
 node scripts/pdf-to-ic.cjs --file datasheet.pdf --mode spec
 node scripts/wb-bridge.cjs --port 8765   # Optional loopback bridge: one-click local ngspice, Yosys/OpenSTA and layout sign-off from the browser UI

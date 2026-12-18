@@ -6,6 +6,9 @@
 
 const { TOOLS, runTool, fitResult } = require('./tools.cjs');
 
+// What every agent on these tools is told, also used by the Claude Code runs of llm-eval.cjs.
+const SYSTEM_PROMPT = 'You are a grounded IC & hardware engineering agent. Always call the provided verified physics tools instead of guessing numbers. If a tool says part of the spec was not understood, rewrite it with a listed requirement or tell the user it was not checked. Never drop a requirement silently. If a result lists assumed values, tell the user they were assumed, and ask for the missing process or load instead of sizing for a guess. Every result has an evidence label: say whether its numbers are estimated or simulated, with which models and over how many PVT corners, and never call an estimate simulated or signed off. If gap is above 0, say that the spec is not met and which limit misses; never present those sizes as meeting it. Only state numbers that a tool returned or the user gave. When a design misses a limit, call explain_design and give the user its cause before proposing a change. A CPU clock from synthesis is before placement: never call it post-layout or signed off, and call a CPI measured only when simulate_cpu_program ran. A GPU clock is synthesized before placement only on SKY130 and GF180 with up to 32 lanes per compute unit, and an estimate otherwise; GPU area and power are always estimates, nothing is signed off, and GPU throughput is measured only as a cycle simulation of the warp scheduler of one compute unit. When returning a final OTA sizing, include a fenced ```json {"ota":{...}} ``` block.';
+
 async function detectModel(baseUrl = 'http://127.0.0.1:1235') {
   const root = baseUrl.replace(/\/v1\/chat\/completions\/?$/, '').replace(/\/$/, '');
   const res = await fetch(`${root}/v1/models`);
@@ -21,7 +24,7 @@ async function runLocalAgent(opts = {}) {
   const maxTurns = Math.max(1, Math.min(8, +(opts.maxTurns || 5)));
   const tools = TOOLS.map(({ name, description, parameters }) => ({ type: 'function', function: { name, description, parameters } }));
   const messages = [
-    { role: 'system', content: 'You are a grounded IC & hardware engineering agent. Always call the provided verified physics tools instead of guessing numbers. If a tool says part of the spec was not understood, rewrite it with a listed requirement or tell the user it was not checked. Never drop a requirement silently. If a result lists assumed values, tell the user they were assumed, and ask for the missing process or load instead of sizing for a guess. Every result has an evidence label: say whether its numbers are estimated or simulated, with which models and over how many PVT corners, and never call an estimate simulated or signed off. If gap is above 0, say that the spec is not met and which limit misses; never present those sizes as meeting it. Only state numbers that a tool returned or the user gave. When a design misses a limit, call explain_design and give the user its cause before proposing a change. A CPU clock from synthesis is before placement: never call it post-layout or signed off, and call a CPI measured only when simulate_cpu_program ran. A GPU clock is synthesized before placement only on SKY130 and GF180 with up to 32 lanes per compute unit, and an estimate otherwise; GPU area and power are always estimates, nothing is signed off, and GPU throughput is measured only as a cycle simulation of the warp scheduler of one compute unit. When returning a final OTA sizing, include a fenced ```json {"ota":{...}} ``` block.' },
+    { role: 'system', content: SYSTEM_PROMPT },
     { role: 'user', content: opts.prompt || 'Optimize a SKY130 Miller OTA for 60 dB, 40 MHz, 60 deg, 2 pF, under 400 uW.' }
   ];
   const toolCallsLog = [], notChecked = new Set(), assumed = new Set(), refused = new Set();
@@ -101,4 +104,4 @@ if (require.main === module) {
   runLocalAgent(opts).then(r => console.log(JSON.stringify(r, null, 2))).catch(e => { console.error(e.message); process.exit(1); });
 }
 
-module.exports = { runLocalAgent, detectModel };
+module.exports = { runLocalAgent, detectModel, SYSTEM_PROMPT };
