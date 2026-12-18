@@ -116,6 +116,37 @@ const TOOLS = [
     obj({ ...gpuArgs, anyMemory: bool('Also let the search change the DRAM type (default: keep it)') }), a => gpuTools.optimizeGpu(a)]
 ].map(([name, description, parameters, run]) => ({ name, description, parameters, run }));
 
+// A local model has little room, and the descriptions of the tools below fill a third of it. So it gets the groups its
+// question is about, and more_tools for the rest. Tools in no group are short and always sent.
+// words: what names the group in a question. Only words that belong to one group: "clock" or "cache" would not do.
+const GROUPS = {
+  amplifier: { says: 'size, check, compare and explain amplifiers (OTAs)', tools: ['evaluate_ota', 'run_pvt_45', 'optimize_ota', 'explain_design', 'select_topology'],
+    words: /\b(?:otas?|op[- ]?amps?|opamps?|amplifiers?|miller|folded|telescopic|cascodes?|phase margin|gbw|ugf|unity[- ]gain|psrr|cmrr|slew rate|output swing|input[- ]referred|common[- ]mode|tail current|input pair|diff(?:erential)?[- ]pair)\b/i },
+  simulation: { says: 'simulate an amplifier in ngspice, sign it off over corners, estimate its yield, export decks, schematics and layout scripts, read simulator output',
+    tools: ['run_monte_carlo', 'export_spice', 'parse_simulator_output', 'closed_loop_simulate_and_size', 'run_ngspice_pvt_signoff'],
+    words: /\b(?:(?:ng)?spice|monte[- ]carlo|yield|netlists?|decks?|testbench|xschem|magic|netgen|lvs|drc|layout|parasitics?|opensta|sign(?:ed)?[- ]?off|foundry|pdk|model card|simulator|log)\b/i },
+  cpu: { says: 'evaluate, simulate and synthesize RISC-V CPU cores', tools: ['evaluate_cpu', 'simulate_cpu_program', 'synthesize_cpu'],
+    words: /\b(?:cpus?|processors?|risc-?v|rv(?:32|64)\w*|cpi|ipc|mips|coremark|branch predict\w*|pipeline[sd]?|assembly)\b/i },
+  gpu: { says: 'evaluate GPUs, simulate their kernels and search for designs', tools: ['evaluate_gpu', 'simulate_gpu_kernel', 'optimize_gpu'],
+    words: /\b(?:gpus?|warps?|compute units?|shaders?|cuda|simd|sgemm|roofline|[gt]?flops?|[gt]flop\/s|occupancy|fma)\b/i }
+};
+const ALWAYS = TOOLS.map(t => t.name).filter(n => !Object.values(GROUPS).some(g => g.tools.includes(n)));
+const ALWAYS_WORDS = /\b(?:element|melting|boiling|density|resistivity|atomic|bandgap|mobility|interconnects?|thin[- ]film|microstrip|impedance|trace|permittivity|antennas?|patch|filters?|sallen|rc|ldo|regulator|touchstone|s11|singular matrix|co-?design|sensor node)\b/i;
+
+// The groups to send first. The open design's is always among them, since "it" means that design. A follow-up that
+// names nothing continues the last question, and a question nothing here recognizes gets everything.
+function groupsFor(prompt, { history = [], open } = {}) {
+  const named = text => {
+    const hit = Object.keys(GROUPS).filter(k => GROUPS[k].words.test(text));
+    if (/\bsimulat/i.test(text) && (hit.join() === 'amplifier' || (!hit.length && open === 'amplifier'))) hit.push('simulation'); // cores and GPUs have simulators of their own
+    return hit;
+  };
+  const asked = named(prompt), known = asked.length || ALWAYS_WORDS.test(prompt), last = history.filter(m => m.role === 'user').at(-1)?.content || '';
+  const found = [...(GROUPS[open] ? [open] : []), ...asked, ...(known ? [] : named(last))];
+  return found.length || known ? Object.keys(GROUPS).filter(k => found.includes(k)) : Object.keys(GROUPS);
+}
+const groupOf = name => Object.keys(GROUPS).find(k => GROUPS[k].tools.includes(name));
+
 // Every problem at once, so a model can correct its call in one step.
 function checkArgs(schema, value, at = '') {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return [(at || 'arguments') + ' must be an object'];
@@ -162,4 +193,4 @@ function fitResult(result, max = 12000) {
   return JSON.stringify({ error: `The result has ${whole.length} characters, too many to return. Ask for a narrower result.` });
 }
 
-module.exports = { TOOLS, runTool, fitResult };
+module.exports = { TOOLS, GROUPS, ALWAYS, groupsFor, groupOf, runTool, fitResult };

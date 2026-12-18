@@ -71,7 +71,7 @@ Register as a stdio MCP server in Antigravity, Claude Desktop, Cursor, or Codex:
 
 Exposed tools (23): `evaluate_ota`, `run_pvt_45`, `optimize_ota`, `explain_design`, `run_monte_carlo`, `export_spice`, `parse_simulator_output`, `closed_loop_simulate_and_size`, `run_ngspice_pvt_signoff`, `select_topology`, `lookup_element`, `silicon_and_interconnects`, `pcb_microstrip_z0`, `rf_patch_antenna`, `diagnose_hardware_log`, `synthesize_circuit`, `codesign_system`, `evaluate_cpu`, `simulate_cpu_program`, `synthesize_cpu`, `evaluate_gpu`, `simulate_gpu_kernel`, `optimize_gpu`.
 
-Tool names, descriptions, argument schemas and handlers live in `scripts/tools.cjs`, shared by the MCP server, `scripts/local-agent.cjs` and the Pi extension (`.pi/extensions/ic-workbench.ts`, which adds an `ic_` prefix). Add or change a tool there only.
+Tool names, descriptions, argument schemas and handlers live in `scripts/tools.cjs`, shared by the MCP server, `scripts/local-agent.cjs` and the Pi extension (`.pi/extensions/ic-workbench.ts`, which adds an `ic_` prefix). Add or change a tool there only. Local models get only the groups of tools a question is about (`GROUPS` and `groupsFor` in the same file) and fetch others with `more_tools`; put a new tool with a long description in a group. MCP clients and Pi always see every tool.
 
 opencode reads `opencode.json`, which starts this server for the project; Pi loads `.pi/extensions/ic-workbench.ts` and `.pi/skills/ic-workbench/SKILL.md`.
 

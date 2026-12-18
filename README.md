@@ -397,6 +397,10 @@ estimate or a simulation. A proposed design can be previewed, applied and
 undone. Nothing changes until you apply it. The bridge accepts only pages and
 model servers on this computer.
 
+**Room for the answer.** A local model gets only the tools your question is about,
+plus those for the open design, and can fetch the others itself. This leaves more
+of its context for the conversation.
+
 **When a request is unclear.** A request that gives two values for one thing,
 such as Miller and folded, or 2 pF and 5 pF, is not sized. The assistant asks
 which one you want. If you leave out a limit such as noise or swing, the tools

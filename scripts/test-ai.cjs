@@ -417,8 +417,22 @@ function check(name, cond, detail = '') {
       const run = await runLocalAgent({ url: `http://127.0.0.1:${model.address().port}/v1/chat/completions`, model: 'fake', prompt: spec + ', 80 dB PSRR at 1 MHz' });
       const tool = seen.at(-1).messages.filter(m => m.role === 'tool').map(m => JSON.parse(m.content));
       check('the local agent returns errors to the model and tells the user what was not checked',
-        seen[0].tools.length === TOOLS.length && /not valid JSON/.test(tool[0].error) && /Not understood/.test(tool[1].error) && tool[2].metrics.gainDb > 0 &&
+        seen[0].tools.length < TOOLS.length && /not valid JSON/.test(tool[0].error) && /Not understood/.test(tool[1].error) && tool[2].metrics.gainDb > 0 &&
         run.toolCalls.map(c => c.ok).join() === 'false,false,true' && /Not checked: 80 dB PSRR at 1 MHz\./.test(run.reply), JSON.stringify([tool.map(t => t.error), run.reply]));
+      // Each question gets the group it is about, a model can fetch another, and a tool it names unasked still runs.
+      const { CASES } = require('./llm-eval.cjs'), { GROUPS, ALWAYS, groupsFor } = require('./tools.cjs');
+      const needs = c => c.tool ? c.tool : ['cpu', 'gpu'].includes(c.kind) ? 'evaluate_' + c.kind : c.kind === 'fact' ? null : c.kind === 'fix' ? 'explain_design' : 'optimize_ota';
+      const lost = CASES.filter(c => needs(c) && !groupsFor(c.ask).some(k => GROUPS[k].tools.includes(needs(c)))), wide = CASES.filter(c => groupsFor(c.ask).length > 1);
+      check('every test question is sent the tools it needs, from one group', !lost.length && !wide.length, [...lost, ...wide].map(c => c.id).join());
+      const grouped = Object.values(GROUPS).flatMap(g => g.tools);
+      check('every tool is in one group or always sent', grouped.every(n => TOOLS.some(t => t.name === n)) && new Set([...grouped, ...ALWAYS]).size === TOOLS.length && grouped.length + ALWAYS.length === TOOLS.length);
+      check('the open design, a follow-up and a vague question get the right tools', groupsFor('Why does it miss?', { open: 'gpu' }).join() === 'gpu' && groupsFor('And with more lanes?', { history: [{ role: 'user', content: 'How fast is a 28 nm GPU?' }] }).join() === 'gpu' &&
+        groupsFor('What is the melting point of copper?').length === 0 && groupsFor('Make it faster').length === 4 && groupsFor('Simulate my OTA').join() === 'amplifier,simulation' && groupsFor('Simulate the program on my CPU').join() === 'cpu');
+      const call = (name, args) => ({ name, arguments: JSON.stringify(args) });
+      seen.length = 0; replies.splice(0, replies.length, call('more_tools', { group: 'cpu' }), call('more_tools', { group: 'music' }), call('evaluate_cpu', {}), call('evaluate_gpu', { preset: 'tiny' }));
+      const more = await runLocalAgent({ url: `http://127.0.0.1:${model.address().port}/v1/chat/completions`, model: 'fake', prompt: spec, maxTurns: 4 }), names = i => seen[i].tools.map(t => t.function.name);
+      check('a model can fetch another group of tools, and one it names without fetching still runs', !names(0).includes('evaluate_cpu') && names(0).includes('more_tools') && names(1).includes('evaluate_cpu') &&
+        /group must be one of/.test(seen[2].messages.at(-1).content) && more.toolCalls.map(c => c.tool + c.ok).join() === 'evaluate_cputrue,evaluate_gputrue' && names(4).includes('evaluate_gpu') && /All limits met/.test(more.modelReply), JSON.stringify([more.toolCalls, more.toolGroups, seen.map(x => x.tools.length)]));
     } finally { model.close(); }
   }
 
