@@ -20,6 +20,20 @@ function dspPipelineCShape(plan){
   return {...stages,fields:fields.length ? fields.join('\n') : '    unsigned reserved;'};
 }
 
+function dspPipelineFingerprint(s,plan){
+  const stages=plan.stages.map(stage=>{
+    if(stage.kind==='cic') return [stage.kind,stage.r,stage.n,stage.delay,stage.bits];
+    if(stage.kind==='fir') return [stage.kind,stage.fir.hInt];
+    if(stage.kind==='iir') return [stage.kind,stage.sos.map(section=>section.map(Number))];
+    return [stage.kind,stage.P,stage.Q,Array.from(stage.integers)];
+  });
+  const key=JSON.stringify(['c99-v1',s.fs,plan.fsOut,s.bitsIn,s.bitsCoef,s.bitsAcc,s.sandbox.round,s.sandbox.sat,stages]);
+  // A configuration identifier for matching reports to generated code.
+  let id=2166136261;
+  for(let i=0;i<key.length;i++) id=Math.imul(id^key.charCodeAt(i),16777619);
+  return (id>>>0).toString(16).padStart(8,'0');
+}
+
 function dspPipelineCHeader(s,plan=dspPipelineCPlan(s)){
   const shape=dspPipelineCShape(plan);
   return `#ifndef DSP_PIPELINE_H
@@ -31,6 +45,7 @@ function dspPipelineCHeader(s,plan=dspPipelineCPlan(s)){
 #define DSP_PIPELINE_OUTPUT_HZ ${plan.fsOut}
 #define DSP_PIPELINE_SAMPLE_BITS ${s.bitsIn}
 #define DSP_PIPELINE_SAMPLE_SCALE UINT64_C(${2**(s.bitsIn-1)})
+#define DSP_PIPELINE_FINGERPRINT "${dspPipelineFingerprint(s,plan)}"
 
 ${shape.cic?.bits>64?'typedef struct { uint64_t lo, hi; } dsp_cic_word;\n\n':''}typedef struct {
 ${shape.fields}
@@ -40,6 +55,8 @@ typedef struct { size_t consumed, produced; } dsp_pipeline_result;
 
 /* Initialize before use or reset between records. Instances own their state. */
 void dsp_pipeline_reset(dsp_pipeline_state *state);
+const char *dsp_pipeline_fingerprint(void);
+size_t dsp_pipeline_coefficient_bytes(void);
 
 /*
  * Samples are signed integers scaled by DSP_PIPELINE_SAMPLE_SCALE. Buffers
@@ -249,6 +266,17 @@ static int64_t round_divide(int64_t value, int64_t divisor)
     return q;
 }
 `:''}${cic?dspPipelineCCic(s,cic):''}${firCode}${iirCode}${resampCode}
+const char *dsp_pipeline_fingerprint(void)
+{
+    return "${dspPipelineFingerprint(s,plan)}";
+}
+
+size_t dsp_pipeline_coefficient_bytes(void)
+{
+    return ${[fir?'sizeof(fir_coefficients)':'',iir?'sizeof(sos)':'',resamp?'sizeof(resamp_coefficients)':'']
+      .filter(Boolean).join(' + ') || '0'};
+}
+
 void dsp_pipeline_reset(dsp_pipeline_state *state)
 {
     *state = (dsp_pipeline_state){0};${resamp?'\n    state->resamp_tick = '+resamp.P+';':''}

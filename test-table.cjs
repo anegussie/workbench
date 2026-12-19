@@ -746,7 +746,8 @@ suite('DSP design models and workspace', async () => {
     for(const [lang,marker,filename] of [
       ['c_pipeline_header','#define DSP_PIPELINE_OUTPUT_HZ 44100','dsp-pipeline.h'],
       ['c_pipeline','state->resamp_tick','dsp-pipeline.c'],
-      ['c_pipeline_test','Independent reference outputs verified: 4410 in A','dsp-pipeline-test.c']
+      ['c_pipeline_test','Independent reference outputs verified: 4410 in A','dsp-pipeline-test.c'],
+      ['c_pipeline_bench','DSP-C99-BENCH-1','dsp-pipeline-bench.c']
     ]){
       await page.selectOption('#dspLangSel',lang);
       names.push(await page.evaluate(({marker,filename})=>{
@@ -757,7 +758,52 @@ suite('DSP design models and workspace', async () => {
         return result;
       },{marker,filename}));
     }
-    check('C99 pipeline exports matching header, implementation and host regression files',names.every(Boolean));
+    check('C99 pipeline exports header, implementation, regression and benchmark files',names.every(Boolean));
+    check('DMA output schedule exhausts the CIC and rational phase cycle',await page.evaluate(()=>{
+      const up=dspResamplePreset(), plan=dspStreamPlan(up), schedule=dspBenchSchedule(plan,128);
+      const mixed={stages:[{kind:'cic',r:7},{kind:'resamp',P:3,Q:2}]};
+      const exact=dspBenchSchedule(mixed,8);
+      const counts=Array.from({length:14},(_,i)=>Math.ceil(Math.floor((i+1)*8/7)*3/2)-Math.ceil(Math.floor(i*8/7)*3/2));
+      return schedule.min===139 && schedule.max===140 && schedule.period===147 &&
+        exact.min===Math.min(...counts) && exact.max===Math.max(...counts);
+    }));
+    await task('rtos');
+    const fixture=await page.evaluate(()=>{
+      const s=dspState,plan=dspStreamPlan(s),schedule=dspBenchSchedule(plan,128);
+      const sandbox=plan.stages.find(stage=>stage.kind==='resamp');
+      const total=schedule.outputAt(128*schedule.period);
+      return {format:'DSP-C99-BENCH-1',verified:true,fingerprint:dspPipelineFingerprint(s,plan),targetKind:'mcu',
+        target:'MCU regression fixture',compiler:'Fixture compiler',flags:'-O2',timerUnit:'cycles',ticksPerSecond:168000000,
+        inputHz:s.fs,outputHz:plan.fsOut,blockSamples:128,patternBlocks:schedule.period,repeats:4,
+        medianTicks:10000,p99Ticks:18000,maxTicks:24000,consumed:128*schedule.period*4,produced:total*4,
+        observedMinOutput:schedule.min,observedMaxOutput:schedule.max,outputCapacity:schedule.max+1,
+        stateBytes:328,coefficientBytes:sandbox.integers.length*4,scratchBytes:(128+schedule.max+1)*4,
+        timingBytes:schedule.period*4*8};
+    });
+    const setBenchmark = data => page.locator('#dspBenchFile').setInputFiles({
+      name:'benchmark.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(data))
+    });
+    await setBenchmark(fixture);
+    await page.waitForFunction(()=>ui('dspMessage').textContent.includes('Imported'));
+    check('DMA imports cycles, reports observed headroom and accounts for output buffer SRAM',await page.evaluate(()=>{
+      const s=dspState, timing=dspBenchTiming(s,s.rtos.benchmark), text=ui('dspCustom').textContent;
+      return Math.abs(timing.maxMs-1/7)<1e-12 && timing.headroomMs>2.5 &&
+        timing.dmaBytes===2*4*(128+118) && text.includes('Observed MCU deadline headroom') &&
+        text.includes('24000 cycles');
+    }));
+    await setBenchmark({...fixture,fingerprint:'unrelated'});
+    await page.waitForFunction(()=>ui('dspMessage').textContent.includes('different pipeline'));
+    check('DMA rejects a mismatched benchmark while retaining the imported report',await page.evaluate(()=>
+      dspState.rtos.benchmark.target==='MCU regression fixture'));
+    await page.locator('[data-rt="frameN"]').fill('256');
+    await page.locator('[data-rt="frameN"]').press('Tab');
+    check('DMA invalidates timing comparison after changing the block size',await page.evaluate(()=>
+      ui('dspCustom').textContent.includes('DMA frame size changed') && !ui('dspCustom').textContent.includes('Observed MCU deadline headroom')));
+    await setBenchmark({...fixture,targetKind:'host',timerUnit:'ns',ticksPerSecond:1e9,target:'Host regression fixture'});
+    await page.waitForFunction(()=>dspState.rtos.benchmark?.target==='Host regression fixture');
+    check('DMA labels imported host timing separately and restores the measured block size',await page.evaluate(()=>
+      dspState.rtos.frameN===128 && ui('dspCustom').textContent.includes('Host wall-clock time') &&
+      ui('dspCustom').textContent.includes('Host deadline headroom')));
     check('no DSP workspace errors',!errs.length,errs.join('; '));
   }finally{await browser.close();}
 });

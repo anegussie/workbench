@@ -189,7 +189,7 @@ def inline_module(match):
         sys.exit('Cannot inline script: ' + path)
     # Terser preserves template contents. Skip the text-compacting prepass
     # for C exports, where whitespace can separate generated C tokens.
-    if match.group(1) == 'workbench/dsppipelinec.js':
+    if match.group(1) in ('workbench/dsppipelinec.js', 'workbench/dspbench.js'):
         return '<script>\n' + source.rstrip() + '\n</script>'
     def pool_arrow40(block):
         out = []

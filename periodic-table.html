@@ -2121,6 +2121,7 @@ body[data-theme=light] .flag{color:var(--text)}
 <script src="workbench/dspverify.js"></script>
 <script src="workbench/dspresamp.js"></script>
 <script src="workbench/dsppipelinec.js"></script>
+<script src="workbench/dspbench.js"></script>
 <script src="workbench/ic.js"></script>
 <script src="workbench/flow.js"></script>
 <script src="workbench/cpuisa.js"></script>
@@ -16576,6 +16577,7 @@ function dspResamplePreset(reverse=false){
   s.chain={...s.chain,useCic:false,useFir:false,useResamp:true,rippleDb:0.1};
   s.sandbox={...s.sandbox,target:'chain',stim:'tone',f1:17640,snrDb:120,
     nSamp:s.fs/10,fftStart:128};
+  s.rtos={...s.rtos,frameN:128,channels:1};
   s.fft.n=4096;
   return s;
 }
@@ -17415,6 +17417,7 @@ function dspEvaluateAdwt(s){
   return {bands,snrRawDb,snrDenDb,dwtGainDb:snrDenDb-snrRawDb,alphaAtt,alphaRel,drcCurve,maxGrDb,estDelay,delayErr:estDelay-aw.tdoaTrue,crlbSamp,nMel,melCenters};
 }
 function dspExportCode(s,lang){
+  if(lang==='c_pipeline_bench') return dspPipelineBenchmark(s);
   if(lang==='c_pipeline_header') return dspPipelineCHeader(s);
   if(lang==='c_pipeline') return dspPipelineCSource(s);
   if(lang==='c_pipeline_test') return dspPipelineCTest(s);
@@ -18126,10 +18129,21 @@ function dspEvaluateSerdesEq(s){
 }
 function renderDspRtos(box,s){
   const rt = s.rtos, ev = dspEvaluateRtos(s);
+  const source=dspCaptureFiles.get(dspActiveProjId);
+  let settings,plan,schedule,report,measured,diagnostic='';
+  try{
+    settings=dspStreamSettings(s,source);
+    plan=dspPipelineCPlan(settings);
+    schedule=dspBenchSchedule(plan,rt.frameN);
+    if(rt.benchmark){
+      report=dspBenchRead(settings,rt.benchmark,plan);
+      measured=dspBenchTiming(settings,report,plan);
+    }
+  }catch(err){ diagnostic=err.message; }
   box.innerHTML = '<div class="pb-split">'+
     '<section class="ic-box"><h3>Embedded MCU / DSP real-time &amp; DMA parameters</h3>'+
       '<div class="ic-fields">'+
-        '<label>DMA frame size<span class="ic-input"><input type="number" step="32" min="8" max="4096" aria-label="DMA frame size samples" data-rt="frameN" value="'+rt.frameN+'"><small>samp</small></span></label>'+
+        '<label>DMA frame size<span class="ic-input"><input type="number" step="1" min="8" max="4096" aria-label="DMA frame size samples" data-rt="frameN" value="'+rt.frameN+'"><small>samp</small></span></label>'+
         '<label>CPU / DSP clock<span class="ic-input"><input type="number" step="10" min="1" aria-label="CPU clock MHz" data-rt="cpuMhz" value="'+rt.cpuMhz+'"><small>MHz</small></span></label>'+
         '<label>Cycles per MAC<span class="ic-input"><input type="number" step="0.1" min="0.1" max="20" aria-label="CPU cycles per MAC" data-rt="cycPerMac" value="'+rt.cycPerMac+'"></span></label>'+
         '<label>DMA ISR overhead<span class="ic-input"><input type="number" step="0.5" min="0" aria-label="DMA ISR overhead us" data-rt="isrUs" value="'+rt.isrUs+'"><small>µs</small></span></label>'+
@@ -18137,15 +18151,74 @@ function renderDspRtos(box,s){
         '<label>Available SRAM<span class="ic-input"><input type="number" step="16" min="4" aria-label="Available SRAM KB" data-rt="sramKb" value="'+rt.sramKb+'"><small>KB</small></span></label>'+
       '</div>'+
     '</section>'+
-    '<section class="ic-box"><h3>Real-time deadline, CPU load &amp; latency</h3>'+
+    '<section class="ic-box"><h3>FIR timing estimate</h3>'+
       '<div class="pb-kpi-grid">'+
         '<div class="pb-kpi"><small>Frame Deadline / IRQ</small><strong>'+icFmt(ev.frameMs)+' ms · '+icFmt(ev.irqHz)+' Hz</strong></div>'+
-        '<div class="pb-kpi"><small>WCET / CPU Load</small><strong>'+icFmt(ev.wcetMs)+' ms · '+icFmt(ev.cpuLoadPct)+'% '+boardBadge(ev.cpuOk?'pass':'fail')+'</strong></div>'+
+        '<div class="pb-kpi"><small>Estimated Frame Time / CPU Load</small><strong>'+icFmt(ev.wcetMs)+' ms · '+icFmt(ev.cpuLoadPct)+'% '+boardBadge(ev.cpuOk?'pass':'fail')+'</strong></div>'+
         '<div class="pb-kpi"><small>Ping-Pong DMA SRAM</small><strong>'+icFmt(ev.dmaSramKb)+' KB '+boardBadge(ev.sramOk?'pass':'fail')+'</strong></div>'+
         '<div class="pb-kpi"><small>End-to-End I/O Latency</small><strong>'+icFmt(ev.ioLatencyMs)+' ms</strong></div>'+
       '</div>'+
-    '</section></div>';
-  box.querySelectorAll('[data-rt]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>=0){ rt[el.dataset.rt]=x; dspSaveStorage(); renderDspRtos(box,s); } });
+    '</section></div>'+
+    '<section class="ic-box"><h3>Pipeline benchmark</h3>'+
+      '<div class="ic-actions"><button id="dspBenchImport">Import benchmark JSON</button>'+
+      '<input id="dspBenchFile" aria-label="Import DSP benchmark JSON" type="file" accept=".json,application/json" hidden>'+
+      (rt.benchmark?'<button id="dspBenchClear">Clear benchmark</button>':'')+'</div>'+
+      (schedule?'<p>The phase schedule produces '+schedule.min+'–'+schedule.max+' samples per DMA block per channel. '+
+        'Allocate '+schedule.max+' output slots per DMA block. The benchmark uses '+(schedule.max+1)+' scratch slots for its process call.</p>':'')+
+      (diagnostic?'<p role="status">'+esc(diagnostic)+'</p>':'')+
+      (measured?dspBenchResultHtml(report,measured):'<p>Download the C99 pipeline and benchmark from Code &amp; RTL Export, run the harness, then import its JSON here.</p>')+
+    '</section>';
+  ui('dspBenchImport').onclick=()=>ui('dspBenchFile').click();
+  if(ui('dspBenchClear')) ui('dspBenchClear').onclick=()=>{
+    delete rt.benchmark; dspSaveStorage(); renderDspRtos(box,s);
+  };
+  ui('dspBenchFile').onchange=async e=>{
+    const file=e.target.files[0];
+    if(!file) return;
+    try{
+      if(file.size>64*1024) throw Error('Choose a benchmark report under 64 KiB.');
+      const data=JSON.parse(await file.text());
+      if(dspState!==s || !box.isConnected || dspTask!=='rtos') return;
+      const current=dspStreamSettings(s,dspCaptureFiles.get(dspActiveProjId));
+      const verified=dspBenchRead(current,data);
+      rt.benchmark=verified;
+      rt.frameN=verified.blockSamples;
+      dspSaveStorage(); renderDspRtos(box,s);
+      ui('dspMessage').textContent='Imported a verified '+(verified.targetKind==='mcu'?'MCU':'host')+' benchmark.';
+    }catch(err){
+      if(dspState===s && box.isConnected){ ui('dspMessage').textContent=err.message; e.target.value=''; }
+    }
+  };
+  box.querySelectorAll('[data-rt]').forEach(el=>el.onchange=()=>{
+    const x=el.valueAsNumber, key=el.dataset.rt;
+    if(Number.isFinite(x) && x>=0 && (key!=='frameN' || el.checkValidity())){
+      rt[key]=x; dspSaveStorage(); renderDspRtos(box,s);
+    }
+  });
+}
+function dspBenchResultHtml(report,timing){
+  const host=report.targetKind==='host';
+  const fmt=(value,unit)=>icFmt(value)+' '+unit;
+  const unit=host?'µs':'cycles', scale=host?1000:1;
+  const timedBlocks=report.patternBlocks*report.repeats;
+  return '<div class="pb-kpi-grid">'+
+    '<div class="pb-kpi"><small>'+ (host?'Host wall-clock time':'MCU cycle count')+' · median / p99 / max</small><strong>'+
+    [report.medianTicks,report.p99Ticks,report.maxTicks].map(ticks=>fmt(ticks/scale,unit)).join(' / ')+'</strong></div>'+
+    '<div class="pb-kpi"><small>Single-channel max + configured ISR / deadline</small><strong>'+
+    fmt(timing.totalMs,'ms')+' / '+fmt(timing.deadlineMs,'ms')+'</strong></div>'+
+    (timing.channelMatch?'<div class="pb-kpi"><small>'+(host?'Host deadline headroom':'Observed MCU deadline headroom')+
+      '</small><strong>'+fmt(timing.headroomMs,'ms')+'</strong></div>':'')+
+    '<div class="pb-kpi"><small>Pipeline state + ping-pong DMA SRAM</small><strong>'+
+      timing.stateAndDma+' bytes '+boardBadge(timing.memoryFits?'pass':'fail')+'</strong></div></div>'+
+    '<p>'+esc(report.target)+' · '+esc(report.compiler)+' · '+esc(report.flags)+
+      (host?' · monotonic wall clock':' · '+fmt(report.ticksPerSecond/1e6,'MHz'))+
+      ' · '+timedBlocks+' verified calls of '+report.blockSamples+' samples.</p>'+
+    '<p>'+report.consumed+' samples consumed · '+report.produced+' produced · observed '+report.observedMinOutput+'–'+
+      report.observedMaxOutput+' outputs per call.</p>'+
+    '<p>'+report.stateBytes+' bytes of state per channel · '+report.coefficientBytes+' coefficient bytes · '+
+      report.scratchBytes+' benchmark I/O buffer bytes · '+report.timingBytes+' timing log bytes.</p>'+
+    (host?'<p>Use an MCU cycle report for target deadline validation.</p>':'<p>Headroom uses the maximum observed call time.</p>')+
+    (!timing.channelMatch?'<p>The benchmark covers one channel. Select one channel for the deadline comparison.</p>':'');
 }
 function renderDspComms(box,s){
   const c = s.comms, ev = dspEvaluateComms(s);
@@ -18869,7 +18942,7 @@ function renderDspExport(box,s){
     const settings=dspStreamSettings(s,dspCaptureFiles.get(dspActiveProjId));
     code=dspExportCode(settings,lang);
   }catch(err){ ui('dspMessage').textContent=err.message; }
-  const ext = {python:'py',matlab:'m',rust:'rs',sdc:'sdc',verilog:'sv',sv_rtl:'sv',sv_iir:'sv',sv_cic:'sv',sv_dds:'sv',sv_ddc:'sv',sv_csd:'sv',sv_tb:'sv',sv_chain:'sv',sv_chain_tb:'sv',c_iir:'h',c_fir:'c',c_test:'c',c_pipeline:'c',c_pipeline_test:'c',coe:'coe',mif:'mif',hex:'hex'}[lang] || 'h';
+  const ext = {python:'py',matlab:'m',rust:'rs',sdc:'sdc',verilog:'sv',sv_rtl:'sv',sv_iir:'sv',sv_cic:'sv',sv_dds:'sv',sv_ddc:'sv',sv_csd:'sv',sv_tb:'sv',sv_chain:'sv',sv_chain_tb:'sv',c_iir:'h',c_fir:'c',c_test:'c',c_pipeline:'c',c_pipeline_test:'c',c_pipeline_bench:'c',coe:'coe',mif:'mif',hex:'hex'}[lang] || 'h';
   box.innerHTML = '<div class="ic-box pb-wide">'+
     '<div class="ic-title"><h3>Filter coefficient, RTL, memory &amp; testbench exporter</h3>'+
       '<select id="dspLangSel" aria-label="Export language" style="width:auto">'+
@@ -18882,18 +18955,21 @@ function renderDspExport(box,s){
         icOption('c_fir','Streaming C99 FIR (.c)',lang)+icOption('c_test','C99 FIR Regression Test (.c)',lang)+
         icOption('c_pipeline_header','C99 Pipeline Header (.h)',lang)+icOption('c_pipeline','C99 Pipeline Implementation (.c)',lang)+
         icOption('c_pipeline_test','C99 Pipeline Regression Test (.c)',lang)+
+        icOption('c_pipeline_bench','C99 Pipeline Benchmark (.c)',lang)+
         (s.chain.useResamp?'':icOption('sv_chain','Pipeline RTL (.sv)',lang)+icOption('sv_chain_tb','Pipeline RTL Testbench (.sv)',lang))+
         icOption('coe','Xilinx Vivado Memory (.coe)',lang)+icOption('mif','Intel Quartus Memory (.mif)',lang)+
         icOption('hex','Verilog $readmemh (.hex)',lang)+'</select>'+
       '<button id="dspCodeCopy"'+(!code?' disabled':'')+'>Copy code</button><button id="dspCodeDl"'+(!code?' disabled':'')+'>Download .'+ext+' ↓</button></div>'+
     (s.chain.useResamp?'<p>Polyphase export is available in C99. Generated pipeline RTL supports CIC, FIR and IIR stages.</p>':'')+
-    (lang.startsWith('c_pipeline')?'<p>Keep the header and implementation together. Compile the regression test alongside them to verify the generated pipeline.</p>':'')+
+    (lang==='c_pipeline_bench'?'<p>Compile the benchmark with the matching C99 pipeline header and implementation. Import its JSON output in Real-Time &amp; DMA.</p>':
+      lang.startsWith('c_pipeline')?'<p>Keep the header and implementation together. Compile the regression test alongside them to verify the generated pipeline.</p>':'')+
     '<textarea id="dspCodeOut" aria-label="Generated DSP filter code" readonly rows="18" class="u-code">'+esc(code)+'</textarea></div>';
   ui('dspLangSel').onchange=e=>{ box.dataset.lang=e.target.value; renderDspExport(box,s); };
   ui('dspCodeCopy').onclick=()=>{ navigator.clipboard?.writeText(code); ui('dspCodeCopy').textContent='Copied'; setTimeout(()=>{ if(ui('dspCodeCopy')) ui('dspCodeCopy').textContent='Copy code'; },1200); };
   const filename = {sv_rtl:'dsp-fir.sv',sv_tb:'dsp-fir-tb.sv',sv_chain:'dsp-pipeline.sv',
     sv_chain_tb:'dsp-pipeline-tb.sv',c_fir:'dsp-fir.c',c_test:'dsp-fir-test.c',
-    c_pipeline_header:'dsp-pipeline.h',c_pipeline:'dsp-pipeline.c',c_pipeline_test:'dsp-pipeline-test.c'}[lang] || 'dsp-filter.'+ext;
+    c_pipeline_header:'dsp-pipeline.h',c_pipeline:'dsp-pipeline.c',c_pipeline_test:'dsp-pipeline-test.c',
+    c_pipeline_bench:'dsp-pipeline-bench.c'}[lang] || 'dsp-filter.'+ext;
   ui('dspCodeDl').onclick=()=>downloadText(filename,code,'text/plain');
 }
 function renderDsp(){

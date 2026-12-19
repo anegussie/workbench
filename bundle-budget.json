@@ -9,6 +9,7 @@
     "workbench/dspverify.js": 13000,
     "workbench/dspresamp.js": 12000,
     "workbench/dsppipelinec.js": 19000,
+    "workbench/dspbench.js": 14500,
     "workbench/cpudraw.js": 75000,
     "studio/export.js": 56000,
     "studio/studio.js": 48000,

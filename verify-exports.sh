@@ -86,6 +86,7 @@ if (!pw) throw new Error("Playwright not found");
       cPipelines[prefix+"dsp-pipeline.h"] = dspExportCode(config,"c_pipeline_header");
       cPipelines[prefix+"dsp-pipeline.c"] = dspExportCode(config,"c_pipeline");
       cPipelines[prefix+"dsp-pipeline-test.c"] = dspExportCode(config,"c_pipeline_test");
+      if (name==="up") cPipelines[prefix+"dsp-pipeline-bench.c"] = dspExportCode(config,"c_pipeline_bench");
     }
     return {
       ...cells,
@@ -345,6 +346,19 @@ if command -v cc >/dev/null 2>&1; then
     echo "  generated C pipeline $variant"
     "$directory/test"
   done
+  directory="$OUT/pipeline-up"
+  cc -std=c99 -O2 -pedantic-errors -Wall -Wextra -Werror '-DDSP_BENCH_FLAGS="-O2"' \
+    -o "$directory/bench" "$directory/dsp-pipeline.c" "$directory/dsp-pipeline-bench.c"
+  "$directory/bench" > "$directory/benchmark.json"
+  node -e '
+    const result = require(process.argv[1]);
+    if (result.format !== "DSP-C99-BENCH-1" || result.targetKind !== "host" || result.timerUnit !== "ns" ||
+        result.verified !== true || result.blockSamples !== 128 || result.observedMinOutput !== 139 ||
+        result.observedMaxOutput !== 140 || result.outputCapacity !== 141 ||
+        result.consumed !== result.patternBlocks*result.repeats*128 || result.maxTicks < result.p99Ticks)
+      throw Error("Invalid 44.1 to 48 kHz benchmark result");
+    console.log("  ok  generated C pipeline benchmark verifies output and emits a timed report");
+  ' "$directory/benchmark.json"
 else
   echo "  skip generated C DSP regressions (requires cc)"
 fi
