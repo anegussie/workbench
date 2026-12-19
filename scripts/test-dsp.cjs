@@ -6,9 +6,11 @@ const fs = require('node:fs'), os = require('node:os'), path = require('node:pat
 const { spawnSync } = require('node:child_process');
 const { loadIcRuntime } = require('./ic-cli.cjs');
 const page = fs.readFileSync(path.join(__dirname, '..', 'periodic-table.html'), 'utf8');
+const dspModules = ['dspstream.js', 'dspverify.js', 'dspresamp.js', 'dsppipelinec.js', 'dspbench.js']
+  .map(file => fs.readFileSync(path.join(__dirname, '..', 'workbench', file), 'utf8')).join('\n');
 const from = page.indexOf('const dspWindows = {'), to = page.indexOf("const dspKey='ptDsp1'");
 if (from < 0 || to < from) throw Error('Could not locate the DSP section in periodic-table.html');
-const dsp = vm.runInContext(page.slice(from, to) + '\n;({dspDefaults,dspSdrPreset,dspEvaluateFir,dspEvaluateIir,dspEvaluateMulti,dspEvaluateCsd,dspEvaluateHw,dspEvaluatePareto,dspCheckAll,dspExportCode,dspWinVal,dspEvaluateFft,dspErfc,dspRunSandbox,dspEvaluateChain,dspEvaluateAdaptive,dspEvaluateRadar,dspEvaluateResamp,dspEvaluateOfdm,dspEvaluateKalman,dspEvaluateConstell,dspEvaluateSyncMimo,dspAutoDecim,dspEvaluateDfe,dspEvaluateAdwt,dspEvaluateComms,dspEvaluateFixed})', loadIcRuntime());
+const dsp = vm.runInContext(dspModules + '\n' + page.slice(from, to) + '\n;({dspDefaults,dspSdrPreset,dspEvaluateFir,dspEvaluateIir,dspEvaluateMulti,dspEvaluateCsd,dspEvaluateHw,dspEvaluatePareto,dspCheckAll,dspExportCode,dspWinVal,dspEvaluateFft,dspErfc,dspRunSandbox,dspEvaluateChain,dspEvaluateAdaptive,dspEvaluateRadar,dspEvaluateResamp,dspEvaluateOfdm,dspEvaluateKalman,dspEvaluateConstell,dspEvaluateSyncMimo,dspAutoDecim,dspEvaluateDfe,dspEvaluateAdwt,dspEvaluateComms,dspEvaluateFixed})', loadIcRuntime());
 
 let passed = 0, failed = 0;
 function check(name, ok, detail = '') { if (ok) { passed++; console.log('  ok   ' + name); } else { failed++; console.log('  FAIL ' + name + '\n         ' + detail); } }
@@ -104,11 +106,12 @@ console.log('DSP analysis tools');
   check('the fixed-point run uses rounded IIR coefficients too', dsp.dspRunSandbox(coarse).maxErrLsb > 20 * dsp.dspRunSandbox({ ...coarse, bitsCoef: 24 }).maxErrLsb);
 
   // The chain, run on samples: a tone through the decimator and the filters after it
-  const s = set({ chain: { useCic: true, useFir: true, useIir: true } }), chain = dsp.dspEvaluateChain(s), fir = dsp.dspEvaluateFir(s), secs = dsp.dspEvaluateIir(s).sections, R = s.multi.r, wrong = [];
+  const s = set({ fir: { fp: 750, fsb: 1125 }, iir: { fc: 750 }, chain: { useCic: true, useFir: true, useIir: true } }), chain = dsp.dspEvaluateChain(s), R = s.multi.r;
+  const fir = dsp.dspEvaluateFir({ ...s, fs:s.fs/R }), secs = dsp.dspEvaluateIir({ ...s, fs:s.fs/R }).sections, wrong = [];
   for (const i of [2, 6, 10, 13]) {
     const f = chain.resp[i].freq / s.fs; let sig = Array.from({ length: 24000 }, (_, n) => Math.cos(2 * Math.PI * f * n));
     for (let st = 0; st < s.multi.nStages; st++) { let acc = 0; sig = sig.map((v, n, a) => { acc += v - (n >= R ? a[n - R] : 0); return acc / R; }); }
-    sig = sig.filter((_, n) => n % R === 0); sig = sig.map((_, n) => fir.h.reduce((a, c, k) => a + (n >= k ? c * sig[n - k] : 0), 0));
+    sig = sig.filter((_, n) => n % R === R - 1); sig = sig.map((_, n) => fir.h.reduce((a, c, k) => a + (n >= k ? c * sig[n - k] : 0), 0));
     for (const q of secs) { let x1 = 0, x2 = 0, y1 = 0, y2 = 0; sig = sig.map(x => { const y = q.b[0] * x + q.b[1] * x1 + q.b[2] * x2 - q.a[1] * y1 - q.a[2] * y2; x2 = x1; x1 = x; y2 = y1; y1 = y; return y; }); }
     const end = sig.slice(1000), [re, im] = dft(end, f * R), got = db(2 * Math.hypot(re, im) / end.length); if (!near(got, chain.resp[i].db, 0.2)) wrong.push([chain.resp[i].freq, chain.resp[i].db, got].join(' '));
   }

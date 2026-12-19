@@ -617,7 +617,7 @@ suite('DSP design models and workspace', async () => {
       dspExportCode(dspState,'matlab').includes('freqz(b_fir') &&
       dspSignoffReportMd(dspState).includes('DSP Architecture Sign-Off Report') &&
       dspNearestCoherentBin(1000,48000,1024).m%2===1 &&
-      Number.isFinite(dspRunSandbox(dspState,null).imd3Meas) &&
+      Number.isFinite(dspRunSandbox(dspDefaults(),null).imd3Meas) &&
       dspImpulseStepSvg([0.25,0.5,0.25],null).includes('Impulse h[n]') &&
       !!document.getElementById('dspSimAaf') && !!document.getElementById('dspReport')));
     await task('schematics');
@@ -636,15 +636,199 @@ suite('DSP design models and workspace', async () => {
     check('Analog Active Filter hands off cutoff and ENOB back to DSP',await page.evaluate(()=>state.tab==='dsp' && dspTask==='fir' && dspState.bitsIn>=8));
     await task('sandbox');
     await page.selectOption('#dspSbTgt','chain');
-    check('DSP Sandbox runs full CIC-FIR-IIR chain and reports IEEE-1241 SINAD and THD',await page.evaluate(()=>{
+    check('DSP Sandbox runs its multirate pipeline and uses output Nyquist for spectrum',await page.evaluate(()=>{
       const ev=dspRunSandbox(dspState,null);
-      return Number.isFinite(ev.sinadMeas) && Number.isFinite(ev.thdMeas) && ui('dspCustom').textContent.includes('IEEE-1241');
+      return ev.yFixed.length===Math.floor(ev.x.length/dspState.multi.r) &&
+        ev.spec.at(-1).freq===ev.fsOut/2 && Number.isFinite(ev.sinadMeas);
+    }));
+    await page.click('#dspProjDecimate');
+    await page.click('#dspRunMask');
+    check('frequency mask lists every folding band and reports the weakest alias with margin',await page.evaluate(()=>{
+      const s=dspState, plan=dspStreamPlan(s), mask=dspVerifyMask(s,plan);
+      const peak=mask.worst[1], rows=ui('dspMaskResults');
+      return rows.querySelectorAll('details tbody tr').length===4 && rows.textContent.includes('matched all 512') &&
+        peak.inputHz===5500 && peak.foldedHz===500 && Math.abs(peak.db-61.921)<0.01 &&
+        mask.bands[3].end===24000 && dspMaskRows(mask)[2].margins[1]>21 &&
+        dspSignoffReportMd(s).includes('5500 Hz → 500 Hz');
+    }));
+    check('frequency mask fails a tighter alias limit and handles odd decimation and invalid passbands',await page.evaluate(()=>{
+      const s=dspDecimationPreset();
+      s.chain.aliasDb=65;
+      const stricter=dspMaskRows(dspVerifyMask(s))[2].margins[1]<0;
+      s.multi.r=3;
+      const odd=dspVerifyMask(s);
+      s.multi.fpCic=8000;
+      return stricter && odd.bands.length===1 && odd.bands[0].end===16500 &&
+        dspVerifyMask(s).issues.some(message=>message.includes('output Nyquist'));
+    }));
+    check('independent integer vectors cover CIC phase, FIR ties and an IIR limit cycle',await page.evaluate(()=>{
+      const s=dspDefaults();
+      Object.assign(s.multi,{r:3,nStages:2,mDelay:2});
+      const phase=dspReferenceStream(s,dspStreamPlan(s,'cic'),[8192,...Array(11).fill(0)]);
+      s.bitsCoef=6;
+      const ties=dspReferenceStream(s,{stages:[{kind:'fir',fir:{hInt:[8,24,-8,-24,0]}}]},[2,0,0,0,0]);
+      const cycle=dspReferenceStream(s,{stages:[{kind:'iir',scale:16,sos:[[16n,0n,0n,-12n,0n]]}]},[3,0,0,0,0,0]);
+      return phase.join(',')==='683,1365,683,0' && ties.join(',')==='0,2,0,-2,0' && cycle.join(',')==='3,2,2,2,2,2';
+    }));
+    await page.click('#dspRunChain');
+    check('48 → 6 kHz reference preset verifies the folded-tone rejection and FIR stopband',await page.evaluate(()=>{
+      const ev=dspRunSandbox(dspState), result=dspChainMeasurements(ev.settings,ev.plan);
+      return ev.fsOut===6000 && ev.x.length===8192 && ev.yFixed.length===1024 && ev.clips===0 &&
+        result.alias>65 && result.stop>=dspState.fir.attenDb && result.ripple<0.01 &&
+        Number.isFinite(result.droop) && Math.abs(result.droop)<0.01 && !ev.plan.issues.length;
+    }));
+    check('CIC differential delay agrees with the independent triangular impulse response',await page.evaluate(()=>{
+      const s=dspDefaults();
+      Object.assign(s.multi,{r:3,nStages:2,mDelay:2});
+      const result=dspStreamRun(s,dspStreamPlan(s,'cic'),[0.25,...Array(11).fill(0)],true);
+      return Array.from(result.samples,x=>x*32768).join(',')==='683,1365,683,0';
+    }));
+    check('IIR sandbox uses quantized coefficients and reports accumulator overflow',await page.evaluate(()=>{
+      const s=dspDefaults(); s.sandbox.target='iir';
+      const baseline=dspRunSandbox(s).yFixed;
+      s.bitsCoef=8;
+      const changed=dspRunSandbox(s).yFixed.some((x,i)=>x!==baseline[i]);
+      s.bitsAcc=16;
+      const ev=dspRunSandbox(s);
+      return changed && ev.clips>0 && ev.overflows[0].stage.startsWith('IIR') && Number.isInteger(ev.overflows[0].index);
+    }));
+    const csv=['t,sensor',...Array.from({length:32},(_,i)=>i/48000+','+(i===0?0.5:0))].join('\n');
+    await page.locator('#dspSbFile').setInputFiles({name:'sensor.csv',mimeType:'text/csv',buffer:Buffer.from(csv)});
+    await page.selectOption('#dspSbColumn','1');
+    await page.selectOption('#dspSbTime','0');
+    check('capture import maps timestamp and sample columns and includes selected samples in report',await page.evaluate(()=>{
+      const capture=dspCaptureSelection(dspCaptureFiles.get(dspActiveProjId),dspState);
+      const report=dspSignoffReportMd(dspState,capture);
+      const replay=JSON.parse(report.split('```json\n')[1].split('\n```')[0]);
+      return Math.abs(capture.fs-48000)<1e-8 && replay.capture.samples.length===32 &&
+        replay.capture.samples[0]===0.5 && replay.capture.channel==='sensor' && report.includes('sensor.csv');
+    }));
+    check('WAV reader preserves sample rate and locates audio after ancillary chunks',await page.evaluate(()=>{
+      const bytes=new Uint8Array(dspWavOutput(Float64Array.from(Array(32).fill(0.25)),6000));
+      const wrapped=new Uint8Array(bytes.length+10);
+      wrapped.set(bytes.subarray(0,36));
+      wrapped.set([74,85,78,75,1,0,0,0,0,0],36);
+      wrapped.set(bytes.subarray(36),46);
+      new DataView(wrapped.buffer).setUint32(4,wrapped.length-8,true);
+      const capture=dspReadWav(wrapped.buffer);
+      return capture.fs===6000 && capture.channels===1 && capture.length===32 && capture.read(0,4,16)[0]===0.25;
     }));
     await task('constell');
     check('High-Speed CTLE + 3-Tap DFE equalizer opens lossy channel eye',await page.evaluate(()=>{
       const r=dspEvaluateSerdesEq(dspState);
       return r.dfeEyePct>r.ctleEyePct && r.ctleEyePct>r.rawEyePct && r.taps.length===3;
     }));
+    await task('resamp');
+    await page.click('#dspResampUp');
+    await page.click('#dspRunMask');
+    check('44.1 → 48 kHz preset verifies images and irregular output blocks',await page.evaluate(()=>{
+      const stage=dspStreamPlan(dspState).stages[0], results=ui('dspMaskResults').textContent;
+      return stage.P===160 && stage.Q===147 && stage.delayMs>0 && results.includes('4800 output samples from 4410 inputs') &&
+        results.includes('Interpolation image attenuation') && results.includes('matched all 209') && !results.includes('shortfall');
+    }));
+    await page.click('#dspRunChain');
+    check('resampled sandbox reflects output timestamps, CSV and WAV rate',await page.evaluate(()=>{
+      const ev=dspRunSandbox(dspState);
+      const wav=dspReadWav(dspWavOutput(ev.yFixed,ev.fsOut));
+      const save=downloadText;
+      let csv='';
+      downloadText=(_,content)=>{csv=content;};
+      try{ui('dspSbCsvOut').click();}finally{downloadText=save;}
+      const rows=csv.trim().split('\n');
+      return ev.x.length===4410 && ev.yFixed.length===4800 && ev.fsOut===48000 && ev.clips===0 &&
+        ev.spec.at(-1).freq===24000 && wav.fs===48000 && rows.length===4801 && rows[1].startsWith('0,') &&
+        +rows.at(-1).split(',')[0]===4799/48000;
+    }));
+    await task('resamp');
+    await page.click('#dspResampDown');
+    await page.click('#dspRunMask');
+    check('48 → 44.1 kHz preset verifies alias rejection and exports a replayable report',await page.evaluate(()=>{
+      const results=ui('dspMaskResults').textContent, report=dspSignoffReportMd(dspState);
+      const replay=JSON.parse(report.split('```json\n')[1].split('\n```')[0]);
+      return results.includes('4410 output samples from 4800 inputs') && results.includes('Downsampling alias attenuation') &&
+        results.includes('matched all 177') && !results.includes('shortfall') && replay.state.chain.useResamp &&
+        replay.state.resamp.fOut===44100 && dspRunSandbox(dspValidate(replay.state)).yFixed.length===4410;
+    }));
+    check('polyphase retains phase and delay across chunks and supports a deterministic flush',await page.evaluate(()=>{
+      const stage={P:3,Q:2,tapsPerPhase:2,prototype:[1,2,3,4,5,6],fsOut:3};
+      const stream=dspResampleStream(stage,false);
+      const a=stream.process([1]), b=stream.process([10]), tail=stream.flush(true);
+      return a.samples.join(',')==='1,3' && b.samples.join(',')==='25' && b.firstIndex===2 && b.startSeconds===2/3 &&
+        tail.samples.join(',')==='40,60' && !stream.flush(true).samples.length;
+    }));
+    check('polyphase accepts the preceding CIC rate and identifies invalid configurations',await page.evaluate(()=>{
+      const s=dspResamplePreset(true);
+      s.chain.useCic=true; s.multi.r=2; s.resamp.fOut=12000; s.resamp.passHz=4000;
+      const plan=dspStreamPlan(s);
+      const valid=plan.stages[1].fsIn===24000 && plan.fsOut===12000 && plan.timeOffset===1/48000;
+      s.resamp.passHz=6000;
+      return valid && dspStreamPlan(s).resampleError.includes('lower Nyquist');
+    }));
+    await task('export');
+    check('resampling pipeline does not offer a truncated RTL export',await page.evaluate(()=>
+      !ui('dspLangSel').querySelector('option[value="sv_chain"]') && ui('dspCustom').textContent.includes('Generated pipeline RTL supports')));
+    const names=[];
+    for(const [lang,marker,filename] of [
+      ['c_pipeline_header','#define DSP_PIPELINE_OUTPUT_HZ 44100','dsp-pipeline.h'],
+      ['c_pipeline','state->resamp_tick','dsp-pipeline.c'],
+      ['c_pipeline_test','Independent reference outputs verified: 4410 in A','dsp-pipeline-test.c'],
+      ['c_pipeline_bench','DSP-C99-BENCH-1','dsp-pipeline-bench.c']
+    ]){
+      await page.selectOption('#dspLangSel',lang);
+      names.push(await page.evaluate(({marker,filename})=>{
+        const save=downloadText;
+        let result;
+        downloadText=(name,code)=>{result=name===filename && code.includes(marker);};
+        try{ ui('dspCodeDl').click(); }finally{ downloadText=save; }
+        return result;
+      },{marker,filename}));
+    }
+    check('C99 pipeline exports header, implementation, regression and benchmark files',names.every(Boolean));
+    check('DMA output schedule exhausts the CIC and rational phase cycle',await page.evaluate(()=>{
+      const up=dspResamplePreset(), plan=dspStreamPlan(up), schedule=dspBenchSchedule(plan,128);
+      const mixed={stages:[{kind:'cic',r:7},{kind:'resamp',P:3,Q:2}]};
+      const exact=dspBenchSchedule(mixed,8);
+      const counts=Array.from({length:14},(_,i)=>Math.ceil(Math.floor((i+1)*8/7)*3/2)-Math.ceil(Math.floor(i*8/7)*3/2));
+      return schedule.min===139 && schedule.max===140 && schedule.period===147 &&
+        exact.min===Math.min(...counts) && exact.max===Math.max(...counts);
+    }));
+    await task('rtos');
+    const fixture=await page.evaluate(()=>{
+      const s=dspState,plan=dspStreamPlan(s),schedule=dspBenchSchedule(plan,128);
+      const sandbox=plan.stages.find(stage=>stage.kind==='resamp');
+      const total=schedule.outputAt(128*schedule.period);
+      return {format:'DSP-C99-BENCH-1',verified:true,fingerprint:dspPipelineFingerprint(s,plan),targetKind:'mcu',
+        target:'MCU regression fixture',compiler:'Fixture compiler',flags:'-O2',timerUnit:'cycles',ticksPerSecond:168000000,
+        inputHz:s.fs,outputHz:plan.fsOut,blockSamples:128,patternBlocks:schedule.period,repeats:4,
+        medianTicks:10000,p99Ticks:18000,maxTicks:24000,consumed:128*schedule.period*4,produced:total*4,
+        observedMinOutput:schedule.min,observedMaxOutput:schedule.max,outputCapacity:schedule.max+1,
+        stateBytes:328,coefficientBytes:sandbox.integers.length*4,scratchBytes:(128+schedule.max+1)*4,
+        timingBytes:schedule.period*4*8};
+    });
+    const setBenchmark = data => page.locator('#dspBenchFile').setInputFiles({
+      name:'benchmark.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(data))
+    });
+    await setBenchmark(fixture);
+    await page.waitForFunction(()=>ui('dspMessage').textContent.includes('Imported'));
+    check('DMA imports cycles, reports observed headroom and accounts for output buffer SRAM',await page.evaluate(()=>{
+      const s=dspState, timing=dspBenchTiming(s,s.rtos.benchmark), text=ui('dspCustom').textContent;
+      return Math.abs(timing.maxMs-1/7)<1e-12 && timing.headroomMs>2.5 &&
+        timing.dmaBytes===2*4*(128+118) && text.includes('Observed MCU deadline headroom') &&
+        text.includes('24000 cycles');
+    }));
+    await setBenchmark({...fixture,fingerprint:'unrelated'});
+    await page.waitForFunction(()=>ui('dspMessage').textContent.includes('different pipeline'));
+    check('DMA rejects a mismatched benchmark while retaining the imported report',await page.evaluate(()=>
+      dspState.rtos.benchmark.target==='MCU regression fixture'));
+    await page.locator('[data-rt="frameN"]').fill('256');
+    await page.locator('[data-rt="frameN"]').press('Tab');
+    check('DMA invalidates timing comparison after changing the block size',await page.evaluate(()=>
+      ui('dspCustom').textContent.includes('DMA frame size changed') && !ui('dspCustom').textContent.includes('Observed MCU deadline headroom')));
+    await setBenchmark({...fixture,targetKind:'host',timerUnit:'ns',ticksPerSecond:1e9,target:'Host regression fixture'});
+    await page.waitForFunction(()=>dspState.rtos.benchmark?.target==='Host regression fixture');
+    check('DMA labels imported host timing separately and restores the measured block size',await page.evaluate(()=>
+      dspState.rtos.frameN===128 && ui('dspCustom').textContent.includes('Host wall-clock time') &&
+      ui('dspCustom').textContent.includes('Host deadline headroom')));
     check('no DSP workspace errors',!errs.length,errs.join('; '));
   }finally{await browser.close();}
 });

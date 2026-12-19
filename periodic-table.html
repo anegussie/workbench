@@ -2124,6 +2124,11 @@ body[data-theme=light] .flag{color:var(--text)}
 <div id="dp" role="dialog" aria-modal="true" aria-label="Element dossier"><div id="dc"><button class="cb" id="closeDetail" title="Close dossier" aria-label="Close dossier">&times;</button><div id="db"></div></div></div>
 <script src="elements.js"></script>
 <script src="workbench/bridge.js"></script>
+<script src="workbench/dspstream.js"></script>
+<script src="workbench/dspverify.js"></script>
+<script src="workbench/dspresamp.js"></script>
+<script src="workbench/dsppipelinec.js"></script>
+<script src="workbench/dspbench.js"></script>
 <script src="workbench/ic.js"></script>
 <script src="workbench/flow.js"></script>
 <script src="workbench/cpuisa.js"></script>
@@ -16536,10 +16541,10 @@ function dspDefaults(){
     fft:{n:2048,win:'hann',overlapPct:50,targetDf:25},
     multi:{r:8,nStages:3,mDelay:1,fpCic:2000,fin:35000,aaAttenDb:60,osr:4},
     comms:{mod:'16qam',ebn0Db:14,rsMsps:10,alpha:0.25,ddsClkMhz:200,ddsAcc:32,ddsLut:12},
-    sandbox:{stim:'dualtone',f1:2000,f2:11000,snrDb:75,target:'fir',quant:true,round:'rne',sat:true,nSamp:512},
-    chain:{useCic:true,useFir:true,useIir:false},
+    sandbox:{stim:'dualtone',f1:2000,f2:11000,snrDb:75,target:'fir',quant:true,round:'rne',sat:true,nSamp:512,start:0,fftStart:0},
+    chain:{useCic:true,useFir:true,useIir:false,useResamp:false,rippleDb:1,aliasDb:40,maxClips:0},
     hw:{fpga:'artix7',dspAvail:240,bramAvail:135},
-    resamp:{fIn:44100,fOut:48000,tapsPerPhase:16,mu:0.25},
+    resamp:{fIn:44100,fOut:48000,tapsPerPhase:16,mu:0.25,passHz:18000,stopHz:0,beta:8.6,attenDb:70},
     ofdm:{nFft:1024,scsKhz:30,nAct:600,nCp:72,tauMaxUs:2.0,mod:'64qam',cfoHz:150,sdOrder:2,sdOsr:64,sdAmpDb:-6},
     dfe:{iqGainDb:0.3,iqPhaseDeg:2.0,paIboDb:6.0,paP:2.5,fec:'ldpc34'},
     adwt:{dwtLevels:4,dwtSnrDb:10,drcThreshDb:-18,drcRatio:4,drcKneeDb:6,drcAttMs:5,drcRelMs:80,tdoaTrue:12.35,tdoaSnrDb:15,melBands:26},
@@ -16563,9 +16568,36 @@ function dspSdrPreset(){
   Object.assign(s.sandbox,{f1:4e6,f2:21e6});
   return s;
 }
+function dspDecimationPreset(){
+  const s = dspDefaults();
+  s.meta.name = '48 kHz → 6 kHz CIC + FIR';
+  s.multi.fpCic = 500;
+  s.fir = {...s.fir,type:'ciccomp',fp:500,fsb:1500,taps:63};
+  s.sandbox = {...s.sandbox,target:'chain',f1:375,f2:5625,nSamp:8192};
+  s.fft.n = 1024;
+  s.fixed.targetLatencyMs = 8;
+  return s;
+}
+function dspResamplePreset(reverse=false){
+  const s=dspDefaults();
+  s.fs=reverse ? 48000 : 44100;
+  s.resamp={...s.resamp,fIn:s.fs,fOut:reverse ? 44100 : 48000,tapsPerPhase:80};
+  s.meta.name=reverse ? '48 → 44.1 kHz Polyphase' : '44.1 → 48 kHz Polyphase';
+  s.bitsIn=24; s.bitsCoef=24; s.bitsAcc=56;
+  s.chain={...s.chain,useCic:false,useFir:false,useResamp:true,rippleDb:0.1};
+  s.sandbox={...s.sandbox,target:'chain',stim:'tone',f1:17640,snrDb:120,
+    nSamp:s.fs/10,fftStart:128};
+  s.rtos={...s.rtos,frameN:128,channels:1};
+  s.fft.n=4096;
+  return s;
+}
 function dspValidate(s){
   const d = dspDefaults();
   if(!s || typeof s!=='object' || !Number.isFinite(s.fs) || s.fs<=0) throw Error('Invalid DSP configuration.');
+  for(const [key,min,max] of [['bitsIn',4,32],['bitsCoef',6,32],['bitsAcc',16,64]]){
+    if(s[key]!==undefined && (!Number.isInteger(s[key]) || s[key]<min || s[key]>max))
+      throw Error('Invalid '+key+' setting.');
+  }
   return {
     ...d, ...s,
     meta: s.meta && typeof s.meta.name==='string' ? {...s.meta} : d.meta,
@@ -16653,7 +16685,7 @@ function dspRemez(N,fp,fsb,stopWeight){
   const A = Array.from({length:M+1},(_,k)=>at(Math.cos(2*Math.PI*k/N)));
   return Array.from({length:N},(_,n)=>(A[0]+2*A.slice(1).reduce((a,v,k)=>a+v*Math.cos(2*Math.PI*(k+1)*(n-M)/N),0))/N);
 }
-function dspEvaluateFir(s){
+function dspEvaluateFir(s,cicInputRate){
   const f = s.fir, fs = s.fs, nyq = fs/2;
   const N = Math.max(5, Math.min(255, Math.round(f.taps) | 1)); // odd length for linear-phase Type I
   const M = (N-1)/2;
@@ -16673,7 +16705,8 @@ function dspEvaluateFir(s){
     else if(f.type==='diff') hd = k===0 ? 0 : (k%2===0 ? 1 : -1)/k;
     else if(f.type==='ciccomp'){
       // Inverse-sinc CIC droop compensator via frequency sampling
-      const fcC = Math.min(0.45, Math.max(0.05, (s.multi.fpCic / Math.max(1, fs/s.multi.r)) * 1.15));
+      const outRate = cicInputRate ? fs : fs/s.multi.r;
+      const fcC = Math.min(0.48, Math.max(0.01, (cicInputRate ? (f.fp+f.fsb)/2 : s.multi.fpCic*1.15) / outRate));
       let val = 0; const Kgrid = 64;
       for(let g=0;g<=Kgrid;g++){
         const fg = 0.5*g/Kgrid;
@@ -16850,13 +16883,14 @@ function dspEvaluateFft(s){
 }
 function dspEvaluateMulti(s){
   const m = s.multi, fs = s.fs;
-  const fsOut = fs / m.r;
-  const bitGrowth = Math.ceil(m.nStages * Math.log2(m.r * m.mDelay));
+  const {r,n,delay} = dspCicConfiguration(m);
+  const fsOut = fs / r;
+  const bitGrowth = Math.ceil(n * Math.log2(r * delay));
   const cicBits = s.bitsIn + bitGrowth;
   const cicMag = freq => {
-    const num = Math.sin(Math.PI * freq * m.r * m.mDelay / fs);
-    const den = m.r * m.mDelay * Math.sin(Math.PI * freq / fs);
-    return Math.abs(den) < 1e-12 ? 1 : Math.abs(num/den)**m.nStages;
+    const num = Math.sin(Math.PI * freq * r * delay / fs);
+    const den = r * delay * Math.sin(Math.PI * freq / fs);
+    return Math.abs(den) < 1e-12 ? 1 : Math.abs(num/den)**n;
   };
   const droopDb = -20*Math.log10(Math.max(1e-9, cicMag(Math.min(fsOut*0.45, m.fpCic))));
   const fAlias = Math.max(1, fsOut - Math.min(fsOut*0.45, m.fpCic));
@@ -16905,6 +16939,8 @@ function dspCheckAll(s){
     fir.minStopQDb===null?'warn':fir.minStopQDb<s.fir.attenDb-1?'fail':fir.minStopQDb<s.fir.attenDb+2?'warn':'pass','fir',fir.minStopQDb===null?'This response has no stopband to measure':'Increase taps to ~'+fir.kTaps+' or widen coefficient bits');
   mk('IIR max pole radius |p|',icFmt(iir.maxPoleR),'≤ 0.980',
     iir.maxPoleR>=1?'fail':iir.maxPoleR>0.98?'warn':'pass','iir','Lower order or raise fc relative to fs');
+  mk('Quantized IIR max pole radius |p|',icFmt(iir.maxPoleRQ),'≤ 0.980',
+    iir.maxPoleRQ>=1?'fail':iir.maxPoleRQ>0.98?'warn':'pass','iir','Increase coefficient precision or lower filter order');
   mk('Accumulator bit growth',fix.reqAccBits+' bits','≤ '+s.bitsAcc+' bits',
     !fix.accOk?'fail':fix.reqAccBits>=s.bitsAcc-2?'warn':'pass','fixed','Widen accumulator or scale input down');
   mk('FIR group-delay latency',icFmt(fir.groupDelayMs)+' ms','≤ '+icFmt(s.fixed.targetLatencyMs)+' ms',
@@ -16940,159 +16976,80 @@ function dspFftRadix2(re,im){
   }
 }
 function dspRunSandbox(s,customIn){
-  // Tones run for a while before they are measured, so the filters have settled.
-  const sb = s.sandbox, nOut = sb.nSamp || 512, fs = s.fs, tones = sb.stim==='dualtone' || !!(customIn && customIn.length), lead = tones ? 2048 : 0, N = nOut + lead;
+  const sb = s.sandbox, capture = customIn?.samples ? customIn : null;
+  const fs = capture?.fs || s.fs;
+  const settings = {...s,fs};
+  const record = capture?.samples || customIn;
+  const start = !capture && record?.length ? Math.min(record.length-1,Math.max(0,Math.floor(sb.start)||0)) : 0;
+  const requested = Math.max(16,Math.min(65536,Math.floor(sb.nSamp)||512));
+  const tonalInput = !record && ['tone','dualtone'].includes(sb.stim);
+  // Start rate-changing stages at phase zero so output timestamps and counts match exported code.
+  const lead = tonalInput && ['fir','iir','both'].includes(sb.target) ? 2048 : 0;
+  const N = record?.length ? Math.min(requested,record.length-start) : requested+lead;
   const x = new Float64Array(N);
-  // Deterministic PRNG for repeatable AWGN
   let seed = 1337;
   const rand = () => { seed=(seed*1664525+1013904223)>>>0; return seed/4294967296; };
   const gauss = () => Math.sqrt(-2*Math.log(Math.max(1e-9,rand())))*Math.cos(2*Math.PI*rand());
   const noiseStd = 0.5 / Math.sqrt(2) / (10**(sb.snrDb/20));
-  if(customIn && customIn.length){
-    for(let i=0;i<N;i++) x[i] = customIn[i % customIn.length];
+  if(record?.length){
+    for(let i=0;i<N;i++) x[i] = record[start+i];
   }else{
     for(let i=0;i<N;i++){
       const t = i / fs;
-      if(sb.stim==='dualtone') x[i] = 0.48*Math.sin(2*Math.PI*sb.f1*t) + 0.35*Math.sin(2*Math.PI*sb.f2*t) + noiseStd*gauss();
-      else if(sb.stim==='chirp'){ const fInst = sb.f1 + (sb.f2-sb.f1)*(i/(2*nOut)); x[i] = 0.75*Math.sin(2*Math.PI*fInst*t) + noiseStd*gauss(); }
+      if(sb.stim==='tone') x[i] = 0.8*Math.sin(2*Math.PI*sb.f1*t) + noiseStd*gauss();
+      else if(sb.stim==='dualtone') x[i] = 0.48*Math.sin(2*Math.PI*sb.f1*t) + 0.35*Math.sin(2*Math.PI*sb.f2*t) + noiseStd*gauss();
+      else if(sb.stim==='chirp'){ const fInst = sb.f1 + (sb.f2-sb.f1)*(i/(2*N)); x[i] = 0.75*Math.sin(2*Math.PI*fInst*t) + noiseStd*gauss(); }
       else if(sb.stim==='impulse') x[i] = i===16 ? 0.9 : 0;
       else x[i] = i>=16 ? 0.7 : 0; // step
     }
   }
-  const fir = dspEvaluateFir(s), iir = dspEvaluateIir(s);
-  const scaleOut = 2**(s.bitsIn - 1), qIir = v => Math.round(v*2**iir.fracQ)/2**iir.fracQ, iirQ = iir.sections.map(c=>({b:c.b.map(qIir),a:c.a.map(qIir)}));
-  const quantize = v => {
-    let q = sb.round==='trunc' ? Math.floor(v*scaleOut) : Math.round(v*scaleOut);
-    let clipped = false;
-    if(q >= scaleOut){ clipped=true; q = sb.sat ? scaleOut-1 : ((q + scaleOut)%(2*scaleOut) - scaleOut); }
-    if(q < -scaleOut){ clipped=true; q = sb.sat ? -scaleOut : ((q + scaleOut)%(2*scaleOut) - scaleOut); }
-    return {v: q/scaleOut, clipped};
-  };
-  const runFir = (inp, coef) => {
-    const out = new Float64Array(N), M = coef.length;
-    for(let n=0;n<N;n++){ let acc=0; for(let k=0;k<M;k++) if(n-k>=0) acc+=coef[k]*inp[n-k]; out[n]=acc; }
-    return out;
-  };
-  const runIir = (inp, secs) => {
-    let cur = Float64Array.from(inp);
-    for(const sec of secs){
-      const out = new Float64Array(N); let x1=0,x2=0,y1=0,y2=0;
-      for(let n=0;n<N;n++){
-        const xn=cur[n], yn=sec.b[0]*xn+sec.b[1]*x1+sec.b[2]*x2-sec.a[1]*y1-sec.a[2]*y2;
-        out[n]=yn; x2=x1; x1=xn; y2=y1; y1=yn;
-      }
-      cur = out;
-    }
-    return cur;
-  };
-  const runCic = (inp, r, nSt) => {
-    let cur = Float64Array.from(inp), R = Math.max(2, Math.min(32, Math.round(r||4)));
-    for(let st=0;st<Math.min(4,Math.max(1,nSt||1));st++){
-      const out = new Float64Array(N); let sum=0;
-      for(let n=0;n<N;n++){ sum+=cur[n]; if(n>=R) sum-=cur[n-R]; out[n]=sum/R; }
-      cur = out;
-    }
-    return cur;
-  };
-  const applyChain = (inp, useQ) => {
-    let y = inp;
-    if(sb.target==='chain'){
-      if(s.chain.useCic) y = runCic(y, s.multi.r, s.multi.nStages);
-      if(s.chain.useFir) y = runFir(y, useQ ? fir.hq : fir.h);
-      if(s.chain.useIir) y = runIir(y, useQ ? iirQ : iir.sections);
-      return y;
-    }
-    if(sb.target==='fir'||sb.target==='both') y = runFir(y, useQ ? fir.hq : fir.h);
-    if(sb.target==='iir'||sb.target==='both') y = runIir(y, useQ ? iirQ : iir.sections);
-    return y;
-  };
-  let yFloat = applyChain(x, false);
-  let yFixed = Float64Array.from(x), clips = 0;
-  if(sb.quant){
-    for(let i=0;i<N;i++){ const r=quantize(yFixed[i]); yFixed[i]=r.v; if(r.clipped) clips++; }
-    yFixed = applyChain(yFixed, true);
-    for(let i=0;i<N;i++){ const r=quantize(yFixed[i]); yFixed[i]=r.v; if(r.clipped) clips++; }
-  }else yFixed = yFloat;
+  const plan = dspStreamPlan(settings,sb.target);
+  const yFloat = dspStreamRun(settings,plan,x,false).samples;
+  const run = sb.quant ? dspStreamRun(settings,plan,x,true,null,lead) : {samples:yFloat,count:0,overflows:[]};
+  const xMeasured = lead ? x.subarray(lead) : x;
+  const yFloatMeasured = lead ? yFloat.subarray(lead) : yFloat;
+  const yFixed = lead ? run.samples.subarray(lead) : run.samples;
+  const scaleOut = 2**(s.bitsIn-1);
   let maxErrLsb = 0;
-  for(let i=0;i<N;i++) maxErrLsb = Math.max(maxErrLsb, Math.abs(yFloat[i]-yFixed[i])*scaleOut);
-  const cut = v => lead ? v.slice(lead) : v, out = cut(yFixed);
-  // For tones, a Kaiser window with β = 18: it leaks less than -130 dB, so they need not fall on a bin, and each covers 6 bins to either side.
-  // An impulse gets no window, and is scaled to show the filter's response.
-  const re = new Float64Array(nOut), im = new Float64Array(nOut), skirt = 6, half = nOut/2;
-  let winSum = 0;
-  for(let i=0;i<nOut;i++){ const w = sb.stim==='impulse' && !tones ? 1 : dspWinVal(tones?'kaiser':'hann',i,nOut,18); winSum += w; re[i] = out[i]*w; }
-  if(sb.stim==='impulse' && !tones) winSum = 2*0.9;
-  dspFftRadix2(re, im);
-  const spec = [];
-  for(let k=0;k<=half;k++){ const mag = Math.hypot(re[k],im[k]) / (winSum/2); spec.push({freq:k*fs/nOut, db:20*Math.log10(Math.max(1e-7, mag)), mag}); }
-  let snrMeas = null, sinadMeas = null, thdMeas = null, sfdrMeas = null, enobMeas = null, imd3Meas = null;
-  const fold = f => { const a = Math.abs(f) % fs; return a > fs/2 ? fs - a : a; }, binAt = f => Math.round(fold(f)*nOut/fs), dual = tones && !(customIn && customIn.length);
-  // Tones closer than this to 0 or fs/2 cannot be told from either
-  const toneMin = (skirt+1)*fs/nOut, toneMax = fs/2 - toneMin;
-  if(tones && (!dual || [sb.f1,sb.f2].every(f=>fold(f)>=toneMin && fold(f)<=toneMax))){
-    const power = k => spec[k].mag**2;
-    let peakBin = skirt+1;
-    for(let k=skirt+1;k<=half;k++) if(spec[k].mag>spec[peakBin].mag) peakBin = k;
-    // Both test tones are signal. Of a loaded recording, the strongest tone is.
-    const sigBins = dual ? [binAt(sb.f1),binAt(sb.f2)] : [peakBin], near = (k,list) => list.some(b=>Math.abs(k-b)<=skirt);
-    const fTone = dual ? [sb.f1,sb.f2][spec[sigBins[0]].mag>=spec[sigBins[1]].mag ? 0 : 1] : peakBin*fs/nOut, harmBins = [2,3,4,5].map(h=>binAt(h*fTone));
-    let sigP = 0, restP = 0, restN = 0, harmP = 0, noiseP = 0, noiseN = 0, spur = 0;
-    for(let k=0;k<=half;k++){
-      if(near(k,sigBins)){ sigP += power(k); continue; }
-      if(k<=skirt) continue;
-      restP += power(k); restN++; spur = Math.max(spur, spec[k].mag);
-      if(near(k,harmBins)) harmP += power(k); else{ noiseP += power(k); noiseN++; }
-    }
-    const dbP = (a,b) => 10*Math.log10(Math.max(1e-20,a)/Math.max(1e-20,b)), noiseTotal = noiseP*half/Math.max(1,noiseN); // noise also lies under the tones
-    sinadMeas = dbP(sigP, restP*half/Math.max(1,restN)); snrMeas = dbP(sigP, noiseTotal); thdMeas = dbP(harmP, sigP);
-    sfdrMeas = 20*Math.log10(Math.max(1e-10, spec[peakBin].mag)/Math.max(1e-10, spur)); enobMeas = (sinadMeas - 1.76) / 6.0206;
-    const imdBins = [binAt(2*sb.f1-sb.f2),binAt(2*sb.f2-sb.f1)];
-    if(dual && !imdBins.some(k=>near(k,sigBins))){
-      const at = k => Math.max(...[k-1,k,k+1].map(j=>spec[Math.max(0,Math.min(half,j))].mag));
-      imd3Meas = 20*Math.log10(Math.max(1e-10, spec[peakBin].mag)/Math.max(1e-10, ...imdBins.map(at)));
+  for(let i=0;i<yFixed.length;i++) maxErrLsb = Math.max(maxErrLsb,Math.abs(yFloatMeasured[i]-yFixed[i])*scaleOut);
+  const fftStart = Math.max(0,Math.min(yFixed.length,Math.floor(sb.fftStart)||0));
+  const fold = f=>{ const a = Math.abs(f)%plan.fsOut; return Math.min(a,plan.fsOut-a); };
+  const tones = tonalInput ? (sb.stim==='tone'?[sb.f1]:[sb.f1,sb.f2]).map(fold) : [];
+  const output = yFixed.subarray(fftStart);
+  const impulse = !record && sb.stim==='impulse' && !fftStart && plan.stages.every(st=>st.fsIn===st.fsOut);
+  const spectrum = dspMeasureSpectrum(output,plan.fsOut,s.fft,s.fir.beta,tones,impulse);
+  const {spec,analysis} = spectrum;
+  const guard = analysis ? analysis.binHz*analysis.lobe : Infinity;
+  const resolved = tones.every(f=>f>guard && f<plan.fsOut/2-guard);
+  if(!record && (!tonalInput || !resolved || !spectrum.peakMag)){
+    Object.assign(spectrum,{snrMeas:null,sinadMeas:null,enobMeas:null,sfdrMeas:null,thdMeas:null});
+  }else if(tonalInput){
+    const sinad=dspToneSinad(output.subarray(0,analysis.count),plan.fsOut,[...new Set(tones)]);
+    if(Number.isFinite(sinad)){ spectrum.sinadMeas=sinad; spectrum.enobMeas=(sinad-1.76)/6.0206; }
+  }
+  let imd3Meas = null;
+  if(!record && sb.stim==='dualtone' && analysis && Number.isFinite(spectrum.sfdrMeas)){
+    const products = [2*sb.f1-sb.f2,2*sb.f2-sb.f1].map(fold);
+    const bins = products.map(f=>Math.round(f/analysis.binHz));
+    if(products.every(f=>f>analysis.binHz*analysis.lobe && tones.every(t=>Math.abs(f-t)>analysis.binHz*analysis.lobe))){
+      const product = Math.max(...bins.map(k=>Math.max(...spec.slice(k-1,k+2).map(b=>b.mag))));
+      imd3Meas = 20*Math.log10(Math.max(1e-9,spectrum.peakMag)/Math.max(1e-9,product));
     }
   }
-  return {x:cut(x),yFloat:cut(yFloat),yFixed:out,spec,clips,maxErrLsb,toneMin,toneMax,snrMeas,sinadMeas,thdMeas,sfdrMeas,enobMeas,imd3Meas};
+  return {...spectrum,x:xMeasured,yFloat:yFloatMeasured,yFixed,fsIn:fs,fsOut:plan.fsOut,plan,settings,fftStart,start:capture?.start ?? start,
+    clips:run.count,overflows:run.overflows,maxErrLsb,imd3Meas};
 }
 function dspEvaluateChain(s){
-  const ch = s.chain, fir = dspEvaluateFir(s), iir = dspEvaluateIir(s), mul = dspEvaluateMulti(s);
-  const stages = [];
-  let curFs = s.fs, curBits = s.bitsIn, totDelayMs = 0, totMacs = 0;
-  if(ch.useCic){
-    const dMs = (s.multi.nStages*(s.multi.r*s.multi.mDelay-1)/(2*curFs))*1000;
-    stages.push({name:'CIC Decimator (R='+s.multi.r+', N='+s.multi.nStages+')',fsIn:curFs,fsOut:mul.fsOut,bits:mul.cicBits,delayMs:dMs,macsM:0});
-    curFs = mul.fsOut; curBits = Math.min(s.bitsAcc, mul.cicBits); totDelayMs += dMs;
-  }
-  if(ch.useFir){
-    const dMs = fir.groupDelaySamp/curFs*1000, macs = (fir.nonZeroTaps*curFs)/1e6;
-    stages.push({name:'FIR ('+fir.N+' taps, '+fir.nonZeroTaps+' nz)',fsIn:curFs,fsOut:curFs,bits:curBits+fir.bitGrowth,delayMs:dMs,macsM:macs});
-    totDelayMs += dMs; totMacs += macs;
-  }
-  if(ch.useIir){
-    // Group delay where the gain is normalized: the sum over the sections of the delay of b less that of a
-    const w = s.iir.type==='hpf' ? Math.PI : s.iir.type==='bpf' ? 2*Math.PI*s.iir.fc/s.fs : 0;
-    const gd = c => { let hr=0,hi=0,nr=0,ni=0; c.forEach((v,n)=>{ const x=v*Math.cos(w*n), y=-v*Math.sin(w*n); hr+=x; hi+=y; nr+=n*x; ni+=n*y; }); return (nr*hr+ni*hi)/Math.max(1e-12,hr*hr+hi*hi); };
-    const dMs = iir.sections.reduce((a,c)=>a+gd(c.b)-gd(c.a),0)/curFs*1000, macs = (iir.sections.length*5*curFs)/1e6;
-    stages.push({name:'IIR SOS ('+iir.sections.length+' biquads)',fsIn:curFs,fsOut:curFs,bits:s.bitsIn,delayMs:dMs,macsM:macs});
-    totDelayMs += dMs; totMacs += macs;
-  }
-  // Composite frequency response over [0, s.fs/2]
-  // Filters after the decimator run at its output rate, so their edges move down with it and the response repeats.
-  const R = ch.useCic ? s.multi.r : 1, pts = 480, resp = [];
-  const polyDb = (c,w) => { let re=0, im=0; c.forEach((v,n)=>{ re+=v*Math.cos(w*n); im+=v*Math.sin(w*n); }); return 20*Math.log10(Math.max(1e-7,Math.hypot(re,im))); };
-  for(let i=0;i<=pts;i++){
-    const fn = 0.5*i/pts, freq = fn*s.fs, w = 2*Math.PI*fn*R;
-    let db = 0;
-    if(ch.useCic && i>0){
-      const num = Math.sin(Math.PI*freq*s.multi.r*s.multi.mDelay/s.fs);
-      const den = s.multi.r*s.multi.mDelay*Math.sin(Math.PI*freq/s.fs);
-      db += 20*Math.log10(Math.max(1e-7, Math.abs(num/den)**s.multi.nStages));
-    }
-    if(ch.useFir) db += polyDb(fir.h,w);
-    if(ch.useIir) db += iir.sections.reduce((a,c)=>a+polyDb(c.b,w)-polyDb(c.a,w),0);
-    resp.push({freq, db:Math.max(-120, Math.min(20, db))});
-  }
-  return {stages,rateDrop:R,totDelayMs,totMacs,dspSlices:Math.ceil(totMacs/Math.max(1,s.clkMhz)),resp};
+  const plan = dspStreamPlan(s), {stages,fsOut} = plan;
+  const totDelayMs = stages.reduce((sum,stage)=>sum+(stage.delayMs||0),0);
+  const totMacs = stages.reduce((sum,stage)=>sum+stage.macsM,0);
+  const plotRate = s.chain.useResamp ? Math.min(s.fs,...stages.map(stage=>stage.fsOut)) : s.fs;
+  const resp = Array.from({length:241},(_,i)=>{
+    const freq = i*plotRate/480;
+    const db = 20*Math.log10(Math.max(1e-6,dspStreamGain(plan,freq)));
+    return {freq,db};
+  });
+  return {...plan,fsOut,totDelayMs,totMacs,dspSlices:Math.ceil(totMacs/Math.max(1,s.clkMhz)),resp,plotRate};
 }
 function dspEvaluateAdaptive(s){
   const ad = s.adaptive, L = Math.max(2, Math.min(32, Math.round(ad.order)));
@@ -17194,9 +17151,8 @@ function dspEvaluateHw(s){
 }
 function dspEvaluateResamp(s){
   const rs = s.resamp;
-  const gcd = (a,b) => b ? gcd(b, a%b) : a;
-  const a = Math.max(1, Math.round(rs.fOut)), b = Math.max(1, Math.round(rs.fIn)), g = gcd(a,b);
-  const P = a/g, Q = b/g;
+  const plannerRate = value=>Number.isSafeInteger(Math.round(value)) ? Math.max(1,Math.round(value)) : 1;
+  const {P,Q} = dspResampleRatio(plannerRate(rs.fIn),plannerRate(rs.fOut));
   const protoTaps = P * Math.max(2, Math.round(rs.tapsPerPhase));
   const polyMacsM = (rs.tapsPerPhase * rs.fOut) / 1e6;
   const naiveMacsM = (protoTaps * rs.fIn * P) / 1e6;
@@ -17561,6 +17517,10 @@ function dspEvaluateAdwt(s){
   return {bands,snrRawDb,snrDenDb,dwtGainDb:snrDenDb-snrRawDb,alphaAtt,alphaRel,drcCurve,maxGrDb,estDelay,delayErr:estDelay-aw.tdoaTrue,crlbSamp,nMel,melCenters};
 }
 function dspExportCode(s,lang){
+  if(lang==='c_pipeline_bench') return dspPipelineBenchmark(s);
+  if(lang==='c_pipeline_header') return dspPipelineCHeader(s);
+  if(lang==='c_pipeline') return dspPipelineCSource(s);
+  if(lang==='c_pipeline_test') return dspPipelineCTest(s);
   const fir = dspEvaluateFir(s), iir = dspEvaluateIir(s);
   const toHex = (v,b) => {
     const mask = (1 << b) - 1, u = (v < 0 ? (1 << b) + v : v) & mask;
@@ -17704,6 +17664,8 @@ module cic_decimator #(
   end
 endmodule\n`;
   }
+  if(lang==='sv_chain') return dspStreamRtl(s,'chain');
+  if(lang==='sv_chain_tb') return dspRtlTestbench(s,'chain');
   if(lang==='c_iir'){
     const q=iir.fracQ, sc=2**q;
     const f32=iir.sections.map((sec,i)=>`  /* S${i+1} */ ${sec.b[0].toFixed(7)}f, ${sec.b[1].toFixed(7)}f, ${sec.b[2].toFixed(7)}f, ${(-sec.a[1]).toFixed(7)}f, ${(-sec.a[2]).toFixed(7)}f`).join(',\n');
@@ -17806,33 +17768,9 @@ subplot(2,1,2); grpdelay(b_fir, 1, 512, fs); grid on;\n`;
       '        else if (rounded < -(1 <<< (IN_W-1))) m_axis_tdata <= -(1 <<< (IN_W-1));\n'+
       '        else m_axis_tdata <= rounded[IN_W-1:0];\n      end\n    end\n  end\nendmodule\n';
   }
-  if(lang==='sv_tb'){
-    const B = s.bitsCoef, stim = [Math.round(2**(s.bitsIn-2)), 0, 0, 0, 0, 0, 0, 0];
-    const exp = stim.map((_,n)=>{ let acc=0; for(let k=0;k<fir.N;k++) if(n-k>=0) acc+=fir.hInt[k]*stim[n-k]; return acc; });
-    return '// Self-checking SystemVerilog FIR testbench ('+s.meta.name+')\n'+
-      '`timescale 1ns/1ps\nmodule fir_tb;\n  localparam int N = '+fir.N+';\n  localparam int W = '+B+';\n'+
-      '  localparam logic signed [W-1:0] H [0:N-1] = \'{'+fir.hInt.map(v=>(v<0?'-':'')+B+"'sd"+Math.abs(v)).join(', ')+'};\n'+
-      '  localparam logic signed [15:0] STIM [0:7] = \'{'+stim.join(', ')+'};\n'+
-      '  localparam logic signed [39:0] GOLD [0:7] = \'{'+exp.join(', ')+'};\n'+
-      '  logic signed [15:0] x_hist [0:N-1];\n  logic signed [39:0] acc;\n  int errs = 0;\n'+
-      '  initial begin\n    for (int i=0;i<N;i++) x_hist[i]=0;\n    for (int n=0;n<8;n++) begin\n'+
-      '      for (int k=N-1;k>0;k--) x_hist[k]=x_hist[k-1];\n      x_hist[0]=STIM[n];\n      acc=0;\n'+
-      '      for (int k=0;k<N;k++) acc += x_hist[k]*H[k];\n'+
-      '      if (acc !== GOLD[n]) begin $display("FAIL n=%0d got=%0d exp=%0d",n,acc,GOLD[n]); errs++; end\n'+
-      '    end\n    if (errs==0) $display("PASS: 0-LSB bit-exact match");\n    $finish;\n  end\nendmodule\n';
-  }
-  if(lang==='c_test'){
-    const stim = [8192, 0, 0, 0, 0, 0, 0, 0];
-    const exp = stim.map((_,n)=>{ let acc=0; for(let k=0;k<fir.N;k++) if(n-k>=0) acc+=fir.hInt[k]*stim[n-k]; return acc; });
-    return '/* Standalone C99 bit-exact FIR regression test ('+s.meta.name+') */\n#include <stdio.h>\n#include <stdint.h>\n'+
-      'static const int16_t H['+fir.N+'] = {'+fir.hInt.join(', ')+'};\n'+
-      'static const int16_t STIM[8] = {'+stim.join(', ')+'};\n'+
-      'static const int64_t GOLD[8] = {'+exp.join(', ')+'};\n'+
-      'int main(void){\n  int errs=0;\n  for(int n=0;n<8;n++){\n    int64_t acc=0;\n'+
-      '    for(int k=0;k<'+fir.N+';k++) if(n-k>=0) acc += (int64_t)H[k]*STIM[n-k];\n'+
-      '    if(acc!=GOLD[n]){ printf("FAIL n=%d got=%lld exp=%lld\\n",n,(long long)acc,(long long)GOLD[n]); errs++; }\n'+
-      '  }\n  printf(errs? "FAIL\\n" : "PASS: 0-LSB match\\n");\n  return errs;\n}\n';
-  }
+  if(lang==='sv_tb') return dspStandaloneFirTb(s,fir);
+  if(lang==='c_fir') return dspFirC(s,fir);
+  if(lang==='c_test') return dspFirCTest(s);
   if(lang==='python'){
     return '# Generated by Periodic Table DSP Design Workbench ('+s.meta.name+')\nimport numpy as np\nfrom scipy import signal\n\n'+
       'fs = '+s.fs+'\nfir_h = np.array(['+fir.h.map(v=>v.toExponential(5)).join(', ')+'])\n'+
@@ -17904,20 +17842,20 @@ function dspCreateProject(fn){
   s.meta.id = id; dspProjects.push({id, state:s}); dspActiveProjId = id;
   dspState = dspValidate(JSON.parse(JSON.stringify(s))); dspSaveStorage(); renderDsp();
 }
-function dspMagSvg(resp,respQ,fs,targetAtten){
+function dspMagSvg(resp,respQ,fs,targetAtten,unit='dB'){
   const W=520, H=185, nyq=fs/2, minDb=-100, maxDb=10;
   const X = f => 48 + 452*(f/nyq), Y = db => 14 + 144*(maxDb - Math.max(minDb,Math.min(maxDb,db)))/(maxDb-minDb);
   const path = arr => arr.map((p,i)=>(i?'L':'M')+X(p.freq)+' '+Y(p.db)).join(' ');
   const y0 = Y(0), yT = targetAtten ? Y(-targetAtten) : null;
-  return '<svg viewBox="0 0 '+W+' '+H+'" class="u-blk" role="img" aria-label="Filter magnitude response">'+
+  return '<svg viewBox="0 0 '+W+' '+H+'" class="u-blk" role="img" aria-label="'+(unit==='dBFS'?'Output spectrum':'Filter magnitude response')+'">'+
     '<rect x="48" y="14" width="452" height="144" fill="var(--bg)" stroke="var(--border)"/>'+
     '<line x1="48" y1="'+y0+'" x2="500" y2="'+y0+'" stroke="var(--border)" stroke-dasharray="3 3"/>'+
     (yT?'<line x1="48" y1="'+yT+'" x2="500" y2="'+yT+'" stroke="var(--red)" stroke-dasharray="4 3"/>':'')+
     '<path d="'+path(resp)+'" fill="none" stroke="var(--cyan)" stroke-width="2.1"/>'+
     (respQ?'<path d="'+path(respQ)+'" fill="none" stroke="var(--orange)" stroke-width="1.6" stroke-dasharray="5 3"/>':'')+
-    '<text x="42" y="20" text-anchor="end" fill="var(--muted)" font-size="10.5">+10 dB</text>'+
-    '<text x="42" y="'+(y0+4)+'" text-anchor="end" fill="var(--muted)" font-size="10.5">0 dB</text>'+
-    '<text x="42" y="158" text-anchor="end" fill="var(--muted)" font-size="10.5">−100 dB</text>'+
+    '<text x="42" y="20" text-anchor="end" fill="var(--muted)" font-size="10.5">+10 '+unit+'</text>'+
+    '<text x="42" y="'+(y0+4)+'" text-anchor="end" fill="var(--muted)" font-size="10.5">0 '+unit+'</text>'+
+    '<text x="42" y="158" text-anchor="end" fill="var(--muted)" font-size="10.5">−100 '+unit+'</text>'+
     '<text x="48" y="176" fill="var(--muted)" font-size="10.5">0 Hz</text>'+
     '<text x="500" y="176" text-anchor="end" fill="var(--muted)" font-size="10.5">fs/2 ('+icFmt(nyq)+' Hz)</text>'+
     (respQ?'<text x="274" y="176" text-anchor="middle" fill="var(--muted)" font-size="10.5">Cyan: Float · Orange: Quantized</text>':'')+
@@ -18194,25 +18132,75 @@ function dspNearestCoherentBin(fTarget,fs,N){
   const fCoh=best*fs/N;
   return {m:best, fCoh, errHz:fCoh-fTarget};
 }
-function dspSignoffReportMd(s){
-  const fir=dspEvaluateFir(s), iir=dspEvaluateIir(s), sb=dspRunSandbox(s,null);
-  const wGrowth=Math.ceil(s.multi.nStages*Math.log2(Math.max(2,s.multi.r*s.multi.mDelay)));
-  return `# DSP Architecture Sign-Off Report — ${s.meta.name} (${s.meta.rev})\n\n`+
-    `## 1. System & Word-Length Budget\n`+
-    `- **Sample Rate (fs):** ${s.fs} Hz · **DSP Clock:** ${s.clkMhz} MHz\n`+
-    `- **Word Lengths:** Input ${s.bitsIn}b · Coeff ${s.bitsCoef}b (Q${s.bitsCoef-1}) · Accumulator ${s.bitsAcc}b\n\n`+
-    `## 2. FIR Filter (${s.fir.type.toUpperCase()}, ${fir.N} taps)\n`+
-    `- **Edges:** fp = ${s.fir.fp} Hz, fsb = ${s.fir.fsb} Hz\n`+
-    `- **Stopband Attenuation:** ${fir.minStopDb===null?'Not measured':icFmt(fir.minStopDb)+' dB (float) / '+icFmt(fir.minStopQDb)+' dB (quantized)'}\n`+
-    `- **Passband Ripple:** ${fir.maxPassRip===null?'Not measured':'±'+icFmt(fir.maxPassRip)+' dB'} · **Group Delay:** ${icFmt(fir.groupDelayMs)} ms (${icFmt(fir.groupDelaySamp)} samples)\n\n`+
-    `## 3. IIR Biquad Cascade (${s.iir.family.toUpperCase()}, Order ${iir.single?2:s.iir.order}, fc = ${s.iir.fc} Hz)\n`+
-    `- **Max Pole Radius:** ${icFmt(iir.maxPoleR)} (float) / ${icFmt(iir.maxPoleRQ)} (quantized) — **${iir.stableQ?'PASS (Stable)':'FAIL (Unstable)'}**\n\n`+
-    `## 4. Multirate CIC Decimator\n`+
-    `- **Config:** R = ${s.multi.r}, M = ${s.multi.mDelay}, N = ${s.multi.nStages} · **Hogenauer Bit Growth:** +${wGrowth}b (W_ACC = ${s.bitsIn+wGrowth}b)\n\n`+
-    `## 5. Live Fixed-Point Sandbox Verification (IEEE-1241)\n`+
-    `- **SINAD / ENOB:** ${sb.sinadMeas===null?'Not measured, needs tones the spectrum can resolve':icFmt(sb.sinadMeas)+' dB / '+icFmt(sb.enobMeas)+' bits'}\n`+
-    `- **SFDR / THD${sb.imd3Meas!=null?' / IMD3':''}:** ${sb.sfdrMeas===null?'Not measured':icFmt(sb.sfdrMeas)+' dB / '+icFmt(sb.thdMeas)+' dB'}${sb.imd3Meas!=null?' / '+icFmt(sb.imd3Meas)+' dB':''}\n`+
-    `- **Max Float-vs-Fixed Error:** ${icFmt(sb.maxErrLsb)} LSB · **Clipped Samples:** ${sb.clips}\n`;
+function dspSetupArtifact(s,task,capture=dspCaptureSelection(dspCaptureFiles.get(dspActiveProjId),s)){
+  return {format:'DSP-1',task,state:s,capture:capture ? {...capture,samples:Array.from(capture.samples)} : null};
+}
+function dspSignoffReportMd(s,capture=dspCaptureSelection(dspCaptureFiles.get(dspActiveProjId),s)){
+  const ev = dspRunSandbox(s,capture), {plan,settings,analysis} = ev;
+  const resamp = plan.stages.find(stage=>stage.kind==='resamp');
+  const checks = resamp ? null : dspChainMeasurements(settings,plan);
+  const mask = s.sandbox.target==='chain' && !resamp ? dspVerifyMask(settings,plan) : null;
+  const aliasReference = mask ? dspAliasReference(settings,plan,mask) : null;
+  const stages = plan.stages;
+  const iirStage = stages.find(stage=>stage.kind==='iir');
+  const delayKnown = stages.every(stage=>stage.delayMs!=null);
+  const delay = stages.reduce((sum,stage)=>sum+(stage.delayMs||0),0);
+  const num = (v,unit)=>Number.isFinite(v) ? icFmt(v)+' '+unit : '—';
+  const check = (label,value,limit,unit,minimum,evidence)=>{
+    const status = !Number.isFinite(value) ? 'Unchecked' : plan.issues.length ? 'Review stage settings' :
+      (minimum ? value>=limit : value<=limit) ? 'Pass' : 'Fail';
+    return '| '+label+' | '+num(value,unit)+' | '+(minimum?'≥ ':'≤ ')+num(limit,unit)+' | '+status+' | '+evidence+' |';
+  };
+  return '# DSP Architecture Sign-Off Report — '+s.meta.name+' ('+s.meta.rev+')\n\n'+
+    '- Input: '+(capture ? capture.name+' · '+capture.encoding+' · '+capture.channel+' · first sample '+capture.start :
+      s.sandbox.stim+' (noise seed 1337)')+'\n'+
+    '- Record: '+ev.x.length+' samples at '+num(ev.fsIn,'Hz')+' → '+ev.yFixed.length+' samples at '+num(ev.fsOut,'Hz')+'\n'+
+    (resamp && ev.yFixed.length?'- Output timestamps relative to input record: '+num(plan.timeOffset*1000,'ms')+
+      ' through '+num((plan.timeOffset+(ev.yFixed.length-1)/ev.fsOut)*1000,'ms')+'\n':'')+
+    '- Arithmetic: '+(s.sandbox.quant?'fixed point':'floating point')+' · input '+s.bitsIn+' bits · coefficients '+s.bitsCoef+
+      ' bits · accumulator/IIR states '+s.bitsAcc+' bits · '+(s.sandbox.round==='trunc'?'truncate toward −∞':'nearest, ties to even')+
+      ' · '+(s.sandbox.sat?'saturate':'wrap')+'\n'+
+    (analysis?'- Simulated spectrum: '+(analysis.impulse?'impulse response gain (dB)':'one-sided peak amplitude (dBFS), corrected for window gain')+' · '+dspWindows[analysis.win].name+
+      ' · '+analysis.count+' output samples starting at '+ev.fftStart+' · '+analysis.n+'-point FFT · '+
+      num(analysis.binHz,'Hz')+' bin spacing · '+num(analysis.enbwHz,'Hz')+' ENBW · 0–'+num(analysis.bandwidthHz,'Hz')+' bandwidth\n':'')+
+    (capture || ['tone','dualtone'].includes(s.sandbox.stim) ?
+      '- SINAD / ENOB: '+dspDb(ev.sinadMeas)+' / '+num(ev.enobMeas,'bits')+'\n'+
+      '- SFDR / THD / IMD3: '+[ev.sfdrMeas,ev.thdMeas,ev.imd3Meas].map(dspDb).join(' / ')+'\n':'')+
+    '\n## Stages\n\n'+
+    (stages.length?stages.map(stage=>'- '+stage.name+' · '+num(stage.fsIn,'Hz')+' → '+num(stage.fsOut,'Hz')+' · '+
+      stage.bits+' bits '+(stage.kind==='cic'?'internally':'at output')).join('\n'):'- Bypass')+'\n'+
+    (plan.issues.length?'\n'+plan.issues.map(issue=>'- '+issue).join('\n')+'\n':'')+
+    '\n## Specification checks\n\n| Metric | Result | Limit | Verdict | Evidence |\n|---|---:|---:|---|---|\n'+
+    [
+      ...(checks ? [check('Passband deviation to '+num(checks.fp,'Hz'),checks.ripple,s.chain.rippleDb,'dB',false,'Estimated from quantized response'),
+      check('Passband tone deviation',checks.droop==null?null:Math.abs(checks.droop),s.chain.rippleDb,'dB',false,
+        checks.droop==null?'No measurable tone pair':'Fixed-point simulation at '+num(checks.edgeHz,'Hz')+
+        ' relative to '+num(checks.referenceHz,'Hz')),
+      check('FIR stopband attenuation',checks.stop,s.fir.attenDb,'dB',true,'Estimated from quantized FIR response'),
+      ...(!mask ? [check('Folded-tone rejection',checks.alias??checks.aliasEstimate,s.chain.aliasDb,'dB',true,
+        checks.aliasEstimate!=null?'Estimated from quantized response':checks.alias==null?'No measurable tone pair':
+        'Fixed-point simulation at '+num(checks.frequency,'Hz')+' and '+num(checks.aliasInput,'Hz'))] : [])] : []),
+      check('Pipeline filter delay',delayKnown?delay:null,s.fixed.targetLatencyMs,'ms',false,'Estimated filter delay'+(iirStage?' with IIR at '+num(iirStage.refHz,'Hz'):'')),
+      check('Overflow events',s.sandbox.quant?ev.clips:null,s.chain.maxClips,'events',false,'Fixed-point simulation of this record')
+    ].join('\n')+'\n'+
+    (ev.overflows.length?'\n'+ev.overflows.map(row=>'- First overflow in '+row.stage+' at sample '+row.index).join('\n')+'\n':'')+
+    (mask ? dspMaskMarkdown(mask,aliasReference) : '')+
+    (resamp ? dspResampleMarkdown(settings,resamp) : '')+
+    '\n## Reproduce\n\nSave the JSON below and open it with **Import setup**. Capture samples are stored after column/channel selection.\n\n'+
+    '```json\n'+JSON.stringify(dspSetupArtifact(s,'sandbox',capture),null,2)+'\n```\n';
+}
+function dspResampleMarkdown(s,stage){
+  const {points,details}=dspResampleEvidence(s,stage);
+  return '\n## Polyphase stage verification\n\n'+details.map(detail=>'- '+detail).join('\n')+
+    '\n\n| Metric | Limit | Floating-point coefficients | Quantized coefficients |\n|---|---:|---|---|\n'+
+    points.map(row=>'| '+row.join(' | ')+' |').join('\n')+'\n';
+}
+function dspResampleVerificationHtml(s,stage){
+  const {points,details}=dspResampleEvidence(s,stage);
+  return '<section class="ic-box"><h3>Polyphase stage verification</h3><ul>'+details.map(detail=>'<li>'+esc(detail)+'</li>').join('')+
+    '</ul><div class="scroll-x"><table class="pb-table"><thead><tr><th>Metric</th><th>Limit</th><th>Floating-point coefficients</th>'+
+    '<th>Quantized coefficients</th></tr></thead><tbody>'+points.map(row=>'<tr>'+row.map(cell=>'<td>'+esc(cell)+'</td>').join('')+
+    '</tr>').join('')+'</tbody></table></div></section>';
 }
 function renderDspFft(box,s){
   const f = s.fft, ev = dspEvaluateFft(s), coh = dspNearestCoherentBin(s.sandbox.f1, s.fs, f.n);
@@ -18346,10 +18334,21 @@ function dspEvaluateSerdesEq(s){
 }
 function renderDspRtos(box,s){
   const rt = s.rtos, ev = dspEvaluateRtos(s);
+  const source=dspCaptureFiles.get(dspActiveProjId);
+  let settings,plan,schedule,report,measured,diagnostic='';
+  try{
+    settings=dspStreamSettings(s,source);
+    plan=dspPipelineCPlan(settings);
+    schedule=dspBenchSchedule(plan,rt.frameN);
+    if(rt.benchmark){
+      report=dspBenchRead(settings,rt.benchmark,plan);
+      measured=dspBenchTiming(settings,report,plan);
+    }
+  }catch(err){ diagnostic=err.message; }
   box.innerHTML = '<div class="pb-split">'+
     '<section class="ic-box"><h3>Embedded MCU / DSP real-time &amp; DMA parameters</h3>'+
       '<div class="ic-fields">'+
-        '<label>DMA frame size<span class="ic-input"><input type="number" step="32" min="8" max="4096" aria-label="DMA frame size samples" data-rt="frameN" value="'+rt.frameN+'"><small>samp</small></span></label>'+
+        '<label>DMA frame size<span class="ic-input"><input type="number" step="1" min="8" max="4096" aria-label="DMA frame size samples" data-rt="frameN" value="'+rt.frameN+'"><small>samp</small></span></label>'+
         '<label>CPU / DSP clock<span class="ic-input"><input type="number" step="10" min="1" aria-label="CPU clock MHz" data-rt="cpuMhz" value="'+rt.cpuMhz+'"><small>MHz</small></span></label>'+
         '<label>Cycles per MAC<span class="ic-input"><input type="number" step="0.1" min="0.1" max="20" aria-label="CPU cycles per MAC" data-rt="cycPerMac" value="'+rt.cycPerMac+'"></span></label>'+
         '<label>DMA ISR overhead<span class="ic-input"><input type="number" step="0.5" min="0" aria-label="DMA ISR overhead us" data-rt="isrUs" value="'+rt.isrUs+'"><small>µs</small></span></label>'+
@@ -18357,15 +18356,74 @@ function renderDspRtos(box,s){
         '<label>Available SRAM<span class="ic-input"><input type="number" step="16" min="4" aria-label="Available SRAM KB" data-rt="sramKb" value="'+rt.sramKb+'"><small>KB</small></span></label>'+
       '</div>'+
     '</section>'+
-    '<section class="ic-box"><h3>Real-time deadline, CPU load &amp; latency</h3>'+
+    '<section class="ic-box"><h3>FIR timing estimate</h3>'+
       '<div class="pb-kpi-grid">'+
         '<div class="pb-kpi"><small>Frame Deadline / IRQ</small><strong>'+icFmt(ev.frameMs)+' ms · '+icFmt(ev.irqHz)+' Hz</strong></div>'+
-        '<div class="pb-kpi"><small>WCET / CPU Load</small><strong>'+icFmt(ev.wcetMs)+' ms · '+icFmt(ev.cpuLoadPct)+'% '+boardBadge(ev.cpuOk?'pass':'fail')+'</strong></div>'+
+        '<div class="pb-kpi"><small>Estimated Frame Time / CPU Load</small><strong>'+icFmt(ev.wcetMs)+' ms · '+icFmt(ev.cpuLoadPct)+'% '+boardBadge(ev.cpuOk?'pass':'fail')+'</strong></div>'+
         '<div class="pb-kpi"><small>Ping-Pong DMA SRAM</small><strong>'+icFmt(ev.dmaSramKb)+' KB '+boardBadge(ev.sramOk?'pass':'fail')+'</strong></div>'+
         '<div class="pb-kpi"><small>End-to-End I/O Latency</small><strong>'+icFmt(ev.ioLatencyMs)+' ms</strong></div>'+
       '</div>'+
-    '</section></div>';
-  box.querySelectorAll('[data-rt]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>=0){ rt[el.dataset.rt]=x; dspSaveStorage(); renderDspRtos(box,s); } });
+    '</section></div>'+
+    '<section class="ic-box"><h3>Pipeline benchmark</h3>'+
+      '<div class="ic-actions"><button id="dspBenchImport">Import benchmark JSON</button>'+
+      '<input id="dspBenchFile" aria-label="Import DSP benchmark JSON" type="file" accept=".json,application/json" hidden>'+
+      (rt.benchmark?'<button id="dspBenchClear">Clear benchmark</button>':'')+'</div>'+
+      (schedule?'<p>The phase schedule produces '+schedule.min+'–'+schedule.max+' samples per DMA block per channel. '+
+        'Allocate '+schedule.max+' output slots per DMA block. The benchmark uses '+(schedule.max+1)+' scratch slots for its process call.</p>':'')+
+      (diagnostic?'<p role="status">'+esc(diagnostic)+'</p>':'')+
+      (measured?dspBenchResultHtml(report,measured):'<p>Download the C99 pipeline and benchmark from Code &amp; RTL Export, run the harness, then import its JSON here.</p>')+
+    '</section>';
+  ui('dspBenchImport').onclick=()=>ui('dspBenchFile').click();
+  if(ui('dspBenchClear')) ui('dspBenchClear').onclick=()=>{
+    delete rt.benchmark; dspSaveStorage(); renderDspRtos(box,s);
+  };
+  ui('dspBenchFile').onchange=async e=>{
+    const file=e.target.files[0];
+    if(!file) return;
+    try{
+      if(file.size>64*1024) throw Error('Choose a benchmark report under 64 KiB.');
+      const data=JSON.parse(await file.text());
+      if(dspState!==s || !box.isConnected || dspTask!=='rtos') return;
+      const current=dspStreamSettings(s,dspCaptureFiles.get(dspActiveProjId));
+      const verified=dspBenchRead(current,data);
+      rt.benchmark=verified;
+      rt.frameN=verified.blockSamples;
+      dspSaveStorage(); renderDspRtos(box,s);
+      ui('dspMessage').textContent='Imported a verified '+(verified.targetKind==='mcu'?'MCU':'host')+' benchmark.';
+    }catch(err){
+      if(dspState===s && box.isConnected){ ui('dspMessage').textContent=err.message; e.target.value=''; }
+    }
+  };
+  box.querySelectorAll('[data-rt]').forEach(el=>el.onchange=()=>{
+    const x=el.valueAsNumber, key=el.dataset.rt;
+    if(Number.isFinite(x) && x>=0 && (key!=='frameN' || el.checkValidity())){
+      rt[key]=x; dspSaveStorage(); renderDspRtos(box,s);
+    }
+  });
+}
+function dspBenchResultHtml(report,timing){
+  const host=report.targetKind==='host';
+  const fmt=(value,unit)=>icFmt(value)+' '+unit;
+  const unit=host?'µs':'cycles', scale=host?1000:1;
+  const timedBlocks=report.patternBlocks*report.repeats;
+  return '<div class="pb-kpi-grid">'+
+    '<div class="pb-kpi"><small>'+ (host?'Host wall-clock time':'MCU cycle count')+' · median / p99 / max</small><strong>'+
+    [report.medianTicks,report.p99Ticks,report.maxTicks].map(ticks=>fmt(ticks/scale,unit)).join(' / ')+'</strong></div>'+
+    '<div class="pb-kpi"><small>Single-channel max + configured ISR / deadline</small><strong>'+
+    fmt(timing.totalMs,'ms')+' / '+fmt(timing.deadlineMs,'ms')+'</strong></div>'+
+    (timing.channelMatch?'<div class="pb-kpi"><small>'+(host?'Host deadline headroom':'Observed MCU deadline headroom')+
+      '</small><strong>'+fmt(timing.headroomMs,'ms')+'</strong></div>':'')+
+    '<div class="pb-kpi"><small>Pipeline state + ping-pong DMA SRAM</small><strong>'+
+      timing.stateAndDma+' bytes '+boardBadge(timing.memoryFits?'pass':'fail')+'</strong></div></div>'+
+    '<p>'+esc(report.target)+' · '+esc(report.compiler)+' · '+esc(report.flags)+
+      (host?' · monotonic wall clock':' · '+fmt(report.ticksPerSecond/1e6,'MHz'))+
+      ' · '+timedBlocks+' verified calls of '+report.blockSamples+' samples.</p>'+
+    '<p>'+report.consumed+' samples consumed · '+report.produced+' produced · observed '+report.observedMinOutput+'–'+
+      report.observedMaxOutput+' outputs per call.</p>'+
+    '<p>'+report.stateBytes+' bytes of state per channel · '+report.coefficientBytes+' coefficient bytes · '+
+      report.scratchBytes+' benchmark I/O buffer bytes · '+report.timingBytes+' timing log bytes.</p>'+
+    (host?'<p>Use an MCU cycle report for target deadline validation.</p>':'<p>Headroom uses the maximum observed call time.</p>')+
+    (!timing.channelMatch?'<p>The benchmark covers one channel. Select one channel for the deadline comparison.</p>':'');
 }
 function renderDspComms(box,s){
   const c = s.comms, ev = dspEvaluateComms(s);
@@ -18398,129 +18456,214 @@ function renderDspComms(box,s){
   ui('dspMod').onchange=e=>{ c.mod=e.target.value; dspSaveStorage(); renderDspComms(box,s); };
   box.querySelectorAll('[data-cm]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>=0){ c[el.dataset.cm]=x; dspSaveStorage(); renderDspComms(box,s); } });
 }
-let dspCustomSamples = null;
+const dspCaptureFiles = new Map();
 function renderDspSandbox(box,s){
-  const sb = s.sandbox, ev = dspRunSandbox(s, dspCustomSamples);
-  const W=520, H=155, nShow = Math.min(160, ev.x.length);
-  const wavePath = arr => {
-    let d=''; for(let i=0;i<nShow;i++){ const px=42+464*(i/(nShow-1)), py=78 - Math.max(-1.1,Math.min(1.1,arr[i]))*58; d+=(i?'L':'M')+px+' '+py+' '; }
-    return d;
-  };
-  const waveSvg = '<svg viewBox="0 0 '+W+' '+H+'" class="u-blk" role="img" aria-label="Time domain input and output waveform">'+
-    '<rect x="42" y="12" width="464" height="132" fill="var(--bg)" stroke="var(--border)"/>'+
-    '<line x1="42" y1="78" x2="506" y2="78" stroke="var(--border)" stroke-dasharray="3 3"/>'+
-    '<path d="'+wavePath(ev.x)+'" fill="none" stroke="#586a7d" stroke-width="1.3"/>'+
-    '<path d="'+wavePath(ev.yFixed)+'" fill="none" stroke="var(--cyan)" stroke-width="2"/>'+
-    '<text x="274" y="152" text-anchor="middle" fill="var(--muted)" font-size="10.5">Gray: Input stimulus · Cyan: Filtered '+(sb.quant?'Q'+(s.bitsIn-1):'Float')+' output (first '+nShow+' samples)</text></svg>';
-  box.innerHTML = '<div class="pb-split">'+
-    '<section class="ic-box"><h3>Live signal stimulus &amp; quantizer</h3>'+
-      '<div class="pb-presets">'+
-        '<label for="dspSbStim">Stimulus<select id="dspSbStim" aria-label="Test signal stimulus">'+icOption('dualtone','Dual-Tone + AWGN',sb.stim)+icOption('chirp','LFM Chirp',sb.stim)+icOption('impulse','Unit Impulse',sb.stim)+icOption('step','Unit Step',sb.stim)+'</select></label>'+
-        '<label for="dspSbTgt">Filter DUT<select id="dspSbTgt" aria-label="Filter device under test">'+icOption('fir','Active FIR',sb.target)+icOption('iir','Active IIR SOS',sb.target)+icOption('both','FIR + IIR Cascade',sb.target)+icOption('chain','Full Pipeline (CIC→FIR→IIR)',sb.target)+'</select></label>'+
-      '</div>'+
-      '<div class="ic-fields">'+
-        '<label>Tone 1 / fstart<span class="ic-input"><input type="number" step="any" min="1" aria-label="Tone 1 frequency Hz" data-sb="f1" value="'+sb.f1+'"><small>Hz</small></span></label>'+
-        '<label>Tone 2 / fstop<span class="ic-input"><input type="number" step="any" min="1" aria-label="Tone 2 frequency Hz" data-sb="f2" value="'+sb.f2+'"><small>Hz</small></span></label>'+
-        '<label>Input SNR<span class="ic-input"><input type="number" step="2" min="5" max="120" aria-label="Input SNR dB" data-sb="snrDb" value="'+sb.snrDb+'"><small>dB</small></span></label>'+
-        '<label for="dspSbRnd">Rounding<select id="dspSbRnd" aria-label="Fixed-point rounding mode">'+icOption('rne','Round-to-Nearest',sb.round)+icOption('trunc','Truncation',sb.round)+'</select></label>'+
-      '</div>'+
-      '<div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:6px">'+
-        '<label class="pb-inline-check" for="dspSbQ"><input type="checkbox" id="dspSbQ" aria-label="Enable fixed point quantization"'+(sb.quant?' checked':'')+'> Fixed-point quantizer</label>'+
-        '<label class="pb-inline-check" for="dspSbSat"><input type="checkbox" id="dspSbSat" aria-label="Saturate on overflow"'+(sb.sat?' checked':'')+'> Saturate (vs wrap)</label>'+
-      '</div>'+
-      '<div class="ic-actions"><button id="dspSbCsv">Load .csv / .wav</button><button id="dspSbPlayIn">▶ Bypass</button><button id="dspSbPlayOut">▶ Filtered</button><button id="dspSbWavDl">Download .wav ↓</button>'+(dspCustomSamples?'<button id="dspSbClr">Clear file</button>':'')+
-        '<input id="dspSbFile" aria-label="Import local CSV or WAV signal" type="file" accept=".csv,.txt,.wav" hidden></div>'+
-    '</section>'+
-    '<section class="ic-box"><h3>Measured output, FFT &amp; 2D STFT spectrogram</h3>'+
-      '<div class="pb-kpi-grid">'+
-        '<div class="pb-kpi"><small>SINAD / ENOB (IEEE-1241)</small><strong>'+(ev.sinadMeas===null?'Not measured':icFmt(ev.sinadMeas)+' dB · '+icFmt(ev.enobMeas)+'b')+'</strong></div>'+
-        '<div class="pb-kpi"><small>SFDR / THD'+(ev.imd3Meas!=null?' / IMD3':'')+'</small><strong>'+(ev.sfdrMeas===null?'Not measured':icFmt(ev.sfdrMeas)+' / '+icFmt(ev.thdMeas)+(ev.imd3Meas!=null?' / '+icFmt(ev.imd3Meas):'')+' dB')+'</strong></div>'+
-        '<div class="pb-kpi"><small>Max Float-vs-Fixed Err</small><strong>'+icFmt(ev.maxErrLsb)+' LSB</strong></div>'+
-        '<div class="pb-kpi"><small>Clipped Samples</small><strong>'+ev.clips+' '+boardBadge(ev.clips===0?'pass':'fail')+'</strong></div>'+
-      '</div>'+(ev.sinadMeas===null?'<p>SINAD, SFDR and THD need two tones between '+Math.ceil(ev.toneMin).toLocaleString('en-US')+' and '+Math.floor(ev.toneMax).toLocaleString('en-US')+' Hz at this sample rate.</p>':'')+waveSvg+dspMagSvg(ev.spec,null,s.fs,sb.quant?Math.min(98,6.0206*s.bitsIn+1.76+10*Math.log10(ev.x.length/2)):null)+
-      (function(){
-        const winN=64, hop=24, cols=Math.floor((ev.yFixed.length-winN)/hop)+1, rows=winN/2;
-        const cw=452/Math.max(1,cols), ch=72/rows;
-        let rects='';
-        for(let c=0;c<cols;c++){
-          const re=new Float64Array(winN), im=new Float64Array(winN);
-          for(let i=0;i<winN;i++) re[i]=ev.yFixed[c*hop+i]*0.5*(1-Math.cos(2*Math.PI*i/(winN-1)));
-          dspFftRadix2(re,im);
-          for(let r=0;r<rows;r++){
-            const db=20*Math.log10(Math.max(1e-5,Math.hypot(re[r],im[r])/(winN/4)));
-            const t=Math.max(0,Math.min(1,(db+70)/70));
-            const hue=Math.round(220-180*t), lit=Math.round(10+52*t);
-            rects+='<rect x="'+(48+c*cw).toFixed(1)+'" y="'+(10+(rows-1-r)*ch).toFixed(1)+'" width="'+(cw+0.6).toFixed(1)+'" height="'+(ch+0.4).toFixed(1)+'" fill="hsl('+hue+',80%,'+lit+'%)"/>';
-          }
-        }
-        return '<svg viewBox="0 0 520 96" class="u-blk6" role="img" aria-label="STFT spectrogram">'+rects+'<text x="274" y="92" text-anchor="middle" fill="var(--muted)" font-size="10">2D STFT Spectrogram (Time → · Freq ↑ 0–fs/2)</text></svg>';
-      })()+
-    '</section></div>';
-  ui('dspSbStim').onchange=e=>{ sb.stim=e.target.value; dspCustomSamples=null; dspSaveStorage(); renderDspSandbox(box,s); };
+  const sb = s.sandbox, project = dspActiveProjId, source = dspCaptureFiles.get(project);
+  const showError = err=>{ ui('dspMessage').textContent = err?.message || ''; };
+  let capture, error, ev;
+  try{ capture = dspCaptureSelection(source,s); ev = dspRunSandbox(s,capture); }catch(err){ error = err; }
+  const startField = source ? '<label>First capture sample<input type="number" min="0" max="'+(source.length-16)+
+    '" step="1" data-sb="start" value="'+sb.start+'"></label>' : '';
+  const options = source?.fields || Array.from({length:source?.channels||0},(_,i)=>'Channel '+(i+1));
+  const db = v=>Number.isFinite(v) ? icFmt(v)+' dB' : 'Not measured';
+  const analysis = ev?.analysis;
+  const resampling = ev?.plan.stages.some(stage=>stage.kind==='resamp');
+  const tone = capture || ['tone','dualtone'].includes(sb.stim);
+  const sampleRate = rate=>icFmt(rate)+' Hz';
+  box.innerHTML = '<div class="pb-split"><section class="ic-box"><h3>Stimulus and arithmetic</h3>'+
+    '<div class="ic-fields">'+
+    '<label>Stimulus<select id="dspSbStim">'+icOption('tone','Single Tone + AWGN',sb.stim)+icOption('dualtone','Dual Tone + AWGN',sb.stim)+
+      icOption('chirp','LFM Chirp',sb.stim)+icOption('impulse','Impulse',sb.stim)+icOption('step','Step',sb.stim)+'</select></label>'+
+    '<label>Filter DUT<select id="dspSbTgt" aria-label="Filter device under test">'+icOption('fir','Active FIR',sb.target)+
+      icOption('iir','Active IIR SOS',sb.target)+icOption('both','FIR + IIR Cascade',sb.target)+icOption('chain','Full Pipeline',sb.target)+'</select></label>'+
+    '<label>Tone 1 / fstart (Hz)<input type="number" step="any" min="1" data-sb="f1" value="'+sb.f1+'"></label>'+
+    '<label>Tone 2 / fstop (Hz)<input type="number" step="any" min="1" data-sb="f2" value="'+sb.f2+'"></label>'+
+    '<label>Input SNR (dB)<input type="number" min="0" max="160" data-sb="snrDb" value="'+sb.snrDb+'"></label>'+
+    '<label>Input record samples<input type="number" min="16" max="65536" step="1" data-sb="nSamp" value="'+sb.nSamp+'"></label>'+startField+
+    '<label>FFT first output sample<input type="number" min="0" max="65535" step="1" data-sb="fftStart" value="'+sb.fftStart+'"></label>'+
+    '<label>Rounding<select id="dspSbRnd">'+icOption('rne','Nearest, ties to even',sb.round)+icOption('trunc','Truncate toward −∞',sb.round)+'</select></label>'+
+    '</div><label class="pb-inline-check"><input type="checkbox" id="dspSbQ"'+(sb.quant?' checked':'')+'> Fixed-point simulation</label> '+
+    '<label class="pb-inline-check"><input type="checkbox" id="dspSbSat"'+(sb.sat?' checked':'')+'> Saturate on overflow</label>'+
+    '<div class="ic-actions"><button id="dspSbCsv">Load CSV or WAV</button>'+
+    (source?'<button id="dspSbClr">Clear capture</button>':'')+
+    '<input id="dspSbFile" aria-label="Import local CSV or WAV signal" type="file" accept=".csv,.txt,.wav" hidden></div>'+
+    (source?'<p>'+esc(source.name)+' · '+esc(source.encoding)+' · '+source.length+' samples per channel</p>'+
+      (options.length?'<label>Sample column or WAV channel<select id="dspSbColumn">'+options.map((name,i)=>icOption(i,name,source.column)).join('')+'</select></label> ':'')+
+      (source.fields?'<label>Timestamp column (seconds)<select id="dspSbTime">'+icOption(-1,'Use project sample rate',source.timeColumn)+
+        source.fields.map((name,i)=>icOption(i,name,source.timeColumn)).join('')+'</select></label>':''):'')+
+    (ev?'<div class="ic-actions"><button id="dspSbPlayIn">Play input</button><button id="dspSbPlayOut"'+(!ev.yFixed.length?' disabled':'')+
+      '>Play output</button><button id="dspSbWavDl"'+(!ev.yFixed.length?' disabled':'')+'>Download output WAV</button>'+
+      (resampling && ev.yFixed.length?'<button id="dspSbCsvOut">Download timestamped CSV</button>':'')+'</div>':'')+
+    '</section><section class="ic-box"><h3>Simulated output</h3>'+
+    (ev?'<p>'+icFmt(ev.x.length)+' samples at '+sampleRate(ev.fsIn)+' → '+icFmt(ev.yFixed.length)+' samples at '+sampleRate(ev.fsOut)+'</p>'+
+      (resampling && ev.yFixed.length?'<p>Output timestamps '+icFmt(ev.plan.timeOffset*1000)+'–'+
+        icFmt((ev.plan.timeOffset+(ev.yFixed.length-1)/ev.fsOut)*1000)+' ms relative to the input record.</p>':'')+
+      ev.plan.issues.map(msg=>'<p class="u-mut">'+esc(msg)+'</p>').join('')+
+      '<div class="pb-kpi-grid">'+(tone?'<div class="pb-kpi"><small>SINAD / ENOB</small><strong>'+db(ev.sinadMeas)+
+      (Number.isFinite(ev.enobMeas)?' · '+icFmt(ev.enobMeas)+' bit':'')+'</strong></div>'+
+      '<div class="pb-kpi"><small>SFDR / THD'+(ev.imd3Meas!=null?' / IMD3':'')+'</small><strong>'+db(ev.sfdrMeas)+' / '+db(ev.thdMeas)+(ev.imd3Meas!=null?' / '+db(ev.imd3Meas):'')+'</strong></div>':'')+
+      '<div class="pb-kpi"><small>Max float-vs-fixed error</small><strong>'+(sb.quant?icFmt(ev.maxErrLsb)+' LSB':'—')+'</strong></div>'+
+      '<div class="pb-kpi"><small>Overflow events</small><strong>'+(sb.quant?ev.clips:'—')+'</strong></div></div>'+
+      (ev.overflows.length?'<ul>'+ev.overflows.map(row=>'<li>First overflow in '+esc(row.stage)+' at sample '+row.index+'</li>').join('')+'</ul>':'')+
+      dspSandboxWave(ev)+
+      (analysis?'<p>'+esc(dspWindows[analysis.win].name)+' window · '+analysis.count+' samples · '+analysis.n+'-point FFT · '+
+        'Δf '+sampleRate(analysis.binHz)+' · ENBW '+sampleRate(analysis.enbwHz)+' · 0–'+sampleRate(analysis.bandwidthHz)+'</p>'+
+        dspMagSvg(dspDisplaySpectrum(ev.spec),null,ev.fsOut,null,analysis.impulse?'dB':'dBFS')+dspSandboxSpectrogram(ev,s):
+        '<p>At least 16 output samples are required for spectrum analysis.</p>'):
+      '<p>Choose valid capture columns or clear the capture.</p>')+'</section></div>';
+  showError(error);
+  ui('dspSbStim').onchange=e=>{ sb.stim=e.target.value; dspCaptureFiles.delete(project); dspSaveStorage(); renderDspSandbox(box,s); };
   ui('dspSbTgt').onchange=e=>{ sb.target=e.target.value; dspSaveStorage(); renderDspSandbox(box,s); };
   ui('dspSbRnd').onchange=e=>{ sb.round=e.target.value; dspSaveStorage(); renderDspSandbox(box,s); };
   ui('dspSbQ').onchange=e=>{ sb.quant=e.target.checked; dspSaveStorage(); renderDspSandbox(box,s); };
   ui('dspSbSat').onchange=e=>{ sb.sat=e.target.checked; dspSaveStorage(); renderDspSandbox(box,s); };
   ui('dspSbCsv').onclick=()=>ui('dspSbFile').click();
-  const playBuf = arr => {
-    try{
-      const AC = window.AudioContext || window.webkitAudioContext; if(!AC) return;
-      const ctx = new AC(), sr = Math.max(8000, Math.min(96000, s.fs)), len = Math.max(arr.length, Math.round(sr*0.4));
-      const buf = ctx.createBuffer(1, len, sr), ch = buf.getChannelData(0);
-      for(let i=0;i<len;i++) ch[i] = arr[i % arr.length] * 0.4;
-      const src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination); src.start();
-    }catch{}
-  };
-  ui('dspSbPlayIn').onclick=()=>playBuf(ev.x);
-  ui('dspSbPlayOut').onclick=()=>playBuf(ev.yFixed);
-  ui('dspSbWavDl').onclick=()=>{
-    const n=ev.yFixed.length, buf=new ArrayBuffer(44+n*2), dv=new DataView(buf);
-    const wr=(o,str)=>{ for(let i=0;i<str.length;i++) dv.setUint8(o+i,str.charCodeAt(i)); };
-    wr(0,'RIFF'); dv.setUint32(4,36+n*2,true); wr(8,'WAVEfmt '); dv.setUint32(16,16,true);
-    dv.setUint16(20,1,true); dv.setUint16(22,1,true); dv.setUint32(24,Math.round(s.fs),true);
-    dv.setUint32(28,Math.round(s.fs)*2,true); dv.setUint16(32,2,true); dv.setUint16(34,16,true);
-    wr(36,'data'); dv.setUint32(40,n*2,true);
-    for(let i=0;i<n;i++) dv.setInt16(44+i*2,Math.max(-32768,Math.min(32767,Math.round(ev.yFixed[i]*32767))),true);
-    const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([buf],{type:'audio/wav'}));
-    a.download='dsp-filtered.wav'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1000);
-  };
-  if(ui('dspSbClr')) ui('dspSbClr').onclick=()=>{ dspCustomSamples=null; renderDspSandbox(box,s); };
+  if(source) ui('dspSbClr').onclick=()=>{ dspCaptureFiles.delete(project); renderDspSandbox(box,s); };
+  if(ui('dspSbColumn')) ui('dspSbColumn').onchange=e=>{ source.column=+e.target.value; renderDspSandbox(box,s); };
+  if(ui('dspSbTime')) ui('dspSbTime').onchange=e=>{ source.timeColumn=+e.target.value; renderDspSandbox(box,s); };
   ui('dspSbFile').onchange=async e=>{
-    const f=e.target.files[0]; if(!f) return;
-    if(f.name.toLowerCase().endsWith('.wav')){
-      const dv=new DataView(await f.arrayBuffer());
-      const out=[]; for(let o=44;o+1<dv.byteLength&&out.length<2048;o+=2) out.push(dv.getInt16(o,true)/32768);
-      if(out.length>=16){ dspCustomSamples=out; renderDspSandbox(box,s); }
-    }else{
-      const nums=(await f.text()).split(/[\s,;]+/).map(Number).filter(Number.isFinite);
-      if(nums.length>=16){ dspCustomSamples=nums.slice(0,2048); renderDspSandbox(box,s); }
-    }
+    const file=e.target.files[0];
+    if(!file) return;
+    try{
+      if(file.size>32*1024*1024) throw Error('Choose a capture under 32 MiB.');
+      const parsed = /\.wav$/i.test(file.name) ? dspReadWav(await file.arrayBuffer()) : dspReadCsv(await file.text());
+      if(dspState!==s || !box.isConnected || dspTask!=='sandbox') return;
+      dspCaptureFiles.set(project,{...parsed,name:file.name,column:0,timeColumn:-1});
+      sb.start=0; dspSaveStorage(); renderDspSandbox(box,s);
+    }catch(err){ if(box.isConnected && dspState===s) showError(err); }
   };
-  box.querySelectorAll('[data-sb]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>0){ sb[el.dataset.sb]=x; dspSaveStorage(); renderDspSandbox(box,s); } });
+  if(ev){
+    if(ui('dspSbCsvOut')) ui('dspSbCsvOut').onclick=()=>{
+      const rows=Array.from(ev.yFixed,(value,i)=>(ev.plan.timeOffset+i/ev.fsOut)+','+value);
+      downloadText('dsp-resampled.csv','time_s,sample\n'+rows.join('\n')+'\n','text/csv');
+    };
+    const play = async (samples,rate)=>{
+      try{
+        const Context = window.AudioContext || window.webkitAudioContext;
+        if(!Context) throw Error('Audio playback is unavailable.');
+        const ctx = new Context();
+        try{
+          const buf = ctx.createBuffer(1,samples.length,Math.round(rate));
+          buf.copyToChannel(Float32Array.from(samples),0);
+          const node = ctx.createBufferSource();
+          node.buffer=buf; node.connect(ctx.destination); node.onended=()=>ctx.close(); node.start();
+        }catch(err){ await ctx.close(); throw err; }
+      }catch(err){ showError(err); }
+    };
+    ui('dspSbPlayIn').onclick=()=>play(ev.x,ev.fsIn);
+    ui('dspSbPlayOut').onclick=()=>play(ev.yFixed,ev.fsOut);
+    ui('dspSbWavDl').onclick=()=>{
+      try{
+        const bytes = dspWavOutput(ev.yFixed,ev.fsOut);
+        const a=document.createElement('a');
+        a.href=URL.createObjectURL(new Blob([bytes],{type:'audio/wav'}));
+        a.download='dsp-filtered.wav'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+      }catch(err){ showError(err); }
+    };
+  }
+  box.querySelectorAll('[data-sb]').forEach(el=>el.onchange=()=>{
+    if(el.checkValidity() && Number.isFinite(el.valueAsNumber)){
+      sb[el.dataset.sb]=el.valueAsNumber; dspSaveStorage(); renderDspSandbox(box,s);
+    }
+  });
+}
+function dspSandboxWave(ev){
+  const show = Math.min(160,ev.x.length), duration = (show-1)/ev.fsIn;
+  const offset = ev.plan.timeOffset;
+  const path = (arr,rate,t0)=>{
+    let d='';
+    for(let i=0;i<arr.length && t0+i/rate<=duration;i++){
+      const x=42+464*(t0+i/rate)/duration, y=78-Math.max(-1.1,Math.min(1.1,arr[i]))*58;
+      d+=(i?'L':'M')+x.toFixed(1)+' '+y.toFixed(1)+' ';
+    }
+    return d;
+  };
+  return '<svg viewBox="0 0 520 155" class="u-blk" role="img" aria-label="Input and output on a shared time axis">'+
+    '<rect x="42" y="12" width="464" height="132" fill="var(--bg)" stroke="var(--border)"/>'+
+    '<path d="'+path(ev.x,ev.fsIn,0)+'" fill="none" stroke="#586a7d" stroke-width="1.3"/>'+
+    '<path d="'+path(ev.yFixed,ev.fsOut,offset)+'" fill="none" stroke="var(--cyan)" stroke-width="2"/>'+
+    '<text x="274" y="153" text-anchor="middle" fill="var(--muted)" font-size="10">Input (gray) · Output (cyan) · 0–'+icFmt(duration*1000)+' ms</text></svg>';
+}
+function dspDisplaySpectrum(bins){
+  const stride = Math.max(1,Math.ceil(bins.length/512));
+  if(stride===1) return bins;
+  const sampled = [];
+  for(let i=0;i<bins.length;i+=stride) sampled.push(bins.slice(i,i+stride).reduce((a,b)=>a.db>b.db?a:b));
+  if(sampled.at(-1)!==bins.at(-1)) sampled.push(bins.at(-1));
+  return sampled;
+}
+function dspSandboxSpectrogram(ev,s){
+  const span = Math.min(ev.yFixed.length,s.fft.n||2048);
+  if(span<32) return '';
+  const win = Math.min(256,2**Math.floor(Math.log2(span/2)));
+  const hop = Math.max(1,Math.ceil(win*(1-s.fft.overlapPct/100)),Math.ceil((ev.yFixed.length-win)/95));
+  const cols = Math.floor((ev.yFixed.length-win)/hop)+1, rows = win/2, cw=452/cols, ch=72/rows;
+  let rects='';
+  for(let c=0;c<cols;c++){
+    const spectrum = dspMeasureSpectrum(ev.yFixed.subarray(c*hop,c*hop+win),ev.fsOut,{...s.fft,n:win},s.fir.beta);
+    for(let r=0;r<rows;r++){
+      const t=Math.max(0,Math.min(1,(spectrum.spec[r].db+90)/90));
+      rects+='<rect x="'+(48+c*cw).toFixed(1)+'" y="'+(10+(rows-1-r)*ch).toFixed(1)+'" width="'+
+        (cw+0.2).toFixed(1)+'" height="'+(ch+0.2).toFixed(1)+'" fill="hsl('+Math.round(220-180*t)+',80%,'+Math.round(10+52*t)+'%)"/>';
+    }
+  }
+  return '<svg viewBox="0 0 520 100" class="u-blk6" role="img" aria-label="STFT spectrogram">'+rects+
+    '<text x="274" y="95" text-anchor="middle" fill="var(--muted)" font-size="10">0–'+icFmt(ev.yFixed.length/ev.fsOut*1000)+
+    ' ms · 0–'+icFmt(ev.fsOut/2)+' Hz · window '+win+' · hop '+hop+' samples</text></svg>';
 }
 function renderDspChain(box,s){
-  const ch = s.chain, ev = dspEvaluateChain(s);
+  const source = dspCaptureFiles.get(dspActiveProjId);
+  let settings = s;
+  try{ settings = dspStreamSettings(s,source); }catch(err){ ui('dspMessage').textContent=err.message; }
+  const ch = s.chain, ev = dspEvaluateChain(settings);
+  const resamp = ev.stages.find(stage=>stage.kind==='resamp');
+  const limits = [['rippleDb','Passband deviation (dB)'],...(!ch.useResamp?[['aliasDb','Alias rejection (dB)']]:[]),
+    ['maxClips','Maximum overflow events']];
+  const iirStage = ev.stages.find(stage=>stage.kind==='iir');
+  const delay = icFmt(ev.totDelayMs)+' ms'+(iirStage?' (IIR at '+icFmt(iirStage.refHz)+' Hz)':'');
   box.innerHTML = '<div class="pb-split">'+
     '<section class="ic-box"><h3>Multi-stage pipeline composer</h3>'+
       '<div style="display:flex;gap:14px;flex-wrap:wrap;margin:8px 0">'+
         '<label class="pb-inline-check" for="dspChCic"><input type="checkbox" id="dspChCic" aria-label="Include CIC stage"'+(ch.useCic?' checked':'')+'> CIC Decimator</label>'+
         '<label class="pb-inline-check" for="dspChFir"><input type="checkbox" id="dspChFir" aria-label="Include FIR stage"'+(ch.useFir?' checked':'')+'> FIR Stage</label>'+
         '<label class="pb-inline-check" for="dspChIir"><input type="checkbox" id="dspChIir" aria-label="Include IIR stage"'+(ch.useIir?' checked':'')+'> IIR SOS Stage</label>'+
+        '<label class="pb-inline-check" for="dspChResamp"><input type="checkbox" id="dspChResamp" aria-label="Include polyphase resampler"'+(ch.useResamp?' checked':'')+'> Polyphase resampler</label>'+
       '</div>'+
       '<div class="pb-kpi-grid">'+
         '<div class="pb-kpi"><small>Active Stages</small><strong>'+ev.stages.length+'</strong></div>'+
-        '<div class="pb-kpi"><small>Total Latency</small><strong>'+icFmt(ev.totDelayMs)+' ms</strong></div>'+
+        '<div class="pb-kpi"><small>Estimated Filter Delay</small><strong>'+delay+'</strong></div>'+
         '<div class="pb-kpi"><small>Total Compute</small><strong>'+icFmt(ev.totMacs)+' MMAC/s</strong></div>'+
         '<div class="pb-kpi"><small>Est. DSP48 Slices</small><strong>'+ev.dspSlices+'</strong></div>'+
       '</div>'+
-      '<table class="pb-table"><thead><tr><th>Stage</th><th class="num">fs Out</th><th class="num">Width</th><th class="num">Delay</th><th class="num">MMAC/s</th></tr></thead><tbody>'+
-        ev.stages.map(st=>'<tr><td><b>'+esc(st.name)+'</b></td><td class="num">'+icFmt(st.fsOut)+' Hz</td><td class="num">'+st.bits+'b</td><td class="num">'+icFmt(st.delayMs)+' ms</td><td class="num">'+icFmt(st.macsM)+'</td></tr>').join('')+
-      '</tbody></table>'+
+      '<div class="scroll-x"><table class="pb-table"><thead><tr><th>Stage</th><th class="num">fs In</th><th class="num">fs Out</th><th class="num">Width</th><th class="num">Delay</th><th class="num">MMAC/s</th></tr></thead><tbody>'+
+        ev.stages.map(st=>'<tr><td><b>'+esc(st.name)+'</b></td><td class="num">'+icFmt(st.fsIn)+' Hz</td><td class="num">'+icFmt(st.fsOut)+' Hz</td><td class="num">'+st.bits+'b</td><td class="num">'+(st.delayMs==null?'Frequency dependent':icFmt(st.delayMs)+' ms')+'</td><td class="num">'+icFmt(st.macsM)+'</td></tr>').join('')+
+      '</tbody></table></div><div class="ic-fields">'+limits.map(([key,label])=>'<label>'+label+'<input type="number" min="0" step="any" data-chain-limit="'+key+'" value="'+ch[key]+'"></label>').join('')+'</div>'+
+      '<div class="ic-actions"><button id="dspRunChain"'+(ev.resampleError?' disabled':'')+'>Run in Signal Sandbox</button>'+
+      '<button id="dspRunMask"'+(ev.resampleError?' disabled':'')+'>'+(ch.useResamp?'Verify polyphase stage':'Verify frequency mask')+'</button>'+
+      (ch.useResamp?'<button id="dspEditResamp">Edit resampler</button>':'')+'</div>'+
+      ev.issues.map(issue=>'<p class="u-mut">'+esc(issue)+'</p>').join('')+
     '</section>'+
-    '<section class="ic-box"><h3>Composite cascaded magnitude response</h3>'+dspMagSvg(ev.resp,null,s.fs,null)+
-    (ev.rateDrop>1&&(ch.useFir||ch.useIir)?'<p>The filters were designed at '+icFmt(s.fs)+' Hz but run after the decimator at '+icFmt(s.fs/ev.rateDrop)+' Hz, so their edges fall '+ev.rateDrop+'× lower: '+[ch.useFir?'FIR passband '+icFmt(s.fir.fp/ev.rateDrop)+' Hz':'',ch.useIir?'IIR cutoff '+icFmt(s.iir.fc/ev.rateDrop)+' Hz':''].filter(Boolean).join(', ')+'.</p>':'')+'</section></div>';
-  ['dspChCic','dspChFir','dspChIir'].forEach((id,i)=>{
-    const key=['useCic','useFir','useIir'][i];
+    '<section class="ic-box"><h3>'+(resamp?'Estimated gain of the unaliased branch':'Estimated gain by input frequency')+'</h3>'+
+    dspMagSvg(ev.resp,null,ev.plotRate,null)+
+    '</section></div><div id="dspMaskResults" aria-live="polite"></div>';
+  ui('dspRunChain').onclick=()=>{ s.sandbox.target='chain'; dspSaveStorage(); dspGo('sandbox'); };
+  ui('dspRunMask').onclick=()=>{
+    if(resamp){
+      ui('dspMaskResults').innerHTML=dspResampleVerificationHtml(settings,resamp);
+      return;
+    }
+    const mask = dspVerifyMask(settings,ev);
+    ui('dspMaskResults').innerHTML=dspMaskHtml(mask,dspAliasReference(settings,ev,mask));
+  };
+  if(ui('dspEditResamp')) ui('dspEditResamp').onclick=()=>dspGo('resamp');
+  box.querySelectorAll('[data-chain-limit]').forEach(input=>input.onchange=()=>{
+    if(input.checkValidity() && Number.isFinite(input.valueAsNumber)){
+      ch[input.dataset.chainLimit]=input.valueAsNumber; dspSaveStorage();
+      ui('dspMaskResults').replaceChildren();
+    }
+  });
+  ['dspChCic','dspChFir','dspChIir','dspChResamp'].forEach((id,i)=>{
+    const key=['useCic','useFir','useIir','useResamp'][i];
     ui(id).onchange=e=>{ ch[key]=e.target.checked; dspSaveStorage(); renderDspChain(box,s); };
   });
 }
@@ -18620,30 +18763,49 @@ function renderDspAudioDwt(box,s){
 }
 function renderDspResamp(box,s){
   const rs = s.resamp, ev = dspEvaluateResamp(s);
+  let stage, message='';
+  try{ stage=dspResampleDesign(s,rs.fIn); }catch(err){ message=err.message; }
   box.innerHTML = '<div class="pb-split">'+
     '<section class="ic-box"><h3>Polyphase rational resampler (P/Q)</h3>'+
+      '<div class="ic-actions"><button id="dspResampUp">New 44.1 → 48 kHz</button><button id="dspResampDown">New 48 → 44.1 kHz</button></div>'+
       '<div class="ic-fields">'+
-        '<label>Input rate fIn<span class="ic-input"><input type="number" step="100" min="1" aria-label="Resampler input rate Hz" data-rs="fIn" value="'+rs.fIn+'"><small>Hz</small></span></label>'+
-        '<label>Output rate fOut<span class="ic-input"><input type="number" step="100" min="1" aria-label="Resampler output rate Hz" data-rs="fOut" value="'+rs.fOut+'"><small>Hz</small></span></label>'+
-        '<label>Taps per phase<span class="ic-input"><input type="number" step="2" min="4" max="64" aria-label="Polyphase taps per branch" data-rs="tapsPerPhase" value="'+rs.tapsPerPhase+'"></span></label>'+
+        '<label>Planner input rate<span class="ic-input"><input type="number" step="1" min="1" aria-label="Resampler input rate Hz" data-rs="fIn" value="'+esc(String(rs.fIn))+'"><small>Hz</small></span></label>'+
+        '<label>Output rate<span class="ic-input"><input type="number" step="1" min="1" aria-label="Resampler output rate Hz" data-rs="fOut" value="'+esc(String(rs.fOut))+'"><small>Hz</small></span></label>'+
+        '<label>Taps per phase<input type="number" step="1" min="4" max="128" aria-label="Polyphase taps per branch" data-rs="tapsPerPhase" value="'+esc(String(rs.tapsPerPhase))+'"></label>'+
+        '<label>Passband edge (Hz)<input type="number" step="any" min="1" data-rs="passHz" value="'+esc(String(rs.passHz))+'"></label>'+
+        '<label>Stopband edge (Hz, 0 = lower Nyquist)<input type="number" step="any" min="0" data-rs="stopHz" value="'+esc(String(rs.stopHz))+'"></label>'+
+        '<label>Kaiser β<input type="number" step="any" min="0" max="20" data-rs="beta" value="'+esc(String(rs.beta))+'"></label>'+
+        '<label>Minimum rejection (dB)<input type="number" step="any" min="0" data-rs="attenDb" value="'+esc(String(rs.attenDb))+'"></label>'+
       '</div>'+
       '<div class="pb-kpi-grid">'+
         '<div class="pb-kpi"><small>Reduced Ratio P / Q</small><strong>'+ev.P+' / '+ev.Q+'</strong></div>'+
         '<div class="pb-kpi"><small>Prototype Taps</small><strong>'+ev.protoTaps+'</strong></div>'+
         '<div class="pb-kpi"><small>Polyphase / Naive MACs</small><strong style="font-size:13.5px">'+icFmt(ev.polyMacsM)+' / '+icFmt(ev.naiveMacsM)+' MMAC/s</strong></div>'+
         '<div class="pb-kpi"><small>Coefficient ROM</small><strong>'+icFmt(ev.romBytes)+' bytes</strong></div>'+
+        (stage?'<div class="pb-kpi"><small>Filter Delay</small><strong>'+icFmt(stage.delayMs)+' ms</strong></div>':'')+
       '</div>'+
+      (message?'<p role="alert">'+esc(message)+'</p>':'')+
+      '<p>Pipeline Chain uses the preceding stage’s output rate as the resampler input.</p>'+
+      '<div class="ic-actions"><button id="dspEnableResamp">'+(s.chain.useResamp?'Open Pipeline Chain':'Add to Pipeline Chain')+'</button>'+
+      '<button id="dspVerifyResamp"'+(!stage?' disabled':'')+'>Verify planner rates</button></div>'+
     '</section>'+
     '<section class="ic-box"><h3>Cubic Lagrange / Farrow fractional delay</h3>'+
       '<div class="ic-fields">'+
-        '<label>Fractional delay μ<span class="ic-input"><input type="number" step="0.05" min="-0.5" max="0.5" aria-label="Fractional delay mu samples" data-rs="mu" value="'+rs.mu+'"><small>samp</small></span></label>'+
+        '<label>Fractional delay μ<span class="ic-input"><input type="number" step="any" min="-0.5" max="0.5" aria-label="Fractional delay mu samples" data-rs="mu" value="'+esc(String(rs.mu))+'"><small>samp</small></span></label>'+
       '</div>'+
       '<div class="pb-kpi-grid">'+
         '<div class="pb-kpi"><small>Max Mag Err (0–0.35fs)</small><strong>±'+icFmt(ev.maxMagErrDb)+' dB</strong></div>'+
         '<div class="pb-kpi"><small>4-Tap Weights h(μ)</small><strong style="font-size:13px">'+ev.farrowH.map(v=>v.toFixed(4)).join(', ')+'</strong></div>'+
       '</div>'+
-    '</section></div>';
-  box.querySelectorAll('[data-rs]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)){ rs[el.dataset.rs]=x; dspSaveStorage(); renderDspResamp(box,s); } });
+    '</section></div><div id="dspResampResults" aria-live="polite"></div>';
+  for(const [id,reverse] of [['dspResampUp',false],['dspResampDown',true]]){
+    ui(id).onclick=()=>{ dspTask='chain'; dspCreateProject(()=>dspResamplePreset(reverse)); };
+  }
+  ui('dspEnableResamp').onclick=()=>{ s.chain.useResamp=true; dspSaveStorage(); dspGo('chain'); };
+  ui('dspVerifyResamp').onclick=()=>{ if(stage) ui('dspResampResults').innerHTML=dspResampleVerificationHtml(s,stage); };
+  box.querySelectorAll('[data-rs]').forEach(el=>el.onchange=()=>{
+    if(el.checkValidity() && Number.isFinite(el.valueAsNumber)){ rs[el.dataset.rs]=el.valueAsNumber; dspSaveStorage(); renderDspResamp(box,s); }
+  });
 }
 function renderDspOfdm(box,s){
   const o = s.ofdm, ev = dspEvaluateOfdm(s);
@@ -18956,7 +19118,7 @@ function renderDspSchematics(box,s){
         icOption('dig_axi','Digital: AXI-Stream Skid Buffer',topo)+
       '</select>'+
       '<button id="dspSchAnnot" aria-pressed="'+annot+'">'+(annot?'✓ Bit-Width Badges':'Bit-Width Badges')+'</button>',
-    simBtns:'<button id="dspSchSim">This circuit in Studio →</button>',exportBtns:'<button id="dspSchSv">SV RTL (.sv) ↓</button>',
+    simBtns:'<button id="dspSchSim">This circuit in Studio →</button>',exportBtns:['fir','iir','cic'].includes(topo)?'<button id="dspSchSv">SV RTL (.sv) ↓</button>':'',
     extraBtns:'<button id="dspSchEdit">Edit block →</button>',
     cols:['Block / Stage','Function','Word-Length / Sizing','Notes'], rows
   });
@@ -18964,7 +19126,10 @@ function renderDspSchematics(box,s){
   ui('dspSchAnnot').onclick=()=>{ box.dataset.annot=annot?'0':'1'; renderDspSchematics(box,s); };
   ui('dspSchSim').onclick=()=>SchematicStudio.openProject(StudioExport.buildFromDsp(s));
   ui('dspSchEdit').onclick=()=>dspGoto(srcTask);
-  ui('dspSchSv').onclick=()=>downloadText('dsp-'+topo+'.sv',dspExportCode(s,'sv_rtl'),'text/plain');
+  if(ui('dspSchSv')) ui('dspSchSv').onclick=()=>{
+    const target = {fir:'sv_rtl',iir:'sv_iir',cic:'sv_cic'}[topo];
+    if(target) downloadText('dsp-'+topo+'.sv',dspExportCode(s,target),'text/plain');
+  };
   box.querySelectorAll('[data-dspsch-g]').forEach(el=>el.onchange=()=>{
     const val = el.valueAsNumber; if(!Number.isFinite(val)||val<=0) return;
     if(el.dataset.dspschG==='root') s[el.dataset.dspschK] = val;
@@ -18975,26 +19140,43 @@ function renderDspSchematics(box,s){
 }
 
 function renderDspExport(box,s){
-  const lang = box.dataset.lang || 'c';
-  const code = dspExportCode(s,lang);
-  const ext = {python:'py',matlab:'m',rust:'rs',sdc:'sdc',verilog:'sv',sv_rtl:'sv',sv_iir:'sv',sv_cic:'sv',sv_dds:'sv',sv_ddc:'sv',sv_csd:'sv',sv_tb:'sv',c_iir:'h',c_test:'c',coe:'coe',mif:'mif',hex:'hex'}[lang] || 'h';
+  const chosen = box.dataset.lang || 'c';
+  const lang = s.chain.useResamp && ['sv_chain','sv_chain_tb'].includes(chosen) ? 'c' : chosen;
+  let code='';
+  ui('dspMessage').textContent='';
+  try{
+    const settings=dspStreamSettings(s,dspCaptureFiles.get(dspActiveProjId));
+    code=dspExportCode(settings,lang);
+  }catch(err){ ui('dspMessage').textContent=err.message; }
+  const ext = {python:'py',matlab:'m',rust:'rs',sdc:'sdc',verilog:'sv',sv_rtl:'sv',sv_iir:'sv',sv_cic:'sv',sv_dds:'sv',sv_ddc:'sv',sv_csd:'sv',sv_tb:'sv',sv_chain:'sv',sv_chain_tb:'sv',c_iir:'h',c_fir:'c',c_test:'c',c_pipeline:'c',c_pipeline_test:'c',c_pipeline_bench:'c',coe:'coe',mif:'mif',hex:'hex'}[lang] || 'h';
   box.innerHTML = '<div class="ic-box pb-wide">'+
     '<div class="ic-title"><h3>Filter coefficient, RTL, memory &amp; testbench exporter</h3>'+
       '<select id="dspLangSel" aria-label="Export language" style="width:auto">'+
         icOption('c','C / CMSIS-DSP FIR (.h)',lang)+icOption('c_iir','C / CMSIS-DSP IIR Biquad (.h)',lang)+icOption('rust','Embedded Rust no_std FIR (.rs)',lang)+icOption('python','Python / SciPy (.py)',lang)+icOption('matlab','MATLAB / Octave (.m)',lang)+
-        icOption('verilog','SystemVerilog ROM (.sv)',lang)+icOption('sv_rtl','Synthesizable AXI-Stream FIR RTL (.sv)',lang)+
+        icOption('verilog','SystemVerilog ROM (.sv)',lang)+icOption('sv_rtl','Streaming FIR RTL (.sv)',lang)+
         icOption('sv_iir','Synthesizable IIR Biquad RTL (.sv)',lang)+icOption('sv_cic','Synthesizable CIC Decimator RTL (.sv)',lang)+
         icOption('sv_dds','Synthesizable NCO / DDS RTL (.sv)',lang)+icOption('sv_ddc','Synthesizable Complex IQ Mixer / DDC (.sv)',lang)+
         icOption('sv_csd','Multiplierless CSD Shift-Add RTL (.sv)',lang)+icOption('sdc','FPGA / ASIC Timing Constraints (.sdc)',lang)+
         icOption('sv_tb','SystemVerilog Self-Checking TB (_tb.sv)',lang)+
-        icOption('c_test','C99 Bit-Exact Regression Test (.c)',lang)+
+        icOption('c_fir','Streaming C99 FIR (.c)',lang)+icOption('c_test','C99 FIR Regression Test (.c)',lang)+
+        icOption('c_pipeline_header','C99 Pipeline Header (.h)',lang)+icOption('c_pipeline','C99 Pipeline Implementation (.c)',lang)+
+        icOption('c_pipeline_test','C99 Pipeline Regression Test (.c)',lang)+
+        icOption('c_pipeline_bench','C99 Pipeline Benchmark (.c)',lang)+
+        (s.chain.useResamp?'':icOption('sv_chain','Pipeline RTL (.sv)',lang)+icOption('sv_chain_tb','Pipeline RTL Testbench (.sv)',lang))+
         icOption('coe','Xilinx Vivado Memory (.coe)',lang)+icOption('mif','Intel Quartus Memory (.mif)',lang)+
         icOption('hex','Verilog $readmemh (.hex)',lang)+'</select>'+
-      '<button id="dspCodeCopy">Copy code</button><button id="dspCodeDl">Download .'+ext+' ↓</button></div>'+
+      '<button id="dspCodeCopy"'+(!code?' disabled':'')+'>Copy code</button><button id="dspCodeDl"'+(!code?' disabled':'')+'>Download .'+ext+' ↓</button></div>'+
+    (s.chain.useResamp?'<p>Polyphase export is available in C99. Generated pipeline RTL supports CIC, FIR and IIR stages.</p>':'')+
+    (lang==='c_pipeline_bench'?'<p>Compile the benchmark with the matching C99 pipeline header and implementation. Import its JSON output in Real-Time &amp; DMA.</p>':
+      lang.startsWith('c_pipeline')?'<p>Keep the header and implementation together. Compile the regression test alongside them to verify the generated pipeline.</p>':'')+
     '<textarea id="dspCodeOut" aria-label="Generated DSP filter code" readonly rows="18" class="u-code">'+esc(code)+'</textarea></div>';
   ui('dspLangSel').onchange=e=>{ box.dataset.lang=e.target.value; renderDspExport(box,s); };
   ui('dspCodeCopy').onclick=()=>{ navigator.clipboard?.writeText(code); ui('dspCodeCopy').textContent='Copied'; setTimeout(()=>{ if(ui('dspCodeCopy')) ui('dspCodeCopy').textContent='Copy code'; },1200); };
-  ui('dspCodeDl').onclick=()=>downloadText('dsp-filter.'+ext,code,'text/plain');
+  const filename = {sv_rtl:'dsp-fir.sv',sv_tb:'dsp-fir-tb.sv',sv_chain:'dsp-pipeline.sv',
+    sv_chain_tb:'dsp-pipeline-tb.sv',c_fir:'dsp-fir.c',c_test:'dsp-fir-test.c',
+    c_pipeline_header:'dsp-pipeline.h',c_pipeline:'dsp-pipeline.c',c_pipeline_test:'dsp-pipeline-test.c',
+    c_pipeline_bench:'dsp-pipeline-bench.c'}[lang] || 'dsp-filter.'+ext;
+  ui('dspCodeDl').onclick=()=>downloadText(filename,code,'text/plain');
 }
 function renderDsp(){
   const v = ui('dsp-view'), s = dspState;
@@ -19008,7 +19190,7 @@ function renderDsp(){
       '<label for="dspProjSel">Signal chain<select id="dspProjSel">'+projOpts+'</select></label>'+
       '<label for="dspProjName">Name<input id="dspProjName" aria-label="DSP project name" maxlength="48" value="'+esc(s.meta.name)+'"></label>'+
       '<label for="dspProjRev" style="flex:0 1 95px">Revision<input id="dspProjRev" aria-label="DSP project revision" maxlength="16" value="'+esc(s.meta.rev)+'"></label>'+
-      '<div class="pb-proj-actions"><button id="dspProjNew">New chain</button><button id="dspProjSdr">+ 100M SDR</button><button id="dspProjDel"'+(dspProjects.length<=1?' disabled':'')+'>Delete</button></div>'+
+      '<div class="pb-proj-actions"><button id="dspProjNew">New chain</button><button id="dspProjDecimate">+ 48 → 6 kHz</button><button id="dspProjSdr">+ 100M SDR</button><button id="dspProjDel"'+(dspProjects.length<=1?' disabled':'')+'>Delete</button></div>'+
     '</div>'+
     '<div class="ic-bar">'+
       '<label for="dspFs">Sample rate fs<span class="ic-input"><input type="number" step="any" min="1" id="dspFs" aria-label="Sample rate Hz" value="'+s.fs+'"><small>Hz</small></span></label>'+
@@ -19028,17 +19210,35 @@ function renderDsp(){
   ui('dspProjRev').onchange=e=>{ s.meta.rev=e.target.value.trim()||'Rev A'; dspSaveStorage(); renderDsp(); };
   ui('dspProjNew').onclick=()=>dspCreateProject(dspDefaults);
   ui('dspProjSdr').onclick=()=>dspCreateProject(dspSdrPreset);
-  ui('dspProjDel').onclick=()=>{ if(dspProjects.length<=1) return; dspProjects=dspProjects.filter(p=>p.id!==dspActiveProjId); dspSwitchProject(dspProjects[0].id); };
+  ui('dspProjDecimate').onclick=()=>{ dspTask='chain'; dspCreateProject(dspDecimationPreset); };
+  ui('dspProjDel').onclick=()=>{ if(dspProjects.length<=1) return; dspCaptureFiles.delete(dspActiveProjId); dspProjects=dspProjects.filter(p=>p.id!==dspActiveProjId); dspSwitchProject(dspProjects[0].id); };
   ui('dspSimAaf').onclick=()=>SchematicStudio.openProject(StudioExport.buildFromDspAaf(s));
-  ui('dspReport').onclick=()=>downloadText('dsp-signoff-report.md',dspSignoffReportMd(s),'text/markdown');
-  ui('dspSave').onclick=()=>downloadText('dsp-setup.json',JSON.stringify({format:'DSP-1',task:dspTask,state:s},null,2),'application/json');
+  ui('dspReport').onclick=()=>{
+    try{ downloadText('dsp-signoff-report.md',dspSignoffReportMd(s),'text/markdown'); }
+    catch(err){ ui('dspMessage').textContent=err.message; }
+  };
+  ui('dspSave').onclick=()=>{
+    try{ downloadText('dsp-setup.json',JSON.stringify(dspSetupArtifact(s,dspTask),null,2),'application/json'); }
+    catch(err){ ui('dspMessage').textContent=err.message; }
+  };
   ui('dspRead').onclick=()=>ui('dspFile').click();
   ui('dspFile').onchange=async e=>{
     const file = e.target.files[0]; if(!file) return;
     try{
       const data = JSON.parse(await file.text());
       if(data?.format!=='DSP-1') throw Error('Expected a DSP-1 setup.');
-      dspState = dspValidate(data.state); dspTask = dspTasks[data.task] ? data.task : 'dashboard';
+      const updated = dspValidate(data.state), capture = data.capture;
+      if(capture){
+        if(!Array.isArray(capture.samples) || capture.samples.length<16 || capture.samples.length>65536 ||
+          !capture.samples.every(Number.isFinite) || !Number.isFinite(capture.fs) || capture.fs<=0)
+          throw Error('Invalid capture record.');
+        updated.sandbox.start=0;
+        updated.sandbox.nSamp=capture.samples.length;
+      }
+      if(dspState!==s) return;
+      dspCaptureFiles.delete(dspActiveProjId);
+      if(capture) dspCaptureFiles.set(dspActiveProjId,dspReplayCapture(capture));
+      dspState=updated; dspTask=dspTasks[data.task]?data.task:'dashboard';
       dspSaveStorage(); renderDsp();
     }catch(err){ ui('dspMessage').textContent='Import failed. '+err.message; e.target.value=''; }
   };

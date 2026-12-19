@@ -46,8 +46,51 @@ if (!pw) throw new Error("Playwright not found");
     } finally { downloadText = save; }
     const aaf = StudioExport.buildFromDspAaf({ fs: 48000, fir: { fp: 6000 } });
     const conn = StudioParts.connect(aaf);
+    const referenceDsp = dspDecimationPreset();
+    const aliasPlan = dspStreamPlan(referenceDsp);
+    const aliasReference = dspAliasReference(referenceDsp,aliasPlan);
+    if (!aliasReference?.match) throw Error("The worst alias waveform differs from the independent reference");
+    const edgeDsp = {...dspDefaults(),bitsCoef:6};
+    const ties = {stimulus:[2,0,0,0,0],gold:[0,2,0,-2,0]};
+    const edgeFir = {N:5,hInt:[8,24,-8,-24,0]};
+    const iirCycle = {stimulus:[3,0,0,0,0,0],gold:[3,2,2,2,2,2]};
+    const cicDsp = dspDefaults();
+    Object.assign(cicDsp.multi,{r:3,nStages:2,mDelay:2});
+    const cicPhase = {stimulus:[8192,...Array(11).fill(0)],gold:[683,1365,683,0]};
+    const wrapDsp = dspDecimationPreset();
+    Object.assign(wrapDsp,{bitsIn:24,bitsCoef:20,bitsAcc:24});
+    Object.assign(wrapDsp.multi,{r:3,nStages:2,mDelay:2});
+    Object.assign(wrapDsp.chain,{useIir:true});
+    Object.assign(wrapDsp.sandbox,{sat:false,round:"trunc",nSamp:512});
+    const allDsp = dspResamplePreset();
+    allDsp.fs = 48000;
+    Object.assign(allDsp.chain,{useCic:true,useFir:true,useIir:true});
+    Object.assign(allDsp.multi,{r:2,nStages:2,mDelay:2});
+    Object.assign(allDsp.fir,{fp:6000,fsb:9000});
+    Object.assign(allDsp.resamp,{passHz:9000,stopHz:11500,tapsPerPhase:40});
+    allDsp.sandbox.nSamp = 600;
+    const wideDsp = dspDefaults();
+    Object.assign(wideDsp,{bitsIn:32,bitsAcc:64});
+    Object.assign(wideDsp.multi,{r:511,nStages:8,mDelay:2});
+    wideDsp.chain.useFir = false;
+    wideDsp.sandbox.nSamp = 4096;
+    const bypassDsp = dspDefaults();
+    Object.assign(bypassDsp.chain,{useCic:false,useFir:false});
+    bypassDsp.sandbox.nSamp = 64;
+    const cPipelines = {};
+    for (const [name,config] of Object.entries({
+      up:dspResamplePreset(), down:dspResamplePreset(true), cic:referenceDsp,
+      all:allDsp, wrap:wrapDsp, wide:wideDsp, bypass:bypassDsp
+    })) {
+      const prefix = "pipeline-"+name+"/";
+      cPipelines[prefix+"dsp-pipeline.h"] = dspExportCode(config,"c_pipeline_header");
+      cPipelines[prefix+"dsp-pipeline.c"] = dspExportCode(config,"c_pipeline");
+      cPipelines[prefix+"dsp-pipeline-test.c"] = dspExportCode(config,"c_pipeline_test");
+      if (name==="up") cPipelines[prefix+"dsp-pipeline-bench.c"] = dspExportCode(config,"c_pipeline_bench");
+    }
     return {
       ...cells,
+      ...cPipelines,
       "circuit.cir": StudioExport.spice(aaf, conn),
       "circuit.asc": StudioExport.ltspiceAsc(aaf, conn),
       "circuit.kicad_sch": StudioExport.kicadSch(aaf, conn),
@@ -82,6 +125,24 @@ if (!pw) throw new Error("Playwright not found");
       "dsp_cic.sv": dspExportCode(dspState, "sv_cic"),
       "dsp_nco.sv": dspExportCode(dspState, "sv_dds"),
       "dsp_ddc.sv": dspExportCode(dspState, "sv_ddc"),
+      "dsp_pipeline.sv": dspExportCode(referenceDsp, "sv_chain"),
+      "tb_pipeline.sv": dspExportCode(referenceDsp, "sv_chain_tb"),
+      "tb_pipeline_alias.sv": dspRtlTestbench(referenceDsp,"chain",aliasReference),
+      "fir-ties.sv": dspStreamRtl(edgeDsp,"fir",{stages:[{kind:"fir",fir:edgeFir,bits:16}]}),
+      "tb_fir_ties.sv": dspRtlTestbench(edgeDsp,"fir",ties),
+      "iir-cycle.sv": dspStreamRtl(edgeDsp,"chain",{stages:[{kind:"iir",scale:16,sos:[[16n,0n,0n,-12n,0n]],bits:16}]}),
+      "tb_iir_cycle.sv": dspRtlTestbench(edgeDsp,"chain",iirCycle),
+      "cic-phase.sv": dspStreamRtl(cicDsp,"chain",dspStreamPlan(cicDsp,"cic")),
+      "tb_cic_phase.sv": dspRtlTestbench(cicDsp,"chain",cicPhase),
+      "pipeline_wrap.sv": dspExportCode(wrapDsp, "sv_chain"),
+      "tb_pipeline_wrap.sv": dspExportCode(wrapDsp, "sv_chain_tb"),
+      "tb_fir.sv": dspExportCode(dspState, "sv_tb"),
+      "dsp-fir.c": dspExportCode(dspState, "c_fir"),
+      "dsp-fir-test.c": dspExportCode(dspState, "c_test"),
+      "dsp-fir-wrap.c": dspExportCode(wrapDsp, "c_fir"),
+      "dsp-fir-wrap-test.c": dspExportCode(wrapDsp, "c_test"),
+      "dsp-fir-ties.c": dspFirC(edgeDsp,edgeFir),
+      "dsp-fir-ties-test.c": dspFirCTest(edgeDsp,ties),
       "dsp.sdc": dspExportCode(dspState, "sdc"),
       "cpu_rv32i_core.sv": cpuExportCode(cpuState, "sv_core"),
       "cpu_tb_rv32i.sv": cpuExportCode(cpuState, "sv_tb"),
@@ -92,7 +153,9 @@ if (!pw) throw new Error("Playwright not found");
   await browser.close();
   for (const [k, v] of Object.entries(files)) {
     if (!v || !v.trim()) throw new Error("Empty export: " + k);
-    fs.writeFileSync(path.join(out, k), v, "utf8");
+    const target = path.join(out, k);
+    fs.mkdirSync(path.dirname(target), {recursive:true});
+    fs.writeFileSync(target, v, "utf8");
   }
   // Verify balanced S-expressions on KiCad outputs
   for (const f of ["circuit.kicad_sch", "circuit.net", "board.kicad_dru"]) {
@@ -274,7 +337,50 @@ else
   echo "  skip layout DRC, LVS and post-layout simulation (needs magic, netgen, ngspice and the SKY130 PDK)"
 fi
 
+if command -v cc >/dev/null 2>&1; then
+  for stem in dsp-fir dsp-fir-wrap dsp-fir-ties; do
+    cc -std=c99 -Wall -Wextra -Werror -o "$OUT/$stem" "$OUT/$stem.c" "$OUT/$stem-test.c"
+    "$OUT/$stem"
+  done
+  for variant in up down cic all wrap wide bypass; do
+    directory="$OUT/pipeline-$variant"
+    cc -std=c99 -pedantic-errors -Wall -Wextra -Werror -o "$directory/test" \
+      "$directory/dsp-pipeline.c" "$directory/dsp-pipeline-test.c"
+    echo "  generated C pipeline $variant"
+    "$directory/test"
+  done
+  directory="$OUT/pipeline-up"
+  cc -std=c99 -O2 -pedantic-errors -Wall -Wextra -Werror '-DDSP_BENCH_FLAGS="-O2"' \
+    -o "$directory/bench" "$directory/dsp-pipeline.c" "$directory/dsp-pipeline-bench.c"
+  "$directory/bench" > "$directory/benchmark.json"
+  node -e '
+    const result = require(process.argv[1]);
+    if (result.format !== "DSP-C99-BENCH-1" || result.targetKind !== "host" || result.timerUnit !== "ns" ||
+        result.verified !== true || result.blockSamples !== 128 || result.observedMinOutput !== 139 ||
+        result.observedMaxOutput !== 140 || result.outputCapacity !== 141 ||
+        result.consumed !== result.patternBlocks*result.repeats*128 || result.maxTicks < result.p99Ticks)
+      throw Error("Invalid 44.1 to 48 kHz benchmark result");
+    console.log("  ok  generated C pipeline benchmark verifies output and emits a timed report");
+  ' "$directory/benchmark.json"
+else
+  echo "  skip generated C DSP regressions (requires cc)"
+fi
+
 if command -v iverilog >/dev/null 2>&1 && command -v vvp >/dev/null 2>&1; then
+  iverilog -g2012 -s fir_tb -o "$OUT/tb_fir.vvp" "$OUT/dsp_fir.sv" "$OUT/tb_fir.sv"
+  vvp "$OUT/tb_fir.vvp"
+  iverilog -g2012 -s pipeline_tb -o "$OUT/tb_pipeline.vvp" "$OUT/dsp_pipeline.sv" "$OUT/tb_pipeline.sv"
+  vvp "$OUT/tb_pipeline.vvp"
+  iverilog -g2012 -s pipeline_tb -o "$OUT/tb_pipeline_alias.vvp" "$OUT/dsp_pipeline.sv" "$OUT/tb_pipeline_alias.sv"
+  vvp "$OUT/tb_pipeline_alias.vvp"
+  iverilog -g2012 -s fir_tb -o "$OUT/tb_fir_ties.vvp" "$OUT/fir-ties.sv" "$OUT/tb_fir_ties.sv"
+  vvp "$OUT/tb_fir_ties.vvp"
+  iverilog -g2012 -s pipeline_tb -o "$OUT/tb_iir_cycle.vvp" "$OUT/iir-cycle.sv" "$OUT/tb_iir_cycle.sv"
+  vvp "$OUT/tb_iir_cycle.vvp"
+  iverilog -g2012 -s pipeline_tb -o "$OUT/tb_cic_phase.vvp" "$OUT/cic-phase.sv" "$OUT/tb_cic_phase.sv"
+  vvp "$OUT/tb_cic_phase.vvp"
+  iverilog -g2012 -s pipeline_tb -o "$OUT/tb_pipeline_wrap.vvp" "$OUT/pipeline_wrap.sv" "$OUT/tb_pipeline_wrap.sv"
+  vvp "$OUT/tb_pipeline_wrap.vvp"
   cat >"$OUT/tb_nco.sv" <<'EOF'
 module tb;
   reg clk=0, rst_n=0, en=1;
