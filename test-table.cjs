@@ -629,7 +629,10 @@ suite('DSP design models and workspace', async () => {
     await task('fir');
     check('FIR and IIR render Group Delay SVG and hand off to Analog Anti-Aliasing Filter',await page.evaluate(()=>{
       const firOk=ui('dspCustom').textContent.includes('Group Delay τg') && !!ui('dspToAna');
+      const old=anaState.filter.f0Hz;
       ui('dspToAna').click();
+      if(state.tab!=='dsp'||anaState.filter.f0Hz!==old)return false;
+      ui('dspFilterPreview').querySelector('[data-filter-apply]').click();
       return firOk && state.tab==='ana' && anaTask==='filter' && !!ui('anaToDsp');
     }));
     const beforeDsp=await page.evaluate(()=>JSON.stringify(dspState));
@@ -830,16 +833,22 @@ suite('DSP design models and workspace', async () => {
         timing.dmaBytes===2*4*(128+118) && text.includes('Observed MCU deadline headroom') &&
         text.includes('24000 cycles');
     }));
+    check('Projects uses the verified MCU report for the DMA deadline',await page.evaluate(()=>
+      projectFiles.verifyRows().some(r=>r.name==='DMA deadline'&&r.status==='pass'&&r.basis.includes('MCU cycles'))));
     await setBenchmark({...fixture,fingerprint:'unrelated'});
     await page.waitForFunction(()=>ui('dspMessage').textContent.includes('different pipeline'));
     check('DMA rejects a mismatched benchmark while retaining the imported report',await page.evaluate(()=>
       dspState.rtos.benchmark.target==='MCU regression fixture'));
     await page.locator('[data-rt="frameN"]').fill('256');
     await page.locator('[data-rt="frameN"]').press('Tab');
+    check('a new block size makes the project benchmark stale',await page.evaluate(()=>
+      projectFiles.verifyRows().some(r=>r.name==='DMA deadline'&&r.status==='stale')));
     check('DMA invalidates timing comparison after changing the block size',await page.evaluate(()=>
       ui('dspCustom').textContent.includes('DMA frame size changed') && !ui('dspCustom').textContent.includes('Observed MCU deadline headroom')));
     await setBenchmark({...fixture,targetKind:'host',timerUnit:'ns',ticksPerSecond:1e9,target:'Host regression fixture'});
     await page.waitForFunction(()=>dspState.rtos.benchmark?.target==='Host regression fixture');
+    check('host timing cannot pass the MCU deadline in Projects',await page.evaluate(()=>
+      projectFiles.verifyRows().some(r=>r.name==='DMA deadline'&&r.status==='unverified'&&r.basis.includes('Host timing'))));
     check('DMA labels imported host timing separately and restores the measured block size',await page.evaluate(()=>
       dspState.rtos.frameN===128 && ui('dspCustom').textContent.includes('Host wall-clock time') &&
       ui('dspCustom').textContent.includes('Host deadline headroom')));
@@ -4343,6 +4352,66 @@ suite('engineering correctness and project round trip',async()=>{
   }finally{await browser.close();}
 });
 
+suite('engineering inspector and signal probes',async()=>{
+  const {browser,page,errs}=await launch(TARGET);
+  try{
+    await page.setViewportSize({width:1480,height:930});
+    for(const [tab,task,text] of [['ic','ota','Headroom'],['cpu','sim','Stages'],['gpu','occupancy','Resident warps'],['ana','chain','Chain ENOB'],['dsp','chain','Coefficients']]){
+      await page.evaluate(([tab,task])=>benches[tab].go(task),[tab,task]);
+      await page.click('#showProjectPanel');
+      check(tab+' inspector shows design context',await page.locator('#designInspector').isVisible()&&
+        (await page.innerText('#designInspector')).includes(text),await page.innerText('#designInspector'));
+      if(tab==='gpu')await page.locator('#panelGrip').press('ArrowLeft');
+    }
+    check('each discipline has its own panel width',await page.evaluate(()=>{
+      const w=ui('projectPanel').offsetWidth;
+      gpuGo('dashboard');const gpu=ui('projectPanel').offsetWidth;
+      dspGo('chain');return gpu>w&&w===ui('projectPanel').offsetWidth;
+    }));
+    await page.evaluate(()=>{
+      dspState.bitsAcc=16;dspState.sandbox.quant=true;
+      dspState.multi.r=2;dspState.chain.useFir=true;dspState.chain.useCic=true;renderDsp();
+    });
+    await page.click('#dspProbeRoute [data-probe="fir"]');
+    check('pipeline probe follows decimation into the sandbox',await page.evaluate(()=>
+      dspTask==='sandbox'&&!!ui('dspProbe').querySelector('[data-probe="fir"][aria-pressed=true]')&&
+      ui('dspProbe').querySelector('[data-spectrum]').innerText.includes('Δf')));
+    await page.click('#dspProbe [data-overflow]');
+    check('overflow opens the exact failing sample and stage',await page.evaluate(()=>{
+      const ev=dspRunSandbox(dspState,null), hit=ev.overflows[0], host=ui('dspProbe');
+      return hit.stage.startsWith('FIR')&&host.querySelector('input[type=number]').valueAsNumber===hit.index&&
+        host.querySelector('[data-readout]').innerText.includes(ev.yFixed[hit.index].toPrecision(5));
+    }));
+    await page.fill('#dspProbe input[type=number]','22');
+    await page.press('#dspProbe input[type=number]','Tab');
+    await page.click('[data-probe-schematic]');
+    check('schematic keeps the selected stage, sample and pipeline rate',await page.evaluate(()=>
+      dspTask==='schematics'&&ui('dspSchTopo').value==='fir'&&ui('dspProbe').querySelector('input[type=number]').valueAsNumber===22&&
+      ui('dspProbe').querySelector('[data-probe="fir"]').getAttribute('aria-pressed')==='true'&&
+      ui('dspCustom').dataset.probeTarget==='chain'&&!!ui('dspProbe').querySelector('[data-spectrum] svg')));
+    await page.click('#dspProbe [data-probe="input"]');
+    check('switching probes preserves the sample time including CIC phase',await page.inputValue('#dspProbe input[type=number]')==='45');
+    await page.evaluate(()=>dspGo('fir'));
+    const old=await page.evaluate(()=>anaState.filter.f0Hz);
+    await page.click('#dspToAna');
+    await page.click('[data-filter-apply]');
+    check('reverse handoff round trips in the project file',await page.evaluate(()=>{
+      const d=projectFiles.parse(JSON.stringify(projectFiles.capture())).data;
+      return WorkbenchHub.handoffStates(d['pt.handoffs.v1'],d).some(r=>r.key==='filter'&&!r.stale);
+    }));
+    await page.evaluate(()=>switchTab('projects'));
+    await page.evaluate(()=>{dspState.fs*=2;dspSaveStorage();renderLanding('projects');});
+    await page.click('.project-verify > summary');
+    check('DSP sample rate affects Analog checks',await page.evaluate(()=>['Analog','DSP'].every(k=>document.querySelector('[data-affected]').textContent.includes(k))));
+    await page.click('[data-recheck-affected]');
+    check('rechecking preserves stale transfer until reconciled',await page.evaluate(()=>projectFiles.verifyRows().some(r=>r.tab==='ana'&&r.status==='stale')));
+    await page.evaluate(()=>anaGoto('filter'));
+    await page.click('#anaUndoFilter');
+    check('undo restores analog design and handoff records',await page.evaluate(old=>anaState.filter.f0Hz===old&&!WorkbenchHub.handoffStates().some(r=>r.key==='filter'),old));
+    check('inspector and probes have no browser errors',!errs.length,errs.join(' | '));
+  }finally{await browser.close();}
+});
+
 suite('engineering project trials and GPU verification',async()=>{
   const {browser,page,errs}=await launch(TARGET);
   try{
@@ -4376,8 +4445,8 @@ suite('engineering project trials and GPU verification',async()=>{
     }));
     await act('pin').click();
     await page.click('[data-trial] > summary');
-    for(const [field,label,expr] of [['0','IC','icState.ota.cc'],['2','CPU','cpuState.targetMhz'],['5','GPU','gpuState.cus'],['8','Analog','anaState.budget.gain']]){
-      const read=()=>page.evaluate(k=>[icState.ota.cc,cpuState.targetMhz,gpuState.cus,anaState.budget.gain][k],['0','2','5','8'].indexOf(field));
+    for(const [field,label,expr] of [['0','IC','icState.ota.cc'],['2','CPU','cpuState.targetMhz'],['5','GPU','gpuState.cus'],['8','Analog','anaState.budget.gain'],['14','DSP','dspState.bitsCoef']]){
+      const read=()=>page.evaluate(k=>[icState.ota.cc,cpuState.targetMhz,gpuState.cus,anaState.budget.gain,dspState.bitsCoef][k],['0','2','5','8','14'].indexOf(field));
       const before=await read();
       await page.selectOption('[data-trial-field]',field);
       await page.fill('[data-trial-value]',String(before+1));

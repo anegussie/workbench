@@ -65,7 +65,7 @@ function dspDivide(value, divisor, mode){
   return mode!=='trunc' && (2n*rem>divisor || (2n*rem===divisor && (q&1n)!==0n)) ? q+1n : q;
 }
 
-function dspStreamRun(s, plan, samples, fixed, blocks, warmup=0){
+function dspStreamRun(s, plan, samples, fixed, blocks, warmup=0, observe){
   if(plan.resampleError) throw Error(plan.resampleError);
   const scale = 2**(s.bitsIn-1), overflows = [];
   let count = 0, values = samples;
@@ -86,6 +86,11 @@ function dspStreamRun(s, plan, samples, fixed, blocks, warmup=0){
     const integer = round==='trunc' || scaled-lo<0.5 || (scaled-lo===0.5 && lo%2===0) ? lo : lo+1;
     return sample(BigInt(integer),'Input',i);
   });
+  // Observe the actual stream after quantization and each rate change.
+  const probe=stage=>{
+    if(observe) observe(stage,Float64Array.from(values,v=>fixed?Number(v)/scale:v).subarray(warmup));
+  };
+  probe(null);
   for(const stage of plan.stages){
     if(stage.kind==='cic'){
       const {r,n,delay,gain,bits} = stage;
@@ -164,6 +169,7 @@ function dspStreamRun(s, plan, samples, fixed, blocks, warmup=0){
         });
       }
     }
+    probe(stage);
   }
   return {samples:Float64Array.from(values,v=>fixed ? Number(v)/scale : v),count,overflows};
 }

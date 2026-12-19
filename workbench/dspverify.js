@@ -1,4 +1,37 @@
 // Frequency-mask checks and an independent integer reference for streaming DSP.
+function dspPipelineChecks(s){
+  const plan=dspStreamPlan(s), {issues,stages}=plan, checks=[];
+  const ready=stages.length>0&&!issues.length;
+  const chain=ready?{fsOut:plan.fsOut,load:stages.reduce((n,r)=>n+r.macsM,0),
+    delay:stages.every(r=>Number.isFinite(r.delayMs))?stages.reduce((n,r)=>n+r.delayMs,0):null}:null;
+  const issue=issues[0]||'';
+  const task=issue.startsWith('FIR')?'fir':issue.includes('IIR')?'iir':plan.resampleError?'resamp':'chain';
+  checks.push({tab:'dsp',task,name:'Pipeline configuration',
+    target:'Active stages with valid rates and stable filters',
+    calc:issues.join(' ')||(!ready?'No stages enabled':icFmt(plan.fsOut)+' Hz output · '+icFmt(chain.load)+' MMAC/s'),
+    status:issues.length?'invalid':ready?'pass':'unverified',basis:'Estimated · design sample rate',
+    focus:task==='fir'?'[data-fir="fp"]':task==='iir'?'[data-iir="fc"]':'',
+    hint:ready?'':issues.length?'Check each stage’s input rate, filter edges and quantized stability.':'Enable a stage in Pipeline Chain.'});
+  if(s.rtos?.benchmark){
+    const row={tab:'dsp',task:'rtos',name:'DMA deadline',target:'Observed block + ISR ≤ frame period',
+      basis:'Imported benchmark',focus:'[data-rt="frameN"]'};
+    try{
+      const report=dspBenchRead(s,s.rtos.benchmark), t=dspBenchTiming(s,report);
+      const mcu=report.targetKind==='mcu';
+      const valid=mcu&&t.channelMatch&&ready&&Number.isFinite(t.headroomMs);
+      checks.push({...row,basis:(mcu?'MCU cycles':'Host timing')+' · '+report.target,
+        calc:icFmt(t.totalMs)+' / '+icFmt(t.deadlineMs)+' ms',
+        marginText:valid?icFmt(t.headroomMs)+' ms':'—',
+        status:!valid?'unverified':t.headroomMs<0?'fail':'pass',
+        hint:!mcu?'Measure on the target MCU.':!t.channelMatch?'The measured run covers one channel.':
+          !ready?'Resolve pipeline configuration issues.':'Review block size and ISR time.'});
+    }catch(error){
+      checks.push({...row,status:'stale',calc:error.message,hint:'Restore matching settings or import a new benchmark.'});
+    }
+  }
+  return {chain,checks};
+}
+
 function dspVerifyMask(s,plan=dspStreamPlan(s)){
   const cic = plan.stages.find(stage=>stage.kind==='cic');
   const fir = plan.stages.find(stage=>stage.kind==='fir');

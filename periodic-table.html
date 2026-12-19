@@ -1855,6 +1855,36 @@ body:not(.collapsed){--rail:var(--left)}
 #projectPanel{width:var(--right);position:sticky;top:var(--bar);height:calc(100dvh - var(--bar));overflow:auto;z-index:36}
 #projectPanel h3{margin:16px 0 10px;color:var(--cyan);font-size:14px}
 #panelClose{float:right}
+#designInspector{border-bottom:1px solid var(--border);padding-bottom:12px}
+#designInspector h3{padding-right:22px}
+#designInspector h4{font-size:14px;margin:12px 0 5px}
+#designInspector dl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:6px;line-height:1.4;margin:10px 0}
+#designInspector dt{color:var(--muted)}
+#designInspector dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+#designInspector button{white-space:normal}
+#designInspector nav{display:flex;flex-wrap:wrap;gap:4px}
+#designInspector [aria-current=page],.probe-route [aria-pressed=true]{border-color:var(--cyan);color:var(--cyan);background:color-mix(in srgb,var(--cyan) 10%,var(--bg))}
+#designInspector .desk-link{display:block;width:100%;line-height:1.4}
+.probe-route{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:8px 0}
+.probe-route button{display:grid;gap:4px;text-align:left}
+.probe-route small{color:var(--muted)}
+.probe-error{white-space:normal;color:var(--orange);margin:2px}
+.probe-detail{margin:12px 0;border-left:2px solid var(--cyan);padding-left:10px}
+.probe-detail input[type=range]{width:100%;accent-color:var(--cyan)}
+#dspCustom{container-type:inline-size}
+#dspProbe{margin:0 0 12px}
+#dspProbe .probe-detail input[type=number]{width:9em}
+#dspProbe .probe-detail input[type=range]{height:20px}
+@container (max-width:680px){#dspCustom .pb-split{grid-template-columns:minmax(0,1fr)}}
+@container (min-width:880px){
+  .probe-detail{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:18px}
+  .probe-detail>*{grid-column:1/-1}
+  .probe-detail [data-trace]{grid-column:1}
+  .probe-detail [data-spectrum]{grid-column:2}
+}
+.probe-detail [data-trace] svg{width:100%;display:block;cursor:crosshair}
+.probe-detail [data-readout]{font-variant-numeric:tabular-nums;line-height:1.6}
+#dspFilterPreview:not(:empty){flex-basis:100%}
 #projectPanel label{display:flex;align-items:center;justify-content:space-between;margin:6px 0}
 #projectPanel button{margin:2px 0;text-align:left}
 #panelTools button{display:block;width:100%}
@@ -2114,6 +2144,7 @@ body[data-theme=light] .flag{color:var(--text)}
 <aside id="projectPanel" aria-label="Workspace settings" hidden>
   <div id="panelGrip" role="separator" aria-label="Workspace panel width" aria-orientation="vertical" tabindex="0"></div>
   <button id="panelClose" aria-label="Close workspace settings">×</button>
+  <section id="designInspector" aria-label="Design inspector" hidden></section>
   <h3 id="projectSummary"></h3>
   <p id="projectNotes"></p><p id="projectParams"></p>
   <button id="panelProject">Project settings</button>
@@ -2134,6 +2165,7 @@ body[data-theme=light] .flag{color:var(--text)}
 <script src="workbench/bridge.js"></script>
 <script src="workbench/dspstream.js"></script>
 <script src="workbench/dspverify.js"></script>
+<script src="workbench/probes.js"></script>
 <script src="workbench/dspresamp.js"></script>
 <script src="workbench/dsppipelinec.js"></script>
 <script src="workbench/dspbench.js"></script>
@@ -16983,7 +17015,7 @@ function dspFftRadix2(re,im){
     }
   }
 }
-function dspRunSandbox(s,customIn){
+function dspRunSandbox(s,customIn,probes){
   const sb = s.sandbox, capture = customIn?.samples ? customIn : null;
   const fs = capture?.fs || s.fs;
   const settings = {...s,fs};
@@ -17012,8 +17044,10 @@ function dspRunSandbox(s,customIn){
     }
   }
   const plan = dspStreamPlan(settings,sb.target);
-  const yFloat = dspStreamRun(settings,plan,x,false).samples;
-  const run = sb.quant ? dspStreamRun(settings,plan,x,true,null,lead) : {samples:yFloat,count:0,overflows:[]};
+  const yFloat = dspStreamRun(settings,plan,x,false,null,lead,probes&&((stage,values)=>
+    probes.push({stage,values,fixed:values}))).samples;
+  let slot=0;
+  const run = sb.quant ? dspStreamRun(settings,plan,x,true,null,lead,probes&&((stage,values)=>{probes[slot++].fixed=values;})) : {samples:yFloat,count:0,overflows:[]};
   const xMeasured = lead ? x.subarray(lead) : x;
   const yFloatMeasured = lead ? yFloat.subarray(lead) : yFloat;
   const yFixed = lead ? run.samples.subarray(lead) : run.samples;
@@ -17855,7 +17889,7 @@ function dspMagSvg(resp,respQ,fs,targetAtten,unit='dB'){
   const X = f => 48 + 452*(f/nyq), Y = db => 14 + 144*(maxDb - Math.max(minDb,Math.min(maxDb,db)))/(maxDb-minDb);
   const path = arr => arr.map((p,i)=>(i?'L':'M')+X(p.freq)+' '+Y(p.db)).join(' ');
   const y0 = Y(0), yT = targetAtten ? Y(-targetAtten) : null;
-  return '<svg viewBox="0 0 '+W+' '+H+'" class="u-blk" role="img" aria-label="'+(unit==='dBFS'?'Output spectrum':'Filter magnitude response')+'">'+
+  return '<svg viewBox="-22 0 '+(W+22)+' '+H+'" class="u-blk" role="img" aria-label="'+(unit==='dBFS'?'Output spectrum':'Filter magnitude response')+'">'+
     '<rect x="48" y="14" width="452" height="144" fill="var(--bg)" stroke="var(--border)"/>'+
     '<line x1="48" y1="'+y0+'" x2="500" y2="'+y0+'" stroke="var(--border)" stroke-dasharray="3 3"/>'+
     (yT?'<line x1="48" y1="'+yT+'" x2="500" y2="'+yT+'" stroke="var(--red)" stroke-dasharray="4 3"/>':'')+
@@ -17981,7 +18015,8 @@ function renderDspDashboard(box,s){
       '<button id="dspGoExport">Export C / Python / Verilog →</button>'+
     '</div></div>';
   box.querySelectorAll('[data-dsp-jump]').forEach(tr=>{
-    const go=()=>dspGo(tr.dataset.dspJump);
+    const go=()=>WorkbenchHub.gotoProblem('dsp',tr.dataset.dspJump,
+      WorkbenchHub.problemFocusFor('dsp',tr.dataset.dspJump,tr.cells[0].textContent));
     tr.onclick=go; tr.onkeydown=e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); go(); } };
   });
   ui('dspLoadSdr').onclick=()=>dspCreateProject(dspSdrPreset);
@@ -18006,7 +18041,7 @@ function renderDspFir(box,s){
         '<label>Kaiser β<span class="ic-input"><input type="number" step="0.2" min="0" max="15" aria-label="Kaiser beta parameter" data-fir="beta" value="'+f.beta+'"></span></label>'+
       '</div>'+
       '<div class="ic-actions"><button id="dspKaiserAuto">Auto-size Kaiser (N='+ev.kTaps+', β='+icFmt(ev.kBeta)+')</button>'+
-        '<button id="dspToAna">Design Anti-Aliasing Filter →</button>'+
+        '<button id="dspToAna">Preview anti-aliasing filter →</button><div id="dspFilterPreview"></div>'+
         '<label class="pb-inline-check" for="dspMinPh" style="margin:0"><input type="checkbox" id="dspMinPh" aria-label="Convert to minimum phase FIR"'+(f.minPhase?' checked':'')+'> Minimum-Phase (~50% latency)</label></div>'+
     '</section>'+
     '<section class="ic-box"><h3>Magnitude &amp; Group Delay (Float vs Q'+(s.bitsCoef-1)+')</h3>'+
@@ -18021,7 +18056,7 @@ function renderDspFir(box,s){
   ui('dspFirType').onchange=e=>{ f.type=e.target.value; dspSaveStorage(); renderDspFir(box,s); };
   ui('dspFirWin').onchange=e=>{ f.win=e.target.value; dspSaveStorage(); renderDspFir(box,s); };
   ui('dspKaiserAuto').onclick=()=>{ f.win='kaiser'; f.taps=ev.kTaps; f.beta=+ev.kBeta.toPrecision(3); dspSaveStorage(); renderDspFir(box,s); };
-  ui('dspToAna').onclick=()=>{ anaState.filter.f0Hz=Math.max(10,f.fp); anaSaveStorage(); anaGoto('filter'); };
+  ui('dspToAna').onclick=()=>WorkbenchHub.previewFilter(ui('dspFilterPreview'));
   ui('dspMinPh').onchange=e=>{ f.minPhase=e.target.checked; dspSaveStorage(); renderDspFir(box,s); };
   box.querySelectorAll('[data-fir]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>=0){ f[el.dataset.fir]=x; dspSaveStorage(); renderDspFir(box,s); } });
 }
@@ -18203,8 +18238,7 @@ function dspResampleMarkdown(s,stage){
     '\n\n| Metric | Limit | Floating-point coefficients | Quantized coefficients |\n|---|---:|---|---|\n'+
     points.map(row=>'| '+row.join(' | ')+' |').join('\n')+'\n';
 }
-function dspResampleVerificationHtml(s,stage){
-  const {points,details}=dspResampleEvidence(s,stage);
+function dspResampleVerificationHtml(s,stage,{points,details}=dspResampleEvidence(s,stage)){
   return '<section class="ic-box"><h3>Polyphase stage verification</h3><ul>'+details.map(detail=>'<li>'+esc(detail)+'</li>').join('')+
     '</ul><div class="scroll-x"><table class="pb-table"><thead><tr><th>Metric</th><th>Limit</th><th>Floating-point coefficients</th>'+
     '<th>Quantized coefficients</th></tr></thead><tbody>'+points.map(row=>'<tr>'+row.map(cell=>'<td>'+esc(cell)+'</td>').join('')+
@@ -18469,7 +18503,8 @@ function renderDspSandbox(box,s){
   const sb = s.sandbox, project = dspActiveProjId, source = dspCaptureFiles.get(project);
   const showError = err=>{ ui('dspMessage').textContent = err?.message || ''; };
   let capture, error, ev;
-  try{ capture = dspCaptureSelection(source,s); ev = dspRunSandbox(s,capture); }catch(err){ error = err; }
+  const probes=[];
+  try{ capture = dspCaptureSelection(source,s); ev = dspRunSandbox(s,capture,probes); }catch(err){ error = err; }
   const startField = source ? '<label>First capture sample<input type="number" min="0" max="'+(source.length-16)+
     '" step="1" data-sb="start" value="'+sb.start+'"></label>' : '';
   const options = source?.fields || Array.from({length:source?.channels||0},(_,i)=>'Channel '+(i+1));
@@ -18478,7 +18513,8 @@ function renderDspSandbox(box,s){
   const resampling = ev?.plan.stages.some(stage=>stage.kind==='resamp');
   const tone = capture || ['tone','dualtone'].includes(sb.stim);
   const sampleRate = rate=>icFmt(rate)+' Hz';
-  box.innerHTML = '<div class="pb-split"><section class="ic-box"><h3>Stimulus and arithmetic</h3>'+
+  box.innerHTML = (ev?'<section class="ic-box" id="dspProbe"></section>':'')+
+    '<div class="pb-split"><section class="ic-box"><h3>Stimulus and arithmetic</h3>'+
     '<div class="ic-fields">'+
     '<label>Stimulus<select id="dspSbStim">'+icOption('tone','Single Tone + AWGN',sb.stim)+icOption('dualtone','Dual Tone + AWGN',sb.stim)+
       icOption('chirp','LFM Chirp',sb.stim)+icOption('impulse','Impulse',sb.stim)+icOption('step','Step',sb.stim)+'</select></label>'+
@@ -18512,7 +18548,6 @@ function renderDspSandbox(box,s){
       '<div class="pb-kpi"><small>SFDR / THD'+(ev.imd3Meas!=null?' / IMD3':'')+'</small><strong>'+db(ev.sfdrMeas)+' / '+db(ev.thdMeas)+(ev.imd3Meas!=null?' / '+db(ev.imd3Meas):'')+'</strong></div>':'')+
       '<div class="pb-kpi"><small>Max float-vs-fixed error</small><strong>'+(sb.quant?icFmt(ev.maxErrLsb)+' LSB':'—')+'</strong></div>'+
       '<div class="pb-kpi"><small>Overflow events</small><strong>'+(sb.quant?ev.clips:'—')+'</strong></div></div>'+
-      (ev.overflows.length?'<ul>'+ev.overflows.map(row=>'<li>First overflow in '+esc(row.stage)+' at sample '+row.index+'</li>').join('')+'</ul>':'')+
       dspSandboxWave(ev)+
       (analysis?'<p>'+esc(dspWindows[analysis.win].name)+' window · '+analysis.count+' samples · '+analysis.n+'-point FFT · '+
         'Δf '+sampleRate(analysis.binHz)+' · ENBW '+sampleRate(analysis.enbwHz)+' · 0–'+sampleRate(analysis.bandwidthHz)+'</p>'+
@@ -18520,6 +18555,7 @@ function renderDspSandbox(box,s){
         '<p>At least 16 output samples are required for spectrum analysis.</p>'):
       '<p>Choose valid capture columns or clear the capture.</p>')+'</section></div>';
   showError(error);
+  if(ev) DspProbes.mount(ui('dspProbe'),ev,probes);
   ui('dspSbStim').onchange=e=>{ sb.stim=e.target.value; dspCaptureFiles.delete(project); dspSaveStorage(); renderDspSandbox(box,s); };
   ui('dspSbTgt').onchange=e=>{ sb.target=e.target.value; dspSaveStorage(); renderDspSandbox(box,s); };
   ui('dspSbRnd').onchange=e=>{ sb.round=e.target.value; dspSaveStorage(); renderDspSandbox(box,s); };
@@ -18630,7 +18666,7 @@ function renderDspChain(box,s){
   const iirStage = ev.stages.find(stage=>stage.kind==='iir');
   const delay = icFmt(ev.totDelayMs)+' ms'+(iirStage?' (IIR at '+icFmt(iirStage.refHz)+' Hz)':'');
   box.innerHTML = '<div class="pb-split">'+
-    '<section class="ic-box"><h3>Multi-stage pipeline composer</h3>'+
+    '<section class="ic-box"><h3>Multi-stage pipeline composer</h3><div id="dspProbeRoute"></div>'+
       '<div style="display:flex;gap:14px;flex-wrap:wrap;margin:8px 0">'+
         '<label class="pb-inline-check" for="dspChCic"><input type="checkbox" id="dspChCic" aria-label="Include CIC stage"'+(ch.useCic?' checked':'')+'> CIC Decimator</label>'+
         '<label class="pb-inline-check" for="dspChFir"><input type="checkbox" id="dspChFir" aria-label="Include FIR stage"'+(ch.useFir?' checked':'')+'> FIR Stage</label>'+
@@ -18654,14 +18690,39 @@ function renderDspChain(box,s){
     '<section class="ic-box"><h3>'+(resamp?'Estimated gain of the unaliased branch':'Estimated gain by input frequency')+'</h3>'+
     dspMagSvg(ev.resp,null,ev.plotRate,null)+
     '</section></div><div id="dspMaskResults" aria-live="polite"></div>';
-  ui('dspRunChain').onclick=()=>{ s.sandbox.target='chain'; dspSaveStorage(); dspGo('sandbox'); };
+  DspProbes.route(ui('dspProbeRoute'),ev);
+  ui('dspRunChain').onclick=()=>DspProbes.open();
   ui('dspRunMask').onclick=()=>{
     if(resamp){
-      ui('dspMaskResults').innerHTML=dspResampleVerificationHtml(settings,resamp);
+      const evidence=dspResampleEvidence(settings,resamp);
+      ui('dspMaskResults').innerHTML=dspResampleVerificationHtml(settings,resamp,evidence);
+      if(evidence.failed){
+        const edit=document.createElement('button');edit.textContent='Inspect resampler';
+        edit.onclick=()=>dspGo('resamp');ui('dspMaskResults').append(edit);
+      }
       return;
     }
     const mask = dspVerifyMask(settings,ev);
-    ui('dspMaskResults').innerHTML=dspMaskHtml(mask,dspAliasReference(settings,ev,mask));
+    const ref=dspAliasReference(settings,ev,mask), host=ui('dspMaskResults');
+    host.innerHTML=dspMaskHtml(mask,ref);
+    const inspect=(label,task,focus)=>{
+      const button=document.createElement('button');
+      button.textContent=label;
+      button.onclick=()=>WorkbenchHub.gotoProblem('dsp',task,focus);
+      host.append(button);
+    };
+    if(mask.issues.length){
+      if(ch.useFir)inspect('Check FIR edges','fir','[data-fir="fp"]');
+      if(ch.useIir)inspect('Check IIR cutoff','iir','[data-iir="fc"]');
+      if(ch.useCic)inspect('Check decimation','multirate','[data-mu="r"]');
+    }else{
+      for(const row of dspMaskRows(mask))if(row.margins?.some(v=>v<0)){
+        const cic=row.metric==='Alias attenuation'||(!ch.useFir&&!ch.useIir);
+        inspect('Inspect '+row.metric.toLowerCase(),cic?'multirate':ch.useFir?'fir':'iir',
+          cic?'[data-mu="r"]':ch.useFir?'[data-fir="taps"]':'#dspIirOrd');
+      }
+      if(ref&&!ref.match)inspect('Inspect arithmetic','fixed','#dspBAcc');
+    }
   };
   if(ui('dspEditResamp')) ui('dspEditResamp').onclick=()=>dspGo('resamp');
   box.querySelectorAll('[data-chain-limit]').forEach(input=>input.onchange=()=>{
@@ -18948,6 +19009,7 @@ function renderDspRadar(box,s){
   box.querySelectorAll('[data-rd]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)){ r[el.dataset.rd]=x; dspSaveStorage(); renderDspRadar(box,s); } });
 }
 function renderDspSchematics(box,s){
+  Object.assign(box.dataset,DspProbes.takeLink());
   const topo = box.dataset.topo || 'fir';
   const zoom = +(box.dataset.zoom || 100);
   const annot = box.dataset.annot !== '0';
@@ -19130,7 +19192,8 @@ function renderDspSchematics(box,s){
     extraBtns:'<button id="dspSchEdit">Edit block →</button>',
     cols:['Block / Stage','Function','Word-Length / Sizing','Notes'], rows
   });
-  ui('dspSchTopo').onchange=e=>{ box.dataset.topo=e.target.value; renderDspSchematics(box,s); };
+  DspProbes.schematic(box,s,topo);
+  ui('dspSchTopo').onchange=e=>{ delete box.dataset.probeTarget;box.dataset.topo=e.target.value; renderDspSchematics(box,s); };
   ui('dspSchAnnot').onclick=()=>{ box.dataset.annot=annot?'0':'1'; renderDspSchematics(box,s); };
   ui('dspSchSim').onclick=()=>SchematicStudio.openProject(StudioExport.buildFromDsp(s));
   ui('dspSchEdit').onclick=()=>dspGoto(srcTask);
@@ -21505,7 +21568,7 @@ function renderAnaFilter(box,s){
       '<label>Op-Amp GBW<span class="ic-input"><input type="number" step="1" aria-label="Op-amp gain-bandwidth product MHz" data-af="gbwMhz" value="'+f.gbwMhz+'"><small>MHz</small></span></label>'+
     '</div>'+opAmpNote(s,'filter')+
     '<div class="pb-warn-list"><div class="pb-warn-item '+(r.gbwMargin>=1?'pass':'fail')+'">Required op-amp GBW: '+r.reqGbwMhz.toFixed(2)+' MHz (available '+f.gbwMhz+' MHz → '+r.gbwMargin.toFixed(1)+'× margin)'+(isRes?' · -3 dB BW = '+icFmt(r.bwHz)+' Hz':'')+'.</div></div>'+
-    '<div class="ic-actions" style="margin-top:6px"><button id="anaToDsp">Preview cutoff &amp; ENOB in DSP →</button></div><div id="anaDspPreview"></div>'+
+    WorkbenchHub.destinationWarnings(['filter'])+'<div class="ic-actions" style="margin-top:6px"><button id="anaUndoFilter" hidden>Undo DSP transfer</button><button id="anaToDsp">Preview cutoff &amp; ENOB in DSP →</button></div><div id="anaDspPreview"></div>'+
     '</section>'+
     '<section class="ic-box"><h3>Synthesized E96/E12 stages &amp; Bode plot</h3>'+
       '<svg viewBox="0 0 '+w+' '+h+'" role="img" aria-label="Active filter Bode magnitude and phase plot" style="width:100%;max-height:175px;background:var(--bg);border:var(--edge);border-radius:8px">'+
@@ -21520,6 +21583,7 @@ function renderAnaFilter(box,s){
       anaFilterSchematicSvg(f, r.stages[0])+
     '</section></div>'+opAmpTable(s,'filter');
   opAmpWire(box,s,'filter',()=>renderAnaFilter(box,s));
+  WorkbenchHub.bindFilterUndo(ui('anaUndoFilter'));
   ui('anaToDsp').onclick=()=>WorkbenchHub.previewDsp(ui('anaDspPreview'));
   box.querySelectorAll('[data-af]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>0){ f[el.dataset.af]=x; opAmpEdited(s,'filter',el.dataset.af); anaSaveStorage(); renderAnaFilter(box,s); } });
   box.querySelectorAll('[data-af-str]').forEach(el=>el.onchange=()=>{ f[el.dataset.afStr]=el.value; anaSaveStorage(); renderAnaFilter(box,s); });

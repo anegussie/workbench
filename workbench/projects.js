@@ -242,13 +242,13 @@ const projectFiles=(()=>{
     const handoffs=d['pt.handoffs.v1'];
     if(handoffs && typeof handoffs==='object' && !Array.isArray(handoffs)){
       data['pt.handoffs.v1']={};
-      for(const k of ['rail','gpuRail','smps','trace','dsp']){
+      for(const k of ['rail','gpuRail','smps','trace','dsp','filter']){
         const row=handoffs[k];
         if(!row) continue;
         const {source,input,description,destination,revision,received,location,railId}=row;
         if(![source,description,destination,revision].every(v=>typeof v==='string'&&v.length<=250)||
-          !Array.isArray(input)||input.length!==(k==='trace'?5:k==='dsp'?2:4)||!input.every(isNum)) invalid();
-        if(received!=null&&(!Array.isArray(received)||received.length!==({rail:2,gpuRail:2,smps:4,trace:5,dsp:4}[k])||
+          !Array.isArray(input)||input.length!==(k==='trace'?5:['dsp','filter'].includes(k)?2:4)||!input.every(isNum)) invalid();
+        if(received!=null&&(!Array.isArray(received)||received.length!==({rail:2,gpuRail:2,smps:4,trace:5,dsp:4,filter:1}[k])||
           !received.every(v=>isNum(v)||['buck','boost'].includes(v)))) invalid();
         if(location!=null&&!(typeof location==='string'||Number.isInteger(location))) invalid();
         if(railId!=null&&typeof railId!=='string') invalid();
@@ -288,6 +288,10 @@ const projectFiles=(()=>{
     smpsEff:['ana','smps','SMPS efficiency','%',m=>m.smps?.effPct],
     smpsPm:['ana','smps','SMPS phase margin','°',m=>m.smps?.pmDeg],
     smpsRipple:['ana','smps','SMPS output ripple','mV',m=>m.smps?.vRipTotMv],
+    chainRate:['dsp','chain','Pipeline output rate','Hz',m=>m.chain?.fsOut],
+    chainDelay:['dsp','chain','Pipeline filter delay','ms',m=>m.chain?.delay],
+    chainLoad:['dsp','chain','Pipeline compute load','MMAC/s',m=>m.chain?.load],
+    accWidth:['dsp','fixed','FIR required accumulator width','bits',m=>m.dsp?.fix.reqAccBits],
     firStop:['dsp','fir','Quantized FIR stopband attenuation','dB',m=>m.dsp?.fir.minStopQDb],
     firDelay:['dsp','fir','FIR group delay','ms',m=>m.dsp?.fir.groupDelayMs],
     rfGain:['ant','patch','Patch realized gain','dBi',m=>m.rf?.pat.gainDbi],
@@ -366,6 +370,9 @@ const projectFiles=(()=>{
     if(scope.includes('dsp')&&dsp){
       model.dsp=dspCheckAll(dsp);
       addChecks('dsp',model.dsp);
+      const pipeline=dspPipelineChecks(dsp);
+      model.chain=pipeline.chain;
+      checks.push(...pipeline.checks);
     }
     if(scope.includes('ant')&&ant){
       model.rf=antCheckAll(ant);
@@ -420,7 +427,7 @@ const projectFiles=(()=>{
       })));
     }
     {
-      const handoffDest={dsp:['dsp','fir'],smps:['ana','smps'],rail:['pcb','power'],gpuRail:['pcb','power'],trace:['pcb','trace']};
+      const handoffDest={filter:['ana','filter'],dsp:['dsp','fir'],smps:['ana','smps'],rail:['pcb','power'],gpuRail:['pcb','power'],trace:['pcb','trace']};
       for(const {key,record,states,stale,dependents} of WorkbenchHub.handoffStates(data['pt.handoffs.v1']||{},data)){
         if(!handoffDest[key]||!stale) continue;
         const [tab,task]=handoffDest[key];
@@ -538,9 +545,32 @@ const projectFiles=(()=>{
     return [verdicts[overall],counts.fail+' failed',counts.warn+' marginal',counts.invalid+' invalid',
       counts.stale+' stale',counts.unverified+' unverified',counts.pass+' passed'].join(' · ');
   }
-  function displayVerification(view,snapshot=capture()){
+  // Compare actual inputs consumed by each discipline, including connections
+  // activated by a handoff. Reviewing a change never accepts a stale transfer.
+  const reviewed=new Map();
+  function affectedInputs(snap){
+    const d=snap.data, records=d['pt.handoffs.v1']||{}, groups=configurationGroups(d);
+    const dependencies={
+      ic:[d[icStorage],d[icProjKey]?.projects.find(p=>p.id===d[icProjKey].activeId)?.evidence],
+      cpu:[d[rtlKey+'.runs'],d[synthKey],d[formalKey]],
+      ana:[WorkbenchHub.chips[WorkbenchHub.chipOf(records.smps)].estimate(d),records.smps,
+        records.filter&&[records.filter,d[dspProjKey]?.activeId,d[dspKey]?.fir.fp,d[dspKey]?.fs]],
+      pcb:[d['pt.ana.v1']?.smps,records.rail,records.gpuRail,records.trace,
+        records.rail&&WorkbenchHub.chips.cpu.estimate(d),records.gpuRail&&WorkbenchHub.chips.gpu.estimate(d),
+        records.trace&&d[TOOLS_KEY]],
+      dsp:[d[dspProjKey]?.activeId,d[dspKey]?.rtos,d[dspKey]?.sandbox?.round,d[dspKey]?.sandbox?.sat,records.dsp&&[records.dsp,d['pt.ana.v1']?.filter.f0Hz,d['pt.ana.v1']?.budget]]
+    };
+    return (snap.scope??allDomains).map(tab=>[tab,JSON.stringify([groups[tab],dependencies[tab],
+      snap.specs?.filter(r=>metrics[r.metric][0]===tab),snap.invalidSpecs?.filter(r=>r.tab===tab)])]);
+  }
+  function displayVerification(view,snapshot=capture(),reset=false){
     const old=view.querySelector('.project-verify');
     const {checks,specs,pvt}=verify(snapshot);
+    const inputs=affectedInputs(snapshot);
+    const changed=inputs.filter(([tab,value])=>reviewed.has(tab)&&reviewed.get(tab)!==value);
+    for(const [tab,value] of inputs)if(reset||!reviewed.has(tab))reviewed.set(tab,value);
+    const affected=reset?[]:[...new Set([...changed.map(([tab])=>tab),
+      ...checks.filter(r=>r.status==='stale').map(r=>r.tab)])];
     const rank={invalid:0,fail:1,stale:2,unverified:3,warn:4,pass:5};
     const summary=allDomains.map(tab=>{
       const rows=[...specs,...checks].filter(r=>r.tab===tab&&r.status!=='excluded');
@@ -556,6 +586,9 @@ const projectFiles=(()=>{
     panel.open=old?.open??false;
     panel.innerHTML='<summary>Project verification · '+verificationSummary([...specs,...checks])+'</summary>'+
       '<div class="verify-overview">'+summary+'</div>'+
+      '<div class="pj-line" data-affected aria-live="polite">'+(affected.length?
+        '<strong>Changed inputs or stale evidence · '+esc(affected.map(tab=>scopeLabels[tab]).join(' · '))+'</strong>'+
+        '<button type="button" data-recheck-affected>Recheck affected disciplines</button>':'')+'</div>'+
       '<p class="pj-line">Revision '+esc(snapshot.rev||'A')+' · checked '+esc(new Date().toLocaleTimeString())+
       ' · Select a check to inspect its source. Rechecking uses saved evidence and recalculates local models.</p>'+
       '<div class="pj-line"><label>Discipline <select data-verify-domain-filter><option value="">All disciplines</option>'+
@@ -593,6 +626,17 @@ const projectFiles=(()=>{
         domain.value=selected&&domain.value!==selected?selected:'';
         status.value=domain.value&&all.some(r=>r.tab===domain.value&&!['pass','excluded'].includes(r.status))?'issues':'';
         filter();return;
+      }
+      if(e.target.hasAttribute('data-recheck-affected')){
+        const report=verify({...snapshot,scope:affected});
+        const rows=[...report.specs,...report.checks].filter(r=>affected.includes(r.tab));
+        for(const [tab,value] of changed)reviewed.set(tab,value);
+        panel.querySelector('[data-affected]').textContent='Rechecked '+affected.map(tab=>scopeLabels[tab]).join(' · ')+
+          ' · '+verificationSummary(rows);
+        domain.value=affected.length===1?affected[0]:'';
+        status.value='';
+        filter();
+        return;
       }
       if(e.target.hasAttribute('data-recheck')){
         view.querySelector('.project-panel')?.dispatchEvent(new Event('recheck'));
@@ -662,7 +706,7 @@ const projectFiles=(()=>{
       gpu:data[gpuStateKey]&&Object.fromEntries(Object.entries(data[gpuStateKey]).filter(([k])=>k!=='review')),
       ana:analog&&Object.fromEntries(Object.entries(analog).filter(([k])=>k!=='meta')),
       dsp:dsp&&{sampleRateHz:dsp.fs,bitsIn:dsp.bitsIn,bitsCoef:dsp.bitsCoef,bitsAcc:dsp.bitsAcc,fir:dsp.fir,iir:dsp.iir,
-        fixed:dsp.fixed,multirate:dsp.multi,fft:dsp.fft},
+        fixed:dsp.fixed,multirate:dsp.multi,fft:dsp.fft,chain:dsp.chain,resamp:dsp.resamp,clockMHz:dsp.clkMhz,dmaFrame:dsp.rtos?.frameN,channels:dsp.rtos?.channels},
       ant:rf&&{frequencyMHz:rf.fMhz,z0:rf.z0,patch:rf.patch,smith:rf.smith,link:rf.link,array:rf.array}
     };
   }
@@ -778,6 +822,13 @@ const projectFiles=(()=>{
       }
     }
     const after=verify(cur), before=verify(o);
+    if(after.model.dsp&&before.model.dsp){
+      for(const [name,metric,unit] of [['Output rate','fsOut','Hz'],['Filter delay','delay','ms'],['Compute load','load','MMAC/s']]){
+        const now=after.model.chain?.[metric], was=before.model.chain?.[metric];
+        const fmt=n=>isNum(n)?icFmt(n)+' '+unit:'Unverified';
+        rows.push(['DSP pipeline '+name+' · estimated',fmt(now),fmt(was),isNum(now)&&isNum(was)?fmt(now-was):'—']);
+      }
+    }
     if(after.pvt||before.pvt){
       const coverage=pvt=>pvt?pvt.status+' · '+pvt.detail:'Out of scope';
       rows.push(['OTA PVT coverage',coverage(after.pvt),coverage(before.pvt)]);
@@ -842,25 +893,32 @@ const projectFiles=(()=>{
       ['gpu',gpuStateKey,'','channels','GPU memory channels',...gpuRanges.channels],
       ['ana','pt.ana.v1','budget','gain','Analog gain (V/V)',1,1e6],
       ['ana','pt.ana.v1','filter','f0Hz','Analog filter cutoff (Hz)',1,1e9],
-      ['ana','pt.ana.v1','smps','ioutA','SMPS output current (A)',1e-6,1e5]
+      ['ana','pt.ana.v1','smps','ioutA','SMPS output current (A)',1e-6,1e5],
+      ['dsp',dspKey,'','fs','DSP sample rate (Hz)',1,1e10],
+      ['dsp',dspKey,'fir','taps','DSP FIR tap count (odd)',5,255,1],
+      ['dsp',dspKey,'','bitsIn','DSP input width (bits)',4,32,1],
+      ['dsp',dspKey,'','bitsCoef','DSP coefficient width (bits)',6,32,1],
+      ['dsp',dspKey,'','bitsAcc','DSP accumulator width (bits)',16,64,1],
+      ['dsp',dspKey,'multi','r','DSP CIC decimation',2,1024,1]
     ];
   }
   function saveTrial(change,reverse){
     const {tab,storage,before,after,active}=change;
     const current=capture().data, next=structuredClone(reverse?before:after);
-    if((tab==='ic'&&active!==icActiveProjId)||
+    if((tab==='ic'&&active!==icActiveProjId)||(tab==='dsp'&&active!==dspActiveProjId)||
         JSON.stringify(current[storage])!==JSON.stringify(reverse?after:before))
       throw Error('Design changed. Preview again to avoid overwriting edits.');
     const writes={[storage]:next};
-    if(tab==='ic'){
-      const bank=current[icProjKey];
+    if(tab==='ic'||tab==='dsp'){
+      const bankKey=tab==='ic'?icProjKey:dspProjKey, bank=current[bankKey];
       const design=bank.projects.find(p=>p.id===active);
       if(design) design.state=structuredClone(next);
-      writes[icProjKey]=bank;
+      writes[bankKey]=bank;
     }
     if(tab==='cpu') writes['pt.cpu.estimate']=cpuEstimate(writes);
     setItems(structuredClone(writes));
     if(tab==='ic'){icState=next;icProjects=writes[icProjKey].projects;}
+    if(tab==='dsp'){dspState=next;dspProjects=writes[dspProjKey].projects;}
     if(tab==='gpu') gpuState=next;
     if(tab==='cpu') cpuState=next;
     if(tab==='ana') anaState=next;
@@ -956,7 +1014,7 @@ const projectFiles=(()=>{
         requirements:q('[data-notes]').value,specsRaw:rawSpecs().map(r=>({id:r.id,label:r.label,metric:r.metric,op:r.op,target:r._targetText,tolerance:r._toleranceText,method:r.method}))};
       dirty=true;
     }
-    function redrawVerification(){
+    function redrawVerification(reset=false){
       clearPreview();
       stash();
       refreshComparison();
@@ -974,7 +1032,7 @@ const projectFiles=(()=>{
       }
       snapshot.specs=valid;snapshot.invalidSpecs=invalid;
       status(invalid.length?'Invalid requirement - fix it before saving. Unapplied changes':'Unapplied changes');
-      displayVerification(host.parentElement,snapshot);
+      displayVerification(host.parentElement,snapshot,reset);
     }
     const syncAll=()=>{q('[data-all-scope]').checked=readScope().length===allDomains.length;};
     syncAll();
@@ -1059,19 +1117,20 @@ const projectFiles=(()=>{
       const target=group?after[group]:after,value=input.valueAsNumber;
       if(!isNum(value)||value<min||value>max) throw Error('Enter a value from '+min+' to '+max+'.');
       if(integer&&!Number.isInteger(value)) throw Error('Use a whole number.');
+      if(k==='taps'&&value%2===0) throw Error('Use an odd FIR tap count.');
       if(value===target[k]) throw Error('Enter a different value.');
       const from=target[k];
       target[k]=value;
-      ({ic:icValidate,cpu:cpuValidateState,gpu:gpuValidateState,ana:anaValidate})[tab](structuredClone(after));
+      ({ic:icValidate,cpu:cpuValidateState,gpu:gpuValidateState,ana:anaValidate,dsp:dspValidate})[tab](structuredClone(after));
       q('[data-diff]').innerHTML=compareRows(base,proposed,true);
-      trial={tab,storage,before,after,active:icActiveProjId,label:label+' · '+from+' → '+value};
+      trial={tab,storage,before,after,active:tab==='dsp'?dspActiveProjId:icActiveProjId,label:label+' · '+from+' → '+value};
       message.textContent=trial.label+' · preview only';
       apply.hidden=false;
     }
     host.addEventListener('recheck',()=>{
       clearPreview();
-      if(dirty) redrawVerification();
-      else {displayVerification(host.parentElement);refreshComparison();}
+      if(dirty) redrawVerification(true);
+      else {displayVerification(host.parentElement,capture(),true);refreshComparison();}
       host.parentElement.querySelector('[data-recheck]')?.focus();
     });
     cmpSel.onchange=refreshComparison;
