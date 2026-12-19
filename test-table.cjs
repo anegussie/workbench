@@ -531,12 +531,13 @@ suite('DSP design models and workspace', async () => {
     await page.check('#dspMinPh');
     check('equiripple + minimum-phase FIR halves group delay and computes valid stopband',await page.evaluate(()=>{
       const ev=dspEvaluateFir(dspState);
-      return dspState.fir.minPhase && ev.minStopDb>30 && ev.groupDelayMs>0;
+      return dspState.fir.minPhase && ev.minStopDb>50 && ev.groupDelayMs>0 && ev.groupDelaySamp<(ev.N-1)/4;
     }));
     await task('hw');
     check('HW architecture explorer compares FIR/FFT DSP48 and BRAM usage',await page.evaluate(()=>{
       const ev=dspEvaluateHw(dspState);
-      return ev.archs.length===6 && ev.symTaps<dspState.fir.taps && ui('dspCustom').querySelectorAll('tbody tr').length>=7;
+      const linear=dspEvaluateHw({...dspState,fir:{...dspState.fir,minPhase:false}});
+      return ev.archs.length===6 && ev.symTaps===dspEvaluateFir(dspState).nonZeroTaps && linear.symTaps<=Math.ceil(dspState.fir.taps/2) && /not mirrored/.test(ui('dspCustom').textContent) && ui('dspCustom').querySelectorAll('tbody tr').length>=7;
     }));
     await task('resamp');
     check('polyphase resampler reduces 44.1->48 kHz to 160/147 and computes Farrow weights',await page.evaluate(()=>{
@@ -556,7 +557,7 @@ suite('DSP design models and workspace', async () => {
     await task('export');
     await page.selectOption('#dspLangSel','sv_rtl');
     check('synthesizable AXI-Stream FIR RTL generator emits valid module',await page.evaluate(()=>
-      ui('dspCodeOut').value.includes('module fir_axis_sym') && ui('dspCodeOut').value.includes('s_axis_tvalid')));
+      ui('dspCodeOut').value.includes('module fir_axis #') && dspExportCode({...dspState,fir:{...dspState.fir,minPhase:false}},'sv_rtl').includes('module fir_axis_sym #') && ui('dspCodeOut').value.includes('s_axis_tvalid')));
     await page.selectOption('#dspLangSel','sv_csd');
     check('multiplierless CSD RTL generator emits shift-add module',await page.evaluate(()=>
       ui('dspCodeOut').value.includes('module fir_csd') && dspEvaluateCsd(dspState).csdDigits<=dspEvaluateCsd(dspState).binOnes));

@@ -625,7 +625,7 @@ const projectFiles=(()=>{
       cpu?['CPU core',cpu.isa+' · '+cpu.targetMhz+' MHz',icFmt(cpu.totalMw)+' mW · '+icFmt(cpu.totalAreaMm2)+' mm²']:null,
       pcb?['PCB',pcb.stack.length+' layers',pcb.meta.name]:null,
       smps?['Analog SMPS',analog.smps.voutV+' V · '+analog.smps.ioutA+' A',smps.message||icFmt(smps.effPct)+'% estimated efficiency']:null,
-      model.dsp?['DSP','Quantized FIR',icFmt(model.dsp.fir.minStopQDb)+' dB stopband']:null,
+      model.dsp?['DSP','Quantized FIR',(model.dsp.fir.minStopQDb===null?'Stopband not measured':icFmt(model.dsp.fir.minStopQDb)+' dB stopband')]:null,
       model.rf?['RF patch',data[antKey].fMhz+' MHz',icFmt(model.rf.pat.gainDbi)+' dBi estimated realized gain']:null
     ].filter(Boolean);
     const visuals=reportVisuals(data,model);
