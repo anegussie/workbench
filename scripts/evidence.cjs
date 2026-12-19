@@ -55,6 +55,7 @@ const EVIDENCE = {
     return label(proof.source === 'synthesized' ? 'synthesis before placement' : 'estimate', 1, proof.says + ' Found by a search, so a better design may exist.');
   },
   simulate_gpu_kernel: () => label('cycle simulation', 0, 'Counted cycle by cycle on a model of one compute unit\'s warp scheduler with the kernel\'s instruction mix, L2 hit rate and bandwidth share. Not the RTL, and it leaves out bank conflicts, the instruction cache and caches other than the L2.'),
+  compare_op_amps: () => label('estimate', 1, 'Estimated with the Analog page\'s equations and datasheet values: limits for offset, drift and bias current where the datasheet gives them, typical values for the rest. Single-pole op-amps, ideal parts. Not simulated.'),
   evaluate_analog: () => label('estimate', 1, 'Estimated with the Analog page\'s equations at nominal values, with ideal parts and single-pole op-amps. Not simulated.'),
   synthesize_cpu: (a, r) => r.synthesized
     ? label('synthesis before placement', 1, `Yosys + OpenSTA on ${r.library}, at one target clock, before placement. Placement and wiring slow a real layout further. Not signed off.`)

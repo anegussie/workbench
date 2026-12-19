@@ -8,6 +8,17 @@ The workspace opens on the **Analog Verification Dashboard** and provides board-
 - **Verification dashboard**: Summarizes signal-chain ENOB, DC offset + drift vs. 1 LSB, active filter op-amp GBW margin, TIA bandwidth & phase margin, 3-op-amp In-Amp internal node headroom, SMPS efficiency & loop phase margin, and SAR ADC $kT/C$ noise. Click any row to jump directly to its calculator.
 - **Presets & JSON**: Switch between **16-Bit Sensor Front-End** and **10 MHz Optical Photodiode Receiver**, or export/import `ANA-1` JSON setups.
 
+## Real Op-Amps
+
+`Error & Noise`, `Active Filter` and `TIA & Stability` start with an **Op-amp** list of real parts. Choosing one fills in its datasheet values and links the datasheet and revision they come from. Changing one of those values by hand goes back to **Custom values**.
+
+- Offset, drift, bias current, CMRR and supply current are datasheet limits, so a DC error is a worst case. Values the datasheet gives only as typical are named under the list. Noise, bandwidth and output resistance are typical.
+- A part that is stable only above a minimum gain (OPA657, OPA847) fails the check in a circuit that gives it less.
+- **Compare op-amps in this circuit** runs every part through your circuit. Those that meet its checks come first, lowest supply current first.
+- Price, slew rate, output swing and your supply rails are not checked. In a photodiode amplifier, add the part's own input capacitance to $C_{\text{in}}$.
+
+The values live in `workbench/opamps.js`.
+
 ## 2. Op-Amp Signal-Chain Error, Noise & ENOB Budget (`Error & Noise`)
 
 - Combines input offset voltage ($V_{\text{os}}$), thermal drift ($dV_{\text{os}}/dT \cdot \Delta T$), input bias current ($I_b \cdot R_{\text{eq}}$), CMRR error, and resistor gain tolerance.

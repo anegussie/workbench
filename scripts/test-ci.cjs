@@ -1,4 +1,4 @@
-// CI checks: a failure becomes a readable annotation, and the parts of the browser suite cover every suite once.
+// CI checks: a failure becomes a readable annotation, and the parts of the browser suite and the AI tests cover every suite once.
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -24,4 +24,8 @@ const ci = fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8'),
 const of = +/browser \$\{\{ matrix\.part \}\}\/(\d+)/.exec(ci)[1];
 assert.deepEqual(parts, Array.from({ length: of }, (_, i) => i + 1));
 assert.equal(spawnSync(process.execPath, [path.join(root, 'test-table.cjs'), '--shard', '5/4']).status, 2);
+// And each part of the AI tests.
+const ai = [...ci.matchAll(/check\.sh ai (\d+)\/(\d+)/g)].map(m => [+m[1], +m[2]]);
+assert.ok(ai.length > 1 && ai.every(([part, count], i) => part === i + 1 && count === ai.length), 'AI test parts: ' + JSON.stringify(ai));
+assert.equal(spawnSync(process.execPath, [path.join(__dirname, 'test-ai.cjs'), '--shard', '4/3']).status, 2);
 console.log('CI checks passed');
