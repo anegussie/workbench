@@ -206,6 +206,8 @@ if command -v ngspice >/dev/null 2>&1; then
       ctx.icApplyNode(s, node); Object.assign(s.ota, {topo, l1: l, l2, rz, parasitics: false}); s.deviceModel = deviceModel;
       // Level 1 keeps its output resistance up to saturation, so the loss near saturation (edge) is left out of this comparison.
       const preset = ctx.icNodePresets[node], {edge, near} = preset; preset.edge = preset.near = 0;
+      // ngspice 42 runs no point of a decade sweep that ends where it starts, and the previous result is read in its place.
+      const still = /^\s*\.?ac dec \S+ (\S+) \1\s*$/m.exec(ctx.icOtaStbDeck(s)); if (still) throw new Error("a decade sweep that ends where it starts: " + still[0]);
       const log = run(ctx.icOtaStbDeck(s)), tr = ctx.icParseTrace(fs.readFileSync(path.join(dir, "ic-stb.txt"), "utf8")), e = {...ctx.icEvaluateOta(s)};
       Object.assign(preset, {edge, near});
       const off = {gainDb: tr.rows[0][1] - e.gainDb, gbwPct: 100 * (tr.unity / 1e6 / e.gbwMhz - 1), pmDeg: tr.pm - e.pmDeg, powerPct: 100 * (ctx.icMeasuredPower(log) / e.powerUw - 1), swingV: ctx.icMeasuredSwing(log) - e.swingV, cmV: ctx.icMeasuredCm(log) - e.cmV};

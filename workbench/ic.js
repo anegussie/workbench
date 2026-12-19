@@ -895,8 +895,9 @@ function icCmProbe(s){
 }
 // Low-frequency gain from the supply and from both inputs together, against the differential gain of the sweep just
 // run. The transistors of a deck match perfectly, so these compare with psrrNomDb and cmrrNomDb.
-const icRejectionProbe=['let rej_diff = mag(v(out)[0])','print rej_diff','alter @vac[acmag] = 0','alter @vdd[acmag] = 1','alter @vddb[acmag] = 1','ac dec 1 10 10','let rej_vdd = mag(v(out)[0])','print rej_vdd',
-  'alter @vdd[acmag] = 0','alter @vddb[acmag] = 0','alter @vac[acmag] = 1','alter @vcm[acmag] = 1','ac dec 1 10 10','let rej_cm = mag(v(out)[0])','print rej_cm','alter @vcm[acmag] = 0'];
+// The sweeps end above their start: ngspice 42 runs no point of a decade sweep from 10 Hz to 10 Hz, so the last result was read again.
+const icRejectionProbe=['let rej_diff = mag(v(out)[0])','print rej_diff','alter @vac[acmag] = 0','alter @vdd[acmag] = 1','alter @vddb[acmag] = 1','ac dec 1 10 100','let rej_vdd = mag(v(out)[0])','print rej_vdd',
+  'alter @vdd[acmag] = 0','alter @vddb[acmag] = 0','alter @vac[acmag] = 1','alter @vcm[acmag] = 1','ac dec 1 10 100','let rej_cm = mag(v(out)[0])','print rej_cm','alter @vcm[acmag] = 0'];
 function icMeasuredRejection(log){
   log=icSpiceLog(log);
   const [diff,vdd,cm]=['diff','vdd','cm'].map(k=>parseFloat(log.match(RegExp('^rej_'+k+'\\s*=\\s*(\\S+)','mi'))?.[1]));
