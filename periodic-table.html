@@ -16510,9 +16510,9 @@ Object.assign(dspTasks,{
 });
 }
 const dspWindows = {
-  kaiser:{name:'Kaiser (adjustable β)',cg:0.40,enbw:1.80,scallop:1.10,sidelobe:-70},
+  kaiser:{name:'Kaiser (adjustable β)'}, // its figures depend on β: dspWinInfo
   blackman:{name:'Blackman',cg:0.42,enbw:1.73,scallop:1.10,sidelobe:-58},
-  hamming:{name:'Hamming',cg:0.54,enbw:1.36,scallop:1.78,sidelobe:-43},
+  hamming:{name:'Hamming',cg:0.54,enbw:1.36,scallop:1.75,sidelobe:-43},
   hann:{name:'Hann',cg:0.50,enbw:1.50,scallop:1.42,sidelobe:-31.5},
   bh4:{name:'Blackman-Harris 4-term',cg:0.36,enbw:2.00,scallop:0.83,sidelobe:-92},
   flattop:{name:'Flat-top (amplitude)',cg:0.22,enbw:3.77,scallop:0.01,sidelobe:-93},
@@ -16552,6 +16552,7 @@ function dspSdrPreset(){
   s.fft = {n:4096,win:'bh4',overlapPct:50,targetDf:30000};
   s.multi = {r:16,nStages:4,mDelay:1,fpCic:2.5e6,fin:135e6,aaAttenDb:70,osr:4};
   s.comms = {mod:'64qam',ebn0Db:18,rsMsps:20,alpha:0.2,ddsClkMhz:250,ddsAcc:32,ddsLut:14};
+  Object.assign(s.sandbox,{f1:4e6,f2:21e6});
   return s;
 }
 function dspValidate(s){
@@ -16586,6 +16587,15 @@ function dspWinVal(win,n,N,beta){
   if(win==='flattop') return 0.21557895 - 0.41663158*Math.cos(c) + 0.277263158*Math.cos(2*c) - 0.083578947*Math.cos(3*c) + 0.006947368*Math.cos(4*c);
   const t = 2*r - 1;
   return dspBesselI0(beta * Math.sqrt(Math.max(0, 1 - t*t))) / dspBesselI0(beta);
+}
+// Gains and losses of a window. The Kaiser ones follow from its transform, sinh(z)/z with z^2 = β^2 - (π bin)^2.
+function dspWinInfo(win,beta){
+  const w = dspWindows[win] || dspWindows.hann;
+  if(win!=='kaiser') return w;
+  const at = bin => { const z2 = beta*beta-(Math.PI*bin)**2, z = Math.sqrt(Math.abs(z2)); return z<1e-6 ? 1 : z2>0 ? Math.sinh(z)/z : Math.sin(z)/z; };
+  const n = 512, cg = at(0)/dspBesselI0(beta);
+  let sq = 0; for(let i=0;i<n;i++) sq += dspWinVal('kaiser',i+0.5,n+1,beta)**2;
+  return {...w, cg, enbw:sq/n/cg/cg, scallop:20*Math.log10(at(0)/at(0.5)), sidelobe:20*Math.log10(0.217234/at(0))};
 }
 // Hz from passband to stopband. Band filters take their two cutoffs from fp and fsb, so their transition is a setting of its own.
 function dspFirTransition(s){
@@ -16810,7 +16820,7 @@ function dspEvaluateIir(s){
 function dspEvaluateFixed(s,firEv){
   const fx = s.fixed, totBits = fx.intBits + fx.fracBits + (fx.signed?1:0);
   const lsb = 2**(-fx.fracBits);
-  const maxVal = fx.signed ? (2**(fx.intBits) - lsb) : (2**(fx.intBits+1) - lsb);
+  const maxVal = fx.signed ? (2**(fx.intBits) - lsb) : (2**fx.intBits - lsb);
   const minVal = fx.signed ? -(2**fx.intBits) : 0;
   const sqnrDb = 6.0206 * totBits + 1.76;
   const reqAccBits = s.bitsIn + s.bitsCoef + firEv.bitGrowth;
@@ -16820,7 +16830,7 @@ function dspEvaluateFixed(s,firEv){
   return {totBits,lsb,maxVal,minVal,sqnrDb,reqAccBits,accOk:reqAccBits<=s.bitsAcc,macsM,dspSlices,sramBytes};
 }
 function dspEvaluateFft(s){
-  const f = s.fft, fs = s.fs, win = dspWindows[f.win] || dspWindows.hann;
+  const f = s.fft, fs = s.fs, win = dspWinInfo(f.win, s.fir.beta);
   const df = fs / f.n;
   const frameMs = (f.n / fs) * 1000;
   const hopMs = frameMs * (1 - f.overlapPct/100);
@@ -16856,9 +16866,10 @@ function dspEvaluateMulti(s){
   return {fsOut,bitGrowth,cicBits,droopDb,aliasRejDb,zone,fAliasCarrier,inverted,aaOrder};
 }
 function dspErfc(x){
-  const a=Math.abs(x), t=1/(1+0.3275911*a);
-  const poly=t*(0.254829592+t*(-0.284496736+t*(1.421413741+t*(-1.453152027+t*1.061405429))));
-  const r=poly*Math.exp(-a*a);
+  const a=Math.abs(x);
+  let r;
+  if(a<2){ let term=a, sum=a; for(let n=1;n<60;n++){ term*=-a*a/n; sum+=term/(2*n+1); } r=1-2/Math.sqrt(Math.PI)*sum; }
+  else{ let c=a; for(let n=60;n>0;n--) c=a+n/2/c; r=Math.exp(-a*a)/Math.sqrt(Math.PI)/c; } // continued fraction: right to every digit however small
   return x>=0?r:2-r;
 }
 function dspEvaluateComms(s){
@@ -16921,7 +16932,8 @@ function dspFftRadix2(re,im){
   }
 }
 function dspRunSandbox(s,customIn){
-  const sb = s.sandbox, N = sb.nSamp || 512, fs = s.fs;
+  // Tones run for a while before they are measured, so the filters have settled.
+  const sb = s.sandbox, nOut = sb.nSamp || 512, fs = s.fs, tones = sb.stim==='dualtone' || !!(customIn && customIn.length), lead = tones ? 2048 : 0, N = nOut + lead;
   const x = new Float64Array(N);
   // Deterministic PRNG for repeatable AWGN
   let seed = 1337;
@@ -16934,13 +16946,13 @@ function dspRunSandbox(s,customIn){
     for(let i=0;i<N;i++){
       const t = i / fs;
       if(sb.stim==='dualtone') x[i] = 0.48*Math.sin(2*Math.PI*sb.f1*t) + 0.35*Math.sin(2*Math.PI*sb.f2*t) + noiseStd*gauss();
-      else if(sb.stim==='chirp'){ const fInst = sb.f1 + (sb.f2-sb.f1)*(i/(2*N)); x[i] = 0.75*Math.sin(2*Math.PI*fInst*t) + noiseStd*gauss(); }
+      else if(sb.stim==='chirp'){ const fInst = sb.f1 + (sb.f2-sb.f1)*(i/(2*nOut)); x[i] = 0.75*Math.sin(2*Math.PI*fInst*t) + noiseStd*gauss(); }
       else if(sb.stim==='impulse') x[i] = i===16 ? 0.9 : 0;
       else x[i] = i>=16 ? 0.7 : 0; // step
     }
   }
   const fir = dspEvaluateFir(s), iir = dspEvaluateIir(s);
-  const scaleOut = 2**(s.bitsIn - 1);
+  const scaleOut = 2**(s.bitsIn - 1), qIir = v => Math.round(v*2**iir.fracQ)/2**iir.fracQ, iirQ = iir.sections.map(c=>({b:c.b.map(qIir),a:c.a.map(qIir)}));
   const quantize = v => {
     let q = sb.round==='trunc' ? Math.floor(v*scaleOut) : Math.round(v*scaleOut);
     let clipped = false;
@@ -16979,11 +16991,11 @@ function dspRunSandbox(s,customIn){
     if(sb.target==='chain'){
       if(s.chain.useCic) y = runCic(y, s.multi.r, s.multi.nStages);
       if(s.chain.useFir) y = runFir(y, useQ ? fir.hq : fir.h);
-      if(s.chain.useIir) y = runIir(y, iir.sections);
+      if(s.chain.useIir) y = runIir(y, useQ ? iirQ : iir.sections);
       return y;
     }
     if(sb.target==='fir'||sb.target==='both') y = runFir(y, useQ ? fir.hq : fir.h);
-    if(sb.target==='iir'||sb.target==='both') y = runIir(y, iir.sections);
+    if(sb.target==='iir'||sb.target==='both') y = runIir(y, useQ ? iirQ : iir.sections);
     return y;
   };
   let yFloat = applyChain(x, false);
@@ -16995,42 +17007,44 @@ function dspRunSandbox(s,customIn){
   }else yFixed = yFloat;
   let maxErrLsb = 0;
   for(let i=0;i<N;i++) maxErrLsb = Math.max(maxErrLsb, Math.abs(yFloat[i]-yFixed[i])*scaleOut);
-  // Hann-windowed FFT of yFixed
-  const re = new Float64Array(N), im = new Float64Array(N);
-  for(let i=0;i<N;i++) re[i] = yFixed[i] * 0.5*(1 - Math.cos(2*Math.PI*i/(N-1)));
+  const cut = v => lead ? v.slice(lead) : v, out = cut(yFixed);
+  // For tones, a Kaiser window with β = 18: it leaks less than -130 dB, so they need not fall on a bin, and each covers 6 bins to either side.
+  // An impulse gets no window, and is scaled to show the filter's response.
+  const re = new Float64Array(nOut), im = new Float64Array(nOut), skirt = 6, half = nOut/2;
+  let winSum = 0;
+  for(let i=0;i<nOut;i++){ const w = sb.stim==='impulse' && !tones ? 1 : dspWinVal(tones?'kaiser':'hann',i,nOut,18); winSum += w; re[i] = out[i]*w; }
+  if(sb.stim==='impulse' && !tones) winSum = 2*0.9;
   dspFftRadix2(re, im);
   const spec = [];
-  let peakBin = 1, peakMag = 0, sigP = 0, noiseP = 0, secondMag = 0;
-  for(let k=0;k<=N/2;k++){
-    const mag = Math.hypot(re[k],im[k]) / (N/4);
-    const db = 20*Math.log10(Math.max(1e-7, mag));
-    spec.push({freq:k*fs/N, db, mag});
-    if(k>=2 && mag>peakMag){ peakMag=mag; peakBin=k; }
-  }
-  let harmP = 0;
-  for(let k=2;k<=N/2;k++){
-    const m = spec[k].mag;
-    if(Math.abs(k-peakBin)<=2) sigP += m*m;
-    else {
-      noiseP += m*m;
-      if(m>secondMag) secondMag=m;
-      for(let h=2;h<=5;h++) if(peakBin*h<=N/2 && Math.abs(k-peakBin*h)<=1){ harmP += m*m; break; }
+  for(let k=0;k<=half;k++){ const mag = Math.hypot(re[k],im[k]) / (winSum/2); spec.push({freq:k*fs/nOut, db:20*Math.log10(Math.max(1e-7, mag)), mag}); }
+  let snrMeas = null, sinadMeas = null, thdMeas = null, sfdrMeas = null, enobMeas = null, imd3Meas = null;
+  const fold = f => { const a = Math.abs(f) % fs; return a > fs/2 ? fs - a : a; }, binAt = f => Math.round(fold(f)*nOut/fs), dual = tones && !(customIn && customIn.length);
+  // Tones closer than this to 0 or fs/2 cannot be told from either
+  const toneMin = (skirt+1)*fs/nOut, toneMax = fs/2 - toneMin;
+  if(tones && (!dual || [sb.f1,sb.f2].every(f=>fold(f)>=toneMin && fold(f)<=toneMax))){
+    const power = k => spec[k].mag**2;
+    let peakBin = skirt+1;
+    for(let k=skirt+1;k<=half;k++) if(spec[k].mag>spec[peakBin].mag) peakBin = k;
+    // Both test tones are signal. Of a loaded recording, the strongest tone is.
+    const sigBins = dual ? [binAt(sb.f1),binAt(sb.f2)] : [peakBin], near = (k,list) => list.some(b=>Math.abs(k-b)<=skirt);
+    const fTone = dual ? [sb.f1,sb.f2][spec[sigBins[0]].mag>=spec[sigBins[1]].mag ? 0 : 1] : peakBin*fs/nOut, harmBins = [2,3,4,5].map(h=>binAt(h*fTone));
+    let sigP = 0, restP = 0, restN = 0, harmP = 0, noiseP = 0, noiseN = 0, spur = 0;
+    for(let k=0;k<=half;k++){
+      if(near(k,sigBins)){ sigP += power(k); continue; }
+      if(k<=skirt) continue;
+      restP += power(k); restN++; spur = Math.max(spur, spec[k].mag);
+      if(near(k,harmBins)) harmP += power(k); else{ noiseP += power(k); noiseN++; }
+    }
+    const dbP = (a,b) => 10*Math.log10(Math.max(1e-20,a)/Math.max(1e-20,b)), noiseTotal = noiseP*half/Math.max(1,noiseN); // noise also lies under the tones
+    sinadMeas = dbP(sigP, restP*half/Math.max(1,restN)); snrMeas = dbP(sigP, noiseTotal); thdMeas = dbP(harmP, sigP);
+    sfdrMeas = 20*Math.log10(Math.max(1e-10, spec[peakBin].mag)/Math.max(1e-10, spur)); enobMeas = (sinadMeas - 1.76) / 6.0206;
+    const imdBins = [binAt(2*sb.f1-sb.f2),binAt(2*sb.f2-sb.f1)];
+    if(dual && !imdBins.some(k=>near(k,sigBins))){
+      const at = k => Math.max(...[k-1,k,k+1].map(j=>spec[Math.max(0,Math.min(half,j))].mag));
+      imd3Meas = 20*Math.log10(Math.max(1e-10, spec[peakBin].mag)/Math.max(1e-10, ...imdBins.map(at)));
     }
   }
-  const sinadMeas = 10*Math.log10(Math.max(1e-12, sigP)/Math.max(1e-12, noiseP));
-  const snrMeas = 10*Math.log10(Math.max(1e-12, sigP)/Math.max(1e-12, noiseP - harmP));
-  const thdMeas = 10*Math.log10(Math.max(1e-12, harmP)/Math.max(1e-12, sigP));
-  const sfdrMeas = 20*Math.log10(Math.max(1e-9, peakMag)/Math.max(1e-9, secondMag));
-  const enobMeas = (sinadMeas - 1.76) / 6.0206;
-  let imd3Meas = null;
-  if(sb.stim==='dualtone'){
-    const fold = f => { const a = Math.abs(f) % fs; return a > fs/2 ? fs - a : a; };
-    const binAt = f => Math.min(N/2, Math.max(1, Math.round(fold(f) * N / fs)));
-    const imdPeak = k => Math.max(spec[Math.max(1,k-1)].mag, spec[k].mag, spec[Math.min(N/2,k+1)].mag);
-    const mImd = Math.max(imdPeak(binAt(2*sb.f1-sb.f2)), imdPeak(binAt(2*sb.f2-sb.f1)));
-    imd3Meas = 20*Math.log10(Math.max(1e-9, peakMag)/Math.max(1e-9, mImd));
-  }
-  return {x,yFloat,yFixed,spec,clips,maxErrLsb,snrMeas,sinadMeas,thdMeas,sfdrMeas,enobMeas,imd3Meas};
+  return {x:cut(x),yFloat:cut(yFloat),yFixed:out,spec,clips,maxErrLsb,toneMin,toneMax,snrMeas,sinadMeas,thdMeas,sfdrMeas,enobMeas,imd3Meas};
 }
 function dspEvaluateChain(s){
   const ch = s.chain, fir = dspEvaluateFir(s), iir = dspEvaluateIir(s), mul = dspEvaluateMulti(s);
@@ -17042,30 +17056,35 @@ function dspEvaluateChain(s){
     curFs = mul.fsOut; curBits = Math.min(s.bitsAcc, mul.cicBits); totDelayMs += dMs;
   }
   if(ch.useFir){
-    const dMs = ((fir.N-1)/(2*curFs))*1000, macs = (fir.nonZeroTaps*curFs)/1e6;
+    const dMs = fir.groupDelaySamp/curFs*1000, macs = (fir.nonZeroTaps*curFs)/1e6;
     stages.push({name:'FIR ('+fir.N+' taps, '+fir.nonZeroTaps+' nz)',fsIn:curFs,fsOut:curFs,bits:curBits+fir.bitGrowth,delayMs:dMs,macsM:macs});
     totDelayMs += dMs; totMacs += macs;
   }
   if(ch.useIir){
-    const dMs = (iir.sections.length*2/curFs)*1000, macs = (iir.sections.length*5*curFs)/1e6;
-    stages.push({name:'IIR SOS ('+iir.sections.length+' biquads)',fsIn:curFs,fsOut:curFs,bits:s.bitsCoef,delayMs:dMs,macsM:macs});
+    // Group delay where the gain is normalized: the sum over the sections of the delay of b less that of a
+    const w = s.iir.type==='hpf' ? Math.PI : s.iir.type==='bpf' ? 2*Math.PI*s.iir.fc/s.fs : 0;
+    const gd = c => { let hr=0,hi=0,nr=0,ni=0; c.forEach((v,n)=>{ const x=v*Math.cos(w*n), y=-v*Math.sin(w*n); hr+=x; hi+=y; nr+=n*x; ni+=n*y; }); return (nr*hr+ni*hi)/Math.max(1e-12,hr*hr+hi*hi); };
+    const dMs = iir.sections.reduce((a,c)=>a+gd(c.b)-gd(c.a),0)/curFs*1000, macs = (iir.sections.length*5*curFs)/1e6;
+    stages.push({name:'IIR SOS ('+iir.sections.length+' biquads)',fsIn:curFs,fsOut:curFs,bits:s.bitsIn,delayMs:dMs,macsM:macs});
     totDelayMs += dMs; totMacs += macs;
   }
   // Composite frequency response over [0, s.fs/2]
-  const pts = 120, resp = [];
+  // Filters after the decimator run at its output rate, so their edges move down with it and the response repeats.
+  const R = ch.useCic ? s.multi.r : 1, pts = 480, resp = [];
+  const polyDb = (c,w) => { let re=0, im=0; c.forEach((v,n)=>{ re+=v*Math.cos(w*n); im+=v*Math.sin(w*n); }); return 20*Math.log10(Math.max(1e-7,Math.hypot(re,im))); };
   for(let i=0;i<=pts;i++){
-    const fn = 0.5*i/pts, freq = fn*s.fs;
+    const fn = 0.5*i/pts, freq = fn*s.fs, w = 2*Math.PI*fn*R;
     let db = 0;
     if(ch.useCic && i>0){
       const num = Math.sin(Math.PI*freq*s.multi.r*s.multi.mDelay/s.fs);
       const den = s.multi.r*s.multi.mDelay*Math.sin(Math.PI*freq/s.fs);
       db += 20*Math.log10(Math.max(1e-7, Math.abs(num/den)**s.multi.nStages));
     }
-    if(ch.useFir) db += fir.resp[Math.min(fir.resp.length-1, Math.round(i*(fir.resp.length-1)/pts))].db;
-    if(ch.useIir) db += iir.resp[Math.min(iir.resp.length-1, Math.round(i*(iir.resp.length-1)/pts))].db;
+    if(ch.useFir) db += polyDb(fir.h,w);
+    if(ch.useIir) db += iir.sections.reduce((a,c)=>a+polyDb(c.b,w)-polyDb(c.a,w),0);
     resp.push({freq, db:Math.max(-120, Math.min(20, db))});
   }
-  return {stages,totDelayMs,totMacs,dspSlices:Math.ceil(totMacs/Math.max(1,s.clkMhz)),resp};
+  return {stages,rateDrop:R,totDelayMs,totMacs,dspSlices:Math.ceil(totMacs/Math.max(1,s.clkMhz)),resp};
 }
 function dspEvaluateAdaptive(s){
   const ad = s.adaptive, L = Math.max(2, Math.min(32, Math.round(ad.order)));
@@ -17077,7 +17096,7 @@ function dspEvaluateAdaptive(s){
   const rand = () => { seed=(seed*1664525+1013904223)>>>0; return seed/4294967296; };
   const gauss = () => Math.sqrt(-2*Math.log(Math.max(1e-9,rand())))*Math.cos(2*Math.PI*rand());
   const noiseStd = 10**(-ad.snrDb/20);
-  const muMax = ad.algo==='nlms' ? 2.0 : 2.0 / L;
+  const muMax = ad.algo==='nlms' ? 2.0 : 2 / (3*L); // LMS on unit-power noise: the error itself stays bounded, not only its mean
   for(let n=0;n<iters;n++){
     for(let k=L-1;k>0;k--) xbuf[k]=xbuf[k-1];
     xbuf[0] = gauss();
@@ -17115,17 +17134,27 @@ function dspEvaluateRadar(s){
   const wts = Array.from({length:M},(_,i)=>dspWinVal(r.ulaTaper==='uniform'?'rect':r.ulaTaper,i,M,5));
   const wSum = wts.reduce((a,v)=>a+v,0) || 1;
   const sin0 = Math.sin(r.ulaSteer*Math.PI/180);
-  const pattern = [];
-  let maxSidelobe = -100, bw3 = 0;
-  for(let deg=-90;deg<=90;deg+=1){
+  const gain = deg => {
     const psi = 2*Math.PI * r.ulaD * (Math.sin(deg*Math.PI/180) - sin0);
     let re=0, im=0;
     for(let m=0;m<M;m++){ re+=wts[m]*Math.cos(m*psi); im+=wts[m]*Math.sin(m*psi); }
-    const db = 20*Math.log10(Math.max(1e-4, Math.hypot(re,im)/wSum));
-    pattern.push({deg,db});
-    if(db >= -3) bw3++;
-    if(Math.abs(deg - r.ulaSteer) > Math.max(8, 120/M) && db > maxSidelobe) maxSidelobe = db;
-  }
+    return 20*Math.log10(Math.max(1e-4, Math.hypot(re,im)/wSum));
+  };
+  const pattern = Array.from({length:181},(_,i)=>({deg:i-90,db:gain(i-90)}));
+  // Walk from the steered angle to the -3 dB point and the first null on each side; everything beyond the nulls is sidelobe.
+  const step = 0.05, edges = [-1,1].map(dir=>{
+    let deg = r.ulaSteer, db = 0, at3 = null;
+    while(Math.abs(deg+dir*step)<=90){
+      const next = gain(deg+dir*step);
+      if(at3===null && next<=-3.0103) at3 = deg+dir*step*(-3.0103-db)/Math.min(-1e-9,next-db);
+      if(at3!==null && next>db) break;
+      deg += dir*step; db = next;
+    }
+    return {at3:at3??dir*90, nul:deg};
+  });
+  const bw3 = edges[1].at3 - edges[0].at3;
+  let maxSidelobe = -100;
+  for(let deg=-90;deg<=90;deg+=step) if(deg<edges[0].nul || deg>edges[1].nul) maxSidelobe = Math.max(maxSidelobe, gain(deg));
   const dCrit = 1 / (1 + Math.abs(sin0));
   const gratingRisk = r.ulaD > dCrit;
   // 2D Range-Doppler Corner-Turn & CA-CFAR
@@ -17135,7 +17164,9 @@ function dspEvaluateRadar(s){
   const nRef = Math.max(4, Math.round(r.cfarNref||16)), pfa = 10**(-Math.max(2, r.cfarPfaExp||6));
   const cfarAlpha = nRef * (pfa**(-1/nRef) - 1);
   const cfarAlphaDb = 10*Math.log10(Math.max(1, cfarAlpha));
-  const cfarLossDb = 10*Math.log10(1 + 2.5/nRef); // approximate CA-CFAR loss at Pd=0.9
+  // Extra SNR the averaged threshold costs a fluctuating (Swerling 1) target at Pd = 0.9, against a known noise level
+  const pd = 0.9, snrCfar = cfarAlpha / (nRef*(pd**(-1/nRef)-1)) - 1, snrKnown = Math.log(pfa)/Math.log(pd) - 1;
+  const cfarLossDb = 10*Math.log10(snrCfar/snrKnown);
   return {bt,compGainDb,rangeResM,maxUnambRangeKm,doppResMs,maxUnambVelMs,pattern,bw3,maxSll:maxSidelobe,maxSidelobe,dCrit,gratingRisk,rdBufMb,rdBwMbs,cfarAlpha,cfarAlphaDb,cfarLossDb};
 }
 function dspEvaluateHw(s){
@@ -17147,7 +17178,7 @@ function dspEvaluateHw(s){
     {name:'Direct-Form FIR (parallel)',dsp:fir.nonZeroTaps,bram:0,latCyc:Math.ceil(Math.log2(fir.N))+2,notes:'1 sample/clk, no pre-adder folding'},
     {name:'Transposed FIR (pipelined)',dsp:fir.nonZeroTaps,bram:0,latCyc:fir.N+1,notes:'High fmax, critical path = 1 MAC'},
     {name:'Symmetric-Folded FIR',dsp:symTaps,bram:0,latCyc:symTaps+3,notes:fir.sym?'Uses DSP48 pre-adder (2× DSP savings)':'These taps are not mirrored, so nothing can be folded'},
-    {name:'Time-Multiplexed (K='+foldK+'×)',dsp:Math.ceil(symTaps/foldK),bram:Math.ceil(fir.N*4/18432),latCyc:foldK+4,notes:'Shares DSP48 across K='+foldK+' cycles'},
+    {name:'Time-Multiplexed (K='+foldK+'×)',dsp:Math.ceil(symTaps/foldK),bram:Math.ceil(fir.N*32/18432),latCyc:foldK+4,notes:'Shares DSP48 across K='+foldK+' cycles'},
     {name:'Radix-2 SDF Pipelined FFT (N='+s.fft.n+')',dsp:Math.round(Math.log2(s.fft.n))*4,bram:Math.ceil(s.fft.n*8/2048),latCyc:s.fft.n,notes:'Continuous 1 sample/clk streaming'},
     {name:'Radix-4 Burst FFT (N='+s.fft.n+')',dsp:12,bram:Math.ceil(s.fft.n*8/2048),latCyc:Math.round(s.fft.n*Math.log2(s.fft.n)/4),notes:'Lowest DSP area, burst I/O'}
   ];
@@ -17192,15 +17223,16 @@ function dspEvaluateOfdm(s){
   const cpOk = tcpUs >= o.tauMaxUs;
   const eps = o.cfoHz / Math.max(1, o.scsKhz * 1000);
   const iciSnrDb = eps > 1e-6 ? 10*Math.log10(3 / ((Math.PI * eps)**2)) : 99;
-  const paprDb = 10*Math.log10(Math.log(Math.max(2, o.nAct))) + 3.2; // approx 99.9% CCDF PAPR
-  // Live 1024-sample 1st/2nd-order 1-bit Sigma-Delta modulator
-  const Nsd = 1024, amp = 10**(o.sdAmpDb/20), finBin = Math.max(3, Math.floor(Nsd / (4 * Math.max(4, o.sdOsr))));
+  // Exceeded by one symbol in 1000: the largest of nAct independent exponential powers
+  const paprDb = 10*Math.log10(-Math.log(1 - 0.999**(1/Math.max(2, o.nAct))));
+  // 1st/2nd-order 1-bit Sigma-Delta modulator, long enough to hold its in-band noise
+  const Nsd = 16384, amp = 10**(o.sdAmpDb/20), finBin = Math.max(5, Math.floor(Nsd / (4 * Math.max(4, o.sdOsr)))) | 1;
   const y = new Float64Array(Nsd);
   let i1 = 0, i2 = 0, fb = 0;
   for(let n=0;n<Nsd;n++){
     const u = amp * Math.sin(2*Math.PI*finBin*n/Nsd);
     if(o.sdOrder===1){ i1 += u - fb; fb = i1 >= 0 ? 1 : -1; }
-    else { i1 += u - fb; i2 += i1 - 2*fb; fb = i2 >= 0 ? 1 : -1; }
+    else { i1 += u - fb; i2 += i1 - fb; fb = i2 >= 0 ? 1 : -1; }
     y[n] = fb;
   }
   const re = new Float64Array(Nsd), im = new Float64Array(Nsd);
@@ -17211,8 +17243,10 @@ function dspEvaluateOfdm(s){
   const sdSpec = [];
   for(let k=0;k<=Nsd/2;k++){
     const mag = Math.hypot(re[k],im[k]) / (Nsd/4);
-    sdSpec.push({freq:k*(s.fs/Nsd), db:20*Math.log10(Math.max(1e-7, mag))});
-    if(k>=2 && k<=inBandMax){
+    const bin = k>>4; // drawn as the strongest of every 16 bins
+    if(!(k&15)) sdSpec.push({freq:k*(s.fs/Nsd), db:-140});
+    sdSpec[bin].db = Math.max(sdSpec[bin].db, 20*Math.log10(Math.max(1e-7, mag)));
+    if(k>=3 && k<=inBandMax){
       if(Math.abs(k-finBin)<=2) sigP += mag*mag;
       else noiseP += mag*mag;
     }
@@ -17253,7 +17287,7 @@ function dspEvaluateKalman(s){
 }
 function dspEvaluateConstell(s){
   const cm = dspEvaluateComms(s), d = s.dfe, co = s.constell;
-  const levels = cm.M===2 ? [-1,1] : cm.M===4 ? [-1,1] : cm.M===16 ? [-3,-1,1,3] : [-7,-5,-3,-1,1,3,5,7];
+  const levels = cm.M===2 ? [-1,1] : cm.M===4 ? [-1,1] : cm.M===16 ? [-3,-1,1,3] : Array.from({length:Math.sqrt(cm.M)},(_,i)=>2*i+1-Math.sqrt(cm.M));
   const norm = Math.sqrt(levels.reduce((a,v)=>a+v*v,0)/levels.length * (cm.M===2?1:2));
   const refPts = [];
   if(cm.M===2) levels.forEach(x=>refPts.push([x/norm,0]));
@@ -17262,19 +17296,20 @@ function dspEvaluateConstell(s){
   const rand = () => { seed=(seed*1664525+1013904223)>>>0; return seed/4294967296; };
   const gauss = () => Math.sqrt(-2*Math.log(Math.max(1e-9,rand())))*Math.cos(2*Math.PI*rand());
   const noiseStd = 1 / Math.sqrt(2 * 10**(cm.snrDb/10));
-  const gImb = 10**(d.iqGainDb/20), phiImb = d.iqPhaseDeg*Math.PI/180, pnRad = (co.pnDeg||1.5)*Math.PI/180;
+  const gImb = 10**(d.iqGainDb/20), phiImb = d.iqPhaseDeg*Math.PI/180, pnRad = (co.pnDeg??1.5)*Math.PI/180;
   const rxPts = [];
-  let errP = 0, sigP = 0;
-  for(let i=0;i<160;i++){
+  let sigP = 0, rxP = 0, cr = 0, ci = 0;
+  for(let i=0;i<4000;i++){ // the first 160 are drawn
     const [ix,iy] = refPts[Math.floor(rand()*refPts.length)];
     const pn = pnRad * gauss(), cp = Math.cos(pn), sp = Math.sin(pn);
     let rx = (ix*cp - iy*sp) * gImb;
     let ry = (ix*sp + iy*cp) * Math.cos(phiImb) + rx * Math.sin(phiImb);
     rx += noiseStd*gauss(); ry += noiseStd*gauss();
-    rxPts.push([rx,ry]);
-    errP += (rx-ix)**2 + (ry-iy)**2; sigP += ix*ix + iy*iy;
+    if(i<160) rxPts.push([rx,ry]);
+    sigP += ix*ix + iy*iy; rxP += rx*rx + ry*ry; cr += rx*ix + ry*iy; ci += ry*ix - rx*iy;
   }
-  const evmMeasPct = 100 * Math.sqrt(errP / Math.max(1e-9, sigP));
+  // As an analyzer does, against the points after the best common gain and rotation
+  const fit = (cr*cr+ci*ci)/sigP, evmMeasPct = 100 * Math.sqrt(Math.max(0, rxP-fit) / Math.max(1e-9, fit));
   // RRC Baseband Eye Diagram (14 traces across 2 symbols, 32 pts/trace)
   const alpha = Math.max(0.05, Math.min(1, s.comms.alpha)), traces = [];
   const rc = t => {
@@ -17290,7 +17325,7 @@ function dspEvaluateConstell(s){
       const t = (k/16) - 1; // [-1, +1] symbol span
       let v = 0;
       for(let m=-3;m<=3;m++) v += syms[m+3] * rc(t - m + (co.timingErr||0));
-      v += noiseStd*0.5*gauss();
+      v += noiseStd*norm*gauss(); // against a spacing of 2 between neighbouring levels
       pts.push({t,v});
       if(k===16) minOpen = Math.min(minOpen, Math.abs(v));
     }
@@ -17342,8 +17377,22 @@ function dspEvaluateSyncMimo(s){
   }
   const condNum = Math.sqrt(Math.max(1e-6, eigs[0]) / Math.max(1e-6, eigs[N-1]));
   const snrM = 10**(sy.mimoSnrDb/10);
-  const capMimo = eigs.reduce((acc,ev)=>acc + Math.log2(1 + (snrM/N)*ev), 0);
-  const capSiso = Math.log2(1 + snrM);
+  // Ergodic capacity: the mean over Rayleigh channels, correlated at the receiver, of log2 det(I + snr/N R^1/2 H H* R^1/2)
+  const ergodic = (dim,power) => {
+    let seed = 7, total = 0;
+    const rand = () => { seed=(seed*1664525+1013904223)>>>0; return seed/4294967296; };
+    const cplx = () => { const m=Math.sqrt(-Math.log(Math.max(1e-9,rand()))), a=2*Math.PI*rand(); return [m*Math.cos(a),m*Math.sin(a)]; };
+    for(let t=0;t<1500;t++){
+      const H = power.map(p=>Array.from({length:dim},()=>cplx().map(v=>v*Math.sqrt(p))));
+      const A = H.map((row,i)=>H.map((other,j)=>row.reduce(([x,y],[a,b],k)=>{ const [c,d]=other[k]; return [x+(a*c+b*d)*snrM/dim, y+(b*c-a*d)*snrM/dim]; },[i===j?1:0,0])));
+      for(let c=0;c<dim;c++){ // Hermitian and positive, so elimination needs no pivoting
+        const [pv] = A[c][c]; total += Math.log2(pv);
+        for(let r=c+1;r<dim;r++){ const [fr,fi]=A[r][c]; for(let k=c;k<dim;k++){ const [x,y]=A[c][k]; A[r][k]=[A[r][k][0]-(fr*x-fi*y)/pv, A[r][k][1]-(fr*y+fi*x)/pv]; } }
+      }
+    }
+    return total/1500;
+  };
+  const capMimo = ergodic(N,eigs), capSiso = ergodic(1,[1]);
   const zfNoiseEnhDb = 10*Math.log10(eigs.reduce((a,ev)=>a + 1/Math.max(1e-4,ev), 0) / N);
   const mmseNoiseEnhDb = 10*Math.log10(eigs.reduce((a,ev)=>a + 1/(Math.max(1e-4,ev) + N/snrM), 0) / N);
   return {kp,ki,lockSyms,jitterDeg,N,eigs,condNum,capMimo,capSiso,zfNoiseEnhDb,mmseNoiseEnhDb};
@@ -17413,8 +17462,11 @@ function dspEvaluateDfe(s){
   const vin = 10**(-d.paIboDb/20), p = Math.max(1, d.paP);
   const vout = vin / (1 + vin**(2*p))**(1/(2*p));
   const compDb = -20*Math.log10(Math.max(1e-6, vout / vin));
-  const paEvmPct = Math.min(40, 100 * Math.abs(1 - vout/vin) * 1.4);
-  const dpdOrder = compDb > 1.5 ? 7 : compDb > 0.5 ? 5 : 3;
+  // Distortion of a signal with a Rayleigh envelope, such as OFDM, at that backoff after the best linear gain
+  let e2=0, ef=0, ff=0;
+  for(let i=0;i<400;i++){ const u=(i+0.5)/100, pdf=2*u*Math.exp(-u*u), v=vin*u, f=v/(1+v**(2*p))**(1/(2*p)); e2+=pdf*v*v; ef+=pdf*v*f; ff+=pdf*f*f; }
+  const paEvmPct = 100 * Math.sqrt(Math.max(0, ff*e2/(ef*ef) - 1));
+  const dpdOrder = paEvmPct > 12 ? 7 : paEvmPct > 4 ? 5 : 3;
   // FEC & Shannon capacity
   const fecs = {
     uncoded:{name:'Uncoded',rate:1.0,gainDb:0,latSym:0},
@@ -17443,16 +17495,16 @@ function dspEvaluateAdwt(s){
   const clean = new Float64Array(N), noisy = new Float64Array(N);
   const nStd = 0.5 / (10**(aw.dwtSnrDb/20));
   for(let i=0;i<N;i++){ clean[i] = i>30&&i<95 ? Math.sin(2*Math.PI*3*i/N)*0.7 : 0; noisy[i] = clean[i] + nStd*gauss(); }
-  // 2-level Haar forward
+  // Haar forward
   let approx = Float64Array.from(noisy), dets = [];
-  for(let l=0;l<2;l++){
+  for(let l=0;l<J;l++){
     const m = approx.length/2, a = new Float64Array(m), d = new Float64Array(m);
     for(let i=0;i<m;i++){ a[i]=(approx[2*i]+approx[2*i+1])/Math.SQRT2; d[i]=(approx[2*i]-approx[2*i+1])/Math.SQRT2; }
     dets.push(d); approx = a;
   }
   const thr = nStd * Math.sqrt(2*Math.log(N));
   dets = dets.map(d=>d.map(v=>Math.abs(v)<=thr ? 0 : Math.sign(v)*(Math.abs(v)-thr)));
-  for(let l=1;l>=0;l--){
+  for(let l=J-1;l>=0;l--){
     const d = dets[l], out = new Float64Array(d.length*2);
     for(let i=0;i<d.length;i++){ out[2*i]=(approx[i]+d[i])/Math.SQRT2; out[2*i+1]=(approx[i]-d[i])/Math.SQRT2; }
     approx = out;
@@ -17489,7 +17541,10 @@ function dspEvaluateAdwt(s){
   const idx = corr.findIndex(c=>c.lag===bestLag);
   const sub = (idx>0 && idx<corr.length-1) ? 0.5*(corr[idx-1].val - corr[idx+1].val)/Math.max(1e-9, corr[idx-1].val - 2*corr[idx].val + corr[idx+1].val) : 0;
   const estDelay = bestLag + Math.max(-0.5, Math.min(0.5, sub));
-  const crlbSamp = 1 / (2*Math.PI * 0.15 * Math.sqrt(2 * 30 * (10**(aw.tdoaSnrDb/10))));
+  // Bound for this pulse with the same noise in both channels: the noise power of both over the energy of the pulse's slope
+  let slope2 = 0;
+  for(let i=0;i<M;i++){ const u=i-40, e=Math.exp(-((u/6)**2)); slope2 += (e*(-2*u/36*Math.cos(0.6*u) - 0.6*Math.sin(0.6*u)))**2; }
+  const crlbSamp = tStd * Math.sqrt(2/slope2);
   // Mel filterbank edge frequencies (Hz -> Mel -> Hz)
   const nMel = Math.max(4, Math.min(64, Math.round(aw.melBands||26)));
   const toMel = f => 2595*Math.log10(1 + f/700), toHz = m => 700*(10**(m/2595) - 1);
@@ -18078,7 +18133,7 @@ function renderDspSyncMimo(box,s){
         '<label>MIMO SNR<span class="ic-input"><input type="number" step="1" min="0" max="40" aria-label="MIMO SNR dB" data-sy="mimoSnrDb" value="'+sy.mimoSnrDb+'"><small>dB</small></span></label>'+
       '</div>'+
       '<div class="pb-kpi-grid">'+
-        '<div class="pb-kpi"><small>Condition Num. κ(H)</small><strong>'+icFmt(ev.condNum)+' '+boardBadge(ev.condNum<3?'pass':ev.condNum<8?'warn':'fail')+'</strong></div>'+
+        '<div class="pb-kpi"><small>Correlation Cond. κ</small><strong>'+icFmt(ev.condNum)+' '+boardBadge(ev.condNum<3?'pass':ev.condNum<8?'warn':'fail')+'</strong></div>'+
         '<div class="pb-kpi"><small>MIMO vs SISO Capacity</small><strong>'+icFmt(ev.capMimo)+' vs '+icFmt(ev.capSiso)+' b/s/Hz</strong></div>'+
         '<div class="pb-kpi"><small>ZF / MMSE Noise Enh.</small><strong>+'+icFmt(ev.zfNoiseEnhDb)+' / '+icFmt(ev.mmseNoiseEnhDb)+' dB</strong></div>'+
       '</div>'+
@@ -18147,8 +18202,8 @@ function dspSignoffReportMd(s){
     `## 4. Multirate CIC Decimator\n`+
     `- **Config:** R = ${s.multi.r}, M = ${s.multi.mDelay}, N = ${s.multi.nStages} · **Hogenauer Bit Growth:** +${wGrowth}b (W_ACC = ${s.bitsIn+wGrowth}b)\n\n`+
     `## 5. Live Fixed-Point Sandbox Verification (IEEE-1241)\n`+
-    `- **SINAD / ENOB:** ${icFmt(sb.sinadMeas)} dB / ${icFmt(sb.enobMeas)} bits\n`+
-    `- **SFDR / THD${sb.imd3Meas!=null?' / IMD3':''}:** ${icFmt(sb.sfdrMeas)} dB / ${icFmt(sb.thdMeas)} dB${sb.imd3Meas!=null?' / '+icFmt(sb.imd3Meas)+' dB':''}\n`+
+    `- **SINAD / ENOB:** ${sb.sinadMeas===null?'Not measured, needs tones the spectrum can resolve':icFmt(sb.sinadMeas)+' dB / '+icFmt(sb.enobMeas)+' bits'}\n`+
+    `- **SFDR / THD${sb.imd3Meas!=null?' / IMD3':''}:** ${sb.sfdrMeas===null?'Not measured':icFmt(sb.sfdrMeas)+' dB / '+icFmt(sb.thdMeas)+' dB'}${sb.imd3Meas!=null?' / '+icFmt(sb.imd3Meas)+' dB':''}\n`+
     `- **Max Float-vs-Fixed Error:** ${icFmt(sb.maxErrLsb)} LSB · **Clipped Samples:** ${sb.clips}\n`;
 }
 function renderDspFft(box,s){
@@ -18173,7 +18228,7 @@ function renderDspFft(box,s){
     '</section>'+
     '<section class="ic-box"><h3>Window function comparison</h3>'+
       '<table class="pb-table"><thead><tr><th>Window</th><th class="num">CG</th><th class="num">ENBW (bins)</th><th class="num">Scallop</th><th class="num">Sidelobe</th></tr></thead><tbody>'+
-        Object.entries(dspWindows).map(([k,w])=>'<tr'+(k===f.win?' style="background:#143834"':'')+'><td><b>'+esc(w.name)+'</b></td><td class="num">'+w.cg.toFixed(2)+'</td><td class="num">'+w.enbw.toFixed(2)+'</td><td class="num">'+w.scallop.toFixed(2)+' dB</td><td class="num">'+w.sidelobe+' dB</td></tr>').join('')+
+        Object.keys(dspWindows).map(k=>[k,dspWinInfo(k,s.fir.beta)]).map(([k,w])=>'<tr'+(k===f.win?' style="background:#143834"':'')+'><td><b>'+esc(w.name)+'</b></td><td class="num">'+w.cg.toFixed(2)+'</td><td class="num">'+w.enbw.toFixed(2)+'</td><td class="num">'+w.scallop.toFixed(2)+' dB</td><td class="num">'+w.sidelobe.toFixed(1)+' dB</td></tr>').join('')+
       '</tbody></table>'+
     '</section></div>';
   ui('dspFftN').onchange=e=>{ f.n=+e.target.value; dspSaveStorage(); renderDspFft(box,s); };
@@ -18241,7 +18296,7 @@ function renderDspConstell(box,s){
   const eyeSvg = '<svg viewBox="0 0 280 156" style="width:100%;max-width:320px;display:block;margin:6px auto" role="img" aria-label="RRC baseband eye diagram">'+
     '<rect x="24" y="10" width="232" height="136" fill="var(--bg)" stroke="var(--border)"/>'+
     '<line x1="24" y1="78" x2="256" y2="78" stroke="#2b3847" stroke-dasharray="3 3"/>'+
-    '<line x1="140" y1="10" x2="140" y2="146" stroke="var(--orange)" stroke-dasharray="3 3"/>'+eyePaths+'</svg>';
+    '<line x1="140" y1="10" x2="140" y2="146" stroke="var(--orange)" stroke-dasharray="3 3"/><svg x="24" y="10" width="232" height="136" viewBox="24 10 232 136">'+eyePaths+'</svg></svg>';
   box.innerHTML = '<div class="pb-split">'+
     '<section class="ic-box"><h3>Live impaired I/Q constellation ('+s.comms.mod.toUpperCase()+')</h3>'+
       '<div class="ic-fields">'+
@@ -18252,7 +18307,7 @@ function renderDspConstell(box,s){
         '<div class="pb-kpi"><small>Eye Opening</small><strong>'+icFmt(ev.eyeOpenPct)+'%</strong></div></div>'+cSvg+
     '</section>'+
     '<section class="ic-box"><h3>RRC baseband eye diagram (α = '+s.comms.alpha+')</h3>'+eyeSvg+
-      '<p>Combines active Comms Eb/N0 ('+s.comms.ebn0Db+' dB), DFE I/Q imbalance ('+s.dfe.iqGainDb+' dB, '+s.dfe.iqPhaseDeg+'°), LO phase noise and timing offset.</p>'+
+      '<p>The constellation combines Comms Eb/N0 ('+s.comms.ebn0Db+' dB), DFE I/Q imbalance ('+s.dfe.iqGainDb+' dB, '+s.dfe.iqPhaseDeg+'°) and LO phase noise. The eye shows noise and timing offset between two neighbouring levels.</p>'+
     '</section></div>'+
     (function(){
       const eq=s.serdes||(s.serdes={lossDb:14,ctleDb:6});
@@ -18266,7 +18321,7 @@ function renderDspConstell(box,s){
           '<div class="pb-kpi"><small>CTLE-Only Eye</small><strong>'+icFmt(r.ctleEyePct)+'%</strong></div>'+
           '<div class="pb-kpi"><small>CTLE + 3-Tap DFE Eye</small><strong>'+icFmt(r.dfeEyePct)+'% '+boardBadge(r.dfeEyePct>=35?'pass':'warn')+'</strong></div>'+
           '<div class="pb-kpi"><small>DFE Taps (h1 / h2 / h3)</small><strong style="font-size:12px">'+r.taps.map(v=>v.toFixed(3)).join(' · ')+'</strong></div>'+
-        '</div></section>';
+        '</div><p>A simple decaying-pulse model for comparing settings, not a prediction for your channel. Use its S-parameters for that.</p></section>';
     })();
   box.querySelectorAll('[data-co]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)){ co[el.dataset.co]=x; dspSaveStorage(); renderDspConstell(box,s); } });
   box.querySelectorAll('[data-eq]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>=0){ (s.serdes||(s.serdes={lossDb:14,ctleDb:6}))[el.dataset.eq]=x; dspSaveStorage(); renderDspConstell(box,s); } });
@@ -18370,11 +18425,11 @@ function renderDspSandbox(box,s){
     '</section>'+
     '<section class="ic-box"><h3>Measured output, FFT &amp; 2D STFT spectrogram</h3>'+
       '<div class="pb-kpi-grid">'+
-        '<div class="pb-kpi"><small>SINAD / ENOB (IEEE-1241)</small><strong>'+icFmt(ev.sinadMeas)+' dB · '+icFmt(ev.enobMeas)+'b</strong></div>'+
-        '<div class="pb-kpi"><small>SFDR / THD'+(ev.imd3Meas!=null?' / IMD3':'')+'</small><strong>'+icFmt(ev.sfdrMeas)+' / '+icFmt(ev.thdMeas)+(ev.imd3Meas!=null?' / '+icFmt(ev.imd3Meas):'')+' dB</strong></div>'+
+        '<div class="pb-kpi"><small>SINAD / ENOB (IEEE-1241)</small><strong>'+(ev.sinadMeas===null?'Not measured':icFmt(ev.sinadMeas)+' dB · '+icFmt(ev.enobMeas)+'b')+'</strong></div>'+
+        '<div class="pb-kpi"><small>SFDR / THD'+(ev.imd3Meas!=null?' / IMD3':'')+'</small><strong>'+(ev.sfdrMeas===null?'Not measured':icFmt(ev.sfdrMeas)+' / '+icFmt(ev.thdMeas)+(ev.imd3Meas!=null?' / '+icFmt(ev.imd3Meas):'')+' dB')+'</strong></div>'+
         '<div class="pb-kpi"><small>Max Float-vs-Fixed Err</small><strong>'+icFmt(ev.maxErrLsb)+' LSB</strong></div>'+
         '<div class="pb-kpi"><small>Clipped Samples</small><strong>'+ev.clips+' '+boardBadge(ev.clips===0?'pass':'fail')+'</strong></div>'+
-      '</div>'+waveSvg+dspMagSvg(ev.spec,null,s.fs,sb.quant?Math.min(98,6.0206*s.bitsIn+1.76+10*Math.log10(ev.x.length/2)):null)+
+      '</div>'+(ev.sinadMeas===null?'<p>SINAD, SFDR and THD need two tones between '+Math.ceil(ev.toneMin).toLocaleString('en-US')+' and '+Math.floor(ev.toneMax).toLocaleString('en-US')+' Hz at this sample rate.</p>':'')+waveSvg+dspMagSvg(ev.spec,null,s.fs,sb.quant?Math.min(98,6.0206*s.bitsIn+1.76+10*Math.log10(ev.x.length/2)):null)+
       (function(){
         const winN=64, hop=24, cols=Math.floor((ev.yFixed.length-winN)/hop)+1, rows=winN/2;
         const cw=452/Math.max(1,cols), ch=72/rows;
@@ -18454,7 +18509,8 @@ function renderDspChain(box,s){
         ev.stages.map(st=>'<tr><td><b>'+esc(st.name)+'</b></td><td class="num">'+icFmt(st.fsOut)+' Hz</td><td class="num">'+st.bits+'b</td><td class="num">'+icFmt(st.delayMs)+' ms</td><td class="num">'+icFmt(st.macsM)+'</td></tr>').join('')+
       '</tbody></table>'+
     '</section>'+
-    '<section class="ic-box"><h3>Composite cascaded magnitude response</h3>'+dspMagSvg(ev.resp,null,s.fs,null)+'</section></div>';
+    '<section class="ic-box"><h3>Composite cascaded magnitude response</h3>'+dspMagSvg(ev.resp,null,s.fs,null)+
+    (ev.rateDrop>1&&(ch.useFir||ch.useIir)?'<p>The filters were designed at '+icFmt(s.fs)+' Hz but run after the decimator at '+icFmt(s.fs/ev.rateDrop)+' Hz, so their edges fall '+ev.rateDrop+'× lower: '+[ch.useFir?'FIR passband '+icFmt(s.fir.fp/ev.rateDrop)+' Hz':'',ch.useIir?'IIR cutoff '+icFmt(s.iir.fc/ev.rateDrop)+' Hz':''].filter(Boolean).join(', ')+'.</p>':'')+'</section></div>';
   ['dspChCic','dspChFir','dspChIir'].forEach((id,i)=>{
     const key=['useCic','useFir','useIir'][i];
     ui(id).onchange=e=>{ ch[key]=e.target.checked; dspSaveStorage(); renderDspChain(box,s); };
@@ -18495,8 +18551,8 @@ function renderDspDfe(box,s){
       '<div class="pb-kpi-grid">'+
         '<div class="pb-kpi"><small>Image Rejection (IRR)</small><strong>'+icFmt(ev.irrDb)+' dB '+boardBadge(ev.irrDb>=40?'pass':ev.irrDb>=25?'warn':'fail')+'</strong></div>'+
         '<div class="pb-kpi"><small>IQ-Induced EVM</small><strong>'+icFmt(ev.iqEvmPct)+'%</strong></div>'+
-        '<div class="pb-kpi"><small>PA Compression / EVM</small><strong>'+icFmt(ev.compDb)+' dB · '+icFmt(ev.paEvmPct)+'%</strong></div>'+
-        '<div class="pb-kpi"><small>Suggested DPD Order</small><strong>'+ev.dpdOrder+'th-order poly</strong></div>'+
+        '<div class="pb-kpi"><small>PA Compression / OFDM EVM</small><strong>'+icFmt(ev.compDb)+' dB · '+icFmt(ev.paEvmPct)+'%</strong></div>'+
+        '<div class="pb-kpi"><small>Suggested DPD Order</small><strong>'+ev.dpdOrder+(ev.dpdOrder===3?'rd':'th')+'-order poly</strong></div>'+
       '</div>'+
     '</section>'+
     '<section class="ic-box"><h3>Channel coding (FEC) &amp; Shannon limit</h3>'+
@@ -18640,7 +18696,7 @@ function renderDspAdaptive(box,s){
         '<label>Channel SNR<span class="ic-input"><input type="number" step="5" min="5" max="80" aria-label="Channel SNR dB" data-ad="snrDb" value="'+ad.snrDb+'"><small>dB</small></span></label>'+
       '</div>'+
       '<div class="pb-kpi-grid">'+
-        '<div class="pb-kpi"><small>Stability μmax</small><strong>'+icFmt(ev.muMax)+' '+boardBadge(ev.stable?'pass':'fail')+'</strong></div>'+
+        '<div class="pb-kpi"><small>Largest Stable μ</small><strong>'+icFmt(ev.muMax)+' '+boardBadge(ev.stable?'pass':'fail')+'</strong></div>'+
         '<div class="pb-kpi"><small>Final MSE</small><strong>'+icFmt(ev.finalMseDb)+' dB</strong></div>'+
       '</div>'+mseSvg+
       '<h3 style="margin-top:14px">CORDIC hardware &amp; discrete PID</h3>'+
@@ -18705,7 +18761,7 @@ function renderDspRadar(box,s){
         '<label for="dspUlaTap">Taper<select id="dspUlaTap" aria-label="ULA amplitude taper">'+icOption('uniform','Uniform',r.ulaTaper)+icOption('hann','Hann',r.ulaTaper)+icOption('hamming','Hamming',r.ulaTaper)+'</select></label>'+
       '</div>'+
       '<div class="pb-kpi-grid">'+
-        '<div class="pb-kpi"><small>3 dB Beamwidth</small><strong>~'+ev.bw3+'°</strong></div>'+
+        '<div class="pb-kpi"><small>3 dB Beamwidth</small><strong>'+ev.bw3.toFixed(1)+'°</strong></div>'+
         '<div class="pb-kpi"><small>Peak Sidelobe</small><strong>'+icFmt(ev.maxSidelobe)+' dB</strong></div>'+
         '<div class="pb-kpi"><small>Grating Lobes</small><strong>'+boardBadge(ev.gratingRisk?'fail':'pass',ev.gratingRisk?'Present (>'+icFmt(ev.dCrit)+'λ)':'None')+'</strong></div>'+
       '</div>'+ulaSvg+
