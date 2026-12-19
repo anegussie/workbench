@@ -187,6 +187,10 @@ def inline_module(match):
         source = fh.read()
     if '</script' in source.lower():
         sys.exit('Cannot inline script: ' + path)
+    # Terser preserves template contents. Skip the text-compacting prepass
+    # for C exports, where whitespace can separate generated C tokens.
+    if match.group(1) == 'workbench/dsppipelinec.js':
+        return '<script>\n' + source.rstrip() + '\n</script>'
     def pool_arrow40(block):
         out = []
         for line in block[0].split('\n'):
