@@ -124,7 +124,9 @@ const TOOLS = [
   ['optimize_gpu', 'Search for GPUs that meet throughput, power and area limits on one kernel: the design with the most throughput, the lowest power, the smallest die and the best efficiency, or the closest design and what it misses. Give at least one limit. Every setting you give stays fixed, so give only what the user fixed; compute units, lanes, FMA stages, clock, memory channels and SRAM sizes left out may change. It is a search, not a proof of the optimum. Takes a few seconds.',
     obj({ ...gpuArgs, anyMemory: bool('Also let the search change the DRAM type (default: keep it)') }), a => gpuTools.optimizeGpu(a)],
   ['evaluate_analog', 'Check a board-level analog design: op-amp DC error and ENOB, active filter, photodiode amplifier (phase margin, bandwidth, noise), instrumentation amplifier headroom, buck or boost converter, SAR ADC driver and the signal chain. Each check has its value, limit and whether it is met, with the cause of a miss. To try a change, pass the settings that change.',
-    obj(analogArgs), a => analog.evaluateAnalog(a)]
+    obj(analogArgs), a => analog.evaluateAnalog(a)],
+  ['compare_op_amps', 'Choose a real op-amp: puts all ' + Object.keys(analog.ana.opAmps).length + ' op-amps of the library, with their datasheet values, in one circuit and lists those that meet its checks, lowest supply current first. Give the block and the circuit values; leave out the op-amp values. Use evaluate_analog with part to see one of them in detail.',
+    obj({ block: str('The circuit: budget (op-amp stage, judged on DC error and noise), filter or tia (photodiode amplifier)', Object.keys(analog.ana.opAmpFields)), preset: analogArgs.preset, ...Object.fromEntries(Object.keys(analog.ana.opAmpFields).map(b => [b, analogArgs[b]])) }, ['block']), a => analog.compareOpAmps(a)]
 ].map(([name, description, parameters, run]) => ({ name, description, parameters, run }));
 
 // A local model has little room, and the descriptions of the tools below fill a third of it. So it gets the groups its
@@ -140,8 +142,8 @@ const GROUPS = {
     words: /\b(?:cpus?|processors?|risc-?v|rv(?:32|64)\w*|cpi|ipc|mips|coremark|branch predict\w*|pipeline[sd]?|assembly)\b/i },
   gpu: { says: 'evaluate GPUs, simulate their kernels and search for designs', tools: ['evaluate_gpu', 'simulate_gpu_kernel', 'optimize_gpu'],
     words: /\b(?:gpus?|warps?|compute units?|shaders?|cuda|simd|sgemm|roofline|[gt]?flops?|[gt]flop\/s|occupancy|fma)\b/i },
-  analog: { says: 'check a board-level analog design: op-amp error, filters, photodiode and instrumentation amplifiers, buck and boost converters, ADC drivers', tools: ['evaluate_analog'],
-    words: /\b(?:analog|photodiode|tia|transimpedance|in-?amp|instrumentation|wheatstone|signal[- ]chain|enob|sar|adc driver|buck|boost|smps|switching regulator|notch|twin-t|butterworth|bessel|mfb)\b/i }
+  analog: { says: 'check a board-level analog design: op-amp error, filters, photodiode and instrumentation amplifiers, buck and boost converters, ADC drivers', tools: ['evaluate_analog', 'compare_op_amps'],
+    words: /\b(?:analog|op[- ]?amps? (?:part|for|should)|which op[- ]?amp|(?:opa|lm|lmp|tlv)\d{3,4}[ab]?|photodiode|tia|transimpedance|in-?amp|instrumentation|wheatstone|signal[- ]chain|enob|sar|adc driver|buck|boost|smps|switching regulator|notch|twin-t|butterworth|bessel|mfb)\b/i }
 };
 const ALWAYS = TOOLS.map(t => t.name).filter(n => !Object.values(GROUPS).some(g => g.tools.includes(n)));
 const ALWAYS_WORDS = /\b(?:element|melting|boiling|density|resistivity|atomic|bandgap|mobility|interconnects?|thin[- ]film|microstrip|impedance|trace|permittivity|antennas?|patch|filters?|sallen|rc|ldo|regulator|touchstone|s11|singular matrix|co-?design|sensor node)\b/i;

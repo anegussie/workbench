@@ -17,7 +17,7 @@ function asstLive(kind,s){
 function asstSet(kind,fields,s){
   if(kind!=='ana') return Object.assign(asstLive(kind,s),fields);
   const live=asstLive(kind,s);
-  for(const [id,v] of Object.entries(fields)){ if(!Object.hasOwn(live,id)) continue; const [b,k]=id.split('.'); (s||anaState)[b][k]=k==='stages'?v.split(','):v; }
+  for(const [id,v] of Object.entries(fields)){ if(!Object.hasOwn(live,id)) continue; const [b,k]=id.split('.'); (s||anaState)[b][k]=k==='stages'?v.split(','):v; if(!Object.hasOwn(fields,b+'.part')) opAmpEdited(s||anaState,b,k); }
 }
 // The open design as tool arguments, or null on a page without one.
 function asstDesign(tab=state.tab){
@@ -53,7 +53,7 @@ function asstText(md){
   flush(); if(code) out.push('<pre>'+esc(code.join('\n'))+'</pre>');
   return out.join('');
 }
-const asstShow=v=>typeof v==='boolean'?(v?'on':'off'):typeof v==='number'?String(+v.toPrecision(5)):String(v);
+const asstShow=v=>v===''?'custom values':typeof v==='boolean'?(v?'on':'off'):typeof v==='number'?String(+v.toPrecision(5)):String(v);
 const asstNames={node:'Process',isa:'ISA',stages:'Pipeline stages',forwarding:'Forwarding',bpred:'Branch predictor',targetMhz:'Target clock (MHz)',icacheKb:'I-cache (KB)',dcacheKb:'D-cache (KB)',ways:'Cache ways',lineBytes:'Cache line (bytes)',
   missPenalty:'Miss penalty (cycles)',adder:'Adder',shifter:'Shifter',multiplier:'Multiplier',replacement:'Replacement',cus:'Compute units',lanes:'Lanes per CU',maxWarps:'Warps per CU',regKb:'Registers per CU (KB)',smemKb:'Shared memory per CU (KB)',
   l2Kb:'L2 (KB)',mem:'Memory',channels:'Channels',fmaDepth:'FMA stages',matrix:'Matrix units',kernel:'Kernel',policy:'Scheduler',topo:'Topology',w1:'W1 (µm)',l1:'L1 (µm)',w2:'W2 (µm)',l2:'L2 (µm)',itail:'Itail (µA)',i2:'I2 (µA)',cc:'Cc (pF)',rz:'Rz (kΩ)'};

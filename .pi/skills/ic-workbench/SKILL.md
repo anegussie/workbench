@@ -30,6 +30,7 @@ Amplifier (OTA) tools take `spec` (requirements in words, e.g. `SKY130 Miller OT
 - `ic_simulate_gpu_kernel` - run one compute unit's warp scheduler cycle by cycle: issue slots used, idle slots by cause (a result, a global load, a barrier) and throughput scaled to all CUs; `sweep` adds the latency-hiding curve.
 - `ic_optimize_gpu` - search for GPUs that meet throughput, power and area limits on one kernel. Settings you give stay fixed, so give only what the user fixed. When `meets` is false, report `closest` and what it misses; never present it as meeting the limits.
 - `ic_evaluate_analog` - board-level analog checks: op-amp error and ENOB, active filter, photodiode amplifier, instrumentation amplifier, buck or boost converter, ADC driver and signal chain, each with its limit and the cause of a miss. Always an estimate with ideal parts. `assumed` lists settings the request left out.
+- `ic_compare_op_amps` - every op-amp of the library in one circuit (op-amp stage, filter or photodiode amplifier), those that meet its checks first. Use it when asked which op-amp to use, and pass on what it lists in `notChecked`.
 - `ic_extract_document` - specs or process parameters from a datasheet PDF or image via the local vision server (127.0.0.1:1235).
 
 ## Rules for answers

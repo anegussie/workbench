@@ -225,6 +225,20 @@ function check(name, cond, detail = '') {
       const only = cases.filter(x => x.c.vdd === cases[0].c.vdd);
       return only.length === 15 && Math.max(...only.map(x => x.r.noiseUv)) === w.r.noiseUv && w.r.noiseUv > cases[0].r.noiseUv * 1.03 && row.worst === +w.r.noiseUv.toPrecision(4) + ' µVrms' && row.corner !== 'nominal'; });
     check('amplifier noise is judged at its worst corner, and one supply is enough to find it', noisy.every(Boolean), noisy.join());
+    // The op-amp library: complete, plausible entries, and what choosing a part does.
+    const A = analog.ana, need = ['vosUv', 'driftUvC', 'ibNa', 'cmrrDb', 'enNv', 'inPa', 'fcHz', 'gbwMhz', 'slewVus', 'vsMin', 'vsMax', 'iqMa'];
+    const odd = Object.entries(A.opAmps).filter(([n, p]) => !need.every(k => Number.isFinite(p[k]) && p[k] >= 0) || !['routOhm', 'cinPf'].every(k => p[k] === null || p[k] > 0) || p.vsMin >= p.vsMax || !/^S[A-Z]{3,5}\d+[A-Z]*$/.test(p.doc) || !p.use ||
+      !p.typ.every(k => k in p) || !/^https:\/\/www\.ti\.com\/lit\/ds\/symlink\/[a-z0-9]+\.pdf$/.test(A.opAmpUrl(n)) || Object.entries(A.opAmpFields).some(([b, ks]) => ks.some(k => p[k] !== null && !(p[k] >= analog.FIELDS[b][k][2] && p[k] <= analog.FIELDS[b][k][3]))));
+    check('every op-amp of the library is complete, in range and names its datasheet', odd.length === 0 && Object.keys(A.opAmps).length >= 15, odd.map(([n]) => n).join());
+    const picked = runTool('evaluate_analog', { block: 'tia', tia: { part: 'OPA320', enNv: 9 } }), slow = runTool('evaluate_analog', { block: 'filter', filter: { part: 'OPA657', f0Hz: 1e5 } }), low = runTool('evaluate_analog', { block: 'budget', budget: { part: 'OPA388', vfsV: 10 } });
+    check('a part brings its datasheet values, and one that would oscillate or exceed its supply fails with the reason', picked.settings.gbwMhz === 20 && picked.settings.enNv === 9 && picked.opAmp.replacedByCaller.join() === 'enNv' && /SBOS513F/.test(picked.opAmp.datasheet) && !picked.assumed.includes('gbwMhz') &&
+      !slow.checks[0].meets && /stable only at noise gains of 7/.test(slow.causes.filter) && !low.checks[0].meets && /at most 5\.5 V/.test(low.causes.budget), JSON.stringify([picked.settings, slow.causes, low.causes]));
+    const best = runTool('compare_op_amps', { block: 'budget' }), fast = runTool('compare_op_amps', { block: 'tia', tia: { rfKohm: 20 } });
+    check('comparing op-amps puts those that meet the checks first, cheapest in current first, and says what it left out', best.meeting.map(x => x.part).join() === 'OPA189,OPA388' && best.missing.length === Object.keys(A.opAmps).length - 2 && best.meeting.every((x, i, a) => !i || a[i - 1].supplyCurrentMa <= x.supplyCurrentMa) &&
+      fast.meeting.find(x => x.part === 'OPA847').results['Error from bias current'] === '780 mV' && fast.notChecked.length > 3, JSON.stringify(best.meeting));
+    const withPart = { kind: 'ana', args: { block: 'tia', tia: { ...page.tia, part: 'OPA320', gbwMhz: 20, enNv: 7, routOhm: 90 }, filter: page.filter, budget: page.budget, stages: 'source,tia,adc' } };
+    const swap = proposalsOf('evaluate_analog', fillFromDesign('evaluate_analog', { tia: { part: 'OPA365' } }, withPart).args, {}, withPart)[0]?.fields, hand = proposalsOf('evaluate_analog', fillFromDesign('evaluate_analog', { tia: { gbwMhz: 35 } }, withPart).args, {}, withPart)[0]?.fields;
+    check('the assistant can swap the open op-amp, and a value set by hand drops the part', JSON.stringify(swap) === '{"tia.part":"OPA365","tia.gbwMhz":50,"tia.enNv":4.5,"tia.routOhm":30}' && JSON.stringify(hand) === '{"tia.part":"","tia.gbwMhz":35}', JSON.stringify([swap, hand]));
     const weak = runTool('evaluate_analog', { block: 'tia', tia: { cfPf: 0.2 } });
     check('a feedback capacitor that is too small misses the phase margin and says why', weak.checks[0].meets === false && /Raise Cf/.test(weak.causes.tia) && weak.assumed.includes('gbwMhz') && weak.evidence.source === 'estimate');
     let refused = ''; try { runTool('evaluate_analog', { filter: { order: 3 }, inamp: { vpV: -1 }, stages: 'source,foo' }); } catch (e) { refused = e.message; }
@@ -340,8 +354,8 @@ function check(name, cond, detail = '') {
   ].join('\n') + '\n';
   const mcpOut = execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'ic-mcp.cjs')], { input: mcpReq, encoding: 'utf8' })
     .trim().split('\n').map(l => JSON.parse(l));
-  check('ic-mcp serves initialize, all 24 tools, and codesign_system call',
-    mcpOut.length === 3 && mcpOut[1].result.tools.length === TOOLS.length && TOOLS.length === 24 && mcpOut[1].result.tools.every((t, i) => t.name === TOOLS[i].name && t.inputSchema.additionalProperties === false) && JSON.parse(mcpOut[2].result.content[0].text).allChecksPass === true);
+  check('ic-mcp serves initialize, all 25 tools, and codesign_system call',
+    mcpOut.length === 3 && mcpOut[1].result.tools.length === TOOLS.length && TOOLS.length === 25 && mcpOut[1].result.tools.every((t, i) => t.name === TOOLS[i].name && t.inputSchema.additionalProperties === false) && JSON.parse(mcpOut[2].result.content[0].text).allChecksPass === true);
 
   // The Pi extension registers the shared tools under an ic_ prefix and passes refusals back as errors.
   const piOut = JSON.parse(execFileSync(process.execPath, ['--no-warnings', '--input-type=module', '-e', `
