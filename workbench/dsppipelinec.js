@@ -24,7 +24,7 @@ function dspPipelineFingerprint(s,plan){
   const stages=plan.stages.map(stage=>{
     if(stage.kind==='cic') return [stage.kind,stage.r,stage.n,stage.delay,stage.bits];
     if(stage.kind==='fir') return [stage.kind,stage.fir.hInt];
-    if(stage.kind==='iir') return [stage.kind,stage.sos.map(section=>section.map(Number))];
+    if(stage.kind==='iir') return [stage.kind,stage.scale,stage.sos.map(section=>section.map(Number))];
     return [stage.kind,stage.P,stage.Q,Array.from(stage.integers)];
   });
   const key=JSON.stringify(['c99-v1',s.fs,plan.fsOut,s.bitsIn,s.bitsCoef,s.bitsAcc,s.sandbox.round,s.sandbox.sat,stages]);

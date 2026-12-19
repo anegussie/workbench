@@ -11,6 +11,12 @@ const rtlDir = process.argv[2];
 // for the designs that were synthesized, and the depth model fitted to them for everything else.
 {
   const saved = JSON.parse(fs.readFileSync(path.join(__dirname, 'cpu-calibration.json'), 'utf8'));
+  // Power against the same cores' gates running programs: within 10% for every core.
+  for (const c of JSON.parse(fs.readFileSync(path.join(__dirname, 'power-calibration.json'), 'utf8')).cores) {
+    const ev = cpu.cpuEvaluate({...cpu.cpuDefaults(), node: c.node, isa: c.isa, stages: c.stages, forwarding: true, bpred: 'none', icacheKb: 0, dcacheKb: 0, targetMhz: 1000 / c.periodNs, ...(c.multiplier ? {multiplier: c.multiplier} : {})});
+    const runs = Object.values(c.runs), gates = runs.reduce((a, r) => a + r.registersPj + r.logicPj, 0) / runs.length, model = (ev.dynLogicMw + ev.clkMw) * c.periodNs;
+    assert.ok(Math.abs(model / gates - 1) < 0.1, [c.node, c.isa, c.stages].join(' ') + ' power ' + model.toFixed(1) + ' pJ per cycle, gates ' + gates.toFixed(1));
+  }
   assert.equal(saved.cores.length, 18, 'every node, ISA, pipeline and RV32IM multiplier with RTL is synthesized, except the array multiplier');
   assert.equal(Object.keys(cpu.cpuSynthesized).length, 18, 'the dashboard table has every synthesized core');
   for (const node of ['sky130', 'gf180']) {

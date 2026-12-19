@@ -1,0 +1,258 @@
+{
+ "libraries": {
+  "sky130": "sky130-f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7/sky130A/libs.ref/sky130_fd_sc_hd/lib/sky130_fd_sc_hd__tt_025C_1v80.lib",
+  "gf180": "gf180mcu-354ca965b3ea7bc881dc849e27f00d1e1d7a2376/gf180mcuD/libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_3v30.lib"
+ },
+ "cores": [
+  {
+   "node": "gf180",
+   "isa": "RV32I",
+   "stages": 1,
+   "periodNs": 44,
+   "flops": 1057,
+   "kge": 17.7,
+   "runs": {
+    "sum10": {
+     "registersPj": 375.91,
+     "logicPj": 152.49
+    },
+    "fib8": {
+     "registersPj": 375.41,
+     "logicPj": 172.36
+    },
+    "hazard": {
+     "registersPj": 386.21,
+     "logicPj": 174.98
+    }
+   }
+  },
+  {
+   "node": "gf180",
+   "isa": "RV32I",
+   "stages": 5,
+   "periodNs": 27,
+   "flops": 1413,
+   "kge": 21.8,
+   "runs": {
+    "sum10": {
+     "registersPj": 513.48,
+     "logicPj": 144.66
+    },
+    "fib8": {
+     "registersPj": 511.67,
+     "logicPj": 148.27
+    },
+    "hazard": {
+     "registersPj": 514.69,
+     "logicPj": 125.05
+    }
+   }
+  },
+  {
+   "node": "gf180",
+   "isa": "RV32IM",
+   "stages": 1,
+   "multiplier": "twocycle",
+   "periodNs": 56,
+   "flops": 1295,
+   "kge": 33,
+   "runs": {
+    "dot": {
+     "registersPj": 462.37,
+     "logicPj": 157.39
+    },
+    "sum10": {
+     "registersPj": 458.96,
+     "logicPj": 159.52
+    },
+    "hazard": {
+     "registersPj": 468.84,
+     "logicPj": 194.89
+    }
+   }
+  },
+  {
+   "node": "gf180",
+   "isa": "RV32IM",
+   "stages": 5,
+   "multiplier": "twocycle",
+   "periodNs": 38,
+   "flops": 1651,
+   "kge": 36.8,
+   "runs": {
+    "dot": {
+     "registersPj": 595.57,
+     "logicPj": 141.11
+    },
+    "sum10": {
+     "registersPj": 596.46,
+     "logicPj": 152.32
+    },
+    "hazard": {
+     "registersPj": 597.75,
+     "logicPj": 143.34
+    }
+   }
+  },
+  {
+   "node": "sky130",
+   "isa": "RV32I",
+   "stages": 1,
+   "periodNs": 18,
+   "flops": 1057,
+   "kge": 17.5,
+   "runs": {
+    "sum10": {
+     "registersPj": 71.79,
+     "logicPj": 22.89
+    },
+    "fib8": {
+     "registersPj": 71.73,
+     "logicPj": 25
+    },
+    "hazard": {
+     "registersPj": 74.07,
+     "logicPj": 26.39
+    }
+   }
+  },
+  {
+   "node": "sky130",
+   "isa": "RV32I",
+   "stages": 5,
+   "periodNs": 13,
+   "flops": 1413,
+   "kge": 21.8,
+   "runs": {
+    "sum10": {
+     "registersPj": 97.66,
+     "logicPj": 21.24
+    },
+    "fib8": {
+     "registersPj": 97.4,
+     "logicPj": 21.96
+    },
+    "hazard": {
+     "registersPj": 98.35,
+     "logicPj": 18.54
+    }
+   }
+  },
+  {
+   "node": "sky130",
+   "isa": "RV32IM",
+   "stages": 1,
+   "multiplier": "twocycle",
+   "periodNs": 21,
+   "flops": 1295,
+   "kge": 31.2,
+   "runs": {
+    "dot": {
+     "registersPj": 88.61,
+     "logicPj": 25.33
+    },
+    "sum10": {
+     "registersPj": 87.75,
+     "logicPj": 26.3
+    },
+    "hazard": {
+     "registersPj": 90.1,
+     "logicPj": 32.81
+    }
+   }
+  },
+  {
+   "node": "sky130",
+   "isa": "RV32IM",
+   "stages": 5,
+   "multiplier": "twocycle",
+   "periodNs": 19,
+   "flops": 1651,
+   "kge": 35.5,
+   "runs": {
+    "dot": {
+     "registersPj": 113.78,
+     "logicPj": 19.97
+    },
+    "sum10": {
+     "registersPj": 113.56,
+     "logicPj": 21.22
+    },
+    "hazard": {
+     "registersPj": 114.28,
+     "logicPj": 21.08
+    }
+   }
+  }
+ ],
+ "lanes": [
+  {
+   "node": "gf180",
+   "depth": 4,
+   "periodNs": 30,
+   "flops": 662,
+   "kge": 15.5,
+   "runs": {
+    "busy": {
+     "registersPj": 292.77,
+     "logicPj": 320.27
+    },
+    "idle": {
+     "registersPj": 231.99,
+     "logicPj": 0.01
+    }
+   }
+  },
+  {
+   "node": "gf180",
+   "depth": 6,
+   "periodNs": 25,
+   "flops": 888,
+   "kge": 16.9,
+   "runs": {
+    "busy": {
+     "registersPj": 389.49,
+     "logicPj": 311.82
+    },
+    "idle": {
+     "registersPj": 310.1,
+     "logicPj": 0.01
+    }
+   }
+  },
+  {
+   "node": "sky130",
+   "depth": 4,
+   "periodNs": 10,
+   "flops": 662,
+   "kge": 14.1,
+   "runs": {
+    "busy": {
+     "registersPj": 50.32,
+     "logicPj": 46.71
+    },
+    "idle": {
+     "registersPj": 40.64,
+     "logicPj": 0
+    }
+   }
+  },
+  {
+   "node": "sky130",
+   "depth": 6,
+   "periodNs": 8,
+   "flops": 888,
+   "kge": 15.3,
+   "runs": {
+    "busy": {
+     "registersPj": 67.23,
+     "logicPj": 45.81
+    },
+    "idle": {
+     "registersPj": 54.36,
+     "logicPj": 0
+    }
+   }
+  }
+ ]
+}

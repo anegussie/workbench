@@ -26,13 +26,25 @@ function dspStreamPlan(s, target='chain'){
       delayMs:fir.groupDelayMs,macsM:fir.nonZeroTaps*fs/1e6});
   }
   if((chain && s.chain.useIir) || target==='iir' || target==='both'){
-    const iir = dspEvaluateIir({...s,fs}), scale = 2**(s.bitsCoef-2);
+    const iir = dspEvaluateIir({...s,fs}), scale = 2**iir.fracQ;
     if(s.iir.fc>=fs/2) issues.push('IIR cutoff must be below '+fs/2+' Hz at this stage.');
     if(!iir.stableQ) issues.push('The quantized IIR has a pole on or outside the unit circle.');
-    const q = v=>BigInt(Math.max(-2*scale,Math.min(2*scale-1,Math.round(v*scale))));
+    const bound = 2**(s.bitsCoef-1);
+    const q = v=>BigInt(Math.max(-bound,Math.min(bound-1,Math.round(v*scale))));
     const sos = iir.sections.map(({b,a})=>[...b,...a.slice(1)].map(q));
+    // IIR group delay at the normalization frequency, in samples at this stage.
+    const refHz = s.iir.type==='hpf' ? fs/2 : s.iir.type==='bpf' ? s.iir.fc : 0;
+    const gd = c=>{
+      let re=0,im=0,dr=0,di=0;
+      c.forEach((v,k)=>{
+        const phase=2*Math.PI*k*refHz/fs, x=v*Math.cos(phase), y=v*Math.sin(phase);
+        re+=x; im+=y; dr+=k*x; di+=k*y;
+      });
+      return (dr*re+di*im)/(re*re+im*im);
+    };
+    const delay = iir.sections.reduce((sum,c)=>sum+gd(c.b)-gd(c.a),0);
     stages.push({kind:'iir',name:'IIR SOS ('+sos.length+' biquads)',iir,sos,scale,fsIn:fs,fsOut:fs,bits:s.bitsIn,
-      delayMs:null,macsM:sos.length*5*fs/1e6});
+      refHz,delayMs:Number.isFinite(delay)?1000*delay/fs:null,macsM:sos.length*5*fs/1e6});
   }
   if(chain && s.chain.useResamp){
     try{
@@ -53,15 +65,17 @@ function dspDivide(value, divisor, mode){
   return mode!=='trunc' && (2n*rem>divisor || (2n*rem===divisor && (q&1n)!==0n)) ? q+1n : q;
 }
 
-function dspStreamRun(s, plan, samples, fixed, blocks){
+function dspStreamRun(s, plan, samples, fixed, blocks, warmup=0){
   if(plan.resampleError) throw Error(plan.resampleError);
   const scale = 2**(s.bitsIn-1), overflows = [];
   let count = 0, values = samples;
   const limit = (v,bits,stage,index)=>{
     const wrapped = BigInt.asIntN(bits,v);
     if(wrapped===v) return v;
-    count++;
-    if(!overflows.some(event=>event.stage===stage)) overflows.push({stage,index});
+    if(index>=warmup){
+      count++;
+      if(!overflows.some(event=>event.stage===stage)) overflows.push({stage,index:index-warmup});
+    }
     const max = 1n<<BigInt(bits-1);
     return s.sandbox.sat ? (v<0n ? -max : max-1n) : wrapped;
   };
@@ -137,7 +151,7 @@ function dspStreamRun(s, plan, samples, fixed, blocks){
       processor.flush();
     }else{
       const sections = fixed ? stage.sos : stage.iir.sections.map(({b,a})=>[...b,...a.slice(1)]);
-      const divisor = 1n<<BigInt(s.bitsCoef-2);
+      const divisor = BigInt(stage.scale);
       for(const [b0,b1,b2,a1,a2] of sections){
         let z1 = fixed ? 0n : 0, z2 = z1;
         values = Array.from(values,(x,i)=>{
@@ -179,13 +193,13 @@ function dspStreamGain(plan, freq, quantized=false){
   return gain;
 }
 
-function dspMeasureSpectrum(samples, fs, fft, beta){
+function dspMeasureSpectrum(samples, fs, fft, beta, tones=[], impulse=false){
   const count = Math.min(samples.length,Math.max(16,Math.min(65536,Math.round(fft.n)||2048)));
-  const empty = {spec:[],analysis:null,snrMeas:NaN,sinadMeas:NaN,enobMeas:NaN,sfdrMeas:NaN,thdMeas:NaN,peakMag:NaN};
+  const empty = {spec:[],analysis:null,snrMeas:null,sinadMeas:null,enobMeas:null,sfdrMeas:null,thdMeas:null,peakMag:null};
   if(count<16) return empty;
   const n = 2**Math.ceil(Math.log2(count));
   const re = new Float64Array(n), im = new Float64Array(n);
-  const win = dspWindows[fft.win] ? fft.win : 'hann';
+  const win = impulse ? 'rect' : dspWindows[fft.win] ? fft.win : 'hann';
   let sum = 0, squares = 0;
   for(let i=0;i<count;i++){
     const w = dspWinVal(win,i,count,beta);
@@ -197,23 +211,30 @@ function dspMeasureSpectrum(samples, fs, fft, beta){
   const binHz = fs/n, spec = [];
   let peak = 1;
   for(let k=0;k<=n/2;k++){
-    const mag = (k>0 && k<n/2 ? 2 : 1)*Math.hypot(re[k],im[k])/sum;
+    const mag = Math.hypot(re[k],im[k])*(impulse ? 1/0.9 : (k>0 && k<n/2 ? 2 : 1)/sum);
     spec.push({freq:k*binHz,mag,db:20*Math.log10(Math.max(1e-14,mag))});
     if(k>0 && mag>spec[peak].mag) peak = k;
   }
   const lobes = {rect:1,hann:2,hamming:2,blackman:3,bh4:4,flattop:5,kaiser:Math.ceil(Math.hypot(1,beta/Math.PI))};
   const lobe = Math.ceil(lobes[win]*n/count);
-  const analysis = {win,n,count,binHz,bandwidthHz:fs/2,enbwHz:fs*squares/(sum*sum),lobe,peakHz:peak*binHz};
+  const analysis = {win,n,count,binHz,bandwidthHz:fs/2,enbwHz:fs*squares/(sum*sum),lobe,peakHz:peak*binHz,impulse};
   const peakMag = spec[peak].mag;
   if(peakMag<=1e-12) return {...empty,spec,analysis,peakMag};
   const harmonicBins = [2,3,4,5].map(h=>{
     const k = (h*peak)%n;
     return Math.min(k,n-k);
   });
+  const signalPeaks = [peak];
+  for(const tone of tones){
+    const center = Math.round(tone/binHz), lo = Math.max(1,center-lobe), hi = Math.min(n/2,center+lobe);
+    let local = lo;
+    for(let k=lo+1;k<=hi;k++) if(spec[k].mag>spec[local].mag) local=k;
+    if(local>0 && signalPeaks.every(k=>Math.abs(k-local)>2*lobe)) signalPeaks.push(local);
+  }
   let signal = 0, remainder = 0, harmonic = 0, spur = 0;
   for(let k=1;k<=n/2;k++){
     const mag = spec[k].mag, power = mag*mag*(k===n/2 ? 2 : 1);
-    if(Math.abs(k-peak)<=lobe) signal += power;
+    if(signalPeaks.some(center=>Math.abs(k-center)<=lobe)) signal += power;
     else{
       remainder += power;
       spur = Math.max(spur,mag);
@@ -224,6 +245,43 @@ function dspMeasureSpectrum(samples, fs, fft, beta){
   const sinadMeas = db(signal,remainder);
   return {spec,analysis,peakMag,sinadMeas,enobMeas:(sinadMeas-1.76)/6.0206,
     snrMeas:db(signal,remainder-harmonic),sfdrMeas:db(peakMag**2,spur**2),thdMeas:db(harmonic,signal)};
+}
+
+// Measure known generated tones by least-squares projection so non-coherent FFT leakage is not counted as signal noise.
+function dspToneSinad(samples, fs, tones){
+  const count=samples.length, cols=[()=>1];
+  for(const freq of tones){
+    const w=2*Math.PI*freq/fs;
+    cols.push(i=>Math.cos(w*i),i=>Math.sin(w*i));
+  }
+  const n=cols.length, matrix=Array.from({length:n},()=>Array(n+1).fill(0));
+  for(let i=0;i<count;i++){
+    const x=cols.map(fn=>fn(i)), y=samples[i];
+    for(let a=0;a<n;a++){
+      matrix[a][n]+=x[a]*y;
+      for(let b=0;b<n;b++) matrix[a][b]+=x[a]*x[b];
+    }
+  }
+  for(let c=0;c<n;c++){
+    let pivot=c;
+    for(let r=c+1;r<n;r++) if(Math.abs(matrix[r][c])>Math.abs(matrix[pivot][c])) pivot=r;
+    if(Math.abs(matrix[pivot][c])<1e-12) return null;
+    [matrix[c],matrix[pivot]]=[matrix[pivot],matrix[c]];
+    const scale=matrix[c][c];
+    for(let j=c;j<=n;j++) matrix[c][j]/=scale;
+    for(let r=0;r<n;r++) if(r!==c){
+      const f=matrix[r][c];
+      for(let j=c;j<=n;j++) matrix[r][j]-=f*matrix[c][j];
+    }
+  }
+  const coeff=matrix.map(row=>row[n]);
+  let signal=0,error=0;
+  for(let t=0;t<tones.length;t++) signal+=(coeff[1+2*t]**2+coeff[2+2*t]**2)/2;
+  for(let i=0;i<count;i++){
+    const fit=coeff.reduce((sum,c,j)=>sum+c*cols[j](i),0), d=samples[i]-fit;
+    error+=d*d;
+  }
+  return 10*Math.log10(Math.max(1e-30,signal)/Math.max(1e-30,error/count));
 }
 
 function dspReadWav(buffer){
@@ -435,7 +493,7 @@ endmodule
       const coefs = stage.sos.map(([b0,b1,b2,a1,a2],i)=>`
         previous = signal_in;
         acc = narrow(previous*(${literal(b0)})+wide_t'(z1[${i}]),${a});
-        signal_in = narrow(quantize(acc,wide_t'(1) <<< ${b-2}),${w});
+        signal_in = narrow(quantize(acc,wide_t'(${stage.scale})),${w});
         z1[${i}] <= ${a}'(narrow(previous*(${literal(b1)})-signal_in*(${literal(a1)})+wide_t'(z2[${i}]),${a}));
         z2[${i}] <= ${a}'(narrow(previous*(${literal(b2)})-signal_in*(${literal(a2)}),${a}));`).join('');
       return head(names.iir)+arithmetic+`
@@ -529,7 +587,22 @@ function dspRegressionVectors(s,target){
   return {stimulus,gold:Array.from(output,v=>v*scale),r};
 }
 
-function dspRtlTestbench(s,target,{stimulus,gold}=dspRegressionVectors(s,target)){
+// Standalone folded/direct RTL sums the previous delay line, rounds ties up
+// and saturates the output. Flush the last input with one more valid cycle.
+function dspStandaloneFirTb(s,fir){
+  const {stimulus}=dspRegressionVectors(s,'fir');
+  const q=BigInt(s.bitsCoef-1), bound=2**(s.bitsIn-1);
+  const taps=fir.hInt.map(BigInt);
+  const gold=stimulus.map((_,n)=>{
+    let acc=0n;
+    for(let k=0;k<taps.length && k<=n;k++) acc+=taps[k]*BigInt(stimulus[n-k]);
+    const biased=BigInt.asIntN(Math.max(32,s.bitsAcc),BigInt.asIntN(s.bitsAcc,acc)+(1n<<(q-1n)));
+    return Math.max(-bound,Math.min(bound-1,Number(biased>>q)));
+  });
+  return dspRtlTestbench(s,'fir',{stimulus:[...stimulus,0],gold:[0,...gold]},fir.sym?'fir_axis_sym':'fir_axis');
+}
+
+function dspRtlTestbench(s,target,{stimulus,gold}=dspRegressionVectors(s,target),firModule='fir_axis_sym'){
   const chain = target==='chain';
   const w = s.bitsIn, length = stimulus.length, outLength = gold.length;
   if(!outLength) return '// Reduce the decimation ratio to generate an output vector.\n';
@@ -541,7 +614,7 @@ module ${chain?'pipeline_tb':'fir_tb'};
   logic signed [${w-1}:0] x_in=0, y_out;
   logic signed [${w-1}:0] STIM [0:${length-1}], GOLD [0:${outLength-1}];
   integer got=0;
-  ${chain?'dsp_pipeline':'fir_axis_sym'} dut(clk,rst_n,valid_in,x_in,valid_out,y_out);
+  ${chain?'dsp_pipeline':firModule} dut(clk,rst_n,valid_in,x_in,valid_out,y_out);
   always #5 clk = ~clk;
   always @(posedge clk) begin
     #1;

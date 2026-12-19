@@ -120,7 +120,7 @@ function dspReferenceStream(s,plan,input){
         return cast(divide(sum,divisor),s.bitsIn);
       });
     }else{
-      const divisor = 2n**BigInt(s.bitsCoef-2);
+      const divisor = BigInt(stage.scale);
       for(const [b0,b1,b2,a1,a2] of stage.sos){
         // Reconstruct the two delayed terms from sample history.
         const result = [];

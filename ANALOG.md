@@ -8,6 +8,17 @@ The workspace opens on the **Analog Verification Dashboard** and provides board-
 - **Verification dashboard**: Summarizes signal-chain ENOB, DC offset + drift vs. 1 LSB, active filter op-amp GBW margin, TIA bandwidth & phase margin, 3-op-amp In-Amp internal node headroom, SMPS efficiency & loop phase margin, and SAR ADC $kT/C$ noise. Click any row to jump directly to its calculator.
 - **Presets & JSON**: Switch between **16-Bit Sensor Front-End** and **10 MHz Optical Photodiode Receiver**, or export/import `ANA-1` JSON setups.
 
+## Real Op-Amps
+
+`Error & Noise`, `Active Filter` and `TIA & Stability` start with an **Op-amp** list of real parts. Choosing one fills in its datasheet values and links the datasheet and revision they come from. Changing one of those values by hand goes back to **Custom values**.
+
+- Offset, drift, bias current, CMRR and supply current are datasheet limits, so a DC error is a worst case. Values the datasheet gives only as typical are named under the list. Noise, bandwidth and output resistance are typical.
+- A part that is stable only above a minimum gain (OPA657, OPA847) fails the check in a circuit that gives it less.
+- **Compare op-amps in this circuit** runs every part through your circuit. Those that meet its checks come first, lowest supply current first.
+- Price, slew rate, output swing and your supply rails are not checked. In a photodiode amplifier, add the part's own input capacitance to $C_{\text{in}}$.
+
+The values live in `workbench/opamps.js`.
+
 ## 2. Op-Amp Signal-Chain Error, Noise & ENOB Budget (`Error & Noise`)
 
 - Combines input offset voltage ($V_{\text{os}}$), thermal drift ($dV_{\text{os}}/dT \cdot \Delta T$), input bias current ($I_b \cdot R_{\text{eq}}$), CMRR error, and resistor gain tolerance.
@@ -20,7 +31,7 @@ The workspace opens on the **Analog Verification Dashboard** and provides board-
 
 ## 4. Photodiode TIA & Capacitive-Load Stability (`TIA & Stability`)
 
-- **Photodiode TIA**: Computes optimal feedback capacitance ($C_f$) for $65^\circ$ Butterworth or $45^\circ$ max-bandwidth phase margin, closed-loop $-3\text{ dB}$ bandwidth, noise gain peaking ($1 + C_{\text{in}}/C_f$), output RMS noise, and plots a dual-trace **Loop-Gain Bode SVG**.
+- **Photodiode TIA**: Computes the feedback capacitance ($C_f$) for a $65^\circ$ Butterworth or $45^\circ$ max-bandwidth target. Enter the capacitor you fitted to see its own phase margin. Also computes the phase margin where the loop gain crosses 1, the closed-loop $-3\text{ dB}$ bandwidth, noise gain peaking ($1 + C_{\text{in}}/C_f$) and output RMS noise for a single-pole op-amp, and plots a dual-trace **Loop-Gain Bode SVG**.
 - **Capacitive-load stability**: Computes the open-loop load pole $f_{pL} = 1/(2\pi R_{\text{out}} C_L)$ and sizes an out-of-loop isolation resistor ($R_{\text{iso}}$, E96) and in-the-loop dual-feedback capacitor ($C_f$).
 
 ## 5. Instrumentation Amplifier & Wheatstone Bridge (`In-Amp & Bridge`)
@@ -31,7 +42,7 @@ The workspace opens on the **Analog Verification Dashboard** and provides board-
 ## 6. SMPS Buck / Boost & Type-II/III Loop Compensator (`SMPS & Loop`)
 
 - Sizes synchronous Buck or Boost inductance ($L$), ripple current ($\Delta I_L$), peak current ($I_{\text{pk}}$), CCM/DCM boundary, output voltage ripple (capacitive + ESR), and estimated MOSFET efficiency.
-- Computes LC double pole ($f_{LC}$), ESR zero ($f_{\text{esr}}$), Type-II/III error-amplifier compensation values ($R_c, C_c, C_{cp}$), and plots the **SMPS Loop-Gain Bode SVG**.
+- Computes LC double pole ($f_{LC}$), ESR zero ($f_{\text{esr}}$), error-amplifier compensation values. **Type-III** (the default, voltage mode) lists its six parts in E96 and E12 values, and the crossover and phase margin are those of the snapped parts with the PWM ramp you enter; **Type-II** lists $R_c, C_c, C_{cp}$ with the loop normalized at the crossover. PWM and sampling delay are left out, and plots the **SMPS Loop-Gain Bode SVG**.
 
 ## 7. SAR ADC Kickback RC & Comparator Hysteresis (`ADC & Schmitt`)
 

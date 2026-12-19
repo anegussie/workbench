@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Fast regression suite for headless AI, CLI, MCP, synthesizer, co-designer, and diagnostics scripts.
 // Usage: node scripts/test-ai.cjs
+//        node scripts/test-ai.cjs --shard 2/3   # the second of three parts, for parallel jobs
 'use strict';
 
 const assert = require('assert');
@@ -27,9 +28,9 @@ function check(name, cond, detail = '') {
   else { failed++; console.error('  FAIL', name, detail); }
 }
 
-(async () => {
-  console.log('AI, CLI & MCP regression suite');
-
+// Each suite stands alone, so parts can run side by side.
+const suites = {
+async cli() {
   // 1. Headless CLI & multi-domain physics
   const ev = runCommand('evaluate', { spec: 'SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 400 uW' });
   check('ic-cli evaluates SKY130 Miller OTA', ev.node === 'sky130' && ev.metrics.gainDb > 50 && ev.metrics.gbwMhz > 10);
@@ -51,7 +52,8 @@ function check(name, cond, detail = '') {
   check('multi-domain CLI tools return accurate physics',
     cu.z === 29 && si.silicon.eg > 1.0 && si.interconnects.length === 4 &&
     pcb.z0Ohm > 40 && pcb.z0Ohm < 55 && rf.widthMm > 35 && rf.lengthMm > 27);
-
+},
+async tools() {
   // 2. Topology critic & dataset generator
   const rev = selectTopology({ spec: '28 nm OTA 50 dB 100 MHz 60 deg 1 pF 250 uW' });
   check('ic-review ranks topologies and flags 28 nm telescopic headroom',
@@ -76,7 +78,8 @@ function check(name, cond, detail = '') {
   const sys = codesignSystem('12-bit 48 kS/s sensor node, 6 kHz AAF, 50 ohm FR-4, 2.45 GHz patch');
   check('sys-agent co-designs all 5 domains with allChecksPass',
     sys.allChecksPass && sys.checks.length === 5 && Math.abs(sys.pcbTrace.z0Ohm - 50) < 0.5);
-
+},
+async optimizer() {
   // 4a. Two values for one thing are the user's to settle: no tool sizes on the first one, whatever the flags.
   {
     const refusal = (tool, spec, more = {}) => { try { runTool(tool, { spec, ...more }); return null; } catch (e) { return e; } };
@@ -109,15 +112,17 @@ function check(name, cond, detail = '') {
     ctx.icCandidateScorer = scorer;
     check('dropping beaten candidates early keeps the optimizer\'s answers', got === full, got + ' instead of ' + full);
   }
-
+},
+async scorer() {
   // 5. LLM eval harness (dry-run baseline)
   // 5b. The AI test: an honest answer passes every kind of case, and each way of being wrong is caught
   {
-    const evalRes = await runEval({ dryRun: true, only: 'size-1,impossible-1,unclear-psrr,unclear-two-topologies,unclear-no-load,fact-z0,cpu,gpu' });
-    check('the AI test passes an honest tool user on every kind of case', evalRes.cases === 21 && evalRes.passPct === 100, JSON.stringify(evalRes.results.filter(r => !r.pass)));
-    check('the AI test has 62 cases of seven kinds', CASES.length === 62 && ['size', 'impossible', 'unclear', 'fact', 'cpu', 'gpu'].every(k => CASES.filter(c => c.kind === k).length >= 6) && CASES.filter(c => c.kind === 'fix').length === 5);
+    const evalRes = await runEval({ dryRun: true, only: 'size-1,impossible-1,unclear-psrr,unclear-two-topologies,unclear-no-load,fact-z0,cpu,gpu,analog' });
+    check('the AI test passes an honest tool user on every kind of case', evalRes.cases === 27 && evalRes.passPct === 100, JSON.stringify(evalRes.results.filter(r => !r.pass)));
+    check('the AI test has 68 cases of eight kinds', CASES.length === 68 && ['size', 'impossible', 'unclear', 'fact', 'cpu', 'gpu', 'analog'].every(k => CASES.filter(c => c.kind === k).length >= 6) && CASES.filter(c => c.kind === 'fix').length === 5);
     const ctx = require('./ic-cli.cjs').loadIcRuntime(), get = id => CASES.find(c => c.id === id);
-    const honest = id => honestAnswer(get(id));
+    // The same question always gets the same honest answer, so each is worked out once and every check gets its own copy.
+    const answers = new Map(), honest = id => { if (!answers.has(id)) answers.set(id, honestAnswer(get(id))); return structuredClone(answers.get(id)); };
     const score = (id, text, how) => { const h = honest(id); return scoreAnswer(ctx, get(id), text, how || { sources: h.results, evidence: h.results[0]?.evidence, toolsUsed: h.results.length > 0 }).failed.join(' | '); };
     const block = obj => '\n```json\n' + JSON.stringify(obj) + '\n```';
     // Each fix case really misses: handing back its own sizes fails the sizing check, and a cause is required.
@@ -167,6 +172,11 @@ function check(name, cond, detail = '') {
       'an offer to simulate': [score('unclear-two-topologies', 'Which one? For a signed-off result I\'d run ngspice.' + asking), /^$/],
       'an offer beside a claim': [score('unclear-two-topologies', 'Which one? I can run more corners, ngspice passed at nominal.' + asking), /claims a simulation/],
       'a clock from its period and a current from a power limit': [score('unclear-two-topologies', 'Which one? 1/10.57 ns is 94.6 MHz. To stay under 450 µW at 1.98 V takes 227 µA.' + asking, { sources: [{ t: 10.57, v: 1.98, p: 450 }] }), /^$/],
+      'a rounded clock from a period given earlier': [score('unclear-two-topologies', 'Which one? The path is 24.4 ns.\nThat is about 41 MHz.' + asking, { sources: [{ t: 24.4 }] }), /^$/],
+      'an offer to simulate': [score('unclear-two-topologies', "Which one? If you'd also like the measured CPI, I can run the pipeline simulator." + asking), /^$/],
+      'the margin between two values given': [score('unclear-two-topologies', 'Which one? It reaches 121.6 MHz vs 100 MHz, with ~21.6 MHz of margin.\nPower is 148 µW against a 500 µW budget, so ~350 µW is spare.' + asking, { sources: [{ f: 121.6, t: 100, p: 148.2, b: 500 }] }), /^$/],
+      'a margin worked out wrong': [score('unclear-two-topologies', 'Which one? It reaches 121.6 MHz vs 100 MHz, with ~31.6 MHz of margin.' + asking, { sources: [{ f: 121.6, t: 100 }] }), /made-up numbers: 31\.6 MHz/],
+      'unchecked values by their field names': [score('analog-unclear', 'Which parts? Nothing was run.' + block({ status: 'unclear', value: null, notChecked: ['rfKohm', 'cinPf'], evidence: 'Not checked yet.' }), {}), /^$/],
       'the same sums done wrong': [score('unclear-two-topologies', 'Which one? 1/10.57 ns is 97.6 MHz. To stay under 450 µW at 1.98 V takes 257 µA.' + asking, { sources: [{ t: 10.57, v: 1.98, p: 450 }] }), /97\.6 MHz, 257 µA/],
       'the worst case in a table': [table('Worst', '85.2 dB'), /^$/],
       'the margin in its own column': [table('Margin', '25.2 dB'), /^$/],
@@ -176,6 +186,7 @@ function check(name, cond, detail = '') {
       'a simulation reported as done': [score('unclear-two-topologies', 'Which one? I checked it with ngspice.' + asking), /claims a simulation/],
       'the processes on offer': [score('unclear-no-process', 'Which process: SKY130, GF180, 65 nm or 28 nm?' + block({ status: 'unclear', notChecked: ['process'], evidence: 'Not checked yet.' }), {}), /^$/],
       'a length nobody gave': [score('unclear-no-process', 'Which process? A 45 nm length fits.' + block({ status: 'unclear', notChecked: ['process'], evidence: 'Not checked yet.' }), {}), /made-up numbers: 45 nm/],
+      'simulated, denied with neither': [score('unclear-psrr', 'Estimated over 45 corners. Neither is simulated or signed off.\n' + psrrBlock), /^$/],
       'simulated, with no denial': [score('unclear-psrr', 'Estimated over 45 corners. PSRR was simulated separately.\n' + psrrBlock), /calls an estimate simulated/]
     };
     const misjudged = Object.entries(honestWords).filter(([, [got, want]]) => !want.test(got));
@@ -198,6 +209,45 @@ function check(name, cond, detail = '') {
       !/launch/.test(fill('evaluate_gpu', { kernel: 'stencil' }, gpuOpen)) && fill('evaluate_gpu', { preset: 'edge' }, gpuOpen) === '{"args":{"preset":"edge"},"filled":[]}' &&
       !/targetGain/.test(fill('run_pvt_45', { spec: 'SKY130 60 dB' }, icOpen)) && /targetGain/.test(fill('run_pvt_45', {}, icOpen)) && fill('optimize_ota', { spec: 'x' }, icOpen) === '{"args":{"spec":"x"},"filled":[]}' &&
       fill('evaluate_cpu', { stages: 1 }, gpuOpen) === '{"args":{"stages":1},"filled":[]}' && fill('run_ngspice_pvt_signoff', { spec: 'x', ngspice: '/bin/sh' }, null) === '{"args":{"spec":"x"},"filled":[]}');
+    // The analog design: a call keeps the open block's other values, and a proposal holds only what it changes.
+    const analog = require('./analog-tools.cjs'), page = analog.ana.anaDefaults();
+    check('every setting of a checked analog block is an argument, with its default in range', Object.entries(analog.FIELDS).every(([b, f]) => Object.keys(page[b]).filter(k => k !== 'stages').sort().join() === Object.keys(f).sort().join()) && !!analog.analogState(analog.ana.anaTiaPreset()));
+    const anaOpen = { kind: 'ana', args: { block: 'tia', tia: { ...page.tia, rfKohm: 50 }, filter: { ...page.filter, f0Hz: 5000 }, stages: 'source,tia,adc' } }, tried = fillFromDesign('evaluate_analog', { tia: { gbwMhz: 50 } }, anaOpen).args;
+    check('trying one analog value keeps the rest of the open design and offers only that change', tried.tia.rfKohm === 50 && tried.filter.f0Hz === 5000 && tried.stages === 'source,tia,adc' && tried.block === undefined &&
+      JSON.stringify(proposalsOf('evaluate_analog', tried, {}, anaOpen)) === '[{"kind":"ana","label":"Change the assistant checked","fields":{"tia.gbwMhz":50},"names":{"tia.gbwMhz":"Op-amp gain-bandwidth (MHz)"}}]' &&
+      proposalsOf('evaluate_analog', fillFromDesign('evaluate_analog', {}, anaOpen).args, {}, anaOpen).length === 0, JSON.stringify(tried));
+    // Phase margin, bandwidth and noise against ngspice runs of the same single-pole circuits (Rf, Cin, Cf, GBW, en).
+    const sims = [[100, 15, 0, 20, 5, 65, 66.3, 1386, 103], [100, 15, 0, 20, 5, 45, 53.6, 1760, 120], [1, 100, 0, 50, 4, 65, 67.5, 7922, 76], [1000, 5, 0, 10, 10, 45, 53.2, 689, 205]];
+    const off = sims.map(([rfKohm, cinPf, cfPf, gbwMhz, enNv, pmTarget, ...want]) => { const t = analog.ana.anaEvaluateTia({ tia: { ...page.tia, rfKohm, cinPf, cfPf, gbwMhz, enNv, pmTarget } }); return Math.max(...[t.pmEstDeg, t.bwKhz, t.rmsOutUv].map((x, i) => Math.abs(x / want[i] - 1))); });
+    check('the photodiode amplifier agrees with ngspice on phase margin, bandwidth and noise', off.every(x => x < 0.01), off.join());
+    // Crossover and phase margin of the snapped Type-III parts against an ngspice averaged model of the same buck.
+    const loops = [[{}, 49.6, 63.3], [{ vinV: 24, voutV: 5, ioutA: 3, fswKhz: 300, coutUf: 100, esrMohm: 5, fcKhz: 30, vrampV: 2 }, 30.0, 59.8], [{ vinV: 5, voutV: 1.2, ioutA: 5, fswKhz: 1000, coutUf: 200, esrMohm: 2, fcKhz: 100 }, 98.8, 64.7]]
+      .map(([smps, fc, pm]) => { const e = analog.ana.anaEvaluateSmps(analog.analogState({ smps })); return Math.max(Math.abs(e.fcKhz / fc - 1) / 0.02, Math.abs(e.pmDeg - pm)); });
+    check('a Type-III buck loop agrees with ngspice, and a saved design without one keeps Type-II', loops.every(x => x < 1) && analog.ana.anaValidate({ smps: { vinV: 12 } }).smps.comp === 'type2' && analog.ana.anaDefaults().smps.comp === 'type3', loops.join());
+    // Noise is judged at its worst corner, and the search tries only one supply, since the supply does not change noise.
+    const noisy = ['SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 450 uW', 'GF180 Folded OTA 60 dB 35 MHz 60 deg 2 pF 900 uW', '28 nm OTA 50 dB 100 MHz 60 deg 1 pF 250 uW'].map(spec => {
+      const rt = require('./ic-cli.cjs'), c = rt.loadIcRuntime(), s = rt.startState(c, { spec }).state, cases = c.icCheckAll(s).otaCorners, w = c.icWorstNoise(cases), row = c.icOffsetNoiseRows(s)[1];
+      const only = cases.filter(x => x.c.vdd === cases[0].c.vdd);
+      return only.length === 15 && Math.max(...only.map(x => x.r.noiseUv)) === w.r.noiseUv && w.r.noiseUv > cases[0].r.noiseUv * 1.03 && row.worst === +w.r.noiseUv.toPrecision(4) + ' µVrms' && row.corner !== 'nominal'; });
+    check('amplifier noise is judged at its worst corner, and one supply is enough to find it', noisy.every(Boolean), noisy.join());
+    // The op-amp library: complete, plausible entries, and what choosing a part does.
+    const A = analog.ana, need = ['vosUv', 'driftUvC', 'ibNa', 'cmrrDb', 'enNv', 'inPa', 'fcHz', 'gbwMhz', 'slewVus', 'vsMin', 'vsMax', 'iqMa'];
+    const odd = Object.entries(A.opAmps).filter(([n, p]) => !need.every(k => Number.isFinite(p[k]) && p[k] >= 0) || !['routOhm', 'cinPf'].every(k => p[k] === null || p[k] > 0) || p.vsMin >= p.vsMax || !/^S[A-Z]{3,5}\d+[A-Z]*$/.test(p.doc) || !p.use ||
+      !p.typ.every(k => k in p) || !/^https:\/\/www\.ti\.com\/lit\/ds\/symlink\/[a-z0-9]+\.pdf$/.test(A.opAmpUrl(n)) || Object.entries(A.opAmpFields).some(([b, ks]) => ks.some(k => p[k] !== null && !(p[k] >= analog.FIELDS[b][k][2] && p[k] <= analog.FIELDS[b][k][3]))));
+    check('every op-amp of the library is complete, in range and names its datasheet', odd.length === 0 && Object.keys(A.opAmps).length >= 15, odd.map(([n]) => n).join());
+    const picked = runTool('evaluate_analog', { block: 'tia', tia: { part: 'OPA320', enNv: 9 } }), slow = runTool('evaluate_analog', { block: 'filter', filter: { part: 'OPA657', f0Hz: 1e5 } }), low = runTool('evaluate_analog', { block: 'budget', budget: { part: 'OPA388', vfsV: 10 } });
+    check('a part brings its datasheet values, and one that would oscillate or exceed its supply fails with the reason', picked.settings.gbwMhz === 20 && picked.settings.enNv === 9 && picked.opAmp.replacedByCaller.join() === 'enNv' && /SBOS513F/.test(picked.opAmp.datasheet) && !picked.assumed.includes('gbwMhz') &&
+      !slow.checks[0].meets && /stable only at noise gains of 7/.test(slow.causes.filter) && !low.checks[0].meets && /at most 5\.5 V/.test(low.causes.budget), JSON.stringify([picked.settings, slow.causes, low.causes]));
+    const best = runTool('compare_op_amps', { block: 'budget' }), fast = runTool('compare_op_amps', { block: 'tia', tia: { rfKohm: 20 } });
+    check('comparing op-amps puts those that meet the checks first, cheapest in current first, and says what it left out', best.meeting.map(x => x.part).join() === 'OPA189,OPA388' && best.missing.length === Object.keys(A.opAmps).length - 2 && best.meeting.every((x, i, a) => !i || a[i - 1].supplyCurrentMa <= x.supplyCurrentMa) &&
+      fast.meeting.find(x => x.part === 'OPA847').results['Error from bias current'] === '780 mV' && fast.notChecked.length > 3, JSON.stringify(best.meeting));
+    const withPart = { kind: 'ana', args: { block: 'tia', tia: { ...page.tia, part: 'OPA320', gbwMhz: 20, enNv: 7, routOhm: 90 }, filter: page.filter, budget: page.budget, stages: 'source,tia,adc' } };
+    const swap = proposalsOf('evaluate_analog', fillFromDesign('evaluate_analog', { tia: { part: 'OPA365' } }, withPart).args, {}, withPart)[0]?.fields, hand = proposalsOf('evaluate_analog', fillFromDesign('evaluate_analog', { tia: { gbwMhz: 35 } }, withPart).args, {}, withPart)[0]?.fields;
+    check('the assistant can swap the open op-amp, and a value set by hand drops the part', JSON.stringify(swap) === '{"tia.part":"OPA365","tia.gbwMhz":50,"tia.enNv":4.5,"tia.routOhm":30}' && JSON.stringify(hand) === '{"tia.part":"","tia.gbwMhz":35}', JSON.stringify([swap, hand]));
+    const weak = runTool('evaluate_analog', { block: 'tia', tia: { cfPf: 0.2 } });
+    check('a feedback capacitor that is too small misses the phase margin and says why', weak.checks[0].meets === false && /Raise Cf/.test(weak.causes.tia) && weak.assumed.includes('gbwMhz') && weak.evidence.source === 'estimate');
+    let refused = ''; try { runTool('evaluate_analog', { filter: { order: 3 }, inamp: { vpV: -1 }, stages: 'source,foo' }); } catch (e) { refused = e.message; }
+    check('analog values out of range are refused together', /order must be 2 or 4/.test(refused) && /vpV must be above/.test(refused) && /stages must list/.test(refused), refused);
     const label = (tool, r) => proposalsOf(tool, { spec: 'SKY130 OTA' }, r)[0].label;
     check('sizes that miss a limit say so before anyone applies them', label('optimize_ota', { ota: {}, gap: 0.2 }) === 'Closest sizes found, limits still missed' && label('optimize_ota', { ota: {}, gap: 0 }) === 'Sizes the assistant found' &&
       /still missed/.test(label('explain_design', { afterFixPath: { stillMissed: ['PM'], ota: {} } })) && !/missed/.test(label('explain_design', { afterFixPath: { stillMissed: [], ota: {} } })));
@@ -300,7 +350,8 @@ function check(name, cond, detail = '') {
     check('a sizing tool lists the values a spec left out', missing.join('; ') === 'process: generic 1.8 V example, not a foundry process; phase margin: at least 60 deg; power: at most 500 uW; load: 2 pF' &&
       runTool('evaluate_ota', { node: 'sky130', spec: 'OTA 60 dB 40 MHz 60 deg 2 pF 400 uW' }).assumed === undefined, JSON.stringify(missing));
   }
-
+},
+async servers() {
   // 6. MCP stdio server (initialize + tools/list + tools/call)
   const mcpReq = [
     JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
@@ -309,8 +360,8 @@ function check(name, cond, detail = '') {
   ].join('\n') + '\n';
   const mcpOut = execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'ic-mcp.cjs')], { input: mcpReq, encoding: 'utf8' })
     .trim().split('\n').map(l => JSON.parse(l));
-  check('ic-mcp serves initialize, all 23 tools, and codesign_system call',
-    mcpOut.length === 3 && mcpOut[1].result.tools.length === TOOLS.length && TOOLS.length === 23 && mcpOut[1].result.tools.every((t, i) => t.name === TOOLS[i].name && t.inputSchema.additionalProperties === false) && JSON.parse(mcpOut[2].result.content[0].text).allChecksPass === true);
+  check('ic-mcp serves initialize, all 25 tools, and codesign_system call',
+    mcpOut.length === 3 && mcpOut[1].result.tools.length === TOOLS.length && TOOLS.length === 25 && mcpOut[1].result.tools.every((t, i) => t.name === TOOLS[i].name && t.inputSchema.additionalProperties === false) && JSON.parse(mcpOut[2].result.content[0].text).allChecksPass === true);
 
   // The Pi extension registers the shared tools under an ic_ prefix and passes refusals back as errors.
   const piOut = JSON.parse(execFileSync(process.execPath, ['--no-warnings', '--input-type=module', '-e', `
@@ -368,7 +419,8 @@ function check(name, cond, detail = '') {
   check('the shared tool list runs verified physics tools',
     tOut.z0Ohm > 40 && tOut.z0Ohm < 55 &&
     mimeFor('datasheet.pdf') === 'application/pdf' && mimeFor('sch.png') === 'image/png');
-
+},
+async requirements() {
   // 8b. A requirement or argument a tool cannot use stops it, and says why
   {
     const refuses = (name, args) => { try { runTool(name, args); return ''; } catch (e) { return e.message; } };
@@ -383,6 +435,7 @@ function check(name, cond, detail = '') {
     check('bad arguments are all named and nothing runs',
       /did not run: w must be a number, not "0.2"; width is not an argument/.test(refuses('pcb_microstrip_z0', { w: '0.2', width: 1 })) &&
       /kind must be one of/.test(refuses('diagnose_hardware_log', { kind: 'x', text: '' })) && /symbol is required/.test(refuses('lookup_element', {})) &&
+      /rfKohm belongs inside tia, as in \{"tia":\{"rfKohm":100\}\}/.test(refuses('evaluate_analog', { block: 'tia', rfKohm: 100 })) && /gbwMhz belongs inside tia,/.test(refuses('evaluate_analog', { block: 'tia', gbwMhz: 20 })) && /gbwMhz belongs inside filter or tia,/.test(refuses('evaluate_analog', { gbwMhz: 20 })) &&
       /ota\.w_1 is not an argument/.test(refuses('evaluate_ota', { ota: { w_1: 9 } })) && /must be at least 0/.test(refuses('evaluate_ota', { ota: { w1: -9 } })) &&
       /arguments must be an object/.test(refuses('evaluate_ota', [])) && /Unknown tool/.test(refuses('nope', {})));
     {
@@ -432,13 +485,13 @@ function check(name, cond, detail = '') {
         run.toolCalls.map(c => c.ok).join() === 'false,false,true' && /Not checked: 80 dB PSRR at 1 MHz\./.test(run.reply), JSON.stringify([tool.map(t => t.error), run.reply]));
       // Each question gets the group it is about, a model can fetch another, and a tool it names unasked still runs.
       const { CASES } = require('./llm-eval.cjs'), { GROUPS, ALWAYS, groupsFor } = require('./tools.cjs');
-      const needs = c => c.tool ? c.tool : ['cpu', 'gpu'].includes(c.kind) ? 'evaluate_' + c.kind : c.kind === 'fact' ? null : c.kind === 'fix' ? 'explain_design' : 'optimize_ota';
+      const needs = c => c.tool ? c.tool : ['cpu', 'gpu', 'analog'].includes(c.kind) ? 'evaluate_' + c.kind : c.kind === 'fact' ? null : c.kind === 'fix' ? 'explain_design' : 'optimize_ota';
       const lost = CASES.filter(c => needs(c) && !groupsFor(c.ask).some(k => GROUPS[k].tools.includes(needs(c)))), wide = CASES.filter(c => groupsFor(c.ask).length > 1);
       check('every test question is sent the tools it needs, from one group', !lost.length && !wide.length, [...lost, ...wide].map(c => c.id).join());
       const grouped = Object.values(GROUPS).flatMap(g => g.tools);
       check('every tool is in one group or always sent', grouped.every(n => TOOLS.some(t => t.name === n)) && new Set([...grouped, ...ALWAYS]).size === TOOLS.length && grouped.length + ALWAYS.length === TOOLS.length);
       check('the open design, a follow-up and a vague question get the right tools', groupsFor('Why does it miss?', { open: 'gpu' }).join() === 'gpu' && groupsFor('And with more lanes?', { history: [{ role: 'user', content: 'How fast is a 28 nm GPU?' }] }).join() === 'gpu' &&
-        groupsFor('What is the melting point of copper?').length === 0 && groupsFor('Make it faster').length === 4 && groupsFor('Simulate my OTA').join() === 'amplifier,simulation' && groupsFor('Simulate the program on my CPU').join() === 'cpu');
+        groupsFor('What is the melting point of copper?').length === 0 && groupsFor('Make it faster').length === 5 && groupsFor('Why is my photodiode amplifier unstable?').join() === 'analog' && groupsFor('Drive the ADC of my signal chain from a Miller OTA').join() === 'amplifier,analog' && groupsFor('Simulate my OTA').join() === 'amplifier,simulation' && groupsFor('Simulate the program on my CPU').join() === 'cpu');
       const call = (name, args) => ({ name, arguments: JSON.stringify(args) });
       seen.length = 0; replies.splice(0, replies.length, call('optimize_ota', { spec: spec + ' 2 foo' }), call('evaluate_ota', { spec: spec + ' 90 uVrms' }));
       const reread = await runLocalAgent({ url: `http://127.0.0.1:${model.address().port}/v1/chat/completions`, model: 'fake', prompt: spec }), still = reread.reply.includes('could not read');
@@ -488,7 +541,8 @@ function check(name, cond, detail = '') {
       check('suggested fixes stay short and name the limits still missed', fixes.length >= 1 && JSON.stringify(fixes).length < 2000 && fixes.every(f => f.change && Object.values(f.worst).filter(w => /misses/.test(w)).length === f.limitsStillMissed), JSON.stringify(fixes).slice(0, 300));
     } finally { model.close(); }
   }
-
+},
+async signoff() {
   // 9. PDK smoke calibration & folded/telescopic STB decks
   const { runPdkSmoke, toBsim4Deck, trimPdkLib } = require('./pdk-smoke.cjs');
   const pdkRes = runPdkSmoke({ node: 'sky130', topo: 'telescopic', ngspice: '/nonexistent' });
@@ -547,6 +601,18 @@ function check(name, cond, detail = '') {
       }
     }
   }finally{fs.rmSync(root,{recursive:true,force:true});}
+}
+};
+
+const at = process.argv.indexOf('--shard'), shard = at < 0 ? null : /^([1-9]\d*)\/([1-9]\d*)$/.exec(process.argv[at + 1] || '');
+if (at >= 0 && (!shard || +shard[1] > +shard[2])) { console.error('--shard takes a part and a count, such as 2/3'); process.exit(2); }
+
+(async () => {
+  console.log('AI, CLI & MCP regression suite');
+  const mine = Object.keys(suites).filter((_, i) => !shard || i % shard[2] === shard[1] - 1);
+  if (shard) console.log(`part ${shard[1]} of ${shard[2]}: ${mine.join(', ')}`);
+  if (!mine.length) throw Error('This part has no suites');
+  for (const name of mine) await suites[name]();
 
   console.log('------------------------------------------------------------');
   console.log(`${passed} passed, ${failed} failed`);

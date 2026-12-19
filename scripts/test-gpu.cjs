@@ -63,6 +63,15 @@ check('energy efficiency is in the published range for each process', () => {
   assert.ok(eff('mobile') > 100 && eff('mobile') < 400, '7 nm SGEMM ' + eff('mobile'));
 });
 
+check('a busy and an idle lane burn what its synthesized gates do', () => {
+  const s = gpu.gpuDefaults();
+  for (const l of require('./power-calibration.json').lanes) {
+    const at = gflops => { const x = { ...s, node: l.node, fmaDepth: l.depth, kernel: 'sgemm' }, ev = gpu.gpuEvaluate(x); return gpu.gpuPowerAt(x, { ...ev, logicKge: x.cus * x.lanes * l.kge }, gflops * ev.usable); };
+    const pj = w => w / (s.cus * s.lanes * s.targetMhz * 1e6) * 1e12, sum = r => r.registersPj + r.logicPj, full = at(1), idle = at(1e-9);
+    const near = (got, want, what) => assert.ok(Math.abs(got / want - 1) < 0.08, l.node + ' ' + l.depth + ' ' + what + ': ' + got.toFixed(1) + ' pJ, gates ' + want);
+    near(pj(idle.power.clock), sum(l.runs.idle), 'idle'); near(pj(full.power.clock + full.power.logic - idle.power.logic), sum(l.runs.busy), 'busy');
+  }
+});
 check('the clock is the saved lane synthesis, and every example GPU meets its target', () => {
   const saved = require('./gpu-calibration.json').lanes;
   assert.equal(saved.length, Object.keys(gpu.gpuLaneSynth).length * gpu.gpuFmaDepths.length, 'every process and depth synthesized');

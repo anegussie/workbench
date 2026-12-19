@@ -1243,6 +1243,13 @@ body[data-theme=light] .sch-plot-wrap svg{background:#0b1219;border-radius:6px}
 .pb-table tr.pb-click{cursor:pointer}
 .pb-table tr.pb-click:hover{background:var(--bg3)}
 .pb-wide{grid-column:1/-1}
+.ic-fields .opamp-pick{grid-column:1/-1}
+.opamp-note{margin:8px 0;font-size:12px;line-height:1.5}
+.opamp-compare{margin-top:12px}
+.opamp-compare summary{cursor:pointer;font-weight:600}
+.opamp-compare td small{color:var(--mu)}
+.opamp-compare td.miss,.opamp-compare td.miss small{color:var(--red,#f87171)}
+.opamp-compare tr[aria-current]{background:var(--hover,rgba(148,163,184,.12))}
 .pb-split{display:grid;grid-template-columns:minmax(310px,0.95fr) minmax(0,1.35fr);gap:12px}
 @media(max-width:1080px){.pb-split{grid-template-columns:minmax(0,1fr)}}
 .pb-tree-wrap{background:var(--bg);border:var(--edge);border-radius:8px;padding:10px;overflow:auto;margin-top:10px}
@@ -2135,6 +2142,7 @@ body[data-theme=light] .flag{color:var(--text)}
 <script src="workbench/gpusearch.js"></script>
 <script src="workbench/gpurtl.js"></script>
 <script src="workbench/gpuview.js"></script>
+<script src="workbench/opamps.js"></script>
 <script src="workbench/assistant.js"></script>
 <script src="workbench/projects.js"></script>
 <script src="workbench/analysis.js"></script>
@@ -10331,7 +10339,7 @@ function icDefaultEkv(){ return {n:1.35,ecrit:6.0,avt:4.0,abeta:1.5,gamma:0.67,k
 function icDefaultCorners(){ return {active:'TT',vddTol:10,tMin:-40,tMax:125,dvth:0.06,muScale:0.15,trials:200,seed:4242,goal:95,variation:'both',ageVth:0,ageMu:0}; }
 // Designs saved before these fields were stored were judged against 100 µVrms and without layout, so they keep both.
 function icSavedOta(s){ return {...icDefaultOta(),targetNoise:100,parasitics:false,...s.ota}; }
-function icDefaultOta(){ return {topo:'miller',itail:100,i2:120,w1:20,l1:0.5,w2:40,l2:0.5,cl:2.0,cc:0.8,rz:1.2,targetGbw:40,targetPm:60,targetGain:60,targetPower:500,targetOffset:5,targetNoise:150,targetHead:0.05,targetSwing:0.5,targetCm:0.2,targetPsrr:40,targetCmrr:40,parasitics:true}; }
+function icDefaultOta(){ return {topo:'miller',itail:100,i2:120,w1:20,l1:0.5,w2:40,l2:0.5,cl:2.0,cc:0.8,rz:1.2,targetGbw:40,targetPm:60,targetGain:60,targetPower:500,targetOffset:5,targetNoise:175,targetHead:0.05,targetSwing:0.5,targetCm:0.2,targetPsrr:40,targetCmrr:40,parasitics:true}; }
 function icDefaultEm(){ return {jmax:[1.0,1.0,1.5,1.5,3.0],ccFactor:0.15,miller:1.5,repR:250,repCin:8,ocvPct:5}; }
 function icDefaultLdo(){ return {vin:1.8,vout:1.2,iload:50,iq:40,cout:2.2,esr:150,rpass:2.0,eaGainDb:55,eaPoleKhz:200,vbe0:680,vbeTc:-2.0,nRatio:8,r2r1:11.1,eaVosMv:1.5}; }
 function icDefaultPll(){ return {fref:25,ndiv:80,icp:100,kvco:120,fbw:500,pmTgt:55,vcoPn:-115,bits:12,csamp:2.0,ron:150,tsampNs:15,capMatchPct:0.1}; }
@@ -10928,6 +10936,7 @@ function icCheckAll(s){
   const worstSwing = otaCorners.reduce((a,b)=>b.r.swingV<a.r.swingV?b:a);
   const worstCm = otaCorners.reduce((a,b)=>b.r.cmV<a.r.cmV?b:a);
   const nomOta = otaCorners[0].r;
+  const worstNoise = icWorstNoise(otaCorners);
   const emEv = icEvaluateEm(s);
   const checks = [];
   const mk = (name,corner,calc,target,status,task,hint,spec)=>checks.push({name,corner,calc,target,status,task,hint,...spec});
@@ -10952,8 +10961,8 @@ function icCheckAll(s){
     worstPm.r.pmDeg<o.targetPm?'fail':worstPm.r.pmDeg<o.targetPm+5?'warn':'pass','ota',o.topo==='miller'?'Increase CC, tune nulling RZ or boost stage-2 gm2':'Raise cascode gm or lower the GBW',spec('pmDeg',worstPm,o.targetPm,'°'));
   mk('Input-referred offset (3σ)','TT / '+s.values.temp+'°C',icFmt(nomOta.sigVos3Mv)+' mV','≤ '+o.targetOffset+' mV',
     nomOta.sigVos3Mv>o.targetOffset?'fail':nomOta.sigVos3Mv>0.8*o.targetOffset?'warn':'pass','noise','Increase input pair area W1·L1',spec('sigVos3Mv',otaCorners[0],o.targetOffset,'mV',-1));
-  mk('Integrated noise (RMS)','TT / '+s.values.temp+'°C',icFmt(nomOta.noiseUv)+' µVrms','≤ '+o.targetNoise+' µVrms',
-    nomOta.noiseUv>o.targetNoise?'fail':nomOta.noiseUv>0.85*o.targetNoise?'warn':'pass','noise','Raise gm1 or widen input pair to reduce 1/f',spec('noiseUv',otaCorners[0],o.targetNoise,'µVrms',-1));
+  mk('Integrated noise (RMS)',icCondition(worstNoise.c),icFmt(worstNoise.r.noiseUv)+' µVrms','≤ '+o.targetNoise+' µVrms',
+    worstNoise.r.noiseUv>o.targetNoise?'fail':worstNoise.r.noiseUv>0.85*o.targetNoise?'warn':'pass','noise','Raise gm1 or widen input pair to reduce 1/f',spec('noiseUv',worstNoise,o.targetNoise,'µVrms',-1));
   mk('Quiescent power',icCondition(worstPwr.c),icFmt(worstPwr.r.powerUw)+' µW','≤ '+o.targetPower+' µW',
     worstPwr.r.powerUw>o.targetPower?'fail':worstPwr.r.powerUw>o.targetPower*0.85?'warn':'pass','ota','Reduce Itail or stage-2 bias current',spec('powerUw',worstPwr,o.targetPower,'µW',-1));
   mk('Saturation headroom',icCondition(worstHead.c),icFmt(worstHead.r.headMargin)+' V','≥ '+o.targetHead+' V',
@@ -16514,9 +16523,9 @@ Object.assign(dspTasks,{
 });
 }
 const dspWindows = {
-  kaiser:{name:'Kaiser (adjustable β)',cg:0.40,enbw:1.80,scallop:1.10,sidelobe:-70},
+  kaiser:{name:'Kaiser (adjustable β)'}, // its figures depend on β: dspWinInfo
   blackman:{name:'Blackman',cg:0.42,enbw:1.73,scallop:1.10,sidelobe:-58},
-  hamming:{name:'Hamming',cg:0.54,enbw:1.36,scallop:1.78,sidelobe:-43},
+  hamming:{name:'Hamming',cg:0.54,enbw:1.36,scallop:1.75,sidelobe:-43},
   hann:{name:'Hann',cg:0.50,enbw:1.50,scallop:1.42,sidelobe:-31.5},
   bh4:{name:'Blackman-Harris 4-term',cg:0.36,enbw:2.00,scallop:0.83,sidelobe:-92},
   flattop:{name:'Flat-top (amplitude)',cg:0.22,enbw:3.77,scallop:0.01,sidelobe:-93},
@@ -16556,6 +16565,7 @@ function dspSdrPreset(){
   s.fft = {n:4096,win:'bh4',overlapPct:50,targetDf:30000};
   s.multi = {r:16,nStages:4,mDelay:1,fpCic:2.5e6,fin:135e6,aaAttenDb:70,osr:4};
   s.comms = {mod:'64qam',ebn0Db:18,rsMsps:20,alpha:0.2,ddsClkMhz:250,ddsAcc:32,ddsLut:14};
+  Object.assign(s.sandbox,{f1:4e6,f2:21e6});
   return s;
 }
 function dspDecimationPreset(){
@@ -16618,6 +16628,63 @@ function dspWinVal(win,n,N,beta){
   const t = 2*r - 1;
   return dspBesselI0(beta * Math.sqrt(Math.max(0, 1 - t*t))) / dspBesselI0(beta);
 }
+// Gains and losses of a window. The Kaiser ones follow from its transform, sinh(z)/z with z^2 = β^2 - (π bin)^2.
+function dspWinInfo(win,beta){
+  const w = dspWindows[win] || dspWindows.hann;
+  if(win!=='kaiser') return w;
+  const at = bin => { const z2 = beta*beta-(Math.PI*bin)**2, z = Math.sqrt(Math.abs(z2)); return z<1e-6 ? 1 : z2>0 ? Math.sinh(z)/z : Math.sin(z)/z; };
+  const n = 512, cg = at(0)/dspBesselI0(beta);
+  let sq = 0; for(let i=0;i<n;i++) sq += dspWinVal('kaiser',i+0.5,n+1,beta)**2;
+  return {...w, cg, enbw:sq/n/cg/cg, scallop:20*Math.log10(at(0)/at(0.5)), sidelobe:20*Math.log10(0.217234/at(0))};
+}
+// Hz from passband to stopband. Band filters take their two cutoffs from fp and fsb, so their transition is a setting of its own.
+function dspFirTransition(s){
+  const f = s.fir;
+  if(f.type==='bpf'||f.type==='bsf') return f.trans>0 ? f.trans : s.fs/16;
+  return f.type==='halfband' ? Math.abs(s.fs/2 - 2*f.fp) : Math.abs(f.fsb - f.fp);
+}
+// Where the passband and stopband lie, as fractions of fs. CIC compensators, Hilbert transformers and differentiators have neither.
+function dspFirBands(s){
+  const f = s.fir, lo = Math.min(f.fp,f.fsb)/s.fs, hi = Math.max(f.fp,f.fsb)/s.fs, half = dspFirTransition(s)/s.fs/2;
+  const at = {lpf:[[[0,f.fp/s.fs]],[[f.fsb/s.fs,0.5]]], hpf:[[[f.fsb/s.fs,0.5]],[[0,f.fp/s.fs]]], halfband:[[[0,f.fp/s.fs]],[[0.5-f.fp/s.fs,0.5]]],
+    bpf:[[[lo+half,hi-half]],[[0,lo-half],[hi+half,0.5]]], bsf:[[[0,lo-half],[hi+half,0.5]],[[lo+half,hi-half]]]};
+  at.equiripple = at.lpf;
+  const [pass,stop] = (at[f.type]||[[],[]]).map(bands=>bands.filter(([a,b])=>a>=0 && b<=0.5 && b>a));
+  return {pass, stop:f.type==='halfband' && f.fp>=s.fs/4 ? [] : stop};
+}
+const dspDb = v => v===null ? 'Not measured' : icFmt(v)+' dB';
+// Parks-McClellan low-pass of odd length N: the least weighted ripple any filter of that length can have. Band edges are
+// fractions of fs and stopWeight is how much tighter the stopband is held than the passband.
+function dspRemez(N,fp,fsb,stopWeight){
+  const M = (N-1)/2, K = M+2, grid = [];
+  for(const [lo,hi,want,wt] of [[0,fp,1,1],[fsb,0.5,0,stopWeight]]){
+    const steps = Math.max(8, Math.ceil(16*M*(hi-lo)/(fp+0.5-fsb)));
+    for(let i=0;i<=steps;i++) grid.push({x:Math.cos(2*Math.PI*(lo+(hi-lo)*i/steps)), want, wt, edge:i===0||i===steps});
+  }
+  let ext = Array.from({length:K},(_,k)=>Math.round(k*(grid.length-1)/(K-1))), at = null;
+  for(let it=0;it<40;it++){
+    // The polynomial that errs by the same weighted amount, with alternating sign, at the K chosen points
+    const pts = ext.map(i=>grid[i]), bary = skip => pts.map((a,i)=>i===skip ? 0 : 1/pts.reduce((m,b,j)=>j===i||j===skip ? m : m*2*(a.x-b.x),1));
+    const g = bary(-1), dev = g.reduce((a,v,i)=>a+v*pts[i].want,0)/g.reduce((a,v,i)=>a+v*(i%2?-1:1)/pts[i].wt,0);
+    const y = pts.map((q,i)=>q.want-(i%2?-1:1)*dev/q.wt), b = bary(K-1);
+    at = x => { let num=0, den=0; for(let i=0;i<K-1;i++){ const d=x-pts[i].x; if(Math.abs(d)<1e-13) return y[i]; num+=b[i]*y[i]/d; den+=b[i]/d; } return num/den; };
+    const err = grid.map(q=>q.wt*(q.want-at(q.x))), next = [];
+    grid.forEach((q,i)=>{
+      const e = err[i], rises = j => grid[j] && !(q.edge && grid[j].edge && grid[j].want!==q.want) && Math.abs(err[j])>Math.abs(e) && err[j]*e>0;
+      if(e===0 || rises(i-1) || rises(i+1)) return;
+      // Of neighbouring peaks with one sign, keep the larger, so the signs alternate
+      const last = next[next.length-1];
+      if(last===undefined || err[last]*e<0) next.push(i); else if(Math.abs(e)>Math.abs(err[last])) next[next.length-1]=i;
+    });
+    while(next.length>K) Math.abs(err[next[0]])<Math.abs(err[next[next.length-1]]) ? next.shift() : next.pop();
+    if(next.length<K) break;
+    const peaks = next.map(i=>Math.abs(err[i])), settled = Math.max(...peaks)-Math.min(...peaks) < 1e-4*Math.max(...peaks);
+    ext = next;
+    if(settled) break;
+  }
+  const A = Array.from({length:M+1},(_,k)=>at(Math.cos(2*Math.PI*k/N)));
+  return Array.from({length:N},(_,n)=>(A[0]+2*A.slice(1).reduce((a,v,k)=>a+v*Math.cos(2*Math.PI*(k+1)*(n-M)/N),0))/N);
+}
 function dspEvaluateFir(s,cicInputRate){
   const f = s.fir, fs = s.fs, nyq = fs/2;
   const N = Math.max(5, Math.min(255, Math.round(f.taps) | 1)); // odd length for linear-phase Type I
@@ -16659,53 +16726,18 @@ function dspEvaluateFir(s,cicInputRate){
   }
   if(f.type==='halfband') for(let n=0;n<N;n++) if(n!==M && ((n-M)%2===0)) h[n]=0;
   if(f.type==='equiripple'){
-    // Iterative reweighted least-squares (Lawson) equiripple Type-I LPF approximation
-    const K = M + 1, G = Math.max(96, 6*N);
-    const fpn = Math.max(0.02, Math.min(0.44, f.fp/fs)), fsn = Math.max(fpn+0.02, Math.min(0.48, f.fsb/fs));
-    const grid = [], des = [], wts = [];
-    for(let i=0;i<=G;i++){
-      const fn = 0.5*i/G;
-      if(fn <= fpn){ grid.push(fn); des.push(1); wts.push(1); }
-      else if(fn >= fsn){ grid.push(fn); des.push(0); wts.push(Math.max(1, 10**((f.attenDb-40)/40))); }
-    }
-    const solveSym = (A,b) => {
-      const n=b.length, a=A.map((r,i)=>[...r,b[i]]);
-      for(let i=0;i<n;i++){
-        let piv=i; for(let r=i+1;r<n;r++) if(Math.abs(a[r][i])>Math.abs(a[piv][i])) piv=r;
-        [a[i],a[piv]]=[a[piv],a[i]];
-        const d = Math.abs(a[i][i])<1e-12 ? 1e-12 : a[i][i];
-        for(let c=i;c<=n;c++) a[i][c]/=d;
-        for(let r=0;r<n;r++) if(r!==i){ const factor=a[r][i]; for(let c=i;c<=n;c++) a[r][c]-=factor*a[i][c]; }
-      }
-      return a.map(r=>r[n]);
-    };
-    const cosT = grid.map(fn=>Array.from({length:K},(_,k)=>Math.cos(2*Math.PI*fn*k)));
-    let curW = wts.slice(), coef = Array(K).fill(0);
-    for(let it=0;it<6;it++){
-      const A = Array.from({length:K},()=>Array(K).fill(0)), rhs = Array(K).fill(0);
-      for(let g=0;g<grid.length;g++){
-        const wg = curW[g], row = cosT[g];
-        for(let i=0;i<K;i++){ rhs[i]+=wg*des[g]*row[i]; for(let j=i;j<K;j++) A[i][j]+=wg*row[i]*row[j]; }
-      }
-      for(let i=0;i<K;i++){ A[i][i]+=1e-9; for(let j=0;j<i;j++) A[i][j]=A[j][i]; }
-      coef = solveSym(A,rhs);
-      for(let g=0;g<grid.length;g++){
-        let val=0; for(let k=0;k<K;k++) val+=coef[k]*cosT[g][k];
-        curW[g] = curW[g] * Math.max(1e-4, Math.abs(val - des[g]))**0.6;
-      }
-    }
-    h.length = 0;
-    for(let n=0;n<N;n++){ const k=Math.abs(n-M); h.push(k===0 ? coef[0] : coef[k]/2); }
+    const fpn = Math.max(0.002, Math.min(0.48, f.fp/fs)), fsn = Math.max(fpn+0.005, Math.min(0.498, f.fsb/fs));
+    h.splice(0, N, ...dspRemez(N, fpn, fsn, Math.max(1, 10**((f.attenDb-40)/40))));
   }
   // Normalize passband gain to 1
   const fNorm = f.type==='hpf' ? 0.5 : (f.type==='bpf' ? (fcLow+fcHi)/2 : (f.type==='hilbert'||f.type==='diff' ? 0.25 : 0));
   let re0=0, im0=0;
   for(let n=0;n<N;n++){ const ang=-2*Math.PI*fNorm*n; re0+=h[n]*Math.cos(ang); im0+=h[n]*Math.sin(ang); }
-  const g0 = Math.hypot(re0,im0) || 1;
+  const g0 = f.type==='equiripple' ? 1 : Math.hypot(re0,im0) || 1; // its ripple is already centered on 1
   for(let n=0;n<N;n++) h[n] /= g0;
   if(f.minPhase && N>=5){
     // Real-cepstrum minimum-phase conversion (keeps identical |H(w)|, ~halves group delay)
-    const Nf = 512, re = new Float64Array(Nf), im = new Float64Array(Nf);
+    const Nf = 4096, re = new Float64Array(Nf), im = new Float64Array(Nf);
     for(let n=0;n<N;n++) re[n]=h[n];
     dspFftRadix2(re,im);
     for(let k=0;k<Nf;k++){ re[k]=Math.log(Math.max(1e-6, Math.hypot(re[k],im[k]))); im[k]=0; }
@@ -16727,59 +16759,69 @@ function dspEvaluateFir(s,cicInputRate){
   const hq = h.map(v => Math.max(-scaleQ, Math.min(scaleQ-1, Math.round(v*scaleQ))) / scaleQ);
   const hInt = h.map(v => Math.max(-scaleQ, Math.min(scaleQ-1, Math.round(v*scaleQ))));
   const pts = 140, resp = [], respQ = [];
-  let minStopDb = 0, minStopQDb = 0, maxPassRip = 0;
   const evalH = (coef, fn) => {
     let re=0, im=0;
     for(let n=0;n<N;n++){ const a=-2*Math.PI*fn*n; re+=coef[n]*Math.cos(a); im+=coef[n]*Math.sin(a); }
     return 20*Math.log10(Math.max(1e-7, Math.hypot(re,im)));
   };
-  let worstStop = -200, worstStopQ = -200;
-  for(let i=0;i<=pts;i++){
-    const fn = 0.5 * i / pts, freq = fn * fs;
-    const db = evalH(h, fn), dbQ = evalH(hq, fn);
-    resp.push({freq,db}); respQ.push({freq,db:dbQ});
-    const lowPass = ['lpf','equiripple','ciccomp','halfband'].includes(f.type);
-    const inStop = lowPass ? freq>=f.fsb : f.type==='hpf' ? freq<=f.fp : false;
-    const inPass = lowPass ? freq<=f.fp : f.type==='hpf' ? freq>=f.fsb : false;
-    if(inStop){ if(db>worstStop) worstStop=db; if(dbQ>worstStopQ) worstStopQ=dbQ; }
-    if(inPass) maxPassRip = Math.max(maxPassRip, Math.abs(db));
-  }
-  minStopDb = worstStop > -199 ? -worstStop : f.attenDb;
-  minStopQDb = worstStopQ > -199 ? -worstStopQ : minStopDb;
+  for(let i=0;i<=pts;i++){ const fn = 0.5*i/pts; resp.push({freq:fn*fs,db:evalH(h,fn)}); respQ.push({freq:fn*fs,db:evalH(hq,fn)}); }
+  // Each band is sampled from edge to edge, several points to a sidelobe. A response with no such band stays null: not measured.
+  const {pass,stop} = dspFirBands(s), worst = (coef,bands,score) => bands.length ? Math.max(...bands.flatMap(([lo,hi])=>{
+    const steps = Math.max(8, Math.ceil(8*N*(hi-lo))); return Array.from({length:steps+1},(_,i)=>score(evalH(coef,lo+(hi-lo)*i/steps)));
+  })) : null;
+  const stopOf = coef => { const w = worst(coef,stop,db=>db); return w===null ? null : -w; };
+  const minStopDb = stopOf(h), minStopQDb = stopOf(hq), maxPassRip = worst(h,pass,Math.abs);
   const l1 = h.reduce((a,v)=>a+Math.abs(v),0);
   const l2 = Math.sqrt(h.reduce((a,v)=>a+v*v,0));
   const bitGrowth = Math.ceil(Math.log2(Math.max(1, l1)));
-  const groupDelayMs = ((f.minPhase ? M*0.42 : M) / fs) * 1000;
+  // Delay of a tone at the frequency the gain is normalized at. Every tone of a linear-phase filter is delayed by M.
+  let dRe=0, dIm=0, hRe=0, hIm=0;
+  for(let n=0;n<N;n++){ const a=-2*Math.PI*fNorm*n, c=h[n]*Math.cos(a), d=h[n]*Math.sin(a); hRe+=c; hIm+=d; dRe+=n*c; dIm+=n*d; }
+  const groupDelaySamp = f.minPhase ? (dRe*hRe+dIm*hIm)/Math.max(1e-12,hRe*hRe+hIm*hIm) : M;
+  const groupDelayMs = groupDelaySamp / fs * 1000;
+  // 1: mirrored halves, -1: mirrored with the sign flipped, 0: neither, so hardware cannot fold it.
+  const sym = [1,-1].find(g => hInt.every((v,i)=>v===g*hInt[N-1-i])) || 0;
   // Kaiser design estimate
-  const df = Math.max(1e-4, Math.abs(f.fsb - f.fp) / fs);
+  const df = Math.max(1e-4, dspFirTransition(s) / fs);
   const kBeta = f.attenDb>50 ? 0.1102*(f.attenDb-8.7) : f.attenDb>=21 ? 0.5842*(f.attenDb-21)**0.4 + 0.07886*(f.attenDb-21) : 0;
   const kTaps = Math.max(5, Math.min(255, (Math.ceil((f.attenDb - 8) / (2.285 * 2*Math.PI * df)) + 1) | 1));
   const nonZeroTaps = h.filter(v=>Math.abs(v)>1e-9).length;
-  return {N,nonZeroTaps,h,hq,hInt,resp,respQ,minStopDb,minStopQDb,maxPassRip,l1,l2,bitGrowth,groupDelayMs,kBeta,kTaps};
+  return {N,nonZeroTaps,h,hq,hInt,resp,respQ,minStopDb,minStopQDb,maxPassRip,l1,l2,bitGrowth,groupDelayMs,groupDelaySamp,sym,kBeta,kTaps};
 }
+const dspChebyRippleDb = 0.5;
 function dspEvaluateIir(s){
   const ir = s.iir, fs = s.fs;
   const fc = Math.max(fs*0.001, Math.min(fs*0.48, ir.fc));
-  const w0 = 2*Math.PI*fc/fs, cw = Math.cos(w0), sw = Math.sin(w0);
-  const sections = [];
-  const mkBiquad = (type, Q, A=1) => {
-    const alpha = sw / (2*Math.max(0.1, Q));
-    let b0,b1,b2,a0,a1,a2;
-    if(type==='lpf'){ b0=(1-cw)/2; b1=1-cw; b2=(1-cw)/2; a0=1+alpha; a1=-2*cw; a2=1-alpha; }
-    else if(type==='hpf'){ b0=(1+cw)/2; b1=-(1+cw); b2=(1+cw)/2; a0=1+alpha; a1=-2*cw; a2=1-alpha; }
-    else if(type==='bpf'){ b0=alpha; b1=0; b2=-alpha; a0=1+alpha; a1=-2*cw; a2=1-alpha; }
-    else if(type==='notch'){ b0=1; b1=-2*cw; b2=1; a0=1+alpha; a1=-2*cw; a2=1-alpha; }
-    else { b0=1+alpha*A; b1=-2*cw; b2=1-alpha*A; a0=1+alpha/A; a1=-2*cw; a2=1-alpha/A; } // peak
-    return {b:[b0/a0,b1/a0,b2/a0], a:[1,a1/a0,a2/a0]};
-  };
-  const A = 10**(ir.gainDb/40);
-  if(ir.family==='eq' || ir.order===2){
-    const qUse = ir.family==='cheby1' ? 0.9565 : (ir.family==='butter' ? 0.7071 : ir.q);
-    sections.push(mkBiquad(ir.type, qUse, A));
+  const sections = [], single = ir.family==='eq' || ir.type==='peak';
+  if(single){
+    // One biquad from the Audio EQ Cookbook
+    const w0 = 2*Math.PI*fc/fs, cw = Math.cos(w0), A = 10**(ir.gainDb/40), alpha = Math.sin(w0) / (2*Math.max(0.1, ir.q)), lp = (1-cw)/2, hp = (1+cw)/2;
+    const [b,a] = {lpf:[[lp,2*lp,lp]], hpf:[[hp,-2*hp,hp]], bpf:[[alpha,0,-alpha]], notch:[[1,-2*cw,1]],
+      peak:[[1+alpha*A,-2*cw,1-alpha*A],[1+alpha/A,-2*cw,1-alpha/A]]}[ir.type];
+    const den = a || [1+alpha,-2*cw,1-alpha];
+    sections.push({b:b.map(v=>v/den[0]), a:den.map(v=>v/den[0])});
   }else{
-    // 4th order = 2 cascaded SOS
-    const qs = ir.family==='cheby1' ? [0.7845, 3.559] : [0.5412, 1.3066];
-    qs.forEach(q => sections.push(mkBiquad(ir.type==='peak'||ir.type==='notch'?'lpf':ir.type, q, A)));
+    // Analog prototype poles, moved to the wanted band with the cutoff pre-warped, then the bilinear transform. A band-pass or
+    // notch of order 2n comes from a prototype of order n, and Q sets its width.
+    const band = ir.type==='bpf' || ir.type==='notch', n = band ? ir.order/2 : ir.order, W = Math.tan(Math.PI*fc/fs), BW = W/Math.max(0.1, ir.q);
+    const eps = Math.sqrt(10**(dspChebyRippleDb/10)-1), mu = ir.family==='cheby1' ? Math.asinh(1/eps)/n : null, dens = [];
+    for(let k=0;k<Math.ceil(n/2);k++){
+      const th = Math.PI*(2*k+1)/(2*n), re = -Math.sin(th)*(mu===null?1:Math.sinh(mu)), im = n===1 ? 0 : Math.cos(th)*(mu===null?1:Math.cosh(mu)), m2 = re*re+im*im;
+      const up = ir.type==='hpf' || ir.type==='notch', pr = up ? re/m2 : re, pi = up ? -im/m2 : im; // 1/p turns low-pass into high-pass
+      if(!band) dens.push([1,-2*pr*W,(pr*pr+pi*pi)*W*W]);
+      else if(n===1) dens.push([1,-pr*BW,W*W]);
+      else{
+        // Both roots of s^2 - p BW s + W^2, each paired with its conjugate
+        const qr = pr*BW/2, qi = pi*BW/2, dr = qr*qr-qi*qi-W*W, di = 2*qr*qi, mag = Math.hypot(dr,di), rr = Math.sqrt((mag+dr)/2), ri = Math.sign(di||1)*Math.sqrt((mag-dr)/2);
+        for(const g of [1,-1]){ const x = qr+g*rr, y = qi+g*ri; dens.push([1,-2*x,x*x+y*y]); }
+      }
+    }
+    const num = {lpf:[0,0,1],hpf:[1,0,0],bpf:[0,1,0],notch:[1,0,W*W]}[ir.type], digital = ([s2,s1,s0]) => [s2+s1+s0,2*(s0-s2),s2-s1+s0];
+    const ref = ir.type==='hpf' ? Math.PI : ir.type==='bpf' ? 2*Math.PI*fc/fs : 0, gainAt = c => Math.hypot(c[0]+c[1]*Math.cos(ref)+c[2]*Math.cos(2*ref), c[1]*Math.sin(ref)+c[2]*Math.sin(2*ref));
+    dens.forEach((d,i)=>{
+      const a = digital(d), b = digital(num), g = gainAt(a)/gainAt(b) * (i===0 && mu!==null && n%2===0 ? 10**(-dspChebyRippleDb/20) : 1);
+      sections.push({b:b.map(v=>v*g/a[0]), a:a.map(v=>v/a[0])});
+    });
   }
   // Extract poles & zeros of each biquad
   const quadRoots = (c0,c1,c2) => {
@@ -16788,8 +16830,12 @@ function dspEvaluateIir(s){
     const r=Math.sqrt(-disc); return [{re:-b/2,im:r/2},{re:-b/2,im:-r/2}];
   };
   const poles=[], zeros=[], polesQ=[];
-  const qScale = 2**(s.bitsCoef - 2); // Q1.(B-2) for IIR coefficients in [-2, 2)
-  const qVal = v => Math.max(-2*qScale,Math.min(2*qScale-1,Math.round(v*qScale))) / qScale;
+  // Q(B-2) holds coefficients in [-2, 2). A large boost needs more range, so it gets fewer fraction bits.
+  let fracQ = s.bitsCoef - 2;
+  const largest = Math.max(...sections.flatMap(sec=>[...sec.b,...sec.a.slice(1)].map(Math.abs)));
+  while(fracQ>1 && Math.round(largest*2**fracQ) > 2**(s.bitsCoef-1)-1) fracQ--;
+  const qScale = 2**fracQ;
+  const qVal = v => Math.round(v * qScale) / qScale;
   sections.forEach(sec=>{
     poles.push(...quadRoots(sec.a[0],sec.a[1],sec.a[2]));
     zeros.push(...quadRoots(sec.b[0],sec.b[1],sec.b[2]));
@@ -16810,12 +16856,12 @@ function dspEvaluateIir(s){
     }
     resp.push({freq:fn*fs, db:20*Math.log10(Math.max(1e-7,mag))});
   }
-  return {sections,poles,polesQ,zeros,maxPoleR,maxPoleRQ,stable:maxPoleR<1,stableQ:maxPoleRQ<1,resp};
+  return {sections,single,fracQ,poles,polesQ,zeros,maxPoleR,maxPoleRQ,stable:maxPoleR<1,stableQ:maxPoleRQ<1,resp};
 }
 function dspEvaluateFixed(s,firEv){
   const fx = s.fixed, totBits = fx.intBits + fx.fracBits + (fx.signed?1:0);
   const lsb = 2**(-fx.fracBits);
-  const maxVal = fx.signed ? (2**(fx.intBits) - lsb) : (2**(fx.intBits+1) - lsb);
+  const maxVal = fx.signed ? (2**(fx.intBits) - lsb) : (2**fx.intBits - lsb);
   const minVal = fx.signed ? -(2**fx.intBits) : 0;
   const sqnrDb = 6.0206 * totBits + 1.76;
   const reqAccBits = s.bitsIn + s.bitsCoef + firEv.bitGrowth;
@@ -16825,7 +16871,7 @@ function dspEvaluateFixed(s,firEv){
   return {totBits,lsb,maxVal,minVal,sqnrDb,reqAccBits,accOk:reqAccBits<=s.bitsAcc,macsM,dspSlices,sramBytes};
 }
 function dspEvaluateFft(s){
-  const f = s.fft, fs = s.fs, win = dspWindows[f.win] || dspWindows.hann;
+  const f = s.fft, fs = s.fs, win = dspWinInfo(f.win, s.fir.beta);
   const df = fs / f.n;
   const frameMs = (f.n / fs) * 1000;
   const hopMs = frameMs * (1 - f.overlapPct/100);
@@ -16862,9 +16908,10 @@ function dspEvaluateMulti(s){
   return {fsOut,bitGrowth,cicBits,droopDb,aliasRejDb,zone,fAliasCarrier,inverted,aaOrder};
 }
 function dspErfc(x){
-  const a=Math.abs(x), t=1/(1+0.3275911*a);
-  const poly=t*(0.254829592+t*(-0.284496736+t*(1.421413741+t*(-1.453152027+t*1.061405429))));
-  const r=poly*Math.exp(-a*a);
+  const a=Math.abs(x);
+  let r;
+  if(a<2){ let term=a, sum=a; for(let n=1;n<60;n++){ term*=-a*a/n; sum+=term/(2*n+1); } r=1-2/Math.sqrt(Math.PI)*sum; }
+  else{ let c=a; for(let n=60;n>0;n--) c=a+n/2/c; r=Math.exp(-a*a)/Math.sqrt(Math.PI)/c; } // continued fraction: right to every digit however small
   return x>=0?r:2-r;
 }
 function dspEvaluateComms(s){
@@ -16888,8 +16935,10 @@ function dspCheckAll(s){
   const fft = dspEvaluateFft(s), mul = dspEvaluateMulti(s);
   const checks = [];
   const mk = (name,calc,target,status,task,hint)=>checks.push({name,calc,target,status,task,hint});
-  mk('FIR quantized stopband (Q'+(s.bitsCoef-1)+')',icFmt(fir.minStopQDb)+' dB','≥ '+s.fir.attenDb+' dB',
-    fir.minStopQDb<s.fir.attenDb-1?'fail':fir.minStopQDb<s.fir.attenDb+2?'warn':'pass','fir','Increase taps to ~'+fir.kTaps+' or widen coefficient bits');
+  mk('FIR quantized stopband (Q'+(s.bitsCoef-1)+')',dspDb(fir.minStopQDb),'≥ '+s.fir.attenDb+' dB',
+    fir.minStopQDb===null?'warn':fir.minStopQDb<s.fir.attenDb-1?'fail':fir.minStopQDb<s.fir.attenDb+2?'warn':'pass','fir',fir.minStopQDb===null?'This response has no stopband to measure':'Increase taps to ~'+fir.kTaps+' or widen coefficient bits');
+  mk('IIR max pole radius |p|',icFmt(iir.maxPoleR),'≤ 0.980',
+    iir.maxPoleR>=1?'fail':iir.maxPoleR>0.98?'warn':'pass','iir','Lower order or raise fc relative to fs');
   mk('Quantized IIR max pole radius |p|',icFmt(iir.maxPoleRQ),'≤ 0.980',
     iir.maxPoleRQ>=1?'fail':iir.maxPoleRQ>0.98?'warn':'pass','iir','Increase coefficient precision or lower filter order');
   mk('Accumulator bit growth',fix.reqAccBits+' bits','≤ '+s.bitsAcc+' bits',
@@ -16933,7 +16982,10 @@ function dspRunSandbox(s,customIn){
   const record = capture?.samples || customIn;
   const start = !capture && record?.length ? Math.min(record.length-1,Math.max(0,Math.floor(sb.start)||0)) : 0;
   const requested = Math.max(16,Math.min(65536,Math.floor(sb.nSamp)||512));
-  const N = record?.length ? Math.min(requested,record.length-start) : requested;
+  const tonalInput = !record && ['tone','dualtone'].includes(sb.stim);
+  // Start rate-changing stages at phase zero so output timestamps and counts match exported code.
+  const lead = tonalInput && ['fir','iir','both'].includes(sb.target) ? 2048 : 0;
+  const N = record?.length ? Math.min(requested,record.length-start) : requested+lead;
   const x = new Float64Array(N);
   let seed = 1337;
   const rand = () => { seed=(seed*1664525+1013904223)>>>0; return seed/4294967296; };
@@ -16953,18 +17005,30 @@ function dspRunSandbox(s,customIn){
   }
   const plan = dspStreamPlan(settings,sb.target);
   const yFloat = dspStreamRun(settings,plan,x,false).samples;
-  const run = sb.quant ? dspStreamRun(settings,plan,x,true) : {samples:yFloat,count:0,overflows:[]};
-  const yFixed = run.samples;
+  const run = sb.quant ? dspStreamRun(settings,plan,x,true,null,lead) : {samples:yFloat,count:0,overflows:[]};
+  const xMeasured = lead ? x.subarray(lead) : x;
+  const yFloatMeasured = lead ? yFloat.subarray(lead) : yFloat;
+  const yFixed = lead ? run.samples.subarray(lead) : run.samples;
   const scaleOut = 2**(s.bitsIn-1);
   let maxErrLsb = 0;
-  for(let i=0;i<yFixed.length;i++) maxErrLsb = Math.max(maxErrLsb,Math.abs(yFloat[i]-yFixed[i])*scaleOut);
+  for(let i=0;i<yFixed.length;i++) maxErrLsb = Math.max(maxErrLsb,Math.abs(yFloatMeasured[i]-yFixed[i])*scaleOut);
   const fftStart = Math.max(0,Math.min(yFixed.length,Math.floor(sb.fftStart)||0));
-  const spectrum = dspMeasureSpectrum(yFixed.subarray(fftStart),plan.fsOut,s.fft,s.fir.beta);
+  const fold = f=>{ const a = Math.abs(f)%plan.fsOut; return Math.min(a,plan.fsOut-a); };
+  const tones = tonalInput ? (sb.stim==='tone'?[sb.f1]:[sb.f1,sb.f2]).map(fold) : [];
+  const output = yFixed.subarray(fftStart);
+  const impulse = !record && sb.stim==='impulse' && !fftStart && plan.stages.every(st=>st.fsIn===st.fsOut);
+  const spectrum = dspMeasureSpectrum(output,plan.fsOut,s.fft,s.fir.beta,tones,impulse);
   const {spec,analysis} = spectrum;
+  const guard = analysis ? analysis.binHz*analysis.lobe : Infinity;
+  const resolved = tones.every(f=>f>guard && f<plan.fsOut/2-guard);
+  if(!record && (!tonalInput || !resolved || !spectrum.peakMag)){
+    Object.assign(spectrum,{snrMeas:null,sinadMeas:null,enobMeas:null,sfdrMeas:null,thdMeas:null});
+  }else if(tonalInput){
+    const sinad=dspToneSinad(output.subarray(0,analysis.count),plan.fsOut,[...new Set(tones)]);
+    if(Number.isFinite(sinad)){ spectrum.sinadMeas=sinad; spectrum.enobMeas=(sinad-1.76)/6.0206; }
+  }
   let imd3Meas = null;
   if(!record && sb.stim==='dualtone' && analysis && Number.isFinite(spectrum.sfdrMeas)){
-    const fold = f=>{ const a = Math.abs(f)%plan.fsOut; return Math.min(a,plan.fsOut-a); };
-    const tones = [sb.f1,sb.f2].map(fold);
     const products = [2*sb.f1-sb.f2,2*sb.f2-sb.f1].map(fold);
     const bins = products.map(f=>Math.round(f/analysis.binHz));
     if(products.every(f=>f>analysis.binHz*analysis.lobe && tones.every(t=>Math.abs(f-t)>analysis.binHz*analysis.lobe))){
@@ -16972,7 +17036,7 @@ function dspRunSandbox(s,customIn){
       imd3Meas = 20*Math.log10(Math.max(1e-9,spectrum.peakMag)/Math.max(1e-9,product));
     }
   }
-  return {...spectrum,x,yFloat,yFixed,fsIn:fs,fsOut:plan.fsOut,plan,settings,fftStart,start:capture?.start ?? start,
+  return {...spectrum,x:xMeasured,yFloat:yFloatMeasured,yFixed,fsIn:fs,fsOut:plan.fsOut,plan,settings,fftStart,start:capture?.start ?? start,
     clips:run.count,overflows:run.overflows,maxErrLsb,imd3Meas};
 }
 function dspEvaluateChain(s){
@@ -16997,7 +17061,7 @@ function dspEvaluateAdaptive(s){
   const rand = () => { seed=(seed*1664525+1013904223)>>>0; return seed/4294967296; };
   const gauss = () => Math.sqrt(-2*Math.log(Math.max(1e-9,rand())))*Math.cos(2*Math.PI*rand());
   const noiseStd = 10**(-ad.snrDb/20);
-  const muMax = ad.algo==='nlms' ? 2.0 : 2.0 / L;
+  const muMax = ad.algo==='nlms' ? 2.0 : 2 / (3*L); // LMS on unit-power noise: the error itself stays bounded, not only its mean
   for(let n=0;n<iters;n++){
     for(let k=L-1;k>0;k--) xbuf[k]=xbuf[k-1];
     xbuf[0] = gauss();
@@ -17035,17 +17099,27 @@ function dspEvaluateRadar(s){
   const wts = Array.from({length:M},(_,i)=>dspWinVal(r.ulaTaper==='uniform'?'rect':r.ulaTaper,i,M,5));
   const wSum = wts.reduce((a,v)=>a+v,0) || 1;
   const sin0 = Math.sin(r.ulaSteer*Math.PI/180);
-  const pattern = [];
-  let maxSidelobe = -100, bw3 = 0;
-  for(let deg=-90;deg<=90;deg+=1){
+  const gain = deg => {
     const psi = 2*Math.PI * r.ulaD * (Math.sin(deg*Math.PI/180) - sin0);
     let re=0, im=0;
     for(let m=0;m<M;m++){ re+=wts[m]*Math.cos(m*psi); im+=wts[m]*Math.sin(m*psi); }
-    const db = 20*Math.log10(Math.max(1e-4, Math.hypot(re,im)/wSum));
-    pattern.push({deg,db});
-    if(db >= -3) bw3++;
-    if(Math.abs(deg - r.ulaSteer) > Math.max(8, 120/M) && db > maxSidelobe) maxSidelobe = db;
-  }
+    return 20*Math.log10(Math.max(1e-4, Math.hypot(re,im)/wSum));
+  };
+  const pattern = Array.from({length:181},(_,i)=>({deg:i-90,db:gain(i-90)}));
+  // Walk from the steered angle to the -3 dB point and the first null on each side; everything beyond the nulls is sidelobe.
+  const step = 0.05, edges = [-1,1].map(dir=>{
+    let deg = r.ulaSteer, db = 0, at3 = null;
+    while(Math.abs(deg+dir*step)<=90){
+      const next = gain(deg+dir*step);
+      if(at3===null && next<=-3.0103) at3 = deg+dir*step*(-3.0103-db)/Math.min(-1e-9,next-db);
+      if(at3!==null && next>db) break;
+      deg += dir*step; db = next;
+    }
+    return {at3:at3??dir*90, nul:deg};
+  });
+  const bw3 = edges[1].at3 - edges[0].at3;
+  let maxSidelobe = -100;
+  for(let deg=-90;deg<=90;deg+=step) if(deg<edges[0].nul || deg>edges[1].nul) maxSidelobe = Math.max(maxSidelobe, gain(deg));
   const dCrit = 1 / (1 + Math.abs(sin0));
   const gratingRisk = r.ulaD > dCrit;
   // 2D Range-Doppler Corner-Turn & CA-CFAR
@@ -17055,19 +17129,21 @@ function dspEvaluateRadar(s){
   const nRef = Math.max(4, Math.round(r.cfarNref||16)), pfa = 10**(-Math.max(2, r.cfarPfaExp||6));
   const cfarAlpha = nRef * (pfa**(-1/nRef) - 1);
   const cfarAlphaDb = 10*Math.log10(Math.max(1, cfarAlpha));
-  const cfarLossDb = 10*Math.log10(1 + 2.5/nRef); // approximate CA-CFAR loss at Pd=0.9
+  // Extra SNR the averaged threshold costs a fluctuating (Swerling 1) target at Pd = 0.9, against a known noise level
+  const pd = 0.9, snrCfar = cfarAlpha / (nRef*(pd**(-1/nRef)-1)) - 1, snrKnown = Math.log(pfa)/Math.log(pd) - 1;
+  const cfarLossDb = 10*Math.log10(snrCfar/snrKnown);
   return {bt,compGainDb,rangeResM,maxUnambRangeKm,doppResMs,maxUnambVelMs,pattern,bw3,maxSll:maxSidelobe,maxSidelobe,dCrit,gratingRisk,rdBufMb,rdBwMbs,cfarAlpha,cfarAlphaDb,cfarLossDb};
 }
 function dspEvaluateHw(s){
   const fir = dspEvaluateFir(s), fft = dspEvaluateFft(s), hw = s.hw;
   const fclkHz = s.clkMhz * 1e6;
   const foldK = Math.max(1, Math.floor(fclkHz / Math.max(1, s.fs)));
-  const symTaps = Math.ceil(fir.nonZeroTaps / 2);
+  const symTaps = fir.sym ? Math.ceil(fir.nonZeroTaps / 2) : fir.nonZeroTaps;
   const archs = [
     {name:'Direct-Form FIR (parallel)',dsp:fir.nonZeroTaps,bram:0,latCyc:Math.ceil(Math.log2(fir.N))+2,notes:'1 sample/clk, no pre-adder folding'},
     {name:'Transposed FIR (pipelined)',dsp:fir.nonZeroTaps,bram:0,latCyc:fir.N+1,notes:'High fmax, critical path = 1 MAC'},
-    {name:'Symmetric-Folded FIR',dsp:symTaps,bram:0,latCyc:symTaps+3,notes:'Uses DSP48 pre-adder (2× DSP savings)'},
-    {name:'Time-Multiplexed (K='+foldK+'×)',dsp:Math.ceil(symTaps/foldK),bram:Math.ceil(fir.N*4/18432),latCyc:foldK+4,notes:'Shares DSP48 across K='+foldK+' cycles'},
+    {name:'Symmetric-Folded FIR',dsp:symTaps,bram:0,latCyc:symTaps+3,notes:fir.sym?'Uses DSP48 pre-adder (2× DSP savings)':'These taps are not mirrored, so nothing can be folded'},
+    {name:'Time-Multiplexed (K='+foldK+'×)',dsp:Math.ceil(symTaps/foldK),bram:Math.ceil(fir.N*32/18432),latCyc:foldK+4,notes:'Shares DSP48 across K='+foldK+' cycles'},
     {name:'Radix-2 SDF Pipelined FFT (N='+s.fft.n+')',dsp:Math.round(Math.log2(s.fft.n))*4,bram:Math.ceil(s.fft.n*8/2048),latCyc:s.fft.n,notes:'Continuous 1 sample/clk streaming'},
     {name:'Radix-4 Burst FFT (N='+s.fft.n+')',dsp:12,bram:Math.ceil(s.fft.n*8/2048),latCyc:Math.round(s.fft.n*Math.log2(s.fft.n)/4),notes:'Lowest DSP area, burst I/O'}
   ];
@@ -17111,15 +17187,16 @@ function dspEvaluateOfdm(s){
   const cpOk = tcpUs >= o.tauMaxUs;
   const eps = o.cfoHz / Math.max(1, o.scsKhz * 1000);
   const iciSnrDb = eps > 1e-6 ? 10*Math.log10(3 / ((Math.PI * eps)**2)) : 99;
-  const paprDb = 10*Math.log10(Math.log(Math.max(2, o.nAct))) + 3.2; // approx 99.9% CCDF PAPR
-  // Live 1024-sample 1st/2nd-order 1-bit Sigma-Delta modulator
-  const Nsd = 1024, amp = 10**(o.sdAmpDb/20), finBin = Math.max(3, Math.floor(Nsd / (4 * Math.max(4, o.sdOsr))));
+  // Exceeded by one symbol in 1000: the largest of nAct independent exponential powers
+  const paprDb = 10*Math.log10(-Math.log(1 - 0.999**(1/Math.max(2, o.nAct))));
+  // 1st/2nd-order 1-bit Sigma-Delta modulator, long enough to hold its in-band noise
+  const Nsd = 16384, amp = 10**(o.sdAmpDb/20), finBin = Math.max(5, Math.floor(Nsd / (4 * Math.max(4, o.sdOsr)))) | 1;
   const y = new Float64Array(Nsd);
   let i1 = 0, i2 = 0, fb = 0;
   for(let n=0;n<Nsd;n++){
     const u = amp * Math.sin(2*Math.PI*finBin*n/Nsd);
     if(o.sdOrder===1){ i1 += u - fb; fb = i1 >= 0 ? 1 : -1; }
-    else { i1 += u - fb; i2 += i1 - 2*fb; fb = i2 >= 0 ? 1 : -1; }
+    else { i1 += u - fb; i2 += i1 - fb; fb = i2 >= 0 ? 1 : -1; }
     y[n] = fb;
   }
   const re = new Float64Array(Nsd), im = new Float64Array(Nsd);
@@ -17130,8 +17207,10 @@ function dspEvaluateOfdm(s){
   const sdSpec = [];
   for(let k=0;k<=Nsd/2;k++){
     const mag = Math.hypot(re[k],im[k]) / (Nsd/4);
-    sdSpec.push({freq:k*(s.fs/Nsd), db:20*Math.log10(Math.max(1e-7, mag))});
-    if(k>=2 && k<=inBandMax){
+    const bin = k>>4; // drawn as the strongest of every 16 bins
+    if(!(k&15)) sdSpec.push({freq:k*(s.fs/Nsd), db:-140});
+    sdSpec[bin].db = Math.max(sdSpec[bin].db, 20*Math.log10(Math.max(1e-7, mag)));
+    if(k>=3 && k<=inBandMax){
       if(Math.abs(k-finBin)<=2) sigP += mag*mag;
       else noiseP += mag*mag;
     }
@@ -17172,7 +17251,7 @@ function dspEvaluateKalman(s){
 }
 function dspEvaluateConstell(s){
   const cm = dspEvaluateComms(s), d = s.dfe, co = s.constell;
-  const levels = cm.M===2 ? [-1,1] : cm.M===4 ? [-1,1] : cm.M===16 ? [-3,-1,1,3] : [-7,-5,-3,-1,1,3,5,7];
+  const levels = cm.M===2 ? [-1,1] : cm.M===4 ? [-1,1] : cm.M===16 ? [-3,-1,1,3] : Array.from({length:Math.sqrt(cm.M)},(_,i)=>2*i+1-Math.sqrt(cm.M));
   const norm = Math.sqrt(levels.reduce((a,v)=>a+v*v,0)/levels.length * (cm.M===2?1:2));
   const refPts = [];
   if(cm.M===2) levels.forEach(x=>refPts.push([x/norm,0]));
@@ -17181,19 +17260,20 @@ function dspEvaluateConstell(s){
   const rand = () => { seed=(seed*1664525+1013904223)>>>0; return seed/4294967296; };
   const gauss = () => Math.sqrt(-2*Math.log(Math.max(1e-9,rand())))*Math.cos(2*Math.PI*rand());
   const noiseStd = 1 / Math.sqrt(2 * 10**(cm.snrDb/10));
-  const gImb = 10**(d.iqGainDb/20), phiImb = d.iqPhaseDeg*Math.PI/180, pnRad = (co.pnDeg||1.5)*Math.PI/180;
+  const gImb = 10**(d.iqGainDb/20), phiImb = d.iqPhaseDeg*Math.PI/180, pnRad = (co.pnDeg??1.5)*Math.PI/180;
   const rxPts = [];
-  let errP = 0, sigP = 0;
-  for(let i=0;i<160;i++){
+  let sigP = 0, rxP = 0, cr = 0, ci = 0;
+  for(let i=0;i<4000;i++){ // the first 160 are drawn
     const [ix,iy] = refPts[Math.floor(rand()*refPts.length)];
     const pn = pnRad * gauss(), cp = Math.cos(pn), sp = Math.sin(pn);
     let rx = (ix*cp - iy*sp) * gImb;
     let ry = (ix*sp + iy*cp) * Math.cos(phiImb) + rx * Math.sin(phiImb);
     rx += noiseStd*gauss(); ry += noiseStd*gauss();
-    rxPts.push([rx,ry]);
-    errP += (rx-ix)**2 + (ry-iy)**2; sigP += ix*ix + iy*iy;
+    if(i<160) rxPts.push([rx,ry]);
+    sigP += ix*ix + iy*iy; rxP += rx*rx + ry*ry; cr += rx*ix + ry*iy; ci += ry*ix - rx*iy;
   }
-  const evmMeasPct = 100 * Math.sqrt(errP / Math.max(1e-9, sigP));
+  // As an analyzer does, against the points after the best common gain and rotation
+  const fit = (cr*cr+ci*ci)/sigP, evmMeasPct = 100 * Math.sqrt(Math.max(0, rxP-fit) / Math.max(1e-9, fit));
   // RRC Baseband Eye Diagram (14 traces across 2 symbols, 32 pts/trace)
   const alpha = Math.max(0.05, Math.min(1, s.comms.alpha)), traces = [];
   const rc = t => {
@@ -17209,7 +17289,7 @@ function dspEvaluateConstell(s){
       const t = (k/16) - 1; // [-1, +1] symbol span
       let v = 0;
       for(let m=-3;m<=3;m++) v += syms[m+3] * rc(t - m + (co.timingErr||0));
-      v += noiseStd*0.5*gauss();
+      v += noiseStd*norm*gauss(); // against a spacing of 2 between neighbouring levels
       pts.push({t,v});
       if(k===16) minOpen = Math.min(minOpen, Math.abs(v));
     }
@@ -17224,7 +17304,7 @@ function dspEvaluatePareto(s){
     const copy = {...s, bitsCoef:b};
     const ev = dspEvaluateFir(copy), csd = dspEvaluateCsd(copy);
     pts.push({bits:b, stopDb:ev.minStopQDb, adders:csd.adders});
-    if(minPassBits===null && ev.minStopQDb >= s.fir.attenDb) minPassBits = b;
+    if(minPassBits===null && ev.minStopQDb!==null && ev.minStopQDb >= s.fir.attenDb) minPassBits = b;
   }
   return {pts,minPassBits};
 }
@@ -17261,8 +17341,22 @@ function dspEvaluateSyncMimo(s){
   }
   const condNum = Math.sqrt(Math.max(1e-6, eigs[0]) / Math.max(1e-6, eigs[N-1]));
   const snrM = 10**(sy.mimoSnrDb/10);
-  const capMimo = eigs.reduce((acc,ev)=>acc + Math.log2(1 + (snrM/N)*ev), 0);
-  const capSiso = Math.log2(1 + snrM);
+  // Ergodic capacity: the mean over Rayleigh channels, correlated at the receiver, of log2 det(I + snr/N R^1/2 H H* R^1/2)
+  const ergodic = (dim,power) => {
+    let seed = 7, total = 0;
+    const rand = () => { seed=(seed*1664525+1013904223)>>>0; return seed/4294967296; };
+    const cplx = () => { const m=Math.sqrt(-Math.log(Math.max(1e-9,rand()))), a=2*Math.PI*rand(); return [m*Math.cos(a),m*Math.sin(a)]; };
+    for(let t=0;t<1500;t++){
+      const H = power.map(p=>Array.from({length:dim},()=>cplx().map(v=>v*Math.sqrt(p))));
+      const A = H.map((row,i)=>H.map((other,j)=>row.reduce(([x,y],[a,b],k)=>{ const [c,d]=other[k]; return [x+(a*c+b*d)*snrM/dim, y+(b*c-a*d)*snrM/dim]; },[i===j?1:0,0])));
+      for(let c=0;c<dim;c++){ // Hermitian and positive, so elimination needs no pivoting
+        const [pv] = A[c][c]; total += Math.log2(pv);
+        for(let r=c+1;r<dim;r++){ const [fr,fi]=A[r][c]; for(let k=c;k<dim;k++){ const [x,y]=A[c][k]; A[r][k]=[A[r][k][0]-(fr*x-fi*y)/pv, A[r][k][1]-(fr*y+fi*x)/pv]; } }
+      }
+    }
+    return total/1500;
+  };
+  const capMimo = ergodic(N,eigs), capSiso = ergodic(1,[1]);
   const zfNoiseEnhDb = 10*Math.log10(eigs.reduce((a,ev)=>a + 1/Math.max(1e-4,ev), 0) / N);
   const mmseNoiseEnhDb = 10*Math.log10(eigs.reduce((a,ev)=>a + 1/(Math.max(1e-4,ev) + N/snrM), 0) / N);
   return {kp,ki,lockSyms,jitterDeg,N,eigs,condNum,capMimo,capSiso,zfNoiseEnhDb,mmseNoiseEnhDb};
@@ -17308,7 +17402,7 @@ function dspToCsd(val){
   return terms;
 }
 function dspEvaluateCsd(s){
-  const fir = dspEvaluateFir(s), half = Math.ceil(fir.N/2);
+  const fir = dspEvaluateFir(s), half = fir.sym ? Math.ceil(fir.N/2) : fir.N;
   let binOnes = 0, csdDigits = 0, adders = 0;
   const tapTerms = [];
   for(let i=0;i<half;i++){
@@ -17332,8 +17426,11 @@ function dspEvaluateDfe(s){
   const vin = 10**(-d.paIboDb/20), p = Math.max(1, d.paP);
   const vout = vin / (1 + vin**(2*p))**(1/(2*p));
   const compDb = -20*Math.log10(Math.max(1e-6, vout / vin));
-  const paEvmPct = Math.min(40, 100 * Math.abs(1 - vout/vin) * 1.4);
-  const dpdOrder = compDb > 1.5 ? 7 : compDb > 0.5 ? 5 : 3;
+  // Distortion of a signal with a Rayleigh envelope, such as OFDM, at that backoff after the best linear gain
+  let e2=0, ef=0, ff=0;
+  for(let i=0;i<400;i++){ const u=(i+0.5)/100, pdf=2*u*Math.exp(-u*u), v=vin*u, f=v/(1+v**(2*p))**(1/(2*p)); e2+=pdf*v*v; ef+=pdf*v*f; ff+=pdf*f*f; }
+  const paEvmPct = 100 * Math.sqrt(Math.max(0, ff*e2/(ef*ef) - 1));
+  const dpdOrder = paEvmPct > 12 ? 7 : paEvmPct > 4 ? 5 : 3;
   // FEC & Shannon capacity
   const fecs = {
     uncoded:{name:'Uncoded',rate:1.0,gainDb:0,latSym:0},
@@ -17362,16 +17459,16 @@ function dspEvaluateAdwt(s){
   const clean = new Float64Array(N), noisy = new Float64Array(N);
   const nStd = 0.5 / (10**(aw.dwtSnrDb/20));
   for(let i=0;i<N;i++){ clean[i] = i>30&&i<95 ? Math.sin(2*Math.PI*3*i/N)*0.7 : 0; noisy[i] = clean[i] + nStd*gauss(); }
-  // 2-level Haar forward
+  // Haar forward
   let approx = Float64Array.from(noisy), dets = [];
-  for(let l=0;l<2;l++){
+  for(let l=0;l<J;l++){
     const m = approx.length/2, a = new Float64Array(m), d = new Float64Array(m);
     for(let i=0;i<m;i++){ a[i]=(approx[2*i]+approx[2*i+1])/Math.SQRT2; d[i]=(approx[2*i]-approx[2*i+1])/Math.SQRT2; }
     dets.push(d); approx = a;
   }
   const thr = nStd * Math.sqrt(2*Math.log(N));
   dets = dets.map(d=>d.map(v=>Math.abs(v)<=thr ? 0 : Math.sign(v)*(Math.abs(v)-thr)));
-  for(let l=1;l>=0;l--){
+  for(let l=J-1;l>=0;l--){
     const d = dets[l], out = new Float64Array(d.length*2);
     for(let i=0;i<d.length;i++){ out[2*i]=(approx[i]+d[i])/Math.SQRT2; out[2*i+1]=(approx[i]-d[i])/Math.SQRT2; }
     approx = out;
@@ -17408,7 +17505,10 @@ function dspEvaluateAdwt(s){
   const idx = corr.findIndex(c=>c.lag===bestLag);
   const sub = (idx>0 && idx<corr.length-1) ? 0.5*(corr[idx-1].val - corr[idx+1].val)/Math.max(1e-9, corr[idx-1].val - 2*corr[idx].val + corr[idx+1].val) : 0;
   const estDelay = bestLag + Math.max(-0.5, Math.min(0.5, sub));
-  const crlbSamp = 1 / (2*Math.PI * 0.15 * Math.sqrt(2 * 30 * (10**(aw.tdoaSnrDb/10))));
+  // Bound for this pulse with the same noise in both channels: the noise power of both over the energy of the pulse's slope
+  let slope2 = 0;
+  for(let i=0;i<M;i++){ const u=i-40, e=Math.exp(-((u/6)**2)); slope2 += (e*(-2*u/36*Math.cos(0.6*u) - 0.6*Math.sin(0.6*u)))**2; }
+  const crlbSamp = tStd * Math.sqrt(2/slope2);
   // Mel filterbank edge frequencies (Hz -> Mel -> Hz)
   const nMel = Math.max(4, Math.min(64, Math.round(aw.melBands||26)));
   const toMel = f => 2595*Math.log10(1 + f/700), toHz = m => 700*(10**(m/2595) - 1);
@@ -17440,13 +17540,17 @@ module ddc_iq_mixer #(
 );
   localparam int W_PROD = W_IN + W_LO;
   logic signed [W_PROD-1:0] i_prod, q_prod;
+  logic prod_valid;
   always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin i_prod<='0; q_prod<='0; i_out<='0; q_out<='0; valid_out<=1'b0; end
+    if (!rst_n) begin i_prod<='0; q_prod<='0; i_out<='0; q_out<='0; prod_valid<=1'b0; valid_out<=1'b0; end
     else begin
-      valid_out <= valid_in;
+      prod_valid <= valid_in;
+      valid_out  <= prod_valid;
       if (valid_in) begin
         i_prod <= x_in * lo_cos;
         q_prod <= -(x_in * lo_sin);
+      end
+      if (prod_valid) begin
         i_out  <= i_prod[W_PROD-2 -: W_OUT];
         q_out  <= q_prod[W_PROD-2 -: W_OUT];
       end
@@ -17518,16 +17622,96 @@ impl FirFilter {
     }
 }\n`;
   }
-  if(lang==='sv_cic') return dspStreamRtl(s,'cic');
+  if(lang==='sv_cic'){
+    const R=s.multi.r, M=s.multi.mDelay, N=s.multi.nStages;
+    const wGrowth=Math.ceil(N*Math.log2(Math.max(2,R*M))), wAcc=s.bitsIn+wGrowth;
+    return `// Synthesizable CIC Decimator RTL — ${s.meta.name}
+// R=${R}, M=${M}, N=${N} stages · Hogenauer bit growth = +${wGrowth}b (W_ACC=${wAcc})
+module cic_decimator #(
+  parameter int R=${R}, M=${M}, N=${N}, W_IN=${s.bitsIn}, W_ACC=${wAcc}, W_OUT=${s.bitsIn}
+)(
+  input  logic clk, rst_n, valid_in,
+  input  logic signed [W_IN-1:0]  x_in,
+  output logic valid_out,
+  output logic signed [W_OUT-1:0] y_out
+);
+  logic signed [W_ACC-1:0] integ [0:N-1];
+  logic signed [W_ACC-1:0] comb  [0:N-1];
+  logic signed [W_ACC-1:0] comb_d [0:N-1][0:M-1];
+  logic [$clog2(R+1)-1:0]  dec_cnt;
+  logic dec_en;
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      dec_cnt <= '0; valid_out <= 1'b0; y_out <= '0;
+      for (int i=0; i<N; i++) begin integ[i]<='0; comb[i]<='0; for (int m=0; m<M; m++) comb_d[i][m]<='0; end
+    end else if (valid_in) begin
+      integ[0] <= integ[0] + W_ACC'(x_in);
+      for (int i=1; i<N; i++) integ[i] <= integ[i] + integ[i-1];
+      dec_en = (dec_cnt == R-1);
+      dec_cnt <= dec_en ? '0 : dec_cnt + 1'b1;
+      valid_out <= dec_en;
+      if (dec_en) begin
+        comb[0] <= integ[N-1] - comb_d[0][M-1];
+        comb_d[0][0] <= integ[N-1];
+        for (int i=1; i<N; i++) begin
+          comb[i] <= comb[i-1] - comb_d[i][M-1];
+          comb_d[i][0] <= comb[i-1];
+        end
+        for (int i=0; i<N; i++) for (int m=1; m<M; m++) comb_d[i][m] <= comb_d[i][m-1];
+        y_out <= comb[N-1][W_ACC-1 -: W_OUT];
+      end
+    end else valid_out <= 1'b0;
+  end
+endmodule\n`;
+  }
   if(lang==='sv_chain') return dspStreamRtl(s,'chain');
   if(lang==='sv_chain_tb') return dspRtlTestbench(s,'chain');
   if(lang==='c_iir'){
-    const q=s.bitsCoef-2, sc=1<<q;
+    const q=iir.fracQ, sc=2**q;
     const f32=iir.sections.map((sec,i)=>`  /* S${i+1} */ ${sec.b[0].toFixed(7)}f, ${sec.b[1].toFixed(7)}f, ${sec.b[2].toFixed(7)}f, ${(-sec.a[1]).toFixed(7)}f, ${(-sec.a[2]).toFixed(7)}f`).join(',\n');
     const qint=iir.sections.map((sec,i)=>`  /* S${i+1} Q${q} */ ${Math.round(sec.b[0]*sc)}, ${Math.round(sec.b[1]*sc)}, ${Math.round(sec.b[2]*sc)}, ${Math.round(-sec.a[1]*sc)}, ${Math.round(-sec.a[2]*sc)}`).join(',\n');
     return `/* CMSIS-DSP IIR Biquad Cascade (DF-II Transposed) — ${s.meta.name} */\n/* Note: CMSIS-DSP negates feedback a1, a2: y[n] = b0*x[n] + b1*x[n-1] + b2*x[n-2] + a1*y[n-1] + a2*y[n-2] */\n#define IIR_NUM_STAGES ${iir.sections.length}\nstatic const float iir_sos_f32[5 * IIR_NUM_STAGES] = {\n${f32}\n};\nstatic const int32_t iir_sos_q${q}[5 * IIR_NUM_STAGES] = {\n${qint}\n};\n`;
   }
-  if(lang==='sv_iir') return dspStreamRtl(s,'iir');
+  if(lang==='sv_iir'){
+    const q=iir.fracQ, sc=2**q, qi=v=>Math.round(v*sc), secs=iir.sections, each=f=>secs.map(f).join('\n'), last=secs.length-1;
+    const wAcc=Math.max(s.bitsAcc, s.bitsIn+s.bitsCoef+7);
+    return `// Synthesizable Transposed Direct-Form II IIR Biquad RTL - ${s.meta.name}
+// Fs = ${s.fs} Hz, ${secs.length} SOS section(s) in cascade, Q${q} coefficients, ${wAcc}-bit accumulators
+// One sample per valid_in. Sections pass 4 guard bits on; the output is rounded and saturates.
+module iir_biquad_df2t #(
+  parameter int W_IN=${s.bitsIn}, W_COEF=${s.bitsCoef}, W_ACC=${wAcc}, FRAC=${q}
+)(
+  input  logic clk, rst_n, valid_in,
+  input  logic signed [W_IN-1:0]  x_in,
+  output logic valid_out,
+  output logic signed [W_IN-1:0]  y_out
+);
+  localparam int W_S = W_IN + 4;
+  localparam logic signed [W_S-1:0] Y_MAX = (1 <<< (W_IN-1)) - 1, Y_MIN = -(1 <<< (W_IN-1));
+${each((sec,i)=>`  // Section ${i+1} (Q${q}): b=[${sec.b.map(v=>v.toFixed(5)).join(', ')}], a=[1, ${sec.a[1].toFixed(5)}, ${sec.a[2].toFixed(5)}]
+  localparam logic signed [W_COEF-1:0] S${i}_B0=${qi(sec.b[0])}, S${i}_B1=${qi(sec.b[1])}, S${i}_B2=${qi(sec.b[2])}, S${i}_A1=${qi(sec.a[1])}, S${i}_A2=${qi(sec.a[2])};
+  logic signed [W_ACC-1:0] acc_${i}, z1_${i}, z2_${i};
+  logic signed [W_S-1:0] x_${i}, y_${i};
+  assign x_${i} = ${i?'y_'+(i-1):'x_in'};
+  assign acc_${i} = x_${i} * S${i}_B0 + z1_${i} + (1 <<< (FRAC-1));
+  assign y_${i} = acc_${i} >>> FRAC;`)}
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+${each((_,i)=>`      z1_${i} <= '0; z2_${i} <= '0;`)}
+      y_out <= '0; valid_out <= 1'b0;
+    end else begin
+      valid_out <= valid_in;
+      if (valid_in) begin
+${each((_,i)=>`        z1_${i} <= x_${i} * S${i}_B1 - y_${i} * S${i}_A1 + z2_${i};
+        z2_${i} <= x_${i} * S${i}_B2 - y_${i} * S${i}_A2;`)}
+        if (y_${last} > Y_MAX) y_out <= Y_MAX[W_IN-1:0];
+        else if (y_${last} < Y_MIN) y_out <= Y_MIN[W_IN-1:0];
+        else y_out <= y_${last}[W_IN-1:0];
+      end
+    end
+  end
+endmodule\n`;
+  }
   if(lang==='matlab'){
     const sos=iir.sections.map(sec=>`  ${sec.b[0].toFixed(7)}, ${sec.b[1].toFixed(7)}, ${sec.b[2].toFixed(7)}, 1.0, ${sec.a[1].toFixed(7)}, ${sec.a[2].toFixed(7)}`).join(';\n');
     return `% MATLAB / Octave Verification Script — ${s.meta.name}
@@ -17555,21 +17739,36 @@ subplot(2,1,2); grpdelay(b_fir, 1, 512, fs); grid on;\n`;
     return '// Verilog $readmemh HEX ROM ('+fir.N+' x '+s.bitsCoef+'-bit two\'s complement)\n'+
       fir.hInt.map(v=>toHex(v,s.bitsCoef)).join('\n')+'\n';
   }
-  if(lang==='sv_csd'){
-    const csd = dspEvaluateCsd(s);
-    const exprs = csd.tapTerms.map(t=>{
-      if(!t.csd.length) return '  // Tap '+t.idx+': 0 (omitted)';
-      const sum = t.csd.map(d=>(d.s<0?'-':'+')+'(p'+t.idx+' <<< '+d.bit+')').join(' ');
-      return '  assign m'+t.idx+' = '+sum+'; // coef='+t.val+' ('+t.csd.length+' CSD digits)';
-    }).join('\n');
-    return '// Multiplierless CSD Shift-Add FIR ('+s.meta.name+')\n'+
-      '// Total CSD digits: '+csd.csdDigits+' vs '+csd.binOnes+' binary 1s ('+csd.savingsPct.toFixed(1)+'% reduction, 0 DSP48s)\n'+
-      'module fir_csd #(parameter int IN_W='+s.bitsIn+', ACC_W='+s.bitsAcc+') (\n'+
-      '  input logic signed [IN_W-1:0] p [0:'+(csd.half-1)+'],\n  output logic signed [ACC_W-1:0] y_out\n);\n'+
-      exprs+'\nendmodule\n';
+  if(lang==='sv_csd' || lang==='sv_rtl'){
+    // Mirrored taps share one multiplier behind a pre-adder; taps that are not mirrored each get their own.
+    const B = s.bitsCoef, N = fir.N, shiftAdd = lang==='sv_csd', csd = shiftAdd ? dspEvaluateCsd(s) : null, count = fir.sym ? Math.ceil(N/2) : N;
+    const name = shiftAdd ? 'fir_csd' : fir.sym ? 'fir_axis_sym' : 'fir_axis', sign = fir.sym<0 ? '-' : '+';
+    const taps = i => !fir.sym || i===N-1-i ? 'dline['+i+']' : '(dline['+i+'] '+sign+' dline['+(N-1-i)+'])';
+    return '// Synthesizable AXI-Stream '+(shiftAdd?'Multiplierless CSD Shift-Add ':fir.sym?'Symmetric-Folded ':'Direct-Form ')+'FIR ('+s.meta.name+')\n'+
+      (fir.sym<0?'// Antisymmetric taps: the pre-adder subtracts.\n':fir.sym?'':'// These taps are not mirrored, so nothing is folded.\n')+
+      (csd?'// Total CSD digits: '+csd.csdDigits+' vs '+csd.binOnes+' binary 1s ('+csd.savingsPct.toFixed(1)+'% reduction, 0 DSP48s)\n':'')+
+      'module '+name+' #(\n  parameter int N_TAPS = '+N+',\n  parameter int IN_W = '+s.bitsIn+',\n  parameter int COEF_W = '+B+',\n  parameter int ACC_W = '+s.bitsAcc+'\n)(\n'+
+      '  input  logic clk, input logic rst_n,\n  input  logic s_axis_tvalid, input logic signed [IN_W-1:0] s_axis_tdata,\n'+
+      '  output logic m_axis_tvalid, output logic signed [IN_W-1:0] m_axis_tdata\n);\n'+
+      (csd?'':'  localparam int N_COEF = '+count+';\n  // Last coefficient first, so that coefficient i is at bit i*COEF_W\n'+
+        '  localparam logic [N_COEF*COEF_W-1:0] H = {'+fir.hInt.slice(0,count).reverse().map(v=>(v<0?'-':'')+B+"'sd"+Math.abs(v)).join(', ')+'};\n')+
+      '  logic signed [IN_W-1:0] dline [0:N_TAPS-1];\n  logic signed [ACC_W-1:0] acc, rounded;\n'+
+      '  always_ff @(posedge clk or negedge rst_n) begin\n    if (!rst_n) begin\n'+
+      '      m_axis_tvalid <= 1\'b0; m_axis_tdata <= \'0;\n      for (int i=0;i<N_TAPS;i++) dline[i] <= \'0;\n'+
+      '    end else begin\n      m_axis_tvalid <= s_axis_tvalid;\n      if (s_axis_tvalid) begin\n'+
+      '        dline[0] <= s_axis_tdata;\n        for (int i=1;i<N_TAPS;i++) dline[i] <= dline[i-1];\n'+
+      '        acc = \'0;\n'+
+      (csd ? csd.tapTerms.filter(t=>t.csd.length).map(t=>'        acc = acc'+t.csd.map(d=>(d.s<0?' - ':' + ')+'('+taps(t.idx)+' <<< '+d.bit+')').join('')+'; // tap '+t.idx+' = '+t.val+'\n').join('')
+        : '        for (int i=0;i<N_COEF;i++) begin\n'+(fir.sym?
+          '          if (i == N_TAPS-1-i) acc = acc + dline[i] * $signed(H[i*COEF_W +: COEF_W]);\n'+
+          '          else acc = acc + (dline[i] '+sign+' dline[N_TAPS-1-i]) * $signed(H[i*COEF_W +: COEF_W]); // pre-adder\n'
+          :'          acc = acc + dline[i] * $signed(H[i*COEF_W +: COEF_W]);\n')+'        end\n')+
+      '        rounded = (acc + (1 <<< (COEF_W-2))) >>> (COEF_W-1);\n'+
+      '        if (rounded > (1 <<< (IN_W-1))-1) m_axis_tdata <= (1 <<< (IN_W-1))-1;\n'+
+      '        else if (rounded < -(1 <<< (IN_W-1))) m_axis_tdata <= -(1 <<< (IN_W-1));\n'+
+      '        else m_axis_tdata <= rounded[IN_W-1:0];\n      end\n    end\n  end\nendmodule\n';
   }
-  if(lang==='sv_rtl') return dspStreamRtl(s,'fir');
-  if(lang==='sv_tb') return dspRtlTestbench(s,'fir');
+  if(lang==='sv_tb') return dspStandaloneFirTb(s,fir);
   if(lang==='c_fir') return dspFirC(s,fir);
   if(lang==='c_test') return dspFirCTest(s);
   if(lang==='python'){
@@ -17696,8 +17895,8 @@ function dspGroupDelaySvg(fs,h,sections){
   return '<svg viewBox="0 0 '+W+' '+H+'" class="u-blk6" role="img" aria-label="Filter group delay in samples">'+
     '<rect x="48" y="12" width="452" height="80" fill="var(--bg)" stroke="var(--border)"/>'+
     '<path d="'+path+'" fill="none" stroke="#a78bfa" stroke-width="1.9"/>'+
-    '<text x="42" y="18" text-anchor="end" fill="var(--muted)" font-size="10">'+icFmt(hi)+' s</text>'+
-    '<text x="42" y="92" text-anchor="end" fill="var(--muted)" font-size="10">'+icFmt(lo)+' s</text>'+
+    '<text x="42" y="18" text-anchor="end" fill="var(--muted)" font-size="10">'+icFmt(hi)+'</text>'+
+    '<text x="42" y="92" text-anchor="end" fill="var(--muted)" font-size="10">'+icFmt(lo)+'</text>'+
     '<text x="274" y="108" text-anchor="middle" fill="#a78bfa" font-size="10">Group Delay τg (samples) · Range '+icFmt(lo)+'–'+icFmt(hi)+' samp ('+icFmt(hi*1e6/fs)+' µs peak)</text></svg>';
 }
 function dspImpulseStepSvg(h,sections){
@@ -17782,17 +17981,19 @@ function renderDspDashboard(box,s){
   ui('dspGoExport').onclick=()=>dspGo('export');
 }
 function renderDspFir(box,s){
-  const f = s.fir, ev = dspEvaluateFir(s);
+  const f = s.fir, ev = dspEvaluateFir(s), band = f.type==='bpf'||f.type==='bsf';
+  const edges = band ? ['Lower cutoff','Upper cutoff'] : f.type==='hpf' ? ['Stopband edge','Passband edge'] : ['Passband edge','Stopband edge'];
   box.innerHTML = '<div class="pb-split">'+
     '<section class="ic-box"><h3>FIR filter specification</h3>'+
       '<div class="pb-presets">'+
-        '<label for="dspFirType">Response<select id="dspFirType" aria-label="FIR response type">'+icOption('lpf','Low-Pass',f.type)+icOption('hpf','High-Pass',f.type)+icOption('bpf','Band-Pass',f.type)+icOption('bsf','Band-Stop',f.type)+icOption('equiripple','Equiripple (Remez/IRLS)',f.type)+icOption('halfband','Half-Band (50% MACs)',f.type)+icOption('ciccomp','CIC Inverse-Sinc Comp.',f.type)+icOption('hilbert','Hilbert 90° Transformer',f.type)+icOption('diff','Band-Limited Differentiator',f.type)+'</select></label>'+
+        '<label for="dspFirType">Response<select id="dspFirType" aria-label="FIR response type">'+icOption('lpf','Low-Pass',f.type)+icOption('hpf','High-Pass',f.type)+icOption('bpf','Band-Pass',f.type)+icOption('bsf','Band-Stop',f.type)+icOption('equiripple','Equiripple (Parks-McClellan)',f.type)+icOption('halfband','Half-Band (50% MACs)',f.type)+icOption('ciccomp','CIC Inverse-Sinc Comp.',f.type)+icOption('hilbert','Hilbert 90° Transformer',f.type)+icOption('diff','Band-Limited Differentiator',f.type)+'</select></label>'+
         '<label for="dspFirWin">Window<select id="dspFirWin" aria-label="FIR window function">'+Object.entries(dspWindows).map(([k,w])=>icOption(k,w.name,f.win)).join('')+'</select></label>'+
       '</div>'+
       '<div class="ic-fields">'+
         '<label>Tap count (odd)<span class="ic-input"><input type="number" step="2" min="5" max="255" aria-label="FIR tap count" data-fir="taps" value="'+f.taps+'"></span></label>'+
-        '<label>Passband fp<span class="ic-input"><input type="number" step="any" min="1" aria-label="FIR passband edge Hz" data-fir="fp" value="'+f.fp+'"><small>Hz</small></span></label>'+
-        '<label>Stopband fsb<span class="ic-input"><input type="number" step="any" min="1" aria-label="FIR stopband edge Hz" data-fir="fsb" value="'+f.fsb+'"><small>Hz</small></span></label>'+
+        '<label>'+edges[0]+'<span class="ic-input"><input type="number" step="any" min="1" aria-label="FIR '+edges[0].toLowerCase()+' Hz" data-fir="fp" value="'+f.fp+'"><small>Hz</small></span></label>'+
+        '<label>'+edges[1]+'<span class="ic-input"><input type="number" step="any" min="1" aria-label="FIR '+edges[1].toLowerCase()+' Hz" data-fir="fsb" value="'+f.fsb+'"><small>Hz</small></span></label>'+
+        (band?'<label>Transition width<span class="ic-input"><input type="number" step="any" min="1" aria-label="FIR transition width Hz" data-fir="trans" value="'+dspFirTransition(s)+'"><small>Hz</small></span></label>':'')+
         '<label>Target atten.<span class="ic-input"><input type="number" step="2" min="10" max="120" aria-label="FIR target stopband attenuation dB" data-fir="attenDb" value="'+f.attenDb+'"><small>dB</small></span></label>'+
         '<label>Kaiser β<span class="ic-input"><input type="number" step="0.2" min="0" max="15" aria-label="Kaiser beta parameter" data-fir="beta" value="'+f.beta+'"></span></label>'+
       '</div>'+
@@ -17802,9 +18003,9 @@ function renderDspFir(box,s){
     '</section>'+
     '<section class="ic-box"><h3>Magnitude &amp; Group Delay (Float vs Q'+(s.bitsCoef-1)+')</h3>'+
       '<div class="pb-kpi-grid">'+
-        '<div class="pb-kpi"><small>Stopband (Float / Quant)</small><strong>'+icFmt(ev.minStopDb)+' / '+icFmt(ev.minStopQDb)+' dB</strong></div>'+
-        '<div class="pb-kpi"><small>Passband Ripple</small><strong>±'+icFmt(ev.maxPassRip)+' dB</strong></div>'+
-        '<div class="pb-kpi"><small>Group Delay</small><strong>'+icFmt(ev.groupDelayMs)+' ms ('+(ev.N-1)/2+' samp)</strong></div>'+
+        '<div class="pb-kpi"><small>Stopband (Float / Quant)</small><strong>'+(ev.minStopDb===null?'Not measured':icFmt(ev.minStopDb)+' / '+icFmt(ev.minStopQDb)+' dB')+'</strong></div>'+
+        '<div class="pb-kpi"><small>Passband Ripple</small><strong>'+(ev.maxPassRip===null?'Not measured':'±'+icFmt(ev.maxPassRip)+' dB')+'</strong></div>'+
+        '<div class="pb-kpi"><small>Group Delay</small><strong>'+icFmt(ev.groupDelayMs)+' ms ('+icFmt(ev.groupDelaySamp)+' samp)</strong></div>'+
         '<div class="pb-kpi"><small>L1 Gain / Non-Zero Taps</small><strong>'+icFmt(ev.l1)+' · '+ev.nonZeroTaps+'/'+ev.N+'</strong></div>'+
       '</div>'+
       dspMagSvg(ev.resp,ev.respQ,s.fs,f.attenDb)+dspGroupDelaySvg(s.fs,ev.h,null)+dspImpulseStepSvg(ev.h,null)+
@@ -17821,17 +18022,17 @@ function renderDspIir(box,s){
   box.innerHTML = '<div class="pb-split">'+
     '<section class="ic-box"><h3>IIR biquad / SOS design</h3>'+
       '<div class="pb-presets">'+
-        '<label for="dspIirFam">Prototype<select id="dspIirFam" aria-label="IIR prototype family">'+icOption('butter','Butterworth',ir.family)+icOption('cheby1','Chebyshev I (0.5 dB)',ir.family)+icOption('eq','Audio EQ Biquad',ir.family)+'</select></label>'+
+        '<label for="dspIirFam">Prototype<select id="dspIirFam" aria-label="IIR prototype family">'+icOption('butter','Butterworth',ir.family)+icOption('cheby1','Chebyshev I ('+dspChebyRippleDb+' dB)',ir.family)+icOption('eq','Audio EQ Biquad',ir.family)+'</select></label>'+
         '<label for="dspIirType">Type<select id="dspIirType" aria-label="IIR filter type">'+icOption('lpf','Low-Pass',ir.type)+icOption('hpf','High-Pass',ir.type)+icOption('bpf','Band-Pass',ir.type)+icOption('notch','Notch',ir.type)+icOption('peak','Peaking EQ',ir.type)+'</select></label>'+
       '</div>'+
       '<div class="ic-fields">'+
-        '<label for="dspIirOrd">Order<select id="dspIirOrd" aria-label="IIR filter order">'+icOption(2,'2nd-order (1 SOS)',ir.order)+icOption(4,'4th-order (2 SOS)',ir.order)+'</select></label>'+
+        '<label for="dspIirOrd">Order<select id="dspIirOrd" aria-label="IIR filter order"'+(ev.single?' disabled title="EQ and peaking filters are a single 2nd-order section"':'')+'>'+icOption(2,'2nd-order (1 SOS)',ev.single?2:ir.order)+icOption(4,'4th-order (2 SOS)',ev.single?2:ir.order)+'</select></label>'+
         '<label>Cutoff / center fc<span class="ic-input"><input type="number" step="any" min="1" aria-label="IIR cutoff frequency Hz" data-iir="fc" value="'+ir.fc+'"><small>Hz</small></span></label>'+
         '<label>Quality factor Q<span class="ic-input"><input type="number" step="0.1" min="0.1" max="30" aria-label="IIR Q factor" data-iir="q" value="'+ir.q+'"></span></label>'+
         '<label>Peak gain<span class="ic-input"><input type="number" step="1" min="-24" max="24" aria-label="Peaking EQ gain dB" data-iir="gainDb" value="'+ir.gainDb+'"><small>dB</small></span></label>'+
       '</div>'+
       dspZPlaneSvg(ev.poles,ev.zeros)+
-      '<p style="text-align:center;margin-top:4px">× Poles · ○ Zeros · Float |p| = <b>'+icFmt(ev.maxPoleR)+'</b> · Q'+(s.bitsCoef-2)+' |p| = <b>'+icFmt(ev.maxPoleRQ)+'</b> '+boardBadge(ev.stableQ?(ev.maxPoleRQ>0.98?'warn':'pass'):'fail',ev.stableQ?'Stable':'Quant. Unstable')+'</p>'+
+      '<p style="text-align:center;margin-top:4px">× Poles · ○ Zeros · Float |p| = <b>'+icFmt(ev.maxPoleR)+'</b> · Q'+ev.fracQ+' |p| = <b>'+icFmt(ev.maxPoleRQ)+'</b> '+boardBadge(ev.stableQ?(ev.maxPoleRQ>0.98?'warn':'pass'):'fail',ev.stableQ?'Stable':'Quant. Unstable')+'</p>'+
     '</section>'+
     '<section class="ic-box"><h3>Frequency response, Group Delay &amp; SOS</h3>'+
       dspMagSvg(ev.resp,null,s.fs,null)+dspGroupDelaySvg(s.fs,null,ev.sections)+dspImpulseStepSvg(null,ev.sections)+
@@ -17878,7 +18079,7 @@ function renderDspSyncMimo(box,s){
         '<label>MIMO SNR<span class="ic-input"><input type="number" step="1" min="0" max="40" aria-label="MIMO SNR dB" data-sy="mimoSnrDb" value="'+sy.mimoSnrDb+'"><small>dB</small></span></label>'+
       '</div>'+
       '<div class="pb-kpi-grid">'+
-        '<div class="pb-kpi"><small>Condition Num. κ(H)</small><strong>'+icFmt(ev.condNum)+' '+boardBadge(ev.condNum<3?'pass':ev.condNum<8?'warn':'fail')+'</strong></div>'+
+        '<div class="pb-kpi"><small>Correlation Cond. κ</small><strong>'+icFmt(ev.condNum)+' '+boardBadge(ev.condNum<3?'pass':ev.condNum<8?'warn':'fail')+'</strong></div>'+
         '<div class="pb-kpi"><small>MIMO vs SISO Capacity</small><strong>'+icFmt(ev.capMimo)+' vs '+icFmt(ev.capSiso)+' b/s/Hz</strong></div>'+
         '<div class="pb-kpi"><small>ZF / MMSE Noise Enh.</small><strong>+'+icFmt(ev.zfNoiseEnhDb)+' / '+icFmt(ev.mmseNoiseEnhDb)+' dB</strong></div>'+
       '</div>'+
@@ -17941,6 +18142,7 @@ function dspSignoffReportMd(s,capture=dspCaptureSelection(dspCaptureFiles.get(ds
   const mask = s.sandbox.target==='chain' && !resamp ? dspVerifyMask(settings,plan) : null;
   const aliasReference = mask ? dspAliasReference(settings,plan,mask) : null;
   const stages = plan.stages;
+  const iirStage = stages.find(stage=>stage.kind==='iir');
   const delayKnown = stages.every(stage=>stage.delayMs!=null);
   const delay = stages.reduce((sum,stage)=>sum+(stage.delayMs||0),0);
   const num = (v,unit)=>Number.isFinite(v) ? icFmt(v)+' '+unit : '—';
@@ -17958,9 +18160,12 @@ function dspSignoffReportMd(s,capture=dspCaptureSelection(dspCaptureFiles.get(ds
     '- Arithmetic: '+(s.sandbox.quant?'fixed point':'floating point')+' · input '+s.bitsIn+' bits · coefficients '+s.bitsCoef+
       ' bits · accumulator/IIR states '+s.bitsAcc+' bits · '+(s.sandbox.round==='trunc'?'truncate toward −∞':'nearest, ties to even')+
       ' · '+(s.sandbox.sat?'saturate':'wrap')+'\n'+
-    (analysis?'- Simulated spectrum: one-sided peak amplitude (dBFS), corrected for window gain · '+dspWindows[analysis.win].name+
+    (analysis?'- Simulated spectrum: '+(analysis.impulse?'impulse response gain (dB)':'one-sided peak amplitude (dBFS), corrected for window gain')+' · '+dspWindows[analysis.win].name+
       ' · '+analysis.count+' output samples starting at '+ev.fftStart+' · '+analysis.n+'-point FFT · '+
       num(analysis.binHz,'Hz')+' bin spacing · '+num(analysis.enbwHz,'Hz')+' ENBW · 0–'+num(analysis.bandwidthHz,'Hz')+' bandwidth\n':'')+
+    (capture || ['tone','dualtone'].includes(s.sandbox.stim) ?
+      '- SINAD / ENOB: '+dspDb(ev.sinadMeas)+' / '+num(ev.enobMeas,'bits')+'\n'+
+      '- SFDR / THD / IMD3: '+[ev.sfdrMeas,ev.thdMeas,ev.imd3Meas].map(dspDb).join(' / ')+'\n':'')+
     '\n## Stages\n\n'+
     (stages.length?stages.map(stage=>'- '+stage.name+' · '+num(stage.fsIn,'Hz')+' → '+num(stage.fsOut,'Hz')+' · '+
       stage.bits+' bits '+(stage.kind==='cic'?'internally':'at output')).join('\n'):'- Bypass')+'\n'+
@@ -17975,7 +18180,7 @@ function dspSignoffReportMd(s,capture=dspCaptureSelection(dspCaptureFiles.get(ds
       ...(!mask ? [check('Folded-tone rejection',checks.alias??checks.aliasEstimate,s.chain.aliasDb,'dB',true,
         checks.aliasEstimate!=null?'Estimated from quantized response':checks.alias==null?'No measurable tone pair':
         'Fixed-point simulation at '+num(checks.frequency,'Hz')+' and '+num(checks.aliasInput,'Hz'))] : [])] : []),
-      check('Pipeline filter delay',delayKnown?delay:null,s.fixed.targetLatencyMs,'ms',false,'Estimated filter delay'),
+      check('Pipeline filter delay',delayKnown?delay:null,s.fixed.targetLatencyMs,'ms',false,'Estimated filter delay'+(iirStage?' with IIR at '+num(iirStage.refHz,'Hz'):'')),
       check('Overflow events',s.sandbox.quant?ev.clips:null,s.chain.maxClips,'events',false,'Fixed-point simulation of this record')
     ].join('\n')+'\n'+
     (ev.overflows.length?'\n'+ev.overflows.map(row=>'- First overflow in '+row.stage+' at sample '+row.index).join('\n')+'\n':'')+
@@ -18019,7 +18224,7 @@ function renderDspFft(box,s){
     '</section>'+
     '<section class="ic-box"><h3>Window function comparison</h3>'+
       '<table class="pb-table"><thead><tr><th>Window</th><th class="num">CG</th><th class="num">ENBW (bins)</th><th class="num">Scallop</th><th class="num">Sidelobe</th></tr></thead><tbody>'+
-        Object.entries(dspWindows).map(([k,w])=>'<tr'+(k===f.win?' style="background:#143834"':'')+'><td><b>'+esc(w.name)+'</b></td><td class="num">'+w.cg.toFixed(2)+'</td><td class="num">'+w.enbw.toFixed(2)+'</td><td class="num">'+w.scallop.toFixed(2)+' dB</td><td class="num">'+w.sidelobe+' dB</td></tr>').join('')+
+        Object.keys(dspWindows).map(k=>[k,dspWinInfo(k,s.fir.beta)]).map(([k,w])=>'<tr'+(k===f.win?' style="background:#143834"':'')+'><td><b>'+esc(w.name)+'</b></td><td class="num">'+w.cg.toFixed(2)+'</td><td class="num">'+w.enbw.toFixed(2)+'</td><td class="num">'+w.scallop.toFixed(2)+' dB</td><td class="num">'+w.sidelobe.toFixed(1)+' dB</td></tr>').join('')+
       '</tbody></table>'+
     '</section></div>';
   ui('dspFftN').onchange=e=>{ f.n=+e.target.value; dspSaveStorage(); renderDspFft(box,s); };
@@ -18037,7 +18242,7 @@ function renderDspFixed(box,s){
     '<path d="'+pPath+'" fill="none" stroke="var(--cyan)" stroke-width="2.1"/>'+
     par.pts.map((pt,i)=>'<circle cx="'+(48+440*(i/(par.pts.length-1)))+'" cy="'+(14+110*(100-Math.max(20,Math.min(100,pt.stopDb)))/80)+'" r="3.5" fill="var(--cyan)"/>').join('')+
     '<text x="48" y="138" fill="var(--muted)" font-size="10">8 bits</text><text x="488" y="138" text-anchor="end" fill="var(--muted)" font-size="10">20 bits</text>'+
-    '<text x="268" y="138" text-anchor="middle" fill="var(--muted)" font-size="10.5">Coef Bits vs Quantized Stopband (dB) · Min passing: '+(par.minPassBits?par.minPassBits+' bits':'Needs more taps')+'</text></svg>';
+    '<text x="268" y="138" text-anchor="middle" fill="var(--muted)" font-size="10.5">Coef Bits vs Quantized Stopband (dB) · Min passing: '+(par.pts[0].stopDb===null?'no stopband to measure':par.minPassBits?par.minPassBits+' bits':'Needs more taps')+'</text></svg>';
   box.innerHTML = '<div class="pb-split">'+
     '<section class="ic-box"><h3>Fixed-point Qm.n &amp; architecture</h3>'+
       '<div class="ic-fields">'+
@@ -18087,7 +18292,7 @@ function renderDspConstell(box,s){
   const eyeSvg = '<svg viewBox="0 0 280 156" style="width:100%;max-width:320px;display:block;margin:6px auto" role="img" aria-label="RRC baseband eye diagram">'+
     '<rect x="24" y="10" width="232" height="136" fill="var(--bg)" stroke="var(--border)"/>'+
     '<line x1="24" y1="78" x2="256" y2="78" stroke="#2b3847" stroke-dasharray="3 3"/>'+
-    '<line x1="140" y1="10" x2="140" y2="146" stroke="var(--orange)" stroke-dasharray="3 3"/>'+eyePaths+'</svg>';
+    '<line x1="140" y1="10" x2="140" y2="146" stroke="var(--orange)" stroke-dasharray="3 3"/><svg x="24" y="10" width="232" height="136" viewBox="24 10 232 136">'+eyePaths+'</svg></svg>';
   box.innerHTML = '<div class="pb-split">'+
     '<section class="ic-box"><h3>Live impaired I/Q constellation ('+s.comms.mod.toUpperCase()+')</h3>'+
       '<div class="ic-fields">'+
@@ -18098,7 +18303,7 @@ function renderDspConstell(box,s){
         '<div class="pb-kpi"><small>Eye Opening</small><strong>'+icFmt(ev.eyeOpenPct)+'%</strong></div></div>'+cSvg+
     '</section>'+
     '<section class="ic-box"><h3>RRC baseband eye diagram (α = '+s.comms.alpha+')</h3>'+eyeSvg+
-      '<p>Combines active Comms Eb/N0 ('+s.comms.ebn0Db+' dB), DFE I/Q imbalance ('+s.dfe.iqGainDb+' dB, '+s.dfe.iqPhaseDeg+'°), LO phase noise and timing offset.</p>'+
+      '<p>The constellation combines Comms Eb/N0 ('+s.comms.ebn0Db+' dB), DFE I/Q imbalance ('+s.dfe.iqGainDb+' dB, '+s.dfe.iqPhaseDeg+'°) and LO phase noise. The eye shows noise and timing offset between two neighbouring levels.</p>'+
     '</section></div>'+
     (function(){
       const eq=s.serdes||(s.serdes={lossDb:14,ctleDb:6});
@@ -18112,7 +18317,7 @@ function renderDspConstell(box,s){
           '<div class="pb-kpi"><small>CTLE-Only Eye</small><strong>'+icFmt(r.ctleEyePct)+'%</strong></div>'+
           '<div class="pb-kpi"><small>CTLE + 3-Tap DFE Eye</small><strong>'+icFmt(r.dfeEyePct)+'% '+boardBadge(r.dfeEyePct>=35?'pass':'warn')+'</strong></div>'+
           '<div class="pb-kpi"><small>DFE Taps (h1 / h2 / h3)</small><strong style="font-size:12px">'+r.taps.map(v=>v.toFixed(3)).join(' · ')+'</strong></div>'+
-        '</div></section>';
+        '</div><p>A simple decaying-pulse model for comparing settings, not a prediction for your channel. Use its S-parameters for that.</p></section>';
     })();
   box.querySelectorAll('[data-co]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)){ co[el.dataset.co]=x; dspSaveStorage(); renderDspConstell(box,s); } });
   box.querySelectorAll('[data-eq]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>=0){ (s.serdes||(s.serdes={lossDb:14,ctleDb:6}))[el.dataset.eq]=x; dspSaveStorage(); renderDspConstell(box,s); } });
@@ -18260,10 +18465,10 @@ function renderDspSandbox(box,s){
   const startField = source ? '<label>First capture sample<input type="number" min="0" max="'+(source.length-16)+
     '" step="1" data-sb="start" value="'+sb.start+'"></label>' : '';
   const options = source?.fields || Array.from({length:source?.channels||0},(_,i)=>'Channel '+(i+1));
-  const db = v=>Number.isFinite(v) ? icFmt(v)+' dB' : 'Unavailable';
+  const db = v=>Number.isFinite(v) ? icFmt(v)+' dB' : 'Not measured';
   const analysis = ev?.analysis;
   const resampling = ev?.plan.stages.some(stage=>stage.kind==='resamp');
-  const tone = !capture && ['tone','dualtone'].includes(sb.stim);
+  const tone = capture || ['tone','dualtone'].includes(sb.stim);
   const sampleRate = rate=>icFmt(rate)+' Hz';
   box.innerHTML = '<div class="pb-split"><section class="ic-box"><h3>Stimulus and arithmetic</h3>'+
     '<div class="ic-fields">'+
@@ -18294,16 +18499,16 @@ function renderDspSandbox(box,s){
       (resampling && ev.yFixed.length?'<p>Output timestamps '+icFmt(ev.plan.timeOffset*1000)+'–'+
         icFmt((ev.plan.timeOffset+(ev.yFixed.length-1)/ev.fsOut)*1000)+' ms relative to the input record.</p>':'')+
       ev.plan.issues.map(msg=>'<p class="u-mut">'+esc(msg)+'</p>').join('')+
-      '<div class="pb-kpi-grid">'+(tone?'<div class="pb-kpi"><small>Dominant-tone SINAD / ENOB</small><strong>'+db(ev.sinadMeas)+
+      '<div class="pb-kpi-grid">'+(tone?'<div class="pb-kpi"><small>SINAD / ENOB</small><strong>'+db(ev.sinadMeas)+
       (Number.isFinite(ev.enobMeas)?' · '+icFmt(ev.enobMeas)+' bit':'')+'</strong></div>'+
-      '<div class="pb-kpi"><small>SFDR / THD</small><strong>'+db(ev.sfdrMeas)+' / '+db(ev.thdMeas)+'</strong></div>':'')+
+      '<div class="pb-kpi"><small>SFDR / THD'+(ev.imd3Meas!=null?' / IMD3':'')+'</small><strong>'+db(ev.sfdrMeas)+' / '+db(ev.thdMeas)+(ev.imd3Meas!=null?' / '+db(ev.imd3Meas):'')+'</strong></div>':'')+
       '<div class="pb-kpi"><small>Max float-vs-fixed error</small><strong>'+(sb.quant?icFmt(ev.maxErrLsb)+' LSB':'—')+'</strong></div>'+
       '<div class="pb-kpi"><small>Overflow events</small><strong>'+(sb.quant?ev.clips:'—')+'</strong></div></div>'+
       (ev.overflows.length?'<ul>'+ev.overflows.map(row=>'<li>First overflow in '+esc(row.stage)+' at sample '+row.index+'</li>').join('')+'</ul>':'')+
       dspSandboxWave(ev)+
       (analysis?'<p>'+esc(dspWindows[analysis.win].name)+' window · '+analysis.count+' samples · '+analysis.n+'-point FFT · '+
         'Δf '+sampleRate(analysis.binHz)+' · ENBW '+sampleRate(analysis.enbwHz)+' · 0–'+sampleRate(analysis.bandwidthHz)+'</p>'+
-        dspMagSvg(dspDisplaySpectrum(ev.spec),null,ev.fsOut,null,'dBFS')+dspSandboxSpectrogram(ev,s):
+        dspMagSvg(dspDisplaySpectrum(ev.spec),null,ev.fsOut,null,analysis.impulse?'dB':'dBFS')+dspSandboxSpectrogram(ev,s):
         '<p>At least 16 output samples are required for spectrum analysis.</p>'):
       '<p>Choose valid capture columns or clear the capture.</p>')+'</section></div>';
   showError(error);
@@ -18414,7 +18619,8 @@ function renderDspChain(box,s){
   const resamp = ev.stages.find(stage=>stage.kind==='resamp');
   const limits = [['rippleDb','Passband deviation (dB)'],...(!ch.useResamp?[['aliasDb','Alias rejection (dB)']]:[]),
     ['maxClips','Maximum overflow events']];
-  const delay = icFmt(ev.totDelayMs)+' ms'+(ch.useIir?' + IIR':'');
+  const iirStage = ev.stages.find(stage=>stage.kind==='iir');
+  const delay = icFmt(ev.totDelayMs)+' ms'+(iirStage?' (IIR at '+icFmt(iirStage.refHz)+' Hz)':'');
   box.innerHTML = '<div class="pb-split">'+
     '<section class="ic-box"><h3>Multi-stage pipeline composer</h3>'+
       '<div style="display:flex;gap:14px;flex-wrap:wrap;margin:8px 0">'+
@@ -18496,8 +18702,8 @@ function renderDspDfe(box,s){
       '<div class="pb-kpi-grid">'+
         '<div class="pb-kpi"><small>Image Rejection (IRR)</small><strong>'+icFmt(ev.irrDb)+' dB '+boardBadge(ev.irrDb>=40?'pass':ev.irrDb>=25?'warn':'fail')+'</strong></div>'+
         '<div class="pb-kpi"><small>IQ-Induced EVM</small><strong>'+icFmt(ev.iqEvmPct)+'%</strong></div>'+
-        '<div class="pb-kpi"><small>PA Compression / EVM</small><strong>'+icFmt(ev.compDb)+' dB · '+icFmt(ev.paEvmPct)+'%</strong></div>'+
-        '<div class="pb-kpi"><small>Suggested DPD Order</small><strong>'+ev.dpdOrder+'th-order poly</strong></div>'+
+        '<div class="pb-kpi"><small>PA Compression / OFDM EVM</small><strong>'+icFmt(ev.compDb)+' dB · '+icFmt(ev.paEvmPct)+'%</strong></div>'+
+        '<div class="pb-kpi"><small>Suggested DPD Order</small><strong>'+ev.dpdOrder+(ev.dpdOrder===3?'rd':'th')+'-order poly</strong></div>'+
       '</div>'+
     '</section>'+
     '<section class="ic-box"><h3>Channel coding (FEC) &amp; Shannon limit</h3>'+
@@ -18660,7 +18866,7 @@ function renderDspAdaptive(box,s){
         '<label>Channel SNR<span class="ic-input"><input type="number" step="5" min="5" max="80" aria-label="Channel SNR dB" data-ad="snrDb" value="'+ad.snrDb+'"><small>dB</small></span></label>'+
       '</div>'+
       '<div class="pb-kpi-grid">'+
-        '<div class="pb-kpi"><small>Stability μmax</small><strong>'+icFmt(ev.muMax)+' '+boardBadge(ev.stable?'pass':'fail')+'</strong></div>'+
+        '<div class="pb-kpi"><small>Largest Stable μ</small><strong>'+icFmt(ev.muMax)+' '+boardBadge(ev.stable?'pass':'fail')+'</strong></div>'+
         '<div class="pb-kpi"><small>Final MSE</small><strong>'+icFmt(ev.finalMseDb)+' dB</strong></div>'+
       '</div>'+mseSvg+
       '<h3 style="margin-top:14px">CORDIC hardware &amp; discrete PID</h3>'+
@@ -18725,7 +18931,7 @@ function renderDspRadar(box,s){
         '<label for="dspUlaTap">Taper<select id="dspUlaTap" aria-label="ULA amplitude taper">'+icOption('uniform','Uniform',r.ulaTaper)+icOption('hann','Hann',r.ulaTaper)+icOption('hamming','Hamming',r.ulaTaper)+'</select></label>'+
       '</div>'+
       '<div class="pb-kpi-grid">'+
-        '<div class="pb-kpi"><small>3 dB Beamwidth</small><strong>~'+ev.bw3+'°</strong></div>'+
+        '<div class="pb-kpi"><small>3 dB Beamwidth</small><strong>'+ev.bw3.toFixed(1)+'°</strong></div>'+
         '<div class="pb-kpi"><small>Peak Sidelobe</small><strong>'+icFmt(ev.maxSidelobe)+' dB</strong></div>'+
         '<div class="pb-kpi"><small>Grating Lobes</small><strong>'+boardBadge(ev.gratingRisk?'fail':'pass',ev.gratingRisk?'Present (>'+icFmt(ev.dCrit)+'λ)':'None')+'</strong></div>'+
       '</div>'+ulaSvg+
@@ -20360,12 +20566,12 @@ function anaDefaults(){
   return {
     version:1,
     meta:{name:'Precision 16-Bit Sensor Front-End',rev:'Rev A'},
-    budget:{gain:10,rsOhm:1000,rfOhm:9000,vosUv:50,driftUvC:0.5,deltaTC:40,ibNa:2,resTolPct:0.1,cmrrDb:100,enNv:8.0,inPa:0.5,fcHz:15,bwHz:10000,vfsV:4.096,adcBits:16},
+    budget:{part:'',gain:10,rsOhm:1000,rfOhm:9000,vosUv:50,driftUvC:0.5,deltaTC:40,ibNa:2,resTolPct:0.1,cmrrDb:100,enNv:8.0,inPa:0.5,fcHz:15,bwHz:10000,vfsV:4.096,adcBits:16},
     mc:{metric:'gain',rTolPct:1.0,cTolPct:5.0,tcrPpm:50,deltaTC:40,limitPct:2.5,trials:500,seed:1337},
-    filter:{topo:'sallen_key',type:'lpf',align:'butterworth',order:2,f0Hz:10000,gain:1.0,cNf:10,gbwMhz:10,qTarget:5.0},
-    tia:{rfKohm:100,cinPf:15,gbwMhz:20,pmTarget:65,enNv:5.0,routOhm:50,cloadPf:1000,acl:1},
+    filter:{part:'',topo:'sallen_key',type:'lpf',align:'butterworth',order:2,f0Hz:10000,gain:1.0,cNf:10,gbwMhz:10,qTarget:5.0},
+    tia:{part:'',rfKohm:100,cinPf:15,cfPf:0,gbwMhz:20,pmTarget:65,enNv:5.0,routOhm:50,cloadPf:1000,acl:1},
     inamp:{vpV:5.0,vnV:0.0,gain:100,r1Kohm:25,vcmV:2.5,vdiffMv:10,vrefV:2.5,headroomV:0.2,vexcV:5.0,rbOhm:350,sensMvV:2.0,mismatchPct:0.05},
-    smps:{topo:'buck',vinV:12.0,voutV:3.3,ioutA:2.0,fswKhz:500,rippleRatio:0.30,coutUf:47,esrMohm:15,rdsOnMohm:45,tswNs:20,fcKhz:50},
+    smps:{topo:'buck',vinV:12.0,voutV:3.3,ioutA:2.0,fswKhz:500,rippleRatio:0.30,coutUf:47,esrMohm:15,rdsOnMohm:45,tswNs:20,fcKhz:50,comp:'type3',vrampV:1},
     adc:{bits:16,tacqNs:500,cshPf:25,cfltMult:20,vrefV:4.096,vccV:5.0,vthV:2.7,vtlV:2.3,r1Kohm:10},
     sense:{iMaxA:5.0,vDropMaxMv:50,shuntTcrPpm:50,shuntRthCW:40,ampVosUv:50,faultV:24,clampV:5.3,rProtOhm:1000,divVin:12.0,divVout:3.3,divScaleKohm:10,xtalMhz:16,xtalClPf:12,xtalCstrayPf:4,xtalEsrOhm:60,xtalC0Pf:3.5,xtalVdd:3.3,xtalMaxDlUw:100},
     refldo:{vinMinV:5.0,vinMaxV:6.0,vzV:3.3,izMinMa:2.0,izMaxMa:50.0,iloadMaxMa:15.0,refEnNv:35,refRohm:1000,refCuf:10,smpsRipMv:25,smpsFswKhz:500,ldoPsrrDb:45,piLuh:4.7,piCuf:10},
@@ -20391,7 +20597,7 @@ function anaValidate(s){
     filter:{...d.filter,...(s.filter||{})},
     tia:{...d.tia,...(s.tia||{})},
     inamp:{...d.inamp,...(s.inamp||{})},
-    smps:{...d.smps,...(s.smps||{})},
+    smps:{...d.smps,...(s.smps?{comp:'type2',...s.smps}:{})},   // designs saved before Type-III existed keep their network
     adc:{...d.adc,...(s.adc||{})},
     sense:{...d.sense,...(s.sense||{})},
     refldo:{...d.refldo,...(s.refldo||{})},
@@ -20442,7 +20648,7 @@ function anaEvaluateBudget(s){
   const enob = Math.max(0, (snrDb - 1.76) / 6.02);
   const nfb = Math.max(0, enob - 2.72);
   const lsbUv = (b.vfsV / Math.pow(2, b.adcBits)) * 1e6;
-  return { reqOhm, vosTotUv, ibErrUv, cmrrErrUv, dcRtiUv, dcRtoMv, gainErrPct, enR, enI, enTotNv, rmsRtiUv, rmsRtoUv, snrDb, enob, nfb, lsbUv, pass: enob >= b.adcBits - 1.5 };
+  return { reqOhm, vosTotUv, ibErrUv, cmrrErrUv, dcRtiUv, dcRtoMv, gainErrPct, enR, enI, enTotNv, rmsRtiUv, rmsRtoUv, snrDb, enob, nfb, lsbUv, partOk: !opAmpProblems(s,'budget',G).length, pass: enob >= b.adcBits - 1.5 };
 }
 
 const ANA_POLES = {
@@ -20535,7 +20741,7 @@ function anaEvaluateFilter(s){
     }
     pts.push({f:fr, db:20*Math.log10(Math.max(1e-4,mag)), ph});
   }
-  return { stages, qMax, reqGbwMhz, gbwMargin, pass: gbwMargin >= 1.0, pts, bwHz: (isBpf||isNotch) ? f.f0Hz/qTgt : f.f0Hz };
+  return { stages, qMax, reqGbwMhz, gbwMargin, pass: gbwMargin >= 1.0 && !opAmpProblems(s,'filter',anaNoiseGain(s,'filter')).length, pts, bwHz: (isBpf||isNotch) ? f.f0Hz/qTgt : f.f0Hz };
 }
 
 function anaLoopBodeSvg(pts, title){
@@ -20550,7 +20756,8 @@ function anaLoopBodeSvg(pts, title){
     '<line x1="'+pad+'" y1="'+y0.toFixed(1)+'" x2="'+(w-pad)+'" y2="'+y0.toFixed(1)+'" stroke="#64748b" stroke-dasharray="3,3" stroke-width="1"/>'+
     '<path d="'+pDb+'" fill="none" stroke="#38bdf8" stroke-width="2"/>'+
     '<path d="'+pPh+'" fill="none" stroke="#f59e0b" stroke-dasharray="4,2" stroke-width="1.5"/>'+
-    '<text x="'+pad+'" y="14" fill="#94a3b8" font-size="10">'+esc(title)+' · Mag (dB, blue) · Phase (°, amber)</text>'+
+    '<text x="'+pad+'" y="14" fill="#94a3b8" font-size="10">'+esc(title)+'</text>'+
+    '<text x="'+pad+'" y="'+(h-8)+'" fill="#94a3b8" font-size="10"><tspan fill="#38bdf8">Magnitude (dB)</tspan> · <tspan fill="#f59e0b">Phase (°)</tspan></text>'+
   '</svg>';
 }
 
@@ -20769,12 +20976,12 @@ function anaTiaSchematicSvg(t, r){
   const S = anaSym;
   const b = S.txt(24,26,'Photodiode','#94a3b8','start',9)+
     S.w(54,40,54,84)+'<polygon points="46,72 62,72 54,56" fill="#13202a" stroke="#4ade80" stroke-width="1.4"/>'+S.w(46,56,62,56,'#4ade80')+S.gnd(54,84)+
-    S.w(54,48,176,48)+S.dot(112,48)+S.cv(112,72,'Cin',t.cinPf+'pF')+S.w(112,48,112,60)+S.gnd(112,84)+
+    S.w(54,48,176,48)+S.dot(88,48)+S.cv(88,72,'Cin',t.cinPf+'pF')+S.w(88,48,88,60)+S.gnd(88,84)+
     S.dot(148,48)+S.w(148,48,148,22)+S.w(148,22,202,22)+S.rh(220,22,'Rf',t.rfKohm+'kΩ')+S.w(238,22,296,22)+S.w(296,22,296,58)+S.dot(296,58)+
-    S.w(148,48,148,38)+S.w(148,38,208,38)+S.ch(220,38,'Cf',r.cfOptPf.toFixed(1)+'pF')+S.w(232,38,296,38)+
+    S.w(148,48,148,38)+S.w(148,38,208,38)+S.part('Cf',S.ch(220,38,'','')+S.txt(264,34,'Cf '+r.cfPf.toFixed(2)+'pF','#f59e0b','middle',9))+S.w(232,38,296,38)+
     S.op(198,58,true,'U1')+S.w(158,68,176,68)+S.gnd(158,68)+
-    S.w(220,58,318,58)+S.rh(336,58,'Riso',icFmt(r.risoOptOhm)+'Ω')+S.w(354,58,402,58)+S.dot(382,58)+
-    S.cv(382,82,'CL',t.cloadPf+'pF')+S.w(382,58,382,70)+S.gnd(382,94)+S.txt(420,62,'Vout','#e2e8f0','middle');
+    S.w(220,58,318,58)+S.rh(336,58,'Riso',icFmt(r.risoOptOhm)+'Ω')+S.w(354,58,402,58)+S.dot(368,58)+
+    S.cv(368,82,'CL',t.cloadPf+'pF')+S.w(368,58,368,70)+S.gnd(368,94)+S.txt(420,62,'Vout','#e2e8f0','middle');
   return anaSchemWrap('anaSvgTia','Photodiode TIA + Output Riso Schematic',b,116);
 }
 
@@ -20841,14 +21048,18 @@ function anaGenerateKicadSch(s, mode){
   const parts = [];
   if(mode==='tia'){
     const r = anaEvaluateTia(s);
-    parts.push(['R1','Device:R',s.tia.rfKohm+'k',100,60],['C1','Device:C',r.cfOptPf.toFixed(2)+'pF',100,45],['C2','Device:C',s.tia.cinPf+'pF',75,75],['U1','Amplifier_Operational:OPAMP','TIA_OPAMP',100,80]);
+    parts.push(['R1','Device:R',s.tia.rfKohm+'k',100,60],['C1','Device:C',r.cfPf.toFixed(2)+'pF',100,45],['C2','Device:C',s.tia.cinPf+'pF',75,75],['U1','Amplifier_Operational:OPAMP','TIA_OPAMP',100,80]);
   } else if(mode==='inamp'){
     const r = anaEvaluateInamp(s);
     parts.push(['RG','Device:R',r.rgSnapOhm.toFixed(1)+'R',90,70],['R1','Device:R',s.inamp.r1Kohm+'k',110,55],['R2','Device:R',s.inamp.r1Kohm+'k',110,85],['U1','Amplifier_Instrumentation:INA','INAMP',130,70]);
   } else if(mode==='smps'){
     const r = anaEvaluateSmps(s);
     if(!r.lUh) return '';
-    parts.push(['L1','Device:L',r.lUh.toFixed(1)+'uH',100,60],['C1','Device:C',s.smps.coutUf+'uF',125,75],['R1','Device:R',r.rcKohm.toFixed(1)+'k',150,60],['C2','Device:C',r.ccNf.toFixed(2)+'nF',165,60]);
+    parts.push(['L1','Device:L',r.lUh.toFixed(1)+'uH',100,60],['C1','Device:C',s.smps.coutUf+'uF',125,75]);
+    // The output capacitor is C1 on the board, so the compensator's C1, C2 and C3 become C2, C3 and C4.
+    if(r.type3) [['R1','r1',150,60],['R2','r2',180,60],['R3','r3',150,85],['C2','c1',195,60],['C3','c2',180,40],['C4','c3',165,85]].forEach(([ref,k,x,y])=>
+      parts.push([ref,ref[0]==='R'?'Device:R':'Device:C',ref[0]==='R'?+(r.type3[k]/1e3).toPrecision(3)+'k':+(r.type3[k]*1e9).toPrecision(2)+'nF',x,y]));
+    else parts.push(['R1','Device:R',r.rcKohm.toFixed(1)+'k',150,60],['C2','Device:C',r.ccNf.toFixed(2)+'nF',165,60],['C3','Device:C',r.ccpPf.toFixed(0)+'pF',180,60]);
   } else {
     const f = anaEvaluateFilter(s), st = f.stages[0];
     parts.push(['R1','Device:R',st.r1.toFixed(1)+'R',85,60],['R2','Device:R',st.r2.toFixed(1)+'R',110,60],['C1','Device:C',st.c1Nf.toFixed(2)+'nF',100,40],['C2','Device:C',st.c2Nf.toFixed(2)+'nF',125,80],['U1','Amplifier_Operational:OPAMP','FILTER_OPAMP',145,65]);
@@ -20871,12 +21082,19 @@ function anaEvaluateTia(s){
   const pmScale = t.pmTarget >= 60 ? 1.414 : 1.0;
   const cfOptF = pmScale * Math.sqrt(cin / (2 * Math.PI * rf * gbw));
   const cfOptPf = cfOptF * 1e12;
-  const bwHz = 1 / (2 * Math.PI * rf * cfOptF);
-  const noiseGainPeak = 1 + cin / cfOptF;
-  const pmEstDeg = t.pmTarget >= 60 ? 65.5 : 45.0;
-  const kT4 = 4 * 1.380649e-23 * 300;
-  const vThermalRms = Math.sqrt(kT4 * rf * 1.57 * bwHz);
-  const vAmpRms = (t.enNv * 1e-9) * noiseGainPeak * Math.sqrt(1.57 * bwHz);
+  // The capacitor fitted, or the calculated one while none is entered.
+  const cf = t.cfPf > 0 ? t.cfPf * 1e-12 : cfOptF, w = 2 * Math.PI * gbw, deg = 180 / Math.PI;
+  const noiseGainPeak = 1 + cin / cf;
+  // Single-pole op-amp: the loop gain crosses 1 where (GBW/f)·|1 + jf/fz| = |1 + jf/fp|, and the phase is read there.
+  const tp = rf * (cin + cf), tz = rf * cf;
+  let lo = 1, hi = gbw * 2;
+  for(let i=0;i<60;i++){ const f = Math.sqrt(lo * hi), x = 2 * Math.PI * f; if(gbw / f * Math.hypot(1, x * tz) > Math.hypot(1, x * tp)) lo = f; else hi = f; }
+  const pmEstDeg = 90 + (Math.atan(2 * Math.PI * lo * tz) - Math.atan(2 * Math.PI * lo * tp)) * deg;
+  // Closed loop Rf / (1 + a1·s + a2·s²): its -3 dB point, and its noise integrated over all frequencies.
+  const a1 = tz + 1 / w, a2 = tp / w, b = a1 * a1 - 2 * a2;
+  const bwHz = Math.sqrt((Math.hypot(b, 2 * a2) - b) / (2 * a2 * a2)) / (2 * Math.PI);
+  const vThermalRms = Math.sqrt(4 * 1.380649e-23 * 300 * rf / (4 * a1));
+  const vAmpRms = t.enNv * 1e-9 * Math.sqrt((1 + tp * tp / a2) / (4 * a1));
   const rmsOutUv = Math.hypot(vThermalRms, vAmpRms) * 1e6;
 
   const cload = Math.max(1e-12, t.cloadPf * 1e-12);
@@ -20885,7 +21103,7 @@ function anaEvaluateTia(s){
   const cloadStable = fpLoadHz > 2 * fclHz;
   const risoOptOhm = anaSnap(Math.max(5, 1 / (2 * Math.PI * (fclHz / 3) * cload)), ANA_E96);
   const cfDualPf = (10 * risoOptOhm * cload) * 1e12;
-  return { cfOptPf, bwKhz:bwHz/1000, noiseGainPeak, pmEstDeg, rmsOutUv, fpLoadKhz:fpLoadHz/1000, fclKhz:fclHz/1000, cloadStable, risoOptOhm, cfDualPf, pass: pmEstDeg>=45 };
+  return { cfOptPf, cfPf:cf*1e12, bwKhz:bwHz/1000, noiseGainPeak, pmEstDeg, rmsOutUv, fpLoadKhz:fpLoadHz/1000, fclKhz:fclHz/1000, cloadStable, risoOptOhm, cfDualPf, pass: pmEstDeg>=45 && !opAmpProblems(s,'tia',noiseGainPeak).length };
 }
 
 function anaEvaluateInamp(s){
@@ -20909,6 +21127,12 @@ function anaEvaluateInamp(s){
 
 function anaSmpsLoopPoint(r,fKhz){
   const normalized=fKhz/r.fLcKhz;
+  if(r.type3){ // the response of the fitted parts, not normalized
+    const c=r.type3, lead=fKhz/c.fz2, mid=fKhz/c.fz1, p1=fKhz/c.fp1, p2=fKhz/c.fp2, out=fKhz/r.fEsrKhz, rhp=r.rhpKhz?fKhz/r.rhpKhz:0;
+    return {gain:r.plantGain*Math.hypot(1,out)*Math.hypot(1,rhp)/Math.hypot(1-normalized**2,normalized/r.Q)*
+        Math.hypot(1,mid)*Math.hypot(1,lead)/(fKhz/c.f0*Math.hypot(1,p1)*Math.hypot(1,p2)),
+      phase:(-Math.atan2(normalized/r.Q,1-normalized**2)+Math.atan(out)-Math.atan(rhp)+Math.atan(mid)+Math.atan(lead)-Math.atan(p1)-Math.atan(p2))*180/Math.PI-90};
+  }
   const esr=fKhz/r.fEsrKhz, zero=fKhz/r.compZero, pole=fKhz/r.compPole;
   const rhp=r.rhpKhz?fKhz/r.rhpKhz:0;
   return {
@@ -20918,11 +21142,32 @@ function anaSmpsLoopPoint(r,fKhz){
       Math.atan(pole)-Math.atan(rhp))*180/Math.PI-90
   };
 }
+// A Type-III voltage-mode compensator around an ideal error amplifier: two zeros at the LC double pole, one pole on the
+// ESR zero and one at half the switching frequency. The parts are snapped to E96 and E12, and the zeros, poles, gain
+// and crossover are then those of the snapped parts. vrampV is the peak-to-peak PWM ramp.
+function anaSmpsType3(r,{boost,vin,vout,vrampV,fswKhz}){
+  const kHz=1e3, target=r.fcKhz, r1=10e3, z=Math.min(r.fLcKhz,target/2), p1=Math.min(Math.max(r.fEsrKhz,target*2),fswKhz/2), p2=fswKhz/2;
+  r.plantGain=(boost?vin/(1-r.D)**2:vin)/vrampV;
+  const build=r2=>{
+    const c1=anaSnap(1/(2*Math.PI*z*kHz*r2),ANA_E12), c3=anaSnap((1/z-1/p1)/(2*Math.PI*kHz*r1),ANA_E12), r3=anaSnap(1/(2*Math.PI*p1*kHz*c3),ANA_E96);
+    const c2=anaSnap(c1/Math.max(0.1,2*Math.PI*p2*kHz*r2*c1-1),ANA_E12);
+    return {r1,r2,r3,c1,c2,c3,f0:1/(2*Math.PI*r1*(c1+c2)*kHz),fz1:1/(2*Math.PI*r2*c1*kHz),fz2:1/(2*Math.PI*(r1+r3)*c3*kHz),
+      fp1:1/(2*Math.PI*r3*c3*kHz),fp2:(c1+c2)/(2*Math.PI*r2*c1*c2*kHz)};
+  };
+  // R2 sets the gain, so it is scaled until the loop crosses 1 at the target, then the real crossover is read back.
+  let r2=10e3;
+  for(let i=0;i<20;i++){ r.type3=build(r2); r2=Math.min(1e8,Math.max(10,r2/anaSmpsLoopPoint(r,target).gain)); }
+  r.type3=build(anaSnap(r2,ANA_E96));
+  let lo=target/4, hi=Math.min(target*4,fswKhz);
+  for(let i=0;i<60;i++){ const f=Math.sqrt(lo*hi); if(anaSmpsLoopPoint(r,f).gain>1) lo=f; else hi=f; }
+  r.fcKhz=lo;
+  r.rcKohm=r.type3.r2/1e3; r.ccNf=r.type3.c1*1e9; r.ccpPf=r.type3.c2*1e12;
+}
 function anaEvaluateSmps(s){
-  const {topo,vinV:vin,voutV:vout,ioutA:iout,fswKhz,rippleRatio,coutUf,esrMohm,rdsOnMohm,tswNs,fcKhz:targetFc}=s.smps;
+  const {topo,vinV:vin,voutV:vout,ioutA:iout,fswKhz,rippleRatio,coutUf,esrMohm,rdsOnMohm,tswNs,fcKhz:targetFc,comp,vrampV}=s.smps;
   const invalid=message=>({status:'invalid',message,pass:false});
   if(!['buck','boost'].includes(topo)||
-    ![vin,vout,iout,fswKhz,rippleRatio,coutUf,esrMohm,rdsOnMohm,tswNs,targetFc].every(x=>Number.isFinite(x)&&x>0))
+    ![vin,vout,iout,fswKhz,rippleRatio,coutUf,esrMohm,rdsOnMohm,tswNs,targetFc,vrampV].every(x=>Number.isFinite(x)&&x>0))
     return invalid('Enter finite, positive SMPS parameters.');
   const boost=topo==='boost';
   if(boost?vout<=vin:vout>=vin) return invalid(boost?'Boost output must exceed input voltage.':'Buck output must be below input voltage.');
@@ -20950,12 +21195,13 @@ function anaEvaluateSmps(s){
   const ccpPf=1/(2*Math.PI*compPole*1e3*rcKohm*1e3)*1e12;
   const r={D,ilAvg,dIl,iPk,iCrit,ccm,lUh:lH*1e6,vRipEsrMv,vRipCapMv,vRipTotMv:vRipEsrMv+vRipCapMv,
     pLossW,effPct,fLcKhz,fEsrKhz,rhpKhz,Q,fcKhz,compZero,compPole,rcKohm,ccNf,ccpPf};
-  const cross=anaSmpsLoopPoint(r,fcKhz), pmDeg=180+cross.phase;
+  if(comp==='type3') anaSmpsType3(r,{boost,vin,vout,vrampV,fswKhz});
+  const cross=anaSmpsLoopPoint(r,r.fcKhz), pmDeg=180+cross.phase;
   if(!Number.isFinite(pmDeg)||!Number.isFinite(cross.gain)||cross.gain<=0||
     Object.values(r).some(x=>typeof x==='number'&&!Number.isFinite(x))) return invalid('The result falls outside the numeric range.');
   const ambiguous=Array.from({length:80},(_,i)=>{
     const factor=Math.pow(10,(i%40+1)/16);
-    const above=i>=40, f=above?fcKhz*factor:fcKhz/factor;
+    const above=i>=40, f=above?r.fcKhz*factor:r.fcKhz/factor;
     if(f>=fswKhz/2) return false;
     const relative=anaSmpsLoopPoint(r,f).gain/cross.gain;
     return above?relative>1:relative<1;
@@ -20991,7 +21237,7 @@ function anaGenerateSpice(s, mode){
       'Ipd 0 inv AC 1u\n'+
       'Cin inv 0 '+s.tia.cinPf+'p\n'+
       'Rf inv out '+s.tia.rfKohm+'k\n'+
-      'Cf inv out '+r.cfOptPf.toFixed(2)+'p\n'+
+      'Cf inv out '+r.cfPf.toFixed(2)+'p\n'+
       '* 1-pole behavioral op-amp (A0=1e5, GBW='+s.tia.gbwMhz+' MHz)\n'+
       'Gop 0 pole 0 inv 1m\n'+
       'Rpole pole 0 1e8\n'+
@@ -21102,7 +21348,7 @@ function anaVerificationChecks(s){
   const bg=anaEvaluateBudget(s), fl=anaEvaluateFilter(s), ti=anaEvaluateTia(s),
         ia=anaEvaluateInamp(s), sm=anaEvaluateSmps(s), ad=anaEvaluateAdc(s);
   const rows = [
-    {t:'budget',name:'Signal-Chain ENOB',val:bg.enob.toFixed(2)+' bits',tgt:'≥ '+(s.budget.adcBits-1.5).toFixed(1)+' bits',st:bg.pass?'pass':'fail'},
+    {t:'budget',name:'Signal-Chain ENOB',val:bg.enob.toFixed(2)+' bits',tgt:'≥ '+(s.budget.adcBits-1.5).toFixed(1)+' bits',st:bg.pass&&bg.partOk?'pass':'fail'},
     {t:'budget',name:'DC Offset + Drift RTI',val:bg.dcRtiUv.toFixed(1)+' µV',tgt:'< '+bg.lsbUv.toFixed(1)+' µV (1 LSB)',st:bg.dcRtiUv<=bg.lsbUv?'pass':'warn'},
     {t:'filter',name:'Active Filter GBW Margin',val:fl.gbwMargin.toFixed(1)+'×',tgt:'≥ 1.0× (100·Q·f0)',st:fl.pass?'pass':'fail'},
     {t:'tia',name:'TIA Closed-Loop BW / PM',val:icFmt(ti.bwKhz)+' kHz · '+ti.pmEstDeg.toFixed(0)+'°',tgt:'PM ≥ 45°',st:ti.pass?'pass':'fail'},
@@ -21163,7 +21409,7 @@ function anaSignoffReportMd(s){
     `## 2. Active Filter (${s.filter.topo}, ${s.filter.type.toUpperCase()}, f0 = ${icFmt(s.filter.f0Hz)} Hz)\n`+
     `- **Max Q:** ${f.qMax.toFixed(2)} · **Req. GBW:** ${f.reqGbwMhz.toFixed(2)} MHz · **GBW Margin:** ${f.gbwMargin.toFixed(1)}× (**${f.pass?'PASS':'REVIEW'}**)\n\n`+
     `## 3. Photodiode TIA & Capacitive-Load Stability\n`+
-    `- **BW:** ${t.bwKhz.toFixed(1)} kHz · **Cf (opt):** ${t.cfOptPf.toFixed(2)} pF · **Phase Margin:** ${t.pmEstDeg.toFixed(1)}° (**${t.pass?'PASS':'REVIEW'}**)\n`+
+    `- **BW:** ${t.bwKhz.toFixed(1)} kHz · **Cf:** ${t.cfPf.toFixed(2)} pF · **Phase Margin:** ${t.pmEstDeg.toFixed(1)}° (**${t.pass?'PASS':'REVIEW'}**)\n`+
     `- **Riso (opt):** ${t.risoOptOhm.toFixed(1)} Ω · **Output Noise:** ${t.rmsOutUv.toFixed(1)} µVrms\n\n`+
     `## 4. 3-Op-Amp In-Amp & SMPS / SAR ADC Driver\n`+
     `- **In-Amp:** Rg = ${icFmt(ia.rgSnapOhm)} Ω · CMRR = ${ia.cmrrDb.toFixed(1)} dB · Diamond = **${ia.pass?'PASS':'CLIP'}**\n`+
@@ -21176,7 +21422,7 @@ function renderAnaBudget(box,s){
   const rd = s.resDiv || (s.resDiv={mode:'div',vin:3.3,vout:0.8,rBase:10000,series:'E96'});
   const rp = anaBestResPair(rd.mode,rd.vin,rd.vout,rd.rBase,rd.series);
   box.innerHTML = '<div class="pb-split">'+
-    '<section class="ic-box"><h3>Signal-chain &amp; op-amp parameters</h3><div class="ic-fields">'+
+    '<section class="ic-box"><h3>Signal-chain &amp; op-amp parameters</h3><div class="ic-fields">'+opAmpPick(s,'budget')+
       '<label>Stage Gain Av<span class="ic-input"><input type="number" step="1" aria-label="Stage voltage gain" data-ab="gain" value="'+b.gain+'"><small>V/V</small></span></label>'+
       '<label>Source R<span class="ic-input"><input type="number" step="100" aria-label="Source resistance ohms" data-ab="rsOhm" value="'+b.rsOhm+'"><small>Ω</small></span></label>'+
       '<label>Feedback Rf<span class="ic-input"><input type="number" step="500" aria-label="Feedback resistance ohms" data-ab="rfOhm" value="'+b.rfOhm+'"><small>Ω</small></span></label>'+
@@ -21191,7 +21437,7 @@ function renderAnaBudget(box,s){
       '<label>Noise BW<span class="ic-input"><input type="number" step="500" aria-label="Effective noise bandwidth Hz" data-ab="bwHz" value="'+b.bwHz+'"><small>Hz</small></span></label>'+
       '<label>ADC Vfs<span class="ic-input"><input type="number" step="0.1" aria-label="ADC full scale voltage V" data-ab="vfsV" value="'+b.vfsV+'"><small>V</small></span></label>'+
       '<label>ADC Bits<span class="ic-input"><input type="number" step="1" aria-label="Target ADC resolution bits" data-ab="adcBits" value="'+b.adcBits+'"><small>bits</small></span></label>'+
-    '</div></section>'+
+    '</div>'+opAmpNote(s,'budget')+'</section>'+
     '<section class="ic-box"><h3>DC error, noise &amp; ENOB summary</h3>'+
       '<div class="pb-kpi-grid">'+
         '<div class="pb-kpi"><small>DC Error (RTI)</small><strong>'+r.dcRtiUv.toFixed(1)+' µV</strong></div>'+
@@ -21215,8 +21461,9 @@ function renderAnaBudget(box,s){
         '<label>R Scale<span class="ic-input"><input type="number" step="1000" data-rd="rBase" value="'+rd.rBase+'"><small>Ω</small></span></label>'+
       '</div>'+
       '<small id="anaRdOut"><b>R1 = '+icFmt(rp.r1)+' Ω · R2 = '+icFmt(rp.r2)+' Ω</b> · Actual <b>'+rp.act.toFixed(4)+(rd.mode==='div'?' V':'×')+'</b> ('+(rp.errPct>=0?'+':'')+rp.errPct.toFixed(3)+'% / '+Math.round(rp.errPct*1e4)+' ppm) · Rth <b>'+icFmt(rp.rth)+' Ω</b>'+(rd.mode==='div'?' · Iq <b>'+rp.iqMa.toFixed(3)+' mA</b> ('+rp.pMw.toFixed(2)+' mW)':'')+'</small>'+
-    '</section></div>';
-  box.querySelectorAll('[data-ab]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>=0){ b[el.dataset.ab]=x; anaSaveStorage(); renderAnaBudget(box,s); } });
+    '</section></div>'+opAmpTable(s,'budget');
+  opAmpWire(box,s,'budget',()=>renderAnaBudget(box,s));
+  box.querySelectorAll('[data-ab]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>=0){ b[el.dataset.ab]=x; opAmpEdited(s,'budget',el.dataset.ab); anaSaveStorage(); renderAnaBudget(box,s); } });
   ui('anaRdMode').onchange=e=>{ rd.mode=e.target.value; rd.vout=rd.mode==='div'?0.8:10; anaSaveStorage(); renderAnaBudget(box,s); };
   ui('anaRdSer').onchange=e=>{ rd.series=e.target.value; anaSaveStorage(); renderAnaBudget(box,s); };
   box.querySelectorAll('[data-rd]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>0){ rd[el.dataset.rd]=x; anaSaveStorage(); renderAnaBudget(box,s); } });
@@ -21233,7 +21480,7 @@ function renderAnaFilter(box,s){
   const y3db = yDb(20*Math.log10(f.type==='notch'?1:f.gain) - 3);
   const isRes = f.type==='bpf' || f.type==='notch';
   box.innerHTML = '<div class="pb-split">'+
-    '<section class="ic-box"><h3>Active filter specification</h3><div class="ic-fields">'+
+    '<section class="ic-box"><h3>Active filter specification</h3><div class="ic-fields">'+opAmpPick(s,'filter')+
       '<label>Topology<select aria-label="Active filter topology" data-af-str="topo">'+icOption('sallen_key','Sallen-Key',f.topo)+icOption('mfb','Multiple Feedback (MFB)',f.topo)+'</select></label>'+
       '<label>Response<select aria-label="Filter response type" data-af-str="type">'+
         icOption('lpf','Low-Pass (LPF)',f.type)+icOption('hpf','High-Pass (HPF)',f.type)+
@@ -21246,8 +21493,8 @@ function renderAnaFilter(box,s){
       '<label>Gain K<span class="ic-input"><input type="number" step="0.5" aria-label="Passband gain" data-af="gain" value="'+f.gain+'"><small>V/V</small></span></label>'+
       '<label>Base Cap C1<span class="ic-input"><input type="number" step="1" aria-label="Base capacitor nF" data-af="cNf" value="'+f.cNf+'"><small>nF</small></span></label>'+
       '<label>Op-Amp GBW<span class="ic-input"><input type="number" step="1" aria-label="Op-amp gain-bandwidth product MHz" data-af="gbwMhz" value="'+f.gbwMhz+'"><small>MHz</small></span></label>'+
-    '</div>'+
-    '<div class="pb-warn-list"><div class="pb-warn-item '+(r.pass?'pass':'fail')+'">Required op-amp GBW: '+r.reqGbwMhz.toFixed(2)+' MHz (available '+f.gbwMhz+' MHz → '+r.gbwMargin.toFixed(1)+'× margin)'+(isRes?' · -3 dB BW = '+icFmt(r.bwHz)+' Hz':'')+'.</div></div>'+
+    '</div>'+opAmpNote(s,'filter')+
+    '<div class="pb-warn-list"><div class="pb-warn-item '+(r.gbwMargin>=1?'pass':'fail')+'">Required op-amp GBW: '+r.reqGbwMhz.toFixed(2)+' MHz (available '+f.gbwMhz+' MHz → '+r.gbwMargin.toFixed(1)+'× margin)'+(isRes?' · -3 dB BW = '+icFmt(r.bwHz)+' Hz':'')+'.</div></div>'+
     '<div class="ic-actions" style="margin-top:6px"><button id="anaToDsp">Send Cutoff &amp; ENOB to DSP →</button></div>'+
     '</section>'+
     '<section class="ic-box"><h3>Synthesized E96/E12 stages &amp; Bode plot</h3>'+
@@ -21261,7 +21508,8 @@ function renderAnaFilter(box,s){
         r.stages.map(st=>'<tr><td><b>S'+st.idx+'</b></td><td class="num">'+icFmt(st.fs)+' Hz / '+st.Q.toFixed(2)+'</td><td class="num">'+icFmt(st.r1)+' / '+icFmt(st.r2)+(st.r3?' / '+icFmt(st.r3):'')+' Ω</td><td class="num">'+st.c1Nf.toFixed(2)+' / '+st.c2Nf.toFixed(2)+' nF</td></tr>').join('')+
       '</tbody></table>'+
       anaFilterSchematicSvg(f, r.stages[0])+
-    '</section></div>';
+    '</section></div>'+opAmpTable(s,'filter');
+  opAmpWire(box,s,'filter',()=>renderAnaFilter(box,s));
   ui('anaToDsp').onclick=()=>{
     const b=anaEvaluateBudget(s);
     dspState.fir.fp=Math.max(10,f.f0Hz); dspState.iir.fc=Math.max(10,f.f0Hz);
@@ -21269,7 +21517,7 @@ function renderAnaFilter(box,s){
     dspState.bitsIn=Math.max(8,Math.min(24,Math.round(b.enob)));
     dspSaveStorage(); dspGo('fir');
   };
-  box.querySelectorAll('[data-af]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>0){ f[el.dataset.af]=x; anaSaveStorage(); renderAnaFilter(box,s); } });
+  box.querySelectorAll('[data-af]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>0){ f[el.dataset.af]=x; opAmpEdited(s,'filter',el.dataset.af); anaSaveStorage(); renderAnaFilter(box,s); } });
   box.querySelectorAll('[data-af-str]').forEach(el=>el.onchange=()=>{ f[el.dataset.afStr]=el.value; anaSaveStorage(); renderAnaFilter(box,s); });
   box.querySelectorAll('[data-af-num]').forEach(el=>el.onchange=()=>{ f[el.dataset.afNum]=+el.value; anaSaveStorage(); renderAnaFilter(box,s); });
   anaBindSvgDl(box);
@@ -21277,7 +21525,7 @@ function renderAnaFilter(box,s){
 
 function renderAnaTia(box,s){
   const t = s.tia, r = anaEvaluateTia(s);
-  const rf = t.rfKohm*1000, cin = t.cinPf*1e-12, cf = r.cfOptPf*1e-12, gbw = t.gbwMhz*1e6;
+  const rf = t.rfKohm*1000, cin = t.cinPf*1e-12, cf = r.cfPf*1e-12, gbw = t.gbwMhz*1e6;
   const fStart = Math.max(100, r.bwKhz*20), fEnd = gbw*2;
   const tiaPts = [];
   for(let i=0;i<=40;i++){
@@ -21290,13 +21538,14 @@ function renderAnaTia(box,s){
     tiaPts.push({f:fr, db:20*Math.log10(Math.max(1e-4,tMag)), ph:tPh});
   }
   box.innerHTML = '<div class="pb-split">'+
-    '<section class="ic-box"><h3>Photodiode TIA compensator</h3><div class="ic-fields">'+
+    '<section class="ic-box"><h3>Photodiode TIA compensator</h3><div class="ic-fields">'+opAmpPick(s,'tia')+
       '<label>Feedback Rf<span class="ic-input"><input type="number" step="5" aria-label="TIA feedback resistor kOhm" data-at="rfKohm" value="'+t.rfKohm+'"><small>kΩ</small></span></label>'+
       '<label>Input Cap Cin<span class="ic-input"><input type="number" step="1" aria-label="Total input capacitance pF" data-at="cinPf" value="'+t.cinPf+'"><small>pF</small></span></label>'+
+      '<label>Fitted Cf<span class="ic-input"><input type="number" step="0.1" min="0" aria-label="Fitted feedback capacitor pF, empty for the calculated value" placeholder="'+r.cfOptPf.toFixed(2)+'" data-at="cfPf" value="'+(t.cfPf||'')+'"><small>pF</small></span></label>'+
       '<label>Op-Amp GBW<span class="ic-input"><input type="number" step="5" aria-label="TIA op-amp GBW MHz" data-at="gbwMhz" value="'+t.gbwMhz+'"><small>MHz</small></span></label>'+
       '<label>Op-Amp en<span class="ic-input"><input type="number" step="0.5" aria-label="TIA op-amp voltage noise nV per rtHz" data-at="enNv" value="'+t.enNv+'"><small>nV/√Hz</small></span></label>'+
       '<label>Target Phase Margin<select aria-label="TIA target phase margin" data-at-num="pmTarget">'+icOption(65,'65° (Maximally Flat Butterworth)',t.pmTarget)+icOption(45,'45° (Max Bandwidth)',t.pmTarget)+'</select></label>'+
-    '</div><div class="pb-kpi-grid">'+
+    '</div>'+opAmpNote(s,'tia')+'<div class="pb-kpi-grid">'+
       '<div class="pb-kpi"><small>Optimal Cf</small><strong>'+r.cfOptPf.toFixed(2)+' pF</strong></div>'+
       '<div class="pb-kpi"><small>Closed-Loop BW</small><strong>'+icFmt(r.bwKhz)+' kHz</strong></div>'+
       '<div class="pb-kpi"><small>Noise Gain Peak</small><strong>'+r.noiseGainPeak.toFixed(1)+'×</strong></div>'+
@@ -21313,8 +21562,9 @@ function renderAnaTia(box,s){
       '<div class="pb-kpi"><small>Dual-FB Cf</small><strong>'+icFmt(r.cfDualPf)+' pF</strong></div>'+
     '</div><div class="pb-warn-list"><div class="pb-warn-item '+(r.cloadStable?'pass':'warn')+'">'+
       (r.cloadStable ? 'Uncompensated load pole is >2× loop bandwidth (stable).' : 'Load pole falls inside loop bandwidth: insert Riso ≈ '+icFmt(r.risoOptOhm)+' Ω (or add dual-feedback Cf ≈ '+icFmt(r.cfDualPf)+' pF to preserve DC accuracy).')+
-    '</div></div>'+anaTiaSchematicSvg(t,r)+'</section></div>';
-  box.querySelectorAll('[data-at]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>0){ t[el.dataset.at]=x; anaSaveStorage(); renderAnaTia(box,s); } });
+    '</div></div>'+anaTiaSchematicSvg(t,r)+'</section></div>'+opAmpTable(s,'tia');
+  opAmpWire(box,s,'tia',()=>renderAnaTia(box,s));
+  box.querySelectorAll('[data-at]').forEach(el=>el.onchange=()=>{ const x=el.value===''&&el.dataset.at==='cfPf'?0:el.valueAsNumber; if(Number.isFinite(x)&&(x>0||el.dataset.at==='cfPf'&&x===0)){ t[el.dataset.at]=x; opAmpEdited(s,'tia',el.dataset.at); anaSaveStorage(); renderAnaTia(box,s); } });
   box.querySelectorAll('[data-at-num]').forEach(el=>el.onchange=()=>{ t[el.dataset.atNum]=+el.value; anaSaveStorage(); renderAnaTia(box,s); });
   anaBindSvgDl(box);
 }
@@ -21379,6 +21629,8 @@ function renderAnaSmps(box,s){
       '<label>Output Cout<span class="ic-input"><input type="number" step="10" aria-label="Output capacitance uF" data-as="coutUf" value="'+p.coutUf+'"><small>µF</small></span></label>'+
       '<label>Cap ESR<span class="ic-input"><input type="number" step="2" aria-label="Output capacitor ESR mOhm" data-as="esrMohm" value="'+p.esrMohm+'"><small>mΩ</small></span></label>'+
       '<label>FET Rds(on)<span class="ic-input"><input type="number" step="5" aria-label="MOSFET Rds on mOhm" data-as="rdsOnMohm" value="'+p.rdsOnMohm+'"><small>mΩ</small></span></label>'+
+      '<label>Compensator<select aria-label="Loop compensator" data-as-str="comp">'+icOption('type3','Type-III',p.comp)+icOption('type2','Type-II',p.comp)+'</select></label>'+
+      (p.comp==='type3'?'<label>PWM ramp<span class="ic-input"><input type="number" step="0.1" aria-label="PWM ramp V peak to peak" data-as="vrampV" value="'+p.vrampV+'"><small>Vpp</small></span></label>':'')+
       '<label>Target fc<span class="ic-input"><input type="number" step="5" aria-label="Target loop crossover kHz" data-as="fcKhz" value="'+p.fcKhz+'"><small>kHz</small></span></label>'+
     '</div></section>'+
     (smpsPts.length?'<section class="ic-box"><h3>Magnetics, efficiency &amp; estimated CCM loop</h3>'+
@@ -21388,12 +21640,14 @@ function renderAnaSmps(box,s){
         '<div class="pb-kpi"><small>Output Ripple</small><strong>'+r.vRipTotMv.toFixed(1)+' mVpp</strong></div>'+
         '<div class="pb-kpi"><small>Est. Efficiency</small><strong>'+r.effPct.toFixed(1)+'%</strong></div>'+
       '</div>'+
-      anaLoopBodeSvg(smpsPts, 'SMPS Loop Gain T(jω) · fc ≈ '+r.fcKhz.toFixed(1)+' kHz · PM ≈ '+r.pmDeg+'°')+
+      anaLoopBodeSvg(smpsPts, 'SMPS Loop Gain T(jω) · fc ≈ '+r.fcKhz.toFixed(1)+' kHz · PM ≈ '+r.pmDeg.toFixed(1)+'°')+
       '<table class="pb-table"><thead><tr><th>Loop / Compensation Parameter</th><th class="num">Value</th><th class="num">Notes</th></tr></thead><tbody>'+
         '<tr><td><b>Duty Cycle D</b></td><td class="num">'+(r.D*100).toFixed(1)+'%</td><td class="num">ΔIL = '+r.dIl.toFixed(2)+' A</td></tr>'+
         '<tr><td><b>LC Double Pole fLC</b></td><td class="num">'+r.fLcKhz.toFixed(2)+' kHz</td><td class="num">ESR zero '+r.fEsrKhz.toFixed(1)+' kHz</td></tr>'+
-        '<tr><td><b>Comp. Rc / Cc / Ccp</b></td><td class="num">'+r.rcKohm.toFixed(1)+' kΩ / '+r.ccNf.toFixed(2)+' nF / '+r.ccpPf.toFixed(0)+' pF</td><td class="num">Loss = '+r.pLossW.toFixed(2)+' W</td></tr>'+
-      '</tbody></table><p>Average CCM model with Type-II compensation. Loop gain is normalized at the estimated crossover.</p>'+anaSmpsSchematicSvg(p,r)+
+        (r.type3?'<tr><td><b>Comp. R1 / R2 / R3</b></td><td class="num">'+[r.type3.r1,r.type3.r2,r.type3.r3].map(x=>icFmt(+(x/1e3).toPrecision(3))).join(' / ')+' kΩ</td><td class="num">Loss = '+r.pLossW.toFixed(2)+' W</td></tr>'+
+        '<tr><td><b>Comp. C1 / C2 / C3</b></td><td class="num">'+[r.type3.c1,r.type3.c2,r.type3.c3].map(x=>icFmt(+(x*1e9).toPrecision(2))).join(' / ')+' nF</td><td class="num">Zeros '+r.type3.fz1.toFixed(1)+' and '+r.type3.fz2.toFixed(1)+' kHz</td></tr>':
+        '<tr><td><b>Comp. Rc / Cc / Ccp</b></td><td class="num">'+r.rcKohm.toFixed(1)+' kΩ / '+r.ccNf.toFixed(2)+' nF / '+r.ccpPf.toFixed(0)+' pF</td><td class="num">Loss = '+r.pLossW.toFixed(2)+' W</td></tr>')+
+      '</tbody></table><p>'+(r.type3?'Average CCM model with the Type-III parts above: R1 from the output to the amplifier\'s inverting input, with R3 and C3 in series across it, and R2 and C1 in series from there to its output, with C2 across both. Ideal error amplifier. PWM and sampling delay are left out.':'Average CCM model with Type-II compensation. Loop gain is normalized at the estimated crossover.')+'</p>'+anaSmpsSchematicSvg(p,r)+
       '</section>':'')+'</div>';
   if(r.message) box.insertAdjacentHTML('afterbegin','<p role="status" class="wb-note">'+esc(r.message)+'</p>');
   box.querySelectorAll('[data-as]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>0){ p[el.dataset.as]=x; anaSaveStorage(); renderAnaSmps(box,s); } });
@@ -21592,6 +21846,19 @@ function renderAnaSpice(box,s){
 
 // Which part of the drawn circuit sets a failing or marginal analog check, and why.
 function anaLimitingPart(topo,s){
+  const unfit=['budget','filter','tia'].includes(topo)?opAmpProblems(s,topo,anaNoiseGain(s,topo)):[];
+  if(unfit.length) return {parts:topo==='budget'?[]:['U1'],why:unfit.join(' ')};
+  if(topo==='budget'){
+    const r=anaEvaluateBudget(s), most=list=>list.reduce((a,b)=>b[1]>a[1]?b:a), why=[];
+    if(!r.pass) why.push(most([['Op-amp voltage noise',s.budget.enNv],['Resistor thermal noise',r.enR],['Op-amp current noise in the source resistance',r.enI]])[0]+' is the largest noise source. Lower it, the gain or the bandwidth.');
+    if(r.dcRtiUv>r.lsbUv) why.push(most([['Offset and its drift',r.vosTotUv],['Bias current in the source resistance',r.ibErrUv],['Common-mode error',r.cmrrErrUv]])[0]+' is the largest DC error. Use a more precise op-amp or calibrate it out.');
+    return {parts:[],why:why.join(' ')};
+  }
+  if(topo==='tia') return {parts:['Cf'],why:'Cf returns too little phase where the noise gain crosses the op-amp gain. Raise Cf toward '+anaEvaluateTia({...s,tia:{...s.tia,cfPf:0}}).cfOptPf.toFixed(2)+' pF.'};
+  if(topo==='chain'){
+    const c=anaChainEvaluate(s), bad=c.rows.find(r=>r.status==='fail'), slow=c.rows.reduce((a,r)=>r.stageBw<a.stageBw?r:a,c.rows[0]);
+    return {parts:[],why:bad?bad.label+' fails first: '+bad.note+'.':c.bwHz<s.filter.f0Hz?slow.label+' has the least bandwidth, '+icFmt(slow.stageBw)+' Hz.':''};
+  }
   if(topo==='filter') return {parts:['U1'],why:'The op-amp GBW ('+icFmt(s.filter.gbwMhz)+' MHz) sets this margin. Use a faster op-amp or lower Q·f0.'};
   if(topo==='adc') return {parts:['Cflt'],why:'Cflt sets the sampled kT/C noise. Increase Cflt to lower it.'};
   if(topo==='inamp'){
@@ -21602,7 +21869,8 @@ function anaLimitingPart(topo,s){
     const r=anaEvaluateSmps(s);
     if(!r.lUh||r.message) return {parts:[],why:r.message||''};
     return r.effPct<82 ? {parts:s.smps.topo==='boost'?['Qsw']:['Qhs','Qls'],why:'Switch conduction and switching loss set the efficiency. Lower Rds(on), switching time or fsw.'}
-      : {parts:['L','Cout'],why:'The L and Cout double pole costs more phase than the modeled compensator zero returns. Retuning crossover, Cout or ESR moves it only a few degrees. Plan a Type-III network.'};
+      : {parts:['L','Cout'],why:s.smps.comp==='type3'?(r.rhpKhz?'The boost stage\'s right-half-plane zero at '+icFmt(+r.rhpKhz.toPrecision(3))+' kHz and the output double pole cost more phase than Type-III returns. Lower the crossover.':'The output double pole sits too close to the crossover. Raise the crossover, or the output capacitance, to move them apart.')
+        :'The L and Cout double pole costs more phase than one compensator zero returns. Switch the compensator to Type-III.'};
   }
   return {parts:[],why:''};
 }
@@ -21622,7 +21890,7 @@ function renderAnaSchematics(box,s){
       '<div class="pb-kpi"><small>Closed-Loop BW</small><strong>'+icFmt(r.bwKhz)+' kHz</strong></div>'+
       '<div class="pb-kpi"><small>Noise Gain Peak</small><strong>'+r.noiseGainPeak.toFixed(1)+'×</strong></div>'+
       '<div class="pb-kpi"><small>Output Noise</small><strong>'+icFmt(r.rmsOutUv)+' µVrms</strong></div>';
-    rows = [['Rf, Cf','TIA Feedback',s.tia.rfKohm+' kΩ / '+r.cfOptPf.toFixed(2)+' pF','BW = '+icFmt(r.bwKhz)+' kHz · PM ≈ '+r.pmEstDeg.toFixed(0)+'°'],
+    rows = [['Rf, Cf','TIA Feedback',s.tia.rfKohm+' kΩ / '+r.cfPf.toFixed(2)+' pF','BW = '+icFmt(r.bwKhz)+' kHz · PM ≈ '+r.pmEstDeg.toFixed(0)+'°'],
       ['Riso, CL','Output Isolation',icFmt(r.risoOptOhm)+' Ω / '+s.tia.cloadPf+' pF','Dual-FB Cf = '+icFmt(r.cfDualPf)+' pF']];
   } else if(topo==='inamp'){
     const r = anaEvaluateInamp(s);

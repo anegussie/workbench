@@ -334,7 +334,7 @@ function renderIcSpecs(box,s){
     checks.map((r,i)=>'<tr><td><b>'+esc(r.name)+'</b></td><td>'+(r.key?'<span class="ic-limit">'+(r.dir>0?'≥':'≤')+'<input type="number" step="any" min="0" data-limit="'+r.key+'" aria-label="'+esc(r.name)+' limit in '+esc(r.unit)+'" value="'+icLimitOf(s,r.key)+'"><small>'+esc(r.unit)+'</small></span>':esc(r.target))+'</td>'+
       '<td class="num">'+esc(r.calc)+'</td><td class="num">'+(r.margin==null?'-':schMargin(r))+'</td><td class="u-mut">'+esc(r.corner)+'</td>'+
       '<td class="num">'+(r.sim?icFmt(r.sim.value)+(r.unit==='°'?'':' ')+esc(r.unit)+' · '+r.sim.scope:'-')+'</td><td>'+schBadge(r)+'</td></tr>').join('')+
-    '</tbody></table></div><p class="sch-limit-note" role="status" data-spec-note>Worst estimates cover '+icCornerList(s).length+' process, supply and temperature cases'+(kind==='ota'?', except offset and noise, which are nominal':'')+'. Only a full-corner simulation earns a solid pass.</p></section>';
+    '</tbody></table></div><p class="sch-limit-note" role="status" data-spec-note>Worst estimates cover '+icCornerList(s).length+' process, supply and temperature cases'+(kind==='ota'?', except offset, which is nominal':'')+'. Only a full-corner simulation earns a solid pass.</p></section>';
   const note=text=>{ box.querySelector('[data-spec-note]').textContent=text; };
   const redraw=focus=>{ icSaveStorage(); renderIcSpecs(box,s); box.querySelector(focus)?.focus({preventScroll:true}); };
   box.querySelector('[data-next]').onclick=()=>{ icConfirmLimits(s); icGoto('schematics'); };

@@ -346,7 +346,7 @@ const StudioExport=(()=>{
       add('C','C1',216,216,t.cinPf*1e-12,1);
       add('O','O1',360,216,1e5,0,{gbw:t.gbwMhz*1e6,sat:12});
       add('R','R1',360,120,t.rfKohm*1000,0);
-      add('C','C2',360,60,r.cfOptPf*1e-12,0);
+      add('C','C2',360,60,r.cfPf*1e-12,0);
       gnd('G1',120,288,'I1.b'); gnd('G2',216,288,'C1.b'); gnd('G3',288,240,'O1.ctrl');
       wire('I1.a','C1.a'); wire('C1.a','O1.neg'); wire('O1.neg','R1.a'); wire('O1.neg','C2.a');
       wire('R1.b','O1.a'); wire('C2.b','O1.a'); port('J1',456,216,'OUT','O1.a');

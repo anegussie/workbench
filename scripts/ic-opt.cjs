@@ -57,12 +57,13 @@ function optimizeContinuous(ctx, s) {
   const starts = [pool[0], pool[Math.min(4, pool.length - 1)], pool[Math.min(LAST, pool.length - 1)]];
   const n = keys.length;
 
-  for (const st of starts) {
+  for (let k = 0; k < starts.length; k++) {
+    const st = starts[k], before = best.obj;
     const x0 = toVec(st.ota);
     let simplex = [{ x: x0, ...score(fromVec(x0)) }];
     for (let i = 0; i < n; i++) {
       const xi = x0.slice();
-      xi[i] += 0.25;
+      xi[i] += k < 3 ? 0.25 : k % 2 ? -0.08 : 0.08;
       simplex.push({ x: xi, ...score(fromVec(xi)) });
     }
     for (let iter = 0; iter < 85; iter++) {
@@ -92,6 +93,9 @@ function optimizeContinuous(ctx, s) {
         }
       }
     }
+    // Still missing a limit: a shrunken simplex stalls where limits meet and leaves small misses that can be met, so
+    // polish again from the best point with a fresh one for as long as that helps.
+    if (k >= 2 && k < 8 && best.obj > 1e6 && (k < 4 || best.obj < before - 1)) starts.push(best);
   }
   return { ota: best.ota, gap: best.gap, power: best.power };
 }
