@@ -3,7 +3,7 @@
 #
 #   sh check.sh                # everything
 #   sh check.sh ai             # one part: ai, models or browser
-#   sh check.sh browser 2/4    # the second of four parts of the browser suite, for parallel jobs
+#   sh check.sh browser 2/4    # the second of four parts of the browser suite, for parallel jobs; ai takes a part too
 #
 # Builds the standalone bundle first, then runs the tests, so the bundle guard always checks the artifact
 # that matches the current source. Exits non-zero on the first failure (set -e).
@@ -19,7 +19,7 @@ bash build_table.sh
 if runs ai; then
   echo
   echo "== AI, CLI & MCP tests =="
-  node scripts/test-ai.cjs
+  if [ -n "${2:-}" ]; then node scripts/test-ai.cjs --shard "$2"; else node scripts/test-ai.cjs; fi
 fi
 
 if runs models; then

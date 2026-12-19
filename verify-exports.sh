@@ -117,6 +117,7 @@ if command -v python3 >/dev/null 2>&1; then
 fi
 
 if command -v ngspice >/dev/null 2>&1; then
+  echo "  using $(ngspice --version 2>/dev/null | grep -o 'ngspice-[0-9.]*' | head -1) at $(command -v ngspice)"
   node -e '
     const {execFileSync}=require("child_process");
     for (const type of ["Xor","Xnor","Add"]) {

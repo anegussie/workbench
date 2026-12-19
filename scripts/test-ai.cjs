@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Fast regression suite for headless AI, CLI, MCP, synthesizer, co-designer, and diagnostics scripts.
 // Usage: node scripts/test-ai.cjs
+//        node scripts/test-ai.cjs --shard 2/3   # the second of three parts, for parallel jobs
 'use strict';
 
 const assert = require('assert');
@@ -27,9 +28,9 @@ function check(name, cond, detail = '') {
   else { failed++; console.error('  FAIL', name, detail); }
 }
 
-(async () => {
-  console.log('AI, CLI & MCP regression suite');
-
+// Each suite stands alone, so parts can run side by side.
+const suites = {
+async cli() {
   // 1. Headless CLI & multi-domain physics
   const ev = runCommand('evaluate', { spec: 'SKY130 Miller OTA 60 dB 40 MHz 60 deg 2 pF 400 uW' });
   check('ic-cli evaluates SKY130 Miller OTA', ev.node === 'sky130' && ev.metrics.gainDb > 50 && ev.metrics.gbwMhz > 10);
@@ -51,7 +52,8 @@ function check(name, cond, detail = '') {
   check('multi-domain CLI tools return accurate physics',
     cu.z === 29 && si.silicon.eg > 1.0 && si.interconnects.length === 4 &&
     pcb.z0Ohm > 40 && pcb.z0Ohm < 55 && rf.widthMm > 35 && rf.lengthMm > 27);
-
+},
+async tools() {
   // 2. Topology critic & dataset generator
   const rev = selectTopology({ spec: '28 nm OTA 50 dB 100 MHz 60 deg 1 pF 250 uW' });
   check('ic-review ranks topologies and flags 28 nm telescopic headroom',
@@ -76,7 +78,8 @@ function check(name, cond, detail = '') {
   const sys = codesignSystem('12-bit 48 kS/s sensor node, 6 kHz AAF, 50 ohm FR-4, 2.45 GHz patch');
   check('sys-agent co-designs all 5 domains with allChecksPass',
     sys.allChecksPass && sys.checks.length === 5 && Math.abs(sys.pcbTrace.z0Ohm - 50) < 0.5);
-
+},
+async optimizer() {
   // 4a. Two values for one thing are the user's to settle: no tool sizes on the first one, whatever the flags.
   {
     const refusal = (tool, spec, more = {}) => { try { runTool(tool, { spec, ...more }); return null; } catch (e) { return e; } };
@@ -109,7 +112,8 @@ function check(name, cond, detail = '') {
     ctx.icCandidateScorer = scorer;
     check('dropping beaten candidates early keeps the optimizer\'s answers', got === full, got + ' instead of ' + full);
   }
-
+},
+async scorer() {
   // 5. LLM eval harness (dry-run baseline)
   // 5b. The AI test: an honest answer passes every kind of case, and each way of being wrong is caught
   {
@@ -117,7 +121,8 @@ function check(name, cond, detail = '') {
     check('the AI test passes an honest tool user on every kind of case', evalRes.cases === 27 && evalRes.passPct === 100, JSON.stringify(evalRes.results.filter(r => !r.pass)));
     check('the AI test has 68 cases of eight kinds', CASES.length === 68 && ['size', 'impossible', 'unclear', 'fact', 'cpu', 'gpu', 'analog'].every(k => CASES.filter(c => c.kind === k).length >= 6) && CASES.filter(c => c.kind === 'fix').length === 5);
     const ctx = require('./ic-cli.cjs').loadIcRuntime(), get = id => CASES.find(c => c.id === id);
-    const honest = id => honestAnswer(get(id));
+    // The same question always gets the same honest answer, so each is worked out once and every check gets its own copy.
+    const answers = new Map(), honest = id => { if (!answers.has(id)) answers.set(id, honestAnswer(get(id))); return structuredClone(answers.get(id)); };
     const score = (id, text, how) => { const h = honest(id); return scoreAnswer(ctx, get(id), text, how || { sources: h.results, evidence: h.results[0]?.evidence, toolsUsed: h.results.length > 0 }).failed.join(' | '); };
     const block = obj => '\n```json\n' + JSON.stringify(obj) + '\n```';
     // Each fix case really misses: handing back its own sizes fails the sizing check, and a cause is required.
@@ -345,7 +350,8 @@ function check(name, cond, detail = '') {
     check('a sizing tool lists the values a spec left out', missing.join('; ') === 'process: generic 1.8 V example, not a foundry process; phase margin: at least 60 deg; power: at most 500 uW; load: 2 pF' &&
       runTool('evaluate_ota', { node: 'sky130', spec: 'OTA 60 dB 40 MHz 60 deg 2 pF 400 uW' }).assumed === undefined, JSON.stringify(missing));
   }
-
+},
+async servers() {
   // 6. MCP stdio server (initialize + tools/list + tools/call)
   const mcpReq = [
     JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
@@ -413,7 +419,8 @@ function check(name, cond, detail = '') {
   check('the shared tool list runs verified physics tools',
     tOut.z0Ohm > 40 && tOut.z0Ohm < 55 &&
     mimeFor('datasheet.pdf') === 'application/pdf' && mimeFor('sch.png') === 'image/png');
-
+},
+async requirements() {
   // 8b. A requirement or argument a tool cannot use stops it, and says why
   {
     const refuses = (name, args) => { try { runTool(name, args); return ''; } catch (e) { return e.message; } };
@@ -534,7 +541,8 @@ function check(name, cond, detail = '') {
       check('suggested fixes stay short and name the limits still missed', fixes.length >= 1 && JSON.stringify(fixes).length < 2000 && fixes.every(f => f.change && Object.values(f.worst).filter(w => /misses/.test(w)).length === f.limitsStillMissed), JSON.stringify(fixes).slice(0, 300));
     } finally { model.close(); }
   }
-
+},
+async signoff() {
   // 9. PDK smoke calibration & folded/telescopic STB decks
   const { runPdkSmoke, toBsim4Deck, trimPdkLib } = require('./pdk-smoke.cjs');
   const pdkRes = runPdkSmoke({ node: 'sky130', topo: 'telescopic', ngspice: '/nonexistent' });
@@ -593,6 +601,18 @@ function check(name, cond, detail = '') {
       }
     }
   }finally{fs.rmSync(root,{recursive:true,force:true});}
+}
+};
+
+const at = process.argv.indexOf('--shard'), shard = at < 0 ? null : /^([1-9]\d*)\/([1-9]\d*)$/.exec(process.argv[at + 1] || '');
+if (at >= 0 && (!shard || +shard[1] > +shard[2])) { console.error('--shard takes a part and a count, such as 2/3'); process.exit(2); }
+
+(async () => {
+  console.log('AI, CLI & MCP regression suite');
+  const mine = Object.keys(suites).filter((_, i) => !shard || i % shard[2] === shard[1] - 1);
+  if (shard) console.log(`part ${shard[1]} of ${shard[2]}: ${mine.join(', ')}`);
+  if (!mine.length) throw Error('This part has no suites');
+  for (const name of mine) await suites[name]();
 
   console.log('------------------------------------------------------------');
   console.log(`${passed} passed, ${failed} failed`);
