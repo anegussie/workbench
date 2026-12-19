@@ -376,8 +376,8 @@ static int compare_step(trial *test, size_t offer, size_t cap)
 
 static int interleaved(void)
 {
-    trial a = { {0}, input_a, gold_a, COUNT(input_a), COUNT(gold_a), 0, 0, 0 };
-    trial b = { {0}, input_b, gold_b, COUNT(input_b), COUNT(gold_b), 0, 0, 0 };
+    trial a = { .input = input_a, .gold = gold_a, .n_input = COUNT(input_a), .n_gold = COUNT(gold_a) };
+    trial b = { .input = input_b, .gold = gold_b, .n_input = COUNT(input_b), .n_gold = COUNT(gold_b) };
     int32_t scratch;
     dsp_pipeline_reset(&a.state);
     dsp_pipeline_reset(&b.state);
