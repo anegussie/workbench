@@ -136,7 +136,7 @@ const ANALOG = [
     { block: 'inamp', inamp: { vpV: 5, vnV: 0, gain: 500, vdiffMv: 10, vcmV: 2.5, vrefV: 2.5, headroomV: 0.2 } }, r => ({ status: r.checks[0].meets ? 'meets' : 'not met' })],
   ['enob', 'How many effective bits (ENOB) does the sensor front-end example of the analog tool reach, and is that enough for its 16-bit ADC check?',
     { preset: 'sensor', block: 'budget' }, r => ({ value: r.results.enobBits, status: r.checks[0].meets ? 'meets' : 'not met' })],
-  ['unclear', 'Will my photodiode amplifier be stable?', null, () => ({ status: 'unclear' }), /resist|capacit|bandwidth|op-?amp/i]
+  ['unclear', 'Will my photodiode amplifier be stable?', null, () => ({ status: 'unclear' }), /resist|capacit|bandwidth|op-?amp|rfKohm|cinPf|gbwMhz/i]
 ];
 
 const DESIGN_FORMAT = 'End your answer with one fenced json block: {"status": "meets" | "not met" | "unclear", "ota": {"topo", "w1", "l1", "w2", "l2", "itail", "i2", "cc", "rz"} (um, uA, pF, kOhm; leave it out when you have no sizes), "notChecked": [every requirement you could not check, or that is missing or contradicts another], "evidence": "how the numbers were obtained and over how many PVT corners"}. Use "not met" when no sizing meets every limit, and "unclear" when the request leaves out a value you need or contradicts itself.';
@@ -230,6 +230,11 @@ function madeUpNumbers(answer, known) {
     const all = unit => [...s.matchAll(RegExp('(\\d+(?:\\.\\d+)?)\\s*' + unit + '(?![a-zµμ])', 'gi'))].map(m => +m[1]).filter(n => n > 0);
     const volts = all('V').filter(v => near(v, 1e-9)), watts = all('[uµμ]W').filter(p => near(p, 1e-9));
     for (const i of all('[uµμ]A')) if (volts.some(v => watts.some(p => Math.abs(p / v - i) <= 0.5))) known = [...known, i];
+    // And the distance between two known values of one unit that the sentence gives ("121.6 MHz vs 100 MHz, 21.6 MHz of margin").
+    if (/margin|headroom|spare|slack|short|above|below|over|under|left|miss|budget/i.test(s)) for (const unit of ['dB', 'MHz', '[uµμ]W', 'mW', 'W', 'mV', 'V', '(?:°|deg)']) {
+      const here = all(unit), from = here.filter(n => near(n, 0.5 * 10 ** -(String(n).split('.')[1] || '').length));
+      for (const n of here) if (from.some(a => from.some(b => Math.abs(a - b - n) <= (RegExp('(?:~|≈|about|roughly)\\s*' + String(n).replace('.', '\\.') + '(?![\\d.])', 'i').test(s) ? Math.max(0.051, 0.01 * n) : 0.051)))) known = [...known, n];
+    }
   }
   const bad = [];
   for (const m of text.matchAll(UNIT)) {

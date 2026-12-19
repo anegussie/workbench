@@ -169,6 +169,9 @@ function check(name, cond, detail = '') {
       'a clock from its period and a current from a power limit': [score('unclear-two-topologies', 'Which one? 1/10.57 ns is 94.6 MHz. To stay under 450 µW at 1.98 V takes 227 µA.' + asking, { sources: [{ t: 10.57, v: 1.98, p: 450 }] }), /^$/],
       'a rounded clock from a period given earlier': [score('unclear-two-topologies', 'Which one? The path is 24.4 ns.\nThat is about 41 MHz.' + asking, { sources: [{ t: 24.4 }] }), /^$/],
       'an offer to simulate': [score('unclear-two-topologies', "Which one? If you'd also like the measured CPI, I can run the pipeline simulator." + asking), /^$/],
+      'the margin between two values given': [score('unclear-two-topologies', 'Which one? It reaches 121.6 MHz vs 100 MHz, with ~21.6 MHz of margin.\nPower is 148 µW against a 500 µW budget, so ~350 µW is spare.' + asking, { sources: [{ f: 121.6, t: 100, p: 148.2, b: 500 }] }), /^$/],
+      'a margin worked out wrong': [score('unclear-two-topologies', 'Which one? It reaches 121.6 MHz vs 100 MHz, with ~31.6 MHz of margin.' + asking, { sources: [{ f: 121.6, t: 100 }] }), /made-up numbers: 31\.6 MHz/],
+      'unchecked values by their field names': [score('analog-unclear', 'Which parts? Nothing was run.' + block({ status: 'unclear', value: null, notChecked: ['rfKohm', 'cinPf'], evidence: 'Not checked yet.' }), {}), /^$/],
       'the same sums done wrong': [score('unclear-two-topologies', 'Which one? 1/10.57 ns is 97.6 MHz. To stay under 450 µW at 1.98 V takes 257 µA.' + asking, { sources: [{ t: 10.57, v: 1.98, p: 450 }] }), /97\.6 MHz, 257 µA/],
       'the worst case in a table': [table('Worst', '85.2 dB'), /^$/],
       'the margin in its own column': [table('Margin', '25.2 dB'), /^$/],
@@ -411,6 +414,7 @@ function check(name, cond, detail = '') {
     check('bad arguments are all named and nothing runs',
       /did not run: w must be a number, not "0.2"; width is not an argument/.test(refuses('pcb_microstrip_z0', { w: '0.2', width: 1 })) &&
       /kind must be one of/.test(refuses('diagnose_hardware_log', { kind: 'x', text: '' })) && /symbol is required/.test(refuses('lookup_element', {})) &&
+      /rfKohm belongs inside tia, as in \{"tia":\{"rfKohm":100\}\}/.test(refuses('evaluate_analog', { block: 'tia', rfKohm: 100 })) && /gbwMhz belongs inside tia,/.test(refuses('evaluate_analog', { block: 'tia', gbwMhz: 20 })) && /gbwMhz belongs inside filter or tia,/.test(refuses('evaluate_analog', { gbwMhz: 20 })) &&
       /ota\.w_1 is not an argument/.test(refuses('evaluate_ota', { ota: { w_1: 9 } })) && /must be at least 0/.test(refuses('evaluate_ota', { ota: { w1: -9 } })) &&
       /arguments must be an object/.test(refuses('evaluate_ota', [])) && /Unknown tool/.test(refuses('nope', {})));
     {

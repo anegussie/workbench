@@ -166,9 +166,12 @@ const groupOf = name => Object.keys(GROUPS).find(k => GROUPS[k].tools.includes(n
 function checkArgs(schema, value, at = '') {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return [(at || 'arguments') + ' must be an object'];
   const out = [], name = k => (at ? at + '.' : '') + k;
+  // An argument given one level too high: name the group it belongs in, the asked block's first when several have it.
+  const homes = k => { const all = Object.keys(schema.properties || {}).filter(g => schema.properties[g].type === 'object' && Object.hasOwn(schema.properties[g].properties || {}, k)); return all.includes(value.block) ? [value.block] : all; };
   for (const k of schema.required || []) if (value[k] === undefined) out.push(name(k) + ' is required');
   for (const [k, v] of Object.entries(value)) {
     const p = schema.properties && Object.hasOwn(schema.properties, k) ? schema.properties[k] : null;
+    if (!p && homes(k).length) { out.push(`${name(k)} belongs inside ${homes(k).join(' or ')}, as in ${JSON.stringify({ [homes(k)[0]]: { [k]: v } })}`); continue; }
     if (!p) { if (schema.additionalProperties === false) out.push(`${name(k)} is not an argument (use ${Object.keys(schema.properties).join(', ')})`); continue; }
     if (p.type === 'object') out.push(...checkArgs(p, v, name(k)));
     else if (typeof v !== p.type || (p.type === 'number' && !Number.isFinite(v))) out.push(`${name(k)} must be a ${p.type}, not ${JSON.stringify(v)}`);
