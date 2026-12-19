@@ -556,7 +556,7 @@ const RtlStudio=(()=>{
         }catch(e){synth={ok:false,error:down(e)};}
         synthBusy=false;synthPath=0;
         if(synth.ok){
-          synthHistory.unshift({time:new Date().toISOString(),rtl:synth.rtlSha256,top:synth.top,
+          synthHistory.unshift({time:new Date().toISOString(),src:icHash(body.sv),rtl:synth.rtlSha256,top:synth.top,
             cells:synth.generic?.cells,depth:synth.generic?.logicDepth,area:synth.mapped?.areaUm2,
             wns:synth.timing?.wns,fmax:synth.timing?.fmaxMhz,library:synth.library?.file||synth.library?.name,
             librarySha256:synth.library?.sha256,yosys:synth.tools?.yosys,sta:synth.tools?.sta,
@@ -594,7 +594,8 @@ const RtlStudio=(()=>{
           if(!r.ok)throw Error(data.error||'Bridge error');
           for(const res of data.results||[]){
             if(!res.ok)continue;
-            synthHistory.unshift({name:res.name,time:new Date().toISOString(),rtl:res.rtlSha256,top:res.top,
+            const request=runs.find(row=>row.name===res.name);
+            synthHistory.unshift({name:res.name,src:request&&icHash(request.sv),time:new Date().toISOString(),rtl:res.rtlSha256,top:res.top,
               cells:res.cells,depth:res.depth,area:res.areaUm2,wns:res.wns,fmax:res.fmaxMhz,
               library:res.library,librarySha256:res.librarySha256,yosys:res.tools?.yosys,sta:res.tools?.sta,
               demo:res.demo,constraints:res.sdcSha256,periodNs:res.periodNs});
@@ -674,16 +675,17 @@ const RtlStudio=(()=>{
       const run=el('RunFormal');
       if(run)run.onclick=async()=>{
         if(formalBusy||!sv.trim())return;
+        const submitted=sv;
         formalBusy=true;render();
         try{
-          const r=await fetch('http://127.0.0.1:8765/formal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sv,depth:formalDepth,perProperty:formalPerProp})});
+          const r=await fetch('http://127.0.0.1:8765/formal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sv:submitted,depth:formalDepth,perProperty:formalPerProp})});
           formal=await r.json();
           if(!r.ok)formal={ok:false,error:formal.error||'Bridge error'};
         }catch(e){formal={ok:false,error:down(e)};}
         formalBusy=false;
         if(formal.ok){
-          formalSentSv=sv;
-          formalHistory.unshift({time:new Date().toISOString(),rtl:formal.rtlSha256,depth:formal.depth,success:formal.success});
+          formalSentSv=submitted;
+          formalHistory.unshift({time:new Date().toISOString(),src:icHash(submitted),rtl:formal.rtlSha256,depth:formal.depth,success:formal.success});
           formalHistory.length=Math.min(formalHistory.length,10);
           try{projectFiles.setItem(formalKey,JSON.stringify(formalHistory));}catch{}
         }

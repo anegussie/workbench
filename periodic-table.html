@@ -160,6 +160,14 @@ main{min-width:0;padding:20px clamp(12px,1.6vw,32px) 32px}
 .pb-status.pass{color:var(--green)}
 .verify-table th button{white-space:normal;text-align:left}
 .project-verify{margin-block:12px}
+.verify-overview{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:7px;margin:12px 0}
+.verify-overview button{display:grid;gap:5px;text-align:left;white-space:normal;padding:10px;background:var(--bg2)}
+.verify-overview button[aria-pressed=true]{outline:2px solid var(--cyan)}
+.verify-overview span{font-size:12px}
+.verify-table small:not([hidden]){display:block;font-weight:400;max-width:42ch;line-height:1.45;margin-top:6px}
+[data-trial]{border:1px solid var(--border);border-radius:8px;padding:10px}
+[data-trial] summary{font-weight:600}
+[data-trial] input{width:12ch}
 .project-scope,.project-spec{min-width:0;display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;
   border:1px solid var(--border);border-radius:8px;margin-block:10px;padding:10px}
 .project-scope label{display:inline-flex;align-items:center;gap:5px}
@@ -19199,12 +19207,14 @@ function renderDsp(){
       '<label for="dspBAcc">Accum. bits<span class="ic-input"><input type="number" step="1" min="16" max="64" id="dspBAcc" aria-label="Accumulator bits" value="'+s.bitsAcc+'"><small>bits</small></span></label>'+
       '<label for="dspClk">DSP clock<span class="ic-input"><input type="number" step="10" min="1" id="dspClk" aria-label="DSP clock MHz" value="'+s.clkMhz+'"><small>MHz</small></span></label>'+
     '</div>'+
+    '<button id="dspUndoAnalog" hidden>Undo Analog transfer</button>'+WorkbenchHub.destinationWarnings(['dsp'])+
     '<nav class="pb-nav" aria-label="DSP workflow navigation">'+
       dspNavGroups.map(g=>'<div class="pb-nav-grp"><small>'+g.group+'</small>'+
         g.tasks.map(k=>'<button data-dsptask="'+k+'" aria-pressed="'+(dspTask===k)+'">'+dspTasks[k].label+'</button>').join('')+
       '</div>').join('')+
     '</nav><div id="dspMessage" role="alert"></div><div id="dspCustom"></div>'+
     '<p class="ic-source">All DSP filter synthesis, quantization, FFT and multirate calculations run locally offline. Confirm final fixed-point bit-exact behavior in your target HDL or C simulator.</p>';
+  WorkbenchHub.bindDspUndo(ui('dspUndoAnalog'));
   ui('dspProjSel').onchange=e=>dspSwitchProject(e.target.value);
   ui('dspProjName').onchange=e=>{ s.meta.name=e.target.value.trim()||'DSP Pipeline'; dspSaveStorage(); renderDsp(); };
   ui('dspProjRev').onchange=e=>{ s.meta.rev=e.target.value.trim()||'Rev A'; dspSaveStorage(); renderDsp(); };
@@ -21495,7 +21505,7 @@ function renderAnaFilter(box,s){
       '<label>Op-Amp GBW<span class="ic-input"><input type="number" step="1" aria-label="Op-amp gain-bandwidth product MHz" data-af="gbwMhz" value="'+f.gbwMhz+'"><small>MHz</small></span></label>'+
     '</div>'+opAmpNote(s,'filter')+
     '<div class="pb-warn-list"><div class="pb-warn-item '+(r.gbwMargin>=1?'pass':'fail')+'">Required op-amp GBW: '+r.reqGbwMhz.toFixed(2)+' MHz (available '+f.gbwMhz+' MHz → '+r.gbwMargin.toFixed(1)+'× margin)'+(isRes?' · -3 dB BW = '+icFmt(r.bwHz)+' Hz':'')+'.</div></div>'+
-    '<div class="ic-actions" style="margin-top:6px"><button id="anaToDsp">Send Cutoff &amp; ENOB to DSP →</button></div>'+
+    '<div class="ic-actions" style="margin-top:6px"><button id="anaToDsp">Preview cutoff &amp; ENOB in DSP →</button></div><div id="anaDspPreview"></div>'+
     '</section>'+
     '<section class="ic-box"><h3>Synthesized E96/E12 stages &amp; Bode plot</h3>'+
       '<svg viewBox="0 0 '+w+' '+h+'" role="img" aria-label="Active filter Bode magnitude and phase plot" style="width:100%;max-height:175px;background:var(--bg);border:var(--edge);border-radius:8px">'+
@@ -21510,13 +21520,7 @@ function renderAnaFilter(box,s){
       anaFilterSchematicSvg(f, r.stages[0])+
     '</section></div>'+opAmpTable(s,'filter');
   opAmpWire(box,s,'filter',()=>renderAnaFilter(box,s));
-  ui('anaToDsp').onclick=()=>{
-    const b=anaEvaluateBudget(s);
-    dspState.fir.fp=Math.max(10,f.f0Hz); dspState.iir.fc=Math.max(10,f.f0Hz);
-    dspState.fs=Math.max(dspState.fs,Math.round(f.f0Hz*4));
-    dspState.bitsIn=Math.max(8,Math.min(24,Math.round(b.enob)));
-    dspSaveStorage(); dspGo('fir');
-  };
+  ui('anaToDsp').onclick=()=>WorkbenchHub.previewDsp(ui('anaDspPreview'));
   box.querySelectorAll('[data-af]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>0){ f[el.dataset.af]=x; opAmpEdited(s,'filter',el.dataset.af); anaSaveStorage(); renderAnaFilter(box,s); } });
   box.querySelectorAll('[data-af-str]').forEach(el=>el.onchange=()=>{ f[el.dataset.afStr]=el.value; anaSaveStorage(); renderAnaFilter(box,s); });
   box.querySelectorAll('[data-af-num]').forEach(el=>el.onchange=()=>{ f[el.dataset.afNum]=+el.value; anaSaveStorage(); renderAnaFilter(box,s); });
@@ -22460,7 +22464,7 @@ function designStatusSummary(rows){
 }
 /* Every Fix control takes the same route: the failing check's own task, on its corrective control. */
 function openCheck(r){
-  WorkbenchHub.gotoProblem(r.tab, r.task, WorkbenchHub.problemFocusFor(r.tab, r.task, r.name), r.key);
+  WorkbenchHub.gotoProblem(r.tab, r.task, r.focus||WorkbenchHub.problemFocusFor(r.tab, r.task, r.name), r.key);
 }
 /* A workspace opens with example values. They are not a design, so their failures are not the
    user's problems until something is changed, created or opened on purpose. */
@@ -22605,7 +22609,6 @@ function renderLanding(tab){
     panel.className='project-panel';
     view.append(panel);
     projectFiles.display(panel);
-    projectFiles.displayVerification(view);
     const refs=designSheet.filter(e=>e.project);
     if(refs.length){
       const section=document.createElement('details');

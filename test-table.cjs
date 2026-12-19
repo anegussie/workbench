@@ -632,8 +632,22 @@ suite('DSP design models and workspace', async () => {
       ui('dspToAna').click();
       return firOk && state.tab==='ana' && anaTask==='filter' && !!ui('anaToDsp');
     }));
+    const beforeDsp=await page.evaluate(()=>JSON.stringify(dspState));
     await page.click('#anaToDsp');
+    check('previewing analog inputs does not edit the DSP chain',await page.evaluate(old=>JSON.stringify(dspState)===old&&
+      ui('anaDspPreview').innerText.includes('Sample rate'),beforeDsp));
+    await page.click('[data-dsp-apply]');
     check('Analog Active Filter hands off cutoff and ENOB back to DSP',await page.evaluate(()=>state.tab==='dsp' && dspTask==='fir' && dspState.bitsIn>=8));
+    check('analog transfer survives archive import and flags changed sources',await page.evaluate(()=>{
+      const snap=projectFiles.parse(JSON.stringify(projectFiles.capture()));
+      const status=()=>WorkbenchHub.handoffStates(snap.data['pt.handoffs.v1'],snap.data).find(r=>r.key==='dsp');
+      const clean=!status().stale;
+      snap.data['pt.ana.v1'].filter.f0Hz*=2;
+      return clean&&status().stale&&projectFiles.report(snap).includes('Source changed');
+    }));
+    await page.click('#dspUndoAnalog');
+    check('analog transfer undo restores the previous DSP chain and handoff',await page.evaluate(old=>
+      JSON.stringify(dspState)===old&&!WorkbenchHub.handoffStates().some(r=>r.key==='dsp'),beforeDsp));
     await task('sandbox');
     await page.selectOption('#dspSbTgt','chain');
     check('DSP Sandbox runs its multirate pipeline and uses output Nyquist for spectrum',await page.evaluate(()=>{
@@ -4326,6 +4340,80 @@ suite('engineering correctness and project round trip',async()=>{
       icState.corners.tMax===150&&!!icEvidence(icState)?.pvt&&!icCurrentResults(icState)?.pvt&&
       ui('icResultInfo').innerText.includes('PVT stale')));
     check('correctness workflows have no browser errors',!errs.length,errs.join('; '));
+  }finally{await browser.close();}
+});
+
+suite('engineering project trials and GPU verification',async()=>{
+  const {browser,page,errs}=await launch(TARGET);
+  try{
+    await page.evaluate(()=>{
+      gpuState.limits.powerW=0.00001;
+      gpuSaveState();
+      const src=icHash(cpuRtl(cpuState)),periodNs=1000/cpuState.targetMhz;
+      projectFiles.setItems({'pt.cpu.rtl.1.synth':[{src,periodNs,wns:-1,time:'new'},{src,periodNs,wns:1,time:'old'}],
+        'pt.cpu.rtl.1.formal':[{src,success:false,depth:2,time:'new'},{src,success:true,depth:2,time:'old'}]});
+    });
+    await visitTab(page,'projects');
+    const act=k=>page.locator('.project-panel [data-act="'+k+'"]');
+    check('GPU Review, Problems, verification and report agree on a missed power limit',await page.evaluate(()=>{
+      const rows=projectFiles.verifyRows(), find=rs=>rs.find(r=>r.name==='GPU power limit');
+      const row=find(rows), issue=find(WorkbenchHub.collectProblems()), local=gpuLimitRows(gpuState).find(r=>r.id==='powerW');
+      return row.status==='fail'&&row.calc===local.valueText&&row.calc===issue.calc&&row.basis===issue.basis&&
+        row.marginText===local.marginText&&projectFiles.report().includes('GPU power limit')&&
+        rows.filter(r=>/recorded STA|Formal properties/.test(r.name)&&r.status==='fail').length===2;
+    }));
+    check('GPU-only archive respects scope, validates methods and reports missing data',await page.evaluate(()=>{
+      const snap=projectFiles.capture();
+      snap.scope=['gpu'];
+      snap.specs=[{id:'REQ-1',label:'Max die',metric:'gpuArea',op:'max',target:1e5,method:'estimate'}];
+      const html=projectFiles.report(projectFiles.parse(JSON.stringify(snap)));
+      delete snap.data[gpuStateKey];
+      const missing=projectFiles.report(snap);
+      snap.specs[0].method='pvt';
+      try{projectFiles.parse(JSON.stringify(snap));return false;}catch{}
+      return html.includes('Max die')&&html.includes('GPU power limit')&&!html.includes('System chain:')&&
+        missing.includes('Missing configuration')&&missing.includes('Unverified');
+    }));
+    await act('pin').click();
+    await page.click('[data-trial] > summary');
+    for(const [field,label,expr] of [['0','IC','icState.ota.cc'],['2','CPU','cpuState.targetMhz'],['5','GPU','gpuState.cus'],['8','Analog','anaState.budget.gain']]){
+      const read=()=>page.evaluate(k=>[icState.ota.cc,cpuState.targetMhz,gpuState.cus,anaState.budget.gain][k],['0','2','5','8'].indexOf(field));
+      const before=await read();
+      await page.selectOption('[data-trial-field]',field);
+      await page.fill('[data-trial-value]',String(before+1));
+      await act('preview').click();
+      check(label+' preview leaves '+expr+' untouched',await read()===before&&await act('apply-trial').isVisible(),await page.innerText('[data-trial-msg]'));
+      await act('apply-trial').click();
+      if(label==='CPU') check('a changed CPU clock marks previous STA stale',await page.evaluate(()=>
+        projectFiles.verifyRows().some(r=>r.name.includes('recorded STA')&&r.status==='stale')));
+      check(label+' application updates the pinned comparison',await read()===before+1&&
+        !/Parameter changes · 0/.test(await page.innerText('[data-cmpout]')),await page.innerText('[data-trial-msg]'));
+      await act('undo-trial').click();
+      check(label+' undo restores inputs',await read()===before&&/Parameter changes · 0/.test(await page.innerText('[data-cmpout]')),await page.innerText('[data-trial-msg]'));
+    }
+    await page.selectOption('[data-trial-field]','5');
+    await page.fill('[data-trial-value]','1.5');
+    await act('preview').click();
+    check('invalid trial blocks apply',!await act('apply-trial').isVisible());
+    await page.fill('[data-trial-value]','21');
+    await act('preview').click();
+    await act('apply-trial').click();
+    await page.evaluate(()=>{gpuState.cus=22;});
+    await act('undo-trial').click();
+    check('undo refuses to overwrite intervening edits',await page.evaluate(()=>gpuState.cus===22)&&/Design changed/.test(await page.innerText('[data-trial-msg]')));
+    await page.click('.project-verify > summary');
+    await page.click('[data-review-tab="gpu"]');
+    await page.click('[data-recheck]');
+    check('GPU issue filter survives a recheck and excludes passing rows',await page.evaluate(()=>{
+      const rows=[...document.querySelectorAll('[data-verify-status]')].filter(r=>!r.hidden);
+      return rows.length>0&&rows.every(r=>r.dataset.verifyDomain==='gpu'&&r.dataset.verifyStatus!=='pass');
+    }));
+    await page.locator('.project-verify button[data-check]').filter({hasText:'GPU power limit'}).click();
+    await page.waitForFunction(()=>state.tab==='gpu'&&gpuTask==='dashboard'&&document.activeElement.dataset.limit==='powerW');
+    await visitTab(page,'projects');
+    check('baseline survives navigation to a failing limit',await page.inputValue('.project-panel [data-cmp]')==='pin'&&
+      (await page.innerText('[data-cmpout]')).includes('GPU Power'));
+    check('project trials have no browser errors',!errs.length,errs.join(' | '));
   }finally{await browser.close();}
 });
 
@@ -9977,7 +10065,7 @@ suite('Project Home: design status cards and smart startup', async () => {
   const banner = await page.textContent('#home-view .ds-banner');
   check('Home shows a status banner', /pass|No checks/.test(banner), banner);
   const total = await page.evaluate(() => { const s = designStatusSummary(projectFiles.verifyRows()); return Object.values(s.total).reduce((a, b) => a + b, 0); });
-  const rows = await page.evaluate(() => projectFiles.verifyRows().filter(r => ['ic','cpu','ana','pcb'].includes(r.tab)).length);
+  const rows = await page.evaluate(() => projectFiles.verifyRows().filter(r => ['ic','cpu','gpu','ana','pcb'].includes(r.tab)).length);
   check('card totals equal the verification rows', total === rows, total + ' vs ' + rows);
   const issues = await page.evaluate(() => [...document.querySelectorAll('#home-view .ds-issue small')].map(s => s.textContent));
   check('cards list unresolved checks with result vs requirement', issues.length > 0 && issues.every(s => / vs /.test(s)), issues.slice(0, 2).join(' | '));
