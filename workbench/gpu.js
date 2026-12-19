@@ -39,6 +39,10 @@ const gpuLaneSynth = {
 // channel, in kGE. A 64-lane CU's wider crossbar adds depth to the operand stage.
 const gpuGe = { laneOther: 6, cu: 250, matrix: 640, channel: 120, top: 400 };
 const gpuWideFo4 = 4;
+// Registers in the synthesized lane, and in the other logic at about the same density. Fitted to lane netlists that ran
+// random operands (scripts/power-calibrate.cjs, checked by test-gpu): a register burns the C·V² of 10.3 gates every cycle,
+// busy or not, since the RTL has no clock gating, and a busy lane switches 0.68 of its gates.
+const gpuLaneFlops = { 4: 662, 6: 888 }, gpuFlopsPerKge = 45, gpuFlopGates = 10.3, gpuBusySwitch = 0.68;
 // Latencies in core cycles; an FMA takes as many cycles as its pipeline has stages.
 const gpuLat = { fma: 4, alu: 4, sfu: 20, lds: 28, l2: 200 };
 const gpuLatOf = s => ({ ...gpuLat, fma: s.fmaDepth });
@@ -247,12 +251,14 @@ function gpuEvaluate(s) {
 function gpuPowerAt(s, ev, gflops) {
   const { nd, mem, k, occ, traffic: t, logicKge, usable } = ev;
   const timeUs = occ.blocks ? k.flop / (gflops * 1e3) + 5 : Infinity;
-  // Power while running the kernel: switching in proportion to how busy the lanes are, the clock tree, SRAM
+  // Power while running the kernel: switching in proportion to how busy the lanes are, the registers' clock, SRAM
   // accesses, DRAM transfers and leakage.
   const util = occ.blocks ? gflops / usable : 0;
   const ce = logicKge * 1e3 * nd.cGateFf * 1e-15 * nd.vdd ** 2;   // J per cycle at activity 1
-  const dynW = ce * (0.05 + 0.55 * Math.min(1, util)) * s.targetMhz * 1e6;   // with fetch, decode and operand delivery
-  const clkW = ce * 0.06 * s.targetMhz * 1e6;
+  const dynW = ce * (0.05 + gpuBusySwitch * Math.min(1, util)) * s.targetMhz * 1e6;   // with fetch, decode and operand delivery
+  const lanes = s.cus * s.lanes, laneKge = (gpuLaneSynth[s.node]?.[s.fmaDepth] || gpuLaneSynth.sky130[s.fmaDepth]).laneKge;
+  const registers = lanes * gpuLaneFlops[s.fmaDepth] + Math.max(0, logicKge - lanes * laneKge) * gpuFlopsPerKge;
+  const clkW = registers * gpuFlopGates * nd.cGateFf * 1e-15 * nd.vdd ** 2 * s.targetMhz * 1e6;
   const fmaRate = gflops * 1e9 / (k.flopPerOp || 2);   // lane operations per second
   const eBit = level => gpuBitPj(nd, level, { rf: s.regKb, smem: s.smemKb, l2: s.l2Kb }[level]) * 1e-12;  // J per bit
   const bytesPerS = timeUs < Infinity ? 1e6 / timeUs : 0;

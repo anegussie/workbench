@@ -5,8 +5,6 @@
 
 function optimizeContinuous(ctx, s) {
   const o = s.ota, fold = o.topo === 'folded' || o.topo === 'telescopic';
-  const specs = ctx.icSpecs(s);
-  const cases = ctx.icCornerList(s).map(c => ctx.icApplyCorner(s, c));
   const minL = Math.max(0.06, Math.min(0.5, s.values.l || 0.18));
 
   // Bounds in log-space for [w1, l1, w2, l2, itail, i2, cc, rz]
@@ -23,25 +21,11 @@ function optimizeContinuous(ctx, s) {
     return out;
   };
 
-  // A caller that only asks whether a candidate beats `limit` gets null as soon as it cannot. A miss only grows from
-  // corner to corner, so this never changes the answer, and the corner that showed it goes first for the next one.
-  const cost = misses => misses.reduce((a, m) => a + ctx.icMissCost(m), 0);
-  const dropped = limit => limit * (1 + 1e-12);
+  // Objective: remove every spec miss, then minimize power. Any miss ranks below every passing design.
+  const judge = ctx.icCandidateScorer(s);
   function score(ota, limit = Infinity) {
-    const nom = ctx.icEvaluateOta({ ...s, ota }), worst = specs.map(() => 0);
-    const offset = Math.max(0, nom.sigVos3Mv / (o.targetOffset || 5) - 1);
-    if (limit < 1e6 && (nom.powerUw > dropped(limit) || offset > 0)) return null;
-    for (let c = 0; c < cases.length; c++) {
-      const r = ctx.icEvaluateOta({ ...cases[c], ota });
-      specs.forEach(([, k, t, , d = 1], i) => { worst[i] = Math.max(worst[i], d * (t - r[k]) / Math.max(0.1, t)); });
-      const so = cost(worst) + ctx.icMissCost(offset);
-      if (so > 0 && 1e6 * (1 + so) > dropped(limit)) { cases.unshift(...cases.splice(c, 1)); return null; }
-    }
-    worst.push(Math.max(0, nom.noiseUv / (o.targetNoise || 100) - 1), offset); // noise takes longest, so it comes last
-    const totalGap = Math.max(...worst), miss = cost(worst);
-    // Objective: remove every spec miss (summed, so progress on one counts while another is worse), then minimize power.
-    const obj = miss > 0 ? 1e6 * (1 + miss) : nom.powerUw; // any miss ranks below every passing design
-    return { ota, gap: totalGap, power: nom.powerUw, obj };
+    const r = limit < 1e6 ? judge(ota, 0, limit) : judge(ota, limit / 1e6 - 1);
+    return r && { ...r, obj: r.miss > 0 ? 1e6 * (1 + r.miss) : r.power };
   }
 
   // Stage 1: Seed with analytical grid + 320 deterministic quasi-random global samples
@@ -73,12 +57,13 @@ function optimizeContinuous(ctx, s) {
   const starts = [pool[0], pool[Math.min(4, pool.length - 1)], pool[Math.min(LAST, pool.length - 1)]];
   const n = keys.length;
 
-  for (const st of starts) {
+  for (let k = 0; k < starts.length; k++) {
+    const st = starts[k], before = best.obj;
     const x0 = toVec(st.ota);
     let simplex = [{ x: x0, ...score(fromVec(x0)) }];
     for (let i = 0; i < n; i++) {
       const xi = x0.slice();
-      xi[i] += 0.25;
+      xi[i] += k < 3 ? 0.25 : k % 2 ? -0.08 : 0.08;
       simplex.push({ x: xi, ...score(fromVec(xi)) });
     }
     for (let iter = 0; iter < 85; iter++) {
@@ -108,6 +93,9 @@ function optimizeContinuous(ctx, s) {
         }
       }
     }
+    // Still missing a limit: a shrunken simplex stalls where limits meet and leaves small misses that can be met, so
+    // polish again from the best point with a fresh one for as long as that helps.
+    if (k >= 2 && k < 8 && best.obj > 1e6 && (k < 4 || best.obj < before - 1)) starts.push(best);
   }
   return { ota: best.ota, gap: best.gap, power: best.power };
 }

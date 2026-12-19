@@ -95,6 +95,8 @@ async function runLocalAgent(opts = {}) {
         } catch (e) { out = { error: e.message }; for (const item of e.unread || []) refused.add(item); for (const item of e.conflicts || []) conflicts.add(item); }
         opts.onResult?.(fnName, args, out);
         if (fnName === 'optimize_ota' && out?.ota && out.gap <= lastOptGap) { lastOptOta = out.ota; lastOptGap = out.gap; }
+        // A rewrite that the tools read settles what they could not read before.
+        if (!out?.error && typeof args?.spec === 'string') for (const item of refused) if (args.spec.toLowerCase().includes(item.toLowerCase())) refused.delete(item);
         for (const item of out?.notChecked || []) notChecked.add(item);
         for (const item of out?.assumed || []) assumed.add(item);
         toolCallsLog.push({ turn: turn + 1, tool: fnName, args, ok: !out.error });

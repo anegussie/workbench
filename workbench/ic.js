@@ -132,13 +132,13 @@ function icShowLimit(box,s,check){
   schOutline(box,part?part.parts:[],check.status);
   return part;
 }
-// nominal: also count the offset and noise limits, which hold at the nominal corner only.
-function icFixAdvisor(s,rep,{nominal=false}={}){
+// extra: also count the offset limit, which holds at the nominal corner, and the noise limit at its worst corner.
+function icFixAdvisor(s,rep,{extra=false}={}){
   const o=s.ota, fields=icOtaStudyFields(o);
-  const withNominal=(rows,ota)=>{ if(!nominal) return rows; const e=icEvaluateOta({...s,ota});
+  const withExtra=(rows,ota,cases)=>{ if(!extra) return rows; const e=icEvaluateOta({...s,ota}), noisy=icWorstNoise(cases);
     return [...rows,{label:'Offset',key:'sigVos3Mv',target:o.targetOffset,unit:'mV',direction:-1,worst:{r:e},margin:o.targetOffset-e.sigVos3Mv},
-      {label:'Noise',key:'noiseUv',target:o.targetNoise,unit:'µVrms',direction:-1,worst:{r:e},margin:o.targetNoise-e.noiseUv}]; };
-  const base=withNominal(icOtaMargins(s,rep.otaCorners),o);
+      {label:'Noise',key:'noiseUv',target:o.targetNoise,unit:'µVrms',direction:-1,worst:noisy,margin:o.targetNoise-noisy.r.noiseUv}]; };
+  const base=withExtra(icOtaMargins(s,rep.otaCorners),o,rep.otaCorners);
   if(base.every(m=>m.margin>=0)) return [];
   const cases=rep.otaCorners.map(({c})=>({c,state:icApplyCorner(s,c)}));
   const candidates=[];
@@ -149,7 +149,7 @@ function icFixAdvisor(s,rep,{nominal=false}={}){
     for(const to of values){
       if(to===from) continue;
       const ota={...o,[param]:to};
-      const margins=withNominal(icOtaMargins(s,cases.map(({c,state})=>({c,r:icEvaluateOta({...state,ota})}))),ota);
+      const tried=cases.map(({c,state})=>({c,r:icEvaluateOta({...state,ota})})), margins=withExtra(icOtaMargins(s,tried),ota,tried);
       if(margins.some(({margin},i)=>!Number.isFinite(margin)||(margin<0&&base[i].margin>=0))) continue;
       const deficit=rows=>rows.reduce((sum,{margin,target})=>sum+Math.max(0,-margin)/Math.max(1e-9,Math.abs(target)),0);
       const gain=deficit(base)-deficit(margins);
@@ -214,20 +214,21 @@ function icExplainOta(s,rep=icCheckAll(s),{path:withPath=true}={}){
   const nom=icEvaluateOta(s);
   if(nom.sigVos3Mv>o.targetOffset) out.push({limit:'Offset',target:o.targetOffset,worst:+nom.sigVos3Mv.toPrecision(3),unit:'mV',at:'nominal',
     cause:'3-sigma offset from device mismatch, which falls as 1/√(W·L): the input pair is '+f(o.w1*o.l1)+' µm². A larger pair area, or a load with less gm per current, lowers it.'});
-  if(nom.noiseUv>o.targetNoise) out.push({limit:'Noise',target:o.targetNoise,worst:+nom.noiseUv.toPrecision(3),unit:'µVrms',at:'nominal',
-    cause:'Integrated output noise in unity gain. Thermal noise falls with more input-pair gm; flicker noise with more gate area; a smaller bandwidth integrates less.'});
+  const noisy=icWorstNoise(rep.otaCorners), noise=noisy.r.noiseUv;
+  if(noise>o.targetNoise) out.push({limit:'Noise',target:o.targetNoise,worst:+noise.toPrecision(3),unit:'µVrms',at:icCondition(noisy.c),
+    cause:'Integrated output noise in unity gain, '+icFmt(nom.noiseUv)+' µVrms at the nominal corner. It usually rises with temperature. Thermal noise falls with more input-pair gm; flicker noise with more gate area; a smaller bandwidth integrates less.'});
   // A short chain of checked single changes, each kept only when it helps without breaking a passing limit.
   const path=[]; let cur=s;
   if(!withPath) return {pass:out.length===0,limits:out};
   for(let step=0;step<8;step++){
-    const best=icFixAdvisor(cur,icCheckAll(cur),{nominal:true})[0]; if(!best||best.margins.every(m=>m.margin>=0)&&!path.length&&out.length===0) break;
+    const best=icFixAdvisor(cur,icCheckAll(cur),{extra:true})[0]; if(!best||best.margins.every(m=>m.margin>=0)&&!path.length&&out.length===0) break;
     cur={...cur,ota:best.ota};
     path.push({change:best.label,param:best.param,from:best.from,to:best.to,unit:best.pUnit,limitsStillMissed:best.failures});
     if(!best.failures) break;
   }
   // What the path leaves missed, offset and noise included, which the single-change search does not aim at.
-  const end=icEvaluateOta(cur), left=[...icOtaMargins(cur,icCheckAll(cur).otaCorners).filter(m=>m.margin<0).map(m=>m.label),
-    ...(end.sigVos3Mv>o.targetOffset?['Offset']:[]),...(end.noiseUv>o.targetNoise?['Noise']:[])];
+  const end=icEvaluateOta(cur), endCorners=icCheckAll(cur).otaCorners, left=[...icOtaMargins(cur,endCorners).filter(m=>m.margin<0).map(m=>m.label),
+    ...(end.sigVos3Mv>o.targetOffset?['Offset']:[]),...(icWorstNoise(endCorners).r.noiseUv>o.targetNoise?['Noise']:[])];
   return {pass:out.length===0,limits:out,fixPath:path,...(path.length?{afterFixPath:{stillMissed:left,ota:cur.ota}}:{}),
     ...(left.length&&out.length?{next:'Single changes did not meet every limit. optimize_ota resizes every value together.'}:{})};
 }
@@ -393,7 +394,8 @@ function icParseSpecPrompt(text,s){
   const cl=take(RegExp(N+'\\s*pf\\b'));
   if(cl&&+cl[1]>0){next.ota.cl=+cl[1];applied.push('CL = '+cl[1]+' pF');}
   for(const [key,label,u,word,show] of [['targetOffset','Offset','mv','offset',' mV'],['targetNoise','Noise','[uµμ]v(?:rms)?','noise',' µVrms']]){
-    const m=take(RegExp(N+'\\s*'+u+'\\s*(?:input[- ]referred\\s+|integrated\\s+)?'+word+'\\b'),RegExp('\\b'+word+'\\D{0,12}?'+N+'\\s*'+u+'\\b'));
+    const m=take(RegExp(N+'\\s*'+u+'\\s*(?:input[- ]referred\\s+|integrated\\s+)?'+word+'\\b'),RegExp('\\b'+word+'\\D{0,12}?'+N+'\\s*'+u+'\\b'),
+      ...(word==='noise'?[RegExp(N+'\\s*[uµμ]vrms\\b')]:[])); // only noise is given in µVrms
     if(m&&limit(key,label,'≤',show,+m[1])) read.add(word);
   }
   const range='(?:icmr|input\\s+(?:common[- ]mode\\s+)?range)';
@@ -438,14 +440,14 @@ function icParetoOta(s){
         cc:o.topo==='folded'?o.cc:+(Math.max(0.1,o.cc*f(0.5,2.2))).toPrecision(3),rz:o.topo==='folded'?o.rz:+(Math.max(0.1,o.rz*f(0.4,2.4))).toPrecision(3)});
     }
     for(const ota of cands){
-      let wGbw=Infinity, wPm=Infinity, wGain=Infinity, wPwr=0, pass=true;
+      let wGbw=Infinity, wPm=Infinity, wGain=Infinity, wPwr=0, pass=true, wNoise=0;
       for(const cs of cases){
         const r=icEvaluateOta({...cs,ota});
-        if(r.gbwMhz<wGbw)wGbw=r.gbwMhz; if(r.pmDeg<wPm)wPm=r.pmDeg; if(r.gainDb<wGain)wGain=r.gainDb; if(r.powerUw>wPwr)wPwr=r.powerUw;
+        if(r.gbwMhz<wGbw)wGbw=r.gbwMhz; if(r.pmDeg<wPm)wPm=r.pmDeg; if(r.gainDb<wGain)wGain=r.gainDb; if(r.powerUw>wPwr)wPwr=r.powerUw; if(r.noiseUv>wNoise)wNoise=r.noiseUv;
         pass=pass&&specs.every(([,k,t,,d=1])=>d*(r[k]-t)>=0);
       }
       const nom=icEvaluateOta({...s,ota});
-      if(wPm>=o.targetPm-5&&wGain>=o.targetGain-6) pts.push({ota,power:nom.powerUw,wPwr,wGbw,wPm,wGain,noise:nom.noiseUv,pass:pass&&nom.noiseUv<=o.targetNoise&&nom.sigVos3Mv<=o.targetOffset});
+      if(wPm>=o.targetPm-5&&wGain>=o.targetGain-6) pts.push({ota,power:nom.powerUw,wPwr,wGbw,wPm,wGain,noise:nom.noiseUv,pass:pass&&wNoise<=o.targetNoise&&nom.sigVos3Mv<=o.targetOffset});
     }
   };
   explore(o);
@@ -578,25 +580,58 @@ function icRunMonteCarlo(s){
   for(const x of pms) bins[Math.min(15,Math.floor(16*(x-pmMin)/(pmMax-pmMin||1)))]++;
   return {pmYield:100*pmPass/N,joint:100*joint/N,pmMean,pm3Sig,pmMin,pmMax,bgr3SigMv:stats(bgrs)[1],inlYield:100*inlPass/N,bins};
 }
+// The corner with the most noise. It is usually a hot one, 10 to 17% above nominal.
+function icWorstNoise(cases){ return cases.reduce((a,b)=>b.r.noiseUv>a.r.noiseUv?b:a); }
+// Offset is judged at the nominal corner and noise at its worst one; the 45-corner report holds neither. A list of
+// limits without them reads as "all met" when one of them fails.
+function icOffsetNoiseRows(s,cases=icCornerList(s).map(c=>({c,r:icEvaluateOta(icApplyCorner(s,c))}))){
+  const e=icEvaluateOta(s), o=s.ota, n=icWorstNoise(cases), num=v=>+v.toPrecision(4);
+  return [['Offset',e.sigVos3Mv,e.sigVos3Mv,o.targetOffset||5,'mV','nominal'],['Noise',e.noiseUv,n.r.noiseUv,o.targetNoise||100,'µVrms',icCondition(n.c)]].map(([limit,nom,v,max,unit,corner])=>({
+    limit,target:'≤ '+max+' '+unit,nominal:num(nom)+' '+unit,worst:num(v)+' '+unit,margin:num(max-v)+' '+unit,meets:v<=max*(1+1e-6),corner}));
+}
 // How much a relative miss counts in a search. It grows ever more slowly, so easing a limit that is far out of
-// reach does not pay for ruining another one, yet there is always something to gain by coming closer.
-function icMissCost(m){ return Math.log1p(m); }
-// Two-stage coarse-to-fine search over all 45 corners with minimum-geometry and noise/offset penalties.
-function icOptimize(s){
-  const o=s.ota, specs=icSpecs(s), cases=icCornerList(s).map(c=>icApplyCorner(s,c)), minW=0.4;
-  // gap is the largest miss, miss the summed cost over specs: progress on one spec counts even while another is worse.
-  // A candidate already worse than limit is dropped, and the corner that showed it is tried first on the next one.
-  const evalCand=(ota,limit=Infinity)=>{
-    const nom=icEvaluateOta({...s,ota}), worst=specs.map(()=>0), sum=a=>a.reduce((x,y)=>x+icMissCost(y),0);
-    const offset=Math.max(0,nom.sigVos3Mv/(o.targetOffset||5)-1);
+// reach does not pay for ruining another one, yet there is always something to gain by coming closer. Missing a limit
+// at all costs as much as a further 1%, so a limit that can be met is met and not missed by a hair.
+function icMissCost(m){ return m>0?Math.log1p(m)+.01:0; }
+// Scores candidate sizes over all 45 corners: gap is the largest relative miss, miss the summed cost of them all, so
+// progress on one limit counts while another is worse. A caller that only asks whether a candidate beats what it has
+// passes that miss, and the power once nothing is missed, and gets null as soon as the candidate cannot. A miss only
+// grows from corner to corner, so this never changes the answer. What ruled out the last one is tried first.
+function icCandidateScorer(s){
+  const o=s.ota, specs=icSpecs(s), cases=icCornerList(s).map(c=>icApplyCorner(s,c)), slow=specs.map(([,k])=>/^(psrr|cmrr)Db$/.test(k));
+  const sum=a=>a.reduce((x,y)=>x+icMissCost(y),0);
+  // The supply does not change noise, so one supply stands for all three (test-ai checks this against all 45 corners).
+  const loud=cases.filter(c=>c.values.vdd===cases[0].values.vdd);
+  let noisy=false;
+  return (ota,limit=Infinity,power=Infinity)=>{
+    const nom=icEvaluateOta({...s,ota}), worst=specs.map(()=>0), most=limit*(1+1e-12), offset=Math.max(0,nom.sigVos3Mv/(o.targetOffset||5)-1);
+    if(nom.powerUw>power||icMissCost(offset)>most) return null;
+    // Takes longest, so it comes last unless it is what fails. Stops at the first corner that rules the candidate out.
+    const over=rest=>{ let most1=0;
+      for(let i=0;i<loud.length;i++){
+        most1=Math.max(most1,icEvaluateOta({...loud[i],ota}).noiseUv/(o.targetNoise||100)-1);
+        if(rest+icMissCost(most1)>most){ loud.unshift(...loud.splice(i,1)); break; }
+      }
+      return most1; };
+    let noise=noisy&&limit<Infinity?over(icMissCost(offset)):null;
+    const rest=icMissCost(offset)+icMissCost(noise||0);
+    if(rest>most) return null;
     for(let i=0;i<cases.length;i++){
       const r=icEvaluateOta({...cases[i],ota});
-      specs.forEach(([,k,t,,d=1],n)=>{ worst[n]=Math.max(worst[n],d*(t-r[k])/Math.max(.1,t)); });
-      if(sum(worst)+icMissCost(offset)>limit){ cases.unshift(...cases.splice(i,1)); return null; }
+      for(const late of [false,true]){ // rejection costs as much as the rest together
+        specs.forEach(([,k,t,,d=1],n)=>{ if(slow[n]===late) worst[n]=Math.max(worst[n],d*(t-r[k])/Math.max(.1,t)); });
+        if(sum(worst)+rest>most){ cases.unshift(...cases.splice(i,1)); return null; }
+      }
     }
-    worst.push(Math.max(0,nom.noiseUv/(o.targetNoise||100)-1),offset); // noise takes longest, so it comes last
+    noise??=over(sum(worst)+icMissCost(offset)); noisy=noise>0;
+    worst.push(noise,offset);
+    if(sum(worst)>most) return null;
     return {ota,gap:Math.max(...worst),miss:sum(worst),power:nom.powerUw};
   };
+}
+// Two-stage coarse-to-fine search over all 45 corners with minimum-geometry and noise/offset penalties.
+function icOptimize(s){
+  const o=s.ota, evalCand=icCandidateScorer(s), minW=0.4;
   const better=(a,b)=>a&&(!b||a.miss<b.miss||(a.miss===b.miss&&a.power<b.power));
   let best=null;
   const search=(base,fW,fI,fC)=>{
@@ -604,7 +639,7 @@ function icOptimize(s){
       for(const cc of (o.topo==='folded'?[1]:fC)) for(const rz of (o.topo==='folded'?[1]:fC)){
         const ota={...base,w1:Math.max(minW,base.w1*w),w2:Math.max(minW,base.w2*b),itail:Math.max(1,base.itail*i),i2:Math.max(1,base.i2*j),cc:Math.max(0.05,base.cc*cc),rz:Math.max(0,base.rz*rz)};
         for(const k of ['w1','w2','itail','i2','cc','rz']) ota[k]=+ota[k].toPrecision(4);
-        const cand=evalCand(ota,best?.miss);
+        const cand=evalCand(ota,best?.miss,best?.miss===0?best.power:Infinity);
         if(better(cand,best)) best=cand;
       }
   };
@@ -625,7 +660,8 @@ function icOptimize(s){
     return from;
   };
   best=walk(best);
-  for(let n=0;n<4&&best.miss>0;n++){ // stuck: walk again from the best of a wide sample
+  // Stuck: walk again from the best of a wide sample. Once is enough when a limit is still missed by more than half.
+  for(let n=0;n<(best.gap>.5?1:4)&&best.miss>0;n++){
     let wide=null;
     for(let i=0;i<300;i++){
       const ota={...o};
@@ -859,8 +895,9 @@ function icCmProbe(s){
 }
 // Low-frequency gain from the supply and from both inputs together, against the differential gain of the sweep just
 // run. The transistors of a deck match perfectly, so these compare with psrrNomDb and cmrrNomDb.
-const icRejectionProbe=['let rej_diff = mag(v(out)[0])','print rej_diff','alter @vac[acmag] = 0','alter @vdd[acmag] = 1','alter @vddb[acmag] = 1','ac dec 1 10 10','let rej_vdd = mag(v(out)[0])','print rej_vdd',
-  'alter @vdd[acmag] = 0','alter @vddb[acmag] = 0','alter @vac[acmag] = 1','alter @vcm[acmag] = 1','ac dec 1 10 10','let rej_cm = mag(v(out)[0])','print rej_cm','alter @vcm[acmag] = 0'];
+// The sweeps end above their start: ngspice 42 runs no point of a decade sweep from 10 Hz to 10 Hz, so the last result was read again.
+const icRejectionProbe=['let rej_diff = mag(v(out)[0])','print rej_diff','alter @vac[acmag] = 0','alter @vdd[acmag] = 1','alter @vddb[acmag] = 1','ac dec 1 10 100','let rej_vdd = mag(v(out)[0])','print rej_vdd',
+  'alter @vdd[acmag] = 0','alter @vddb[acmag] = 0','alter @vac[acmag] = 1','alter @vcm[acmag] = 1','ac dec 1 10 100','let rej_cm = mag(v(out)[0])','print rej_cm','alter @vcm[acmag] = 0'];
 function icMeasuredRejection(log){
   log=icSpiceLog(log);
   const [diff,vdd,cm]=['diff','vdd','cm'].map(k=>parseFloat(log.match(RegExp('^rej_'+k+'\\s*=\\s*(\\S+)','mi'))?.[1]));

@@ -6,6 +6,19 @@ const asstSizes=['topo','w1','l1','w2','l2','itail','i2','cc','rz'];
 const asstCpu=['node','isa','stages','forwarding','bpred','targetMhz','icacheKb','dcacheKb','ways','lineBytes','missPenalty','adder','shifter','multiplier','replacement'];
 const asstGpu=['node','cus','lanes','maxWarps','regKb','smemKb','l2Kb','mem','channels','targetMhz','fmaDepth','matrix','kernel','policy'];
 const asstPick=(o,keys)=>Object.fromEntries(keys.filter(k=>o[k]!==undefined).map(k=>[k,o[k]]));
+// The analog blocks a tool can check. Their settings are the ones the page starts with.
+const asstAna=()=>Object.entries(anaDefaults()).filter(([b])=>['budget','filter','tia','inamp','smps','adc','chain'].includes(b)).map(([b,o])=>[b,Object.keys(o).filter(k=>k!=='stages')]);
+// The settings a proposal may change, under the names it uses. An analog setting is named block.setting.
+function asstLive(kind,s){
+  if(kind!=='ana') return kind==='ic'?(s||icState).ota:s||(kind==='cpu'?cpuState:gpuState);
+  s=s||anaState;
+  return {...Object.fromEntries(asstAna().flatMap(([b,ks])=>ks.map(k=>[b+'.'+k,s[b][k]]))),'chain.stages':anaChainList(s).join(',')};
+}
+function asstSet(kind,fields,s){
+  if(kind!=='ana') return Object.assign(asstLive(kind,s),fields);
+  const live=asstLive(kind,s);
+  for(const [id,v] of Object.entries(fields)){ if(!Object.hasOwn(live,id)) continue; const [b,k]=id.split('.'); (s||anaState)[b][k]=k==='stages'?v.split(','):v; }
+}
 // The open design as tool arguments, or null on a page without one.
 function asstDesign(tab=state.tab){
   if(tab==='cpu') return {kind:'cpu',name:'CPU core',args:asstPick(cpuState,asstCpu)};
@@ -13,27 +26,29 @@ function asstDesign(tab=state.tab){
     const s=gpuState, lim=Object.fromEntries(Object.entries(s.limits).filter(([,v])=>v!=null));
     return {kind:'gpu',name:'GPU',args:{...asstPick(s,asstGpu),...(s.launch[s.kernel]?{launch:s.launch[s.kernel]}:{}),...(Object.keys(lim).length?{limits:lim}:{})}};
   }
+  if(tab==='ana') return {kind:'ana',name:'analog design',args:{...(asstAna().some(([b])=>b===anaTask)?{block:anaTask}:{}),...Object.fromEntries(asstAna().map(([b,ks])=>[b,asstPick(anaState[b],ks)])),stages:anaChainList(anaState).join(',')}};
   if(tab==='ic'&&icBlockKind(icState)==='ota') return {kind:'ic',name:'OTA',args:{...(icState.node?{node:icState.node}:{}),ota:structuredClone(icState.ota)}};
   return null;
 }
 const asstAsks={
-  cpu:['Why does this core miss its clock or limits?','Measure its CPI on the dot product program'],
+  cpu:['What limits the clock and CPI of this core?','Measure its CPI on the dot product program'],
   gpu:['What limits this GPU on its kernel?','Find a GPU with the same throughput at lower power'],
-  ic:['Why does this OTA miss its limits?','Size it to meet every limit over 45 corners'],
+  ana:['Which checks does this design miss, and why?','How could I lower its noise?'],
+  ic:['Which limits does this OTA miss, and why?','Size it to meet every limit over 45 corners'],
   '':['Size a SKY130 Miller OTA for 60 dB, 40 MHz, 60 deg, 2 pF, under 450 uW','What is the impedance of a 0.3 mm trace 0.2 mm above its plane, er 4.4?']
 };
 // Enough Markdown for a chat answer. Everything is escaped first, and the machine-readable block is left out.
 function asstText(md){
-  const inline=s=>esc(s).replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>');
+  const inline=s=>esc(s).replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/(^|[\s(])\*([^\s*][^*]*)\*(?=$|[\s.,;:!?)])/g,'$1<i>$2</i>');
   const out=[]; let table=null, code=null;
   const flush=()=>{ if(table){ out.push('<div class="scroll-x"><table>'+table.map((r,i)=>'<tr>'+r.map(c=>(i?'<td>':'<th>')+inline(c)+(i?'</td>':'</th>')).join('')+'</tr>').join('')+'</table></div>'); table=null; } };
-  for(const line of String(md).replace(/```json[\s\S]*?```/gi,'').trim().split('\n')){
+  for(const line of String(md).replace(/```json[\s\S]*?```/gi,'').replace(/[ \t]*\u2014[ \t]*/g,' - ').trim().split('\n')){
     if(/^\s*```/.test(line)){ flush(); if(code){ out.push('<pre>'+esc(code.join('\n'))+'</pre>'); code=null; } else code=[]; continue; }
     if(code){ code.push(line); continue; }
     if(/^\s*\|.*\|\s*$/.test(line)){ const cells=line.trim().slice(1,-1).split('|').map(c=>c.trim()); if(!cells.every(c=>/^:?-+:?$/.test(c))) (table??=[]).push(cells); continue; }
     flush();
-    const t=line.trim(), head=/^#{1,6}\s+(.*)/.exec(t), item=/^(?:[-*]|\d+\.)\s+(.*)/.exec(t);
-    if(t) out.push(head?'<h5>'+inline(head[1])+'</h5>':item?'<p class="as-item">'+inline(item[1])+'</p>':'<p>'+inline(t)+'</p>');
+    const t=line.trim(), head=/^#{1,6}\s+(.*)/.exec(t), item=/^([-*]|\d+\.)\s+(.*)/.exec(t);
+    if(t&&!/^([-*_])\1\1+$/.test(t)) out.push(head?'<h5>'+inline(head[1])+'</h5>':item?'<p class="as-item" data-n="'+(/\d/.test(item[1])?item[1]:'•')+'">'+inline(item[2])+'</p>':'<p>'+inline(t)+'</p>');
   }
   flush(); if(code) out.push('<pre>'+esc(code.join('\n'))+'</pre>');
   return out.join('');
@@ -44,10 +59,11 @@ const asstNames={node:'Process',isa:'ISA',stages:'Pipeline stages',forwarding:'F
   l2Kb:'L2 (KB)',mem:'Memory',channels:'Channels',fmaDepth:'FMA stages',matrix:'Matrix units',kernel:'Kernel',policy:'Scheduler',topo:'Topology',w1:'W1 (µm)',l1:'L1 (µm)',w2:'W2 (µm)',l2:'L2 (µm)',itail:'Itail (µA)',i2:'I2 (µA)',cc:'Cc (pF)',rz:'Rz (kΩ)'};
 // A proposal against the design open now: the changed fields, the checked candidate, or why it cannot be used here.
 function asstCandidate(p){
-  const live=p.kind==='ic'?icState.ota:p.kind==='cpu'?cpuState:gpuState;
+  const live=asstLive(p.kind);
   const changes=Object.keys(p.fields).filter(k=>p.fields[k]!==live[k]);
   if(!changes.length) return {changes};
   try{
+    if(p.kind==='ana'){ const cand=structuredClone(anaState); asstSet('ana',p.fields,cand); return {changes,cand}; }
     if(p.kind==='ic'){
       if(icBlockKind(icState)!=='ota') return {changes,blocked:'Open an OTA on the IC page to use these sizes.'};
       if((p.node||'')!==(icState.node||'')) return {changes,blocked:'Sized for '+(p.node?icNodePresets[p.node]?.name||p.node:'the generic example process')+', and the open design uses '+(icNodePresets[icState.node]?.name||'the generic example process')+'.'};
@@ -60,8 +76,15 @@ function asstCandidate(p){
 // Before and after, from the page's own models with the user's own limits and conditions.
 function asstCompare(p,cand){
   if(p.kind==='ic'){
-    const rows=s=>icMarginRows(s,icCheckAll(s)), a=rows(icState), b=rows(cand);
+    const rows=s=>[...icMarginRows(s,icCheckAll(s)),...icOffsetNoiseRows(s).map(r=>[r.limit+(r.corner==='nominal'?' (nominal)':''),r.target,r.nominal,r.worst])], a=rows(icState), b=rows(cand);
     return [['Worst of 45 corners','Limit','Now','After'],...b.map((r,i)=>[r[0],r[1],a[i]?.[3]??'-',r[3]])];
+  }
+  if(p.kind==='ana'){
+    const a=anaVerificationChecks(anaState), b=anaVerificationChecks(cand), say=c=>c.val+(c.st==='pass'?'':c.st==='unverified'?' (not verified)':' (misses)');
+    const rows=b.map((c,i)=>[c.name,c.tgt,say(a[i]),say(c)]).filter((r,i)=>r[2]!==r[3]||a[i].tgt!==b[i].tgt);
+    const ta=anaEvaluateTia(anaState).rmsOutUv, tb=anaEvaluateTia(cand).rmsOutUv;
+    if(ta!==tb) rows.push(['TIA Output Noise','-',icFmt(ta)+' µVrms',icFmt(tb)+' µVrms']);
+    return rows.length?[['Check','Limit','Now','After'],...rows]:[['No check on the dashboard changes.']];
   }
   if(p.kind==='cpu'){
     const f=s=>{ const e=cpuEvaluate(s); return [e.fmaxMhz.toFixed(1),e.cpi.toFixed(2),e.totalMw.toFixed(2),e.totalAreaMm2.toFixed(3)]; }, a=f(cpuState), b=f(cand);
@@ -72,16 +95,16 @@ function asstCompare(p,cand){
 }
 const asstTable=rows=>'<div class="scroll-x"><table>'+rows.map((r,i)=>'<tr>'+r.map(c=>(i?'<td>':'<th>')+esc(c)+(i?'</td>':'</th>')).join('')+'</tr>').join('')+'</table></div>';
 function asstProposal(p,id){
-  const tab={ic:'ic',cpu:'cpu',gpu:'gpu'}[p.kind], live=p.kind==='ic'?icState.ota:p.kind==='cpu'?cpuState:gpuState;
+  const live=asstLive(p.kind);
   if(p.applied){
     const undo=asst.last?.p===p&&Object.keys(p.fields).every(k=>live[k]===p.fields[k]);   // not over later edits
     return '<div class="as-card"><b>'+esc(p.label)+'</b><p class="as-ok">Applied to the open design.</p>'+(undo?'<button type="button" data-as-undo>Undo</button>':'')+'</div>';
   }
   const c=asstCandidate(p);
   if(!c.changes.length) return '';
-  const body=!p.open?'':asstTable([['Setting','Now','Proposed'],...c.changes.map(k=>[asstNames[k]||k,asstShow(live[k]),asstShow(p.fields[k])])])+
+  const body=!p.open?'':asstTable([['Setting','Now','Proposed'],...c.changes.map(k=>[p.names?.[k]||asstNames[k]||k,asstShow(live[k]),asstShow(p.fields[k])])])+
     (c.blocked?'<p class="as-warn">'+esc(c.blocked)+'</p>':asstTable(asstCompare(p,c.cand))+(c.note?'<p class="as-warn">'+esc(c.note)+'</p>':'')+
-      '<div class="as-actions"><button type="button" class="as-main" data-as-apply="'+id+'">Apply to open '+(tab==='ic'?'OTA':tab==='cpu'?'core':'GPU')+'</button></div>');
+      '<div class="as-actions"><button type="button" class="as-main" data-as-apply="'+id+'">Apply to open '+{ic:'OTA',cpu:'core',gpu:'GPU',ana:'design'}[p.kind]+'</button></div>');
   return '<div class="as-card"><div class="as-card-head"><b>'+esc(p.label)+'</b><button type="button" data-as-preview="'+id+'" aria-expanded="'+!!p.open+'">'+(p.open?'Hide':'Preview '+c.changes.length+(c.changes.length===1?' change':' changes'))+'</button></div>'+body+'</div>';
 }
 function asstTurn(t,i){
@@ -102,6 +125,11 @@ function asstPaint(scroll){
   ui('asClear').hidden=!asst.log.length||!!asst.busy;
   ui('asModel').textContent=asst.note;
   if(scroll) log.scrollTop=log.scrollHeight;
+}
+// Puts a part of the conversation at the top of the panel, so a long answer is read from its start.
+function asstShowTop(sel){
+  const log=document.querySelector('#assistant .as-log'), el=[...log.querySelectorAll(sel)].at(-1);
+  if(el) log.scrollTop+=el.getBoundingClientRect().top-log.getBoundingClientRect().top;
 }
 async function asstCheck(){
   asst.note='Checking…'; asstPaint();
@@ -124,7 +152,7 @@ async function asstAsk(q){
       if(!s) t.steps.push(s={tool:e.tool});
       Object.assign(s,{ok:e.ok,error:e.error,evidence:e.evidence});
       // A later evaluation replaces an earlier one, so trying five variants leaves one card.
-      for(const p of e.proposals||[]){ const i=t.proposals.findIndex(x=>x.label===p.label); if(i<0) t.proposals.push(p); else t.proposals[i]=p; }
+      for(const p of e.proposals||[]){ const i=t.proposals.findIndex(x=>(x.slot||x.label)===(p.slot||p.label)); if(i<0) t.proposals.push(p); else t.proposals[i]=p; }
     }
     else if(e.type==='done'){ t.reply=e.reply; asst.note='Ready: '+e.model; }
     else if(e.type==='error') t.error=e.message;
@@ -144,24 +172,24 @@ async function asstAsk(q){
     }
     if(!t.reply&&!t.error) t.error='The assistant ended without an answer.';
   }catch(e){ t.error=e.name==='AbortError'?'Stopped.':e instanceof TypeError?'The bridge is not running. Start it with: '+wbStart:e.message; }
-  t.done=true; asst.busy=null; asstPaint(true);
+  t.done=true; asst.busy=null; asstPaint(true); asstShowTop('article');
 }
 function asstRedraw(kind){
   if(kind==='ic'){ icSaveStorage(); renderIC(); }
   else if(kind==='cpu'){ cpuSimObj=null; cpuSaveState(); renderCpu(); }
+  else if(kind==='ana'){ anaSaveStorage(); renderAna(); }
   else { gpuSaveState(); renderGpu(); }
 }
 function asstApply(p){
   const c=asstCandidate(p);
   if(!c.cand){ asstPaint(); return; }
-  const live=p.kind==='ic'?icState.ota:p.kind==='cpu'?cpuState:gpuState;
-  asst.last={p,was:asstPick(live,Object.keys(p.fields))};
-  Object.assign(live,p.fields); p.applied=true; p.open=false;
+  asst.last={p,was:asstPick(asstLive(p.kind),Object.keys(p.fields))};
+  asstSet(p.kind,p.fields); p.applied=true; p.open=false;
   asstRedraw(p.kind); asstPaint();
 }
 function asstUndo(){
   const {p,was}=asst.last;
-  Object.assign(p.kind==='ic'?icState.ota:p.kind==='cpu'?cpuState:gpuState,was);
+  asstSet(p.kind,was);
   p.applied=false; asst.last=null; asstRedraw(p.kind); asstPaint();
 }
 function asstOpen(on,q){
@@ -191,7 +219,7 @@ function asstInit(){
     const b=e.target.closest('button'), at=id=>{ const [i,j]=id.split('.'); return asst.log[i].proposals[j]; };
     if(!b) return;
     if(b.dataset.asAsk!==undefined) asstAsk(b.textContent);
-    else if(b.dataset.asPreview){ const p=at(b.dataset.asPreview); p.open=!p.open; asstPaint(); }
+    else if(b.dataset.asPreview){ const p=at(b.dataset.asPreview); p.open=!p.open; asstPaint(); if(p.open) asstShowTop('.as-card:has([data-as-preview="'+b.dataset.asPreview+'"])'); }
     else if(b.dataset.asApply) asstApply(at(b.dataset.asApply));
     else if(b.dataset.asUndo!==undefined) asstUndo();
   });
