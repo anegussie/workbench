@@ -82,6 +82,8 @@ Every tool result starts with `evidence`: whether its numbers are an estimate, a
 
 Amplifier results list `margins` as one object per limit: `limit`, `target`, `nominal`, `worst` (the worst-corner result), `margin` (the distance from `worst` to the target, negative when it misses), `meets` and `corner`. Offset is judged at the nominal corner only and says `nominal` there; noise is judged at its worst corner, usually a hot one. Quote `worst` as the result, never `margin`. Build these rows with `marginRows` in `scripts/ic-cli.cjs`.
 
+`scripts/test-dsp.cjs` (part of `sh check.sh models`) holds the DSP filters and their SystemVerilog to references the page does not share: closed-form responses, the alternation theorem and integer models. A new filter type or hardware export needs a case there; a check that only looks for a module name is not enough. What the page cannot measure is `null` and shown as `Not measured`, never the target.
+
 Amplifiers count estimated layout capacitance by default (`ota.parasitics`), and `evidence.says` states whether they did. `icOtaWiring` in `periodic-table.html` is the only list of it: the estimate and every deck read it, and `verify-exports.sh` checks that both move by the same amount. Never call it an extracted layout.
 
 PSRR and CMRR (`icOtaRejection` in `periodic-table.html`) are low-frequency values. `psrrDb` and `cmrrDb` include 3 sigma of mismatch and are what limits are judged on; `psrrNomDb` and `cmrrNomDb` leave it out and are what a simulation of matched transistors gives. The agents add the estimated mismatch to the simulated value. A limit at any other frequency stays unread: tell the user it was not checked.

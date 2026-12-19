@@ -16587,6 +16587,54 @@ function dspWinVal(win,n,N,beta){
   const t = 2*r - 1;
   return dspBesselI0(beta * Math.sqrt(Math.max(0, 1 - t*t))) / dspBesselI0(beta);
 }
+// Hz from passband to stopband. Band filters take their two cutoffs from fp and fsb, so their transition is a setting of its own.
+function dspFirTransition(s){
+  const f = s.fir;
+  if(f.type==='bpf'||f.type==='bsf') return f.trans>0 ? f.trans : s.fs/16;
+  return f.type==='halfband' ? Math.abs(s.fs/2 - 2*f.fp) : Math.abs(f.fsb - f.fp);
+}
+// Where the passband and stopband lie, as fractions of fs. CIC compensators, Hilbert transformers and differentiators have neither.
+function dspFirBands(s){
+  const f = s.fir, lo = Math.min(f.fp,f.fsb)/s.fs, hi = Math.max(f.fp,f.fsb)/s.fs, half = dspFirTransition(s)/s.fs/2;
+  const at = {lpf:[[[0,f.fp/s.fs]],[[f.fsb/s.fs,0.5]]], hpf:[[[f.fsb/s.fs,0.5]],[[0,f.fp/s.fs]]], halfband:[[[0,f.fp/s.fs]],[[0.5-f.fp/s.fs,0.5]]],
+    bpf:[[[lo+half,hi-half]],[[0,lo-half],[hi+half,0.5]]], bsf:[[[0,lo-half],[hi+half,0.5]],[[lo+half,hi-half]]]};
+  at.equiripple = at.lpf;
+  const [pass,stop] = (at[f.type]||[[],[]]).map(bands=>bands.filter(([a,b])=>a>=0 && b<=0.5 && b>a));
+  return {pass, stop:f.type==='halfband' && f.fp>=s.fs/4 ? [] : stop};
+}
+const dspDb = v => v===null ? 'Not measured' : icFmt(v)+' dB';
+// Parks-McClellan low-pass of odd length N: the least weighted ripple any filter of that length can have. Band edges are
+// fractions of fs and stopWeight is how much tighter the stopband is held than the passband.
+function dspRemez(N,fp,fsb,stopWeight){
+  const M = (N-1)/2, K = M+2, grid = [];
+  for(const [lo,hi,want,wt] of [[0,fp,1,1],[fsb,0.5,0,stopWeight]]){
+    const steps = Math.max(8, Math.ceil(16*M*(hi-lo)/(fp+0.5-fsb)));
+    for(let i=0;i<=steps;i++) grid.push({x:Math.cos(2*Math.PI*(lo+(hi-lo)*i/steps)), want, wt, edge:i===0||i===steps});
+  }
+  let ext = Array.from({length:K},(_,k)=>Math.round(k*(grid.length-1)/(K-1))), at = null;
+  for(let it=0;it<40;it++){
+    // The polynomial that errs by the same weighted amount, with alternating sign, at the K chosen points
+    const pts = ext.map(i=>grid[i]), bary = skip => pts.map((a,i)=>i===skip ? 0 : 1/pts.reduce((m,b,j)=>j===i||j===skip ? m : m*2*(a.x-b.x),1));
+    const g = bary(-1), dev = g.reduce((a,v,i)=>a+v*pts[i].want,0)/g.reduce((a,v,i)=>a+v*(i%2?-1:1)/pts[i].wt,0);
+    const y = pts.map((q,i)=>q.want-(i%2?-1:1)*dev/q.wt), b = bary(K-1);
+    at = x => { let num=0, den=0; for(let i=0;i<K-1;i++){ const d=x-pts[i].x; if(Math.abs(d)<1e-13) return y[i]; num+=b[i]*y[i]/d; den+=b[i]/d; } return num/den; };
+    const err = grid.map(q=>q.wt*(q.want-at(q.x))), next = [];
+    grid.forEach((q,i)=>{
+      const e = err[i], rises = j => grid[j] && !(q.edge && grid[j].edge && grid[j].want!==q.want) && Math.abs(err[j])>Math.abs(e) && err[j]*e>0;
+      if(e===0 || rises(i-1) || rises(i+1)) return;
+      // Of neighbouring peaks with one sign, keep the larger, so the signs alternate
+      const last = next[next.length-1];
+      if(last===undefined || err[last]*e<0) next.push(i); else if(Math.abs(e)>Math.abs(err[last])) next[next.length-1]=i;
+    });
+    while(next.length>K) Math.abs(err[next[0]])<Math.abs(err[next[next.length-1]]) ? next.shift() : next.pop();
+    if(next.length<K) break;
+    const peaks = next.map(i=>Math.abs(err[i])), settled = Math.max(...peaks)-Math.min(...peaks) < 1e-4*Math.max(...peaks);
+    ext = next;
+    if(settled) break;
+  }
+  const A = Array.from({length:M+1},(_,k)=>at(Math.cos(2*Math.PI*k/N)));
+  return Array.from({length:N},(_,n)=>(A[0]+2*A.slice(1).reduce((a,v,k)=>a+v*Math.cos(2*Math.PI*(k+1)*(n-M)/N),0))/N);
+}
 function dspEvaluateFir(s){
   const f = s.fir, fs = s.fs, nyq = fs/2;
   const N = Math.max(5, Math.min(255, Math.round(f.taps) | 1)); // odd length for linear-phase Type I
@@ -16627,53 +16675,18 @@ function dspEvaluateFir(s){
   }
   if(f.type==='halfband') for(let n=0;n<N;n++) if(n!==M && ((n-M)%2===0)) h[n]=0;
   if(f.type==='equiripple'){
-    // Iterative reweighted least-squares (Lawson) equiripple Type-I LPF approximation
-    const K = M + 1, G = Math.max(96, 6*N);
-    const fpn = Math.max(0.02, Math.min(0.44, f.fp/fs)), fsn = Math.max(fpn+0.02, Math.min(0.48, f.fsb/fs));
-    const grid = [], des = [], wts = [];
-    for(let i=0;i<=G;i++){
-      const fn = 0.5*i/G;
-      if(fn <= fpn){ grid.push(fn); des.push(1); wts.push(1); }
-      else if(fn >= fsn){ grid.push(fn); des.push(0); wts.push(Math.max(1, 10**((f.attenDb-40)/40))); }
-    }
-    const solveSym = (A,b) => {
-      const n=b.length, a=A.map((r,i)=>[...r,b[i]]);
-      for(let i=0;i<n;i++){
-        let piv=i; for(let r=i+1;r<n;r++) if(Math.abs(a[r][i])>Math.abs(a[piv][i])) piv=r;
-        [a[i],a[piv]]=[a[piv],a[i]];
-        const d = Math.abs(a[i][i])<1e-12 ? 1e-12 : a[i][i];
-        for(let c=i;c<=n;c++) a[i][c]/=d;
-        for(let r=0;r<n;r++) if(r!==i){ const factor=a[r][i]; for(let c=i;c<=n;c++) a[r][c]-=factor*a[i][c]; }
-      }
-      return a.map(r=>r[n]);
-    };
-    const cosT = grid.map(fn=>Array.from({length:K},(_,k)=>Math.cos(2*Math.PI*fn*k)));
-    let curW = wts.slice(), coef = Array(K).fill(0);
-    for(let it=0;it<6;it++){
-      const A = Array.from({length:K},()=>Array(K).fill(0)), rhs = Array(K).fill(0);
-      for(let g=0;g<grid.length;g++){
-        const wg = curW[g], row = cosT[g];
-        for(let i=0;i<K;i++){ rhs[i]+=wg*des[g]*row[i]; for(let j=i;j<K;j++) A[i][j]+=wg*row[i]*row[j]; }
-      }
-      for(let i=0;i<K;i++){ A[i][i]+=1e-9; for(let j=0;j<i;j++) A[i][j]=A[j][i]; }
-      coef = solveSym(A,rhs);
-      for(let g=0;g<grid.length;g++){
-        let val=0; for(let k=0;k<K;k++) val+=coef[k]*cosT[g][k];
-        curW[g] = curW[g] * Math.max(1e-4, Math.abs(val - des[g]))**0.6;
-      }
-    }
-    h.length = 0;
-    for(let n=0;n<N;n++){ const k=Math.abs(n-M); h.push(k===0 ? coef[0] : coef[k]/2); }
+    const fpn = Math.max(0.002, Math.min(0.48, f.fp/fs)), fsn = Math.max(fpn+0.005, Math.min(0.498, f.fsb/fs));
+    h.splice(0, N, ...dspRemez(N, fpn, fsn, Math.max(1, 10**((f.attenDb-40)/40))));
   }
   // Normalize passband gain to 1
   const fNorm = f.type==='hpf' ? 0.5 : (f.type==='bpf' ? (fcLow+fcHi)/2 : (f.type==='hilbert'||f.type==='diff' ? 0.25 : 0));
   let re0=0, im0=0;
   for(let n=0;n<N;n++){ const ang=-2*Math.PI*fNorm*n; re0+=h[n]*Math.cos(ang); im0+=h[n]*Math.sin(ang); }
-  const g0 = Math.hypot(re0,im0) || 1;
+  const g0 = f.type==='equiripple' ? 1 : Math.hypot(re0,im0) || 1; // its ripple is already centered on 1
   for(let n=0;n<N;n++) h[n] /= g0;
   if(f.minPhase && N>=5){
     // Real-cepstrum minimum-phase conversion (keeps identical |H(w)|, ~halves group delay)
-    const Nf = 512, re = new Float64Array(Nf), im = new Float64Array(Nf);
+    const Nf = 4096, re = new Float64Array(Nf), im = new Float64Array(Nf);
     for(let n=0;n<N;n++) re[n]=h[n];
     dspFftRadix2(re,im);
     for(let k=0;k<Nf;k++){ re[k]=Math.log(Math.max(1e-6, Math.hypot(re[k],im[k]))); im[k]=0; }
@@ -16695,58 +16708,69 @@ function dspEvaluateFir(s){
   const hq = h.map(v => Math.max(-scaleQ, Math.min(scaleQ-1, Math.round(v*scaleQ))) / scaleQ);
   const hInt = h.map(v => Math.max(-scaleQ, Math.min(scaleQ-1, Math.round(v*scaleQ))));
   const pts = 140, resp = [], respQ = [];
-  let minStopDb = 0, minStopQDb = 0, maxPassRip = 0;
   const evalH = (coef, fn) => {
     let re=0, im=0;
     for(let n=0;n<N;n++){ const a=-2*Math.PI*fn*n; re+=coef[n]*Math.cos(a); im+=coef[n]*Math.sin(a); }
     return 20*Math.log10(Math.max(1e-7, Math.hypot(re,im)));
   };
-  let worstStop = -200, worstStopQ = -200;
-  for(let i=0;i<=pts;i++){
-    const fn = 0.5 * i / pts, freq = fn * fs;
-    const db = evalH(h, fn), dbQ = evalH(hq, fn);
-    resp.push({freq,db}); respQ.push({freq,db:dbQ});
-    const inStop = f.type==='lpf' ? freq>=f.fsb : f.type==='hpf' ? freq<=f.fp : false;
-    const inPass = f.type==='lpf' ? freq<=f.fp : f.type==='hpf' ? freq>=f.fsb : false;
-    if(inStop){ if(db>worstStop) worstStop=db; if(dbQ>worstStopQ) worstStopQ=dbQ; }
-    if(inPass) maxPassRip = Math.max(maxPassRip, Math.abs(db));
-  }
-  minStopDb = worstStop > -199 ? -worstStop : f.attenDb;
-  minStopQDb = worstStopQ > -199 ? -worstStopQ : minStopDb;
+  for(let i=0;i<=pts;i++){ const fn = 0.5*i/pts; resp.push({freq:fn*fs,db:evalH(h,fn)}); respQ.push({freq:fn*fs,db:evalH(hq,fn)}); }
+  // Each band is sampled from edge to edge, several points to a sidelobe. A response with no such band stays null: not measured.
+  const {pass,stop} = dspFirBands(s), worst = (coef,bands,score) => bands.length ? Math.max(...bands.flatMap(([lo,hi])=>{
+    const steps = Math.max(8, Math.ceil(8*N*(hi-lo))); return Array.from({length:steps+1},(_,i)=>score(evalH(coef,lo+(hi-lo)*i/steps)));
+  })) : null;
+  const stopOf = coef => { const w = worst(coef,stop,db=>db); return w===null ? null : -w; };
+  const minStopDb = stopOf(h), minStopQDb = stopOf(hq), maxPassRip = worst(h,pass,Math.abs);
   const l1 = h.reduce((a,v)=>a+Math.abs(v),0);
   const l2 = Math.sqrt(h.reduce((a,v)=>a+v*v,0));
   const bitGrowth = Math.ceil(Math.log2(Math.max(1, l1)));
-  const groupDelayMs = ((f.minPhase ? M*0.42 : M) / fs) * 1000;
+  // Delay of a tone at the frequency the gain is normalized at. Every tone of a linear-phase filter is delayed by M.
+  let dRe=0, dIm=0, hRe=0, hIm=0;
+  for(let n=0;n<N;n++){ const a=-2*Math.PI*fNorm*n, c=h[n]*Math.cos(a), d=h[n]*Math.sin(a); hRe+=c; hIm+=d; dRe+=n*c; dIm+=n*d; }
+  const groupDelaySamp = f.minPhase ? (dRe*hRe+dIm*hIm)/Math.max(1e-12,hRe*hRe+hIm*hIm) : M;
+  const groupDelayMs = groupDelaySamp / fs * 1000;
+  // 1: mirrored halves, -1: mirrored with the sign flipped, 0: neither, so hardware cannot fold it.
+  const sym = [1,-1].find(g => hInt.every((v,i)=>v===g*hInt[N-1-i])) || 0;
   // Kaiser design estimate
-  const df = Math.max(1e-4, Math.abs(f.fsb - f.fp) / fs);
+  const df = Math.max(1e-4, dspFirTransition(s) / fs);
   const kBeta = f.attenDb>50 ? 0.1102*(f.attenDb-8.7) : f.attenDb>=21 ? 0.5842*(f.attenDb-21)**0.4 + 0.07886*(f.attenDb-21) : 0;
   const kTaps = Math.max(5, Math.min(255, (Math.ceil((f.attenDb - 8) / (2.285 * 2*Math.PI * df)) + 1) | 1));
   const nonZeroTaps = h.filter(v=>Math.abs(v)>1e-9).length;
-  return {N,nonZeroTaps,h,hq,hInt,resp,respQ,minStopDb,minStopQDb,maxPassRip,l1,l2,bitGrowth,groupDelayMs,kBeta,kTaps};
+  return {N,nonZeroTaps,h,hq,hInt,resp,respQ,minStopDb,minStopQDb,maxPassRip,l1,l2,bitGrowth,groupDelayMs,groupDelaySamp,sym,kBeta,kTaps};
 }
+const dspChebyRippleDb = 0.5;
 function dspEvaluateIir(s){
   const ir = s.iir, fs = s.fs;
   const fc = Math.max(fs*0.001, Math.min(fs*0.48, ir.fc));
-  const w0 = 2*Math.PI*fc/fs, cw = Math.cos(w0), sw = Math.sin(w0);
-  const sections = [];
-  const mkBiquad = (type, Q, A=1) => {
-    const alpha = sw / (2*Math.max(0.1, Q));
-    let b0,b1,b2,a0,a1,a2;
-    if(type==='lpf'){ b0=(1-cw)/2; b1=1-cw; b2=(1-cw)/2; a0=1+alpha; a1=-2*cw; a2=1-alpha; }
-    else if(type==='hpf'){ b0=(1+cw)/2; b1=-(1+cw); b2=(1+cw)/2; a0=1+alpha; a1=-2*cw; a2=1-alpha; }
-    else if(type==='bpf'){ b0=alpha; b1=0; b2=-alpha; a0=1+alpha; a1=-2*cw; a2=1-alpha; }
-    else if(type==='notch'){ b0=1; b1=-2*cw; b2=1; a0=1+alpha; a1=-2*cw; a2=1-alpha; }
-    else { b0=1+alpha*A; b1=-2*cw; b2=1-alpha*A; a0=1+alpha/A; a1=-2*cw; a2=1-alpha/A; } // peak
-    return {b:[b0/a0,b1/a0,b2/a0], a:[1,a1/a0,a2/a0]};
-  };
-  const A = 10**(ir.gainDb/40);
-  if(ir.family==='eq' || ir.order===2){
-    const qUse = ir.family==='cheby1' ? 0.9565 : (ir.family==='butter' ? 0.7071 : ir.q);
-    sections.push(mkBiquad(ir.type, qUse, A));
+  const sections = [], single = ir.family==='eq' || ir.type==='peak';
+  if(single){
+    // One biquad from the Audio EQ Cookbook
+    const w0 = 2*Math.PI*fc/fs, cw = Math.cos(w0), A = 10**(ir.gainDb/40), alpha = Math.sin(w0) / (2*Math.max(0.1, ir.q)), lp = (1-cw)/2, hp = (1+cw)/2;
+    const [b,a] = {lpf:[[lp,2*lp,lp]], hpf:[[hp,-2*hp,hp]], bpf:[[alpha,0,-alpha]], notch:[[1,-2*cw,1]],
+      peak:[[1+alpha*A,-2*cw,1-alpha*A],[1+alpha/A,-2*cw,1-alpha/A]]}[ir.type];
+    const den = a || [1+alpha,-2*cw,1-alpha];
+    sections.push({b:b.map(v=>v/den[0]), a:den.map(v=>v/den[0])});
   }else{
-    // 4th order = 2 cascaded SOS
-    const qs = ir.family==='cheby1' ? [0.7845, 3.559] : [0.5412, 1.3066];
-    qs.forEach(q => sections.push(mkBiquad(ir.type==='peak'||ir.type==='notch'?'lpf':ir.type, q, A)));
+    // Analog prototype poles, moved to the wanted band with the cutoff pre-warped, then the bilinear transform. A band-pass or
+    // notch of order 2n comes from a prototype of order n, and Q sets its width.
+    const band = ir.type==='bpf' || ir.type==='notch', n = band ? ir.order/2 : ir.order, W = Math.tan(Math.PI*fc/fs), BW = W/Math.max(0.1, ir.q);
+    const eps = Math.sqrt(10**(dspChebyRippleDb/10)-1), mu = ir.family==='cheby1' ? Math.asinh(1/eps)/n : null, dens = [];
+    for(let k=0;k<Math.ceil(n/2);k++){
+      const th = Math.PI*(2*k+1)/(2*n), re = -Math.sin(th)*(mu===null?1:Math.sinh(mu)), im = n===1 ? 0 : Math.cos(th)*(mu===null?1:Math.cosh(mu)), m2 = re*re+im*im;
+      const up = ir.type==='hpf' || ir.type==='notch', pr = up ? re/m2 : re, pi = up ? -im/m2 : im; // 1/p turns low-pass into high-pass
+      if(!band) dens.push([1,-2*pr*W,(pr*pr+pi*pi)*W*W]);
+      else if(n===1) dens.push([1,-pr*BW,W*W]);
+      else{
+        // Both roots of s^2 - p BW s + W^2, each paired with its conjugate
+        const qr = pr*BW/2, qi = pi*BW/2, dr = qr*qr-qi*qi-W*W, di = 2*qr*qi, mag = Math.hypot(dr,di), rr = Math.sqrt((mag+dr)/2), ri = Math.sign(di||1)*Math.sqrt((mag-dr)/2);
+        for(const g of [1,-1]){ const x = qr+g*rr, y = qi+g*ri; dens.push([1,-2*x,x*x+y*y]); }
+      }
+    }
+    const num = {lpf:[0,0,1],hpf:[1,0,0],bpf:[0,1,0],notch:[1,0,W*W]}[ir.type], digital = ([s2,s1,s0]) => [s2+s1+s0,2*(s0-s2),s2-s1+s0];
+    const ref = ir.type==='hpf' ? Math.PI : ir.type==='bpf' ? 2*Math.PI*fc/fs : 0, gainAt = c => Math.hypot(c[0]+c[1]*Math.cos(ref)+c[2]*Math.cos(2*ref), c[1]*Math.sin(ref)+c[2]*Math.sin(2*ref));
+    dens.forEach((d,i)=>{
+      const a = digital(d), b = digital(num), g = gainAt(a)/gainAt(b) * (i===0 && mu!==null && n%2===0 ? 10**(-dspChebyRippleDb/20) : 1);
+      sections.push({b:b.map(v=>v*g/a[0]), a:a.map(v=>v/a[0])});
+    });
   }
   // Extract poles & zeros of each biquad
   const quadRoots = (c0,c1,c2) => {
@@ -16755,7 +16779,11 @@ function dspEvaluateIir(s){
     const r=Math.sqrt(-disc); return [{re:-b/2,im:r/2},{re:-b/2,im:-r/2}];
   };
   const poles=[], zeros=[], polesQ=[];
-  const qScale = 2**(s.bitsCoef - 2); // Q1.(B-2) for IIR coefficients in [-2, 2)
+  // Q(B-2) holds coefficients in [-2, 2). A large boost needs more range, so it gets fewer fraction bits.
+  let fracQ = s.bitsCoef - 2;
+  const largest = Math.max(...sections.flatMap(sec=>[...sec.b,...sec.a.slice(1)].map(Math.abs)));
+  while(fracQ>1 && Math.round(largest*2**fracQ) > 2**(s.bitsCoef-1)-1) fracQ--;
+  const qScale = 2**fracQ;
   const qVal = v => Math.round(v * qScale) / qScale;
   sections.forEach(sec=>{
     poles.push(...quadRoots(sec.a[0],sec.a[1],sec.a[2]));
@@ -16777,7 +16805,7 @@ function dspEvaluateIir(s){
     }
     resp.push({freq:fn*fs, db:20*Math.log10(Math.max(1e-7,mag))});
   }
-  return {sections,poles,polesQ,zeros,maxPoleR,maxPoleRQ,stable:maxPoleR<1,stableQ:maxPoleRQ<1,resp};
+  return {sections,single,fracQ,poles,polesQ,zeros,maxPoleR,maxPoleRQ,stable:maxPoleR<1,stableQ:maxPoleRQ<1,resp};
 }
 function dspEvaluateFixed(s,firEv){
   const fx = s.fixed, totBits = fx.intBits + fx.fracBits + (fx.signed?1:0);
@@ -16854,8 +16882,8 @@ function dspCheckAll(s){
   const fft = dspEvaluateFft(s), mul = dspEvaluateMulti(s);
   const checks = [];
   const mk = (name,calc,target,status,task,hint)=>checks.push({name,calc,target,status,task,hint});
-  mk('FIR quantized stopband (Q'+(s.bitsCoef-1)+')',icFmt(fir.minStopQDb)+' dB','≥ '+s.fir.attenDb+' dB',
-    fir.minStopQDb<s.fir.attenDb-1?'fail':fir.minStopQDb<s.fir.attenDb+2?'warn':'pass','fir','Increase taps to ~'+fir.kTaps+' or widen coefficient bits');
+  mk('FIR quantized stopband (Q'+(s.bitsCoef-1)+')',dspDb(fir.minStopQDb),'≥ '+s.fir.attenDb+' dB',
+    fir.minStopQDb===null?'warn':fir.minStopQDb<s.fir.attenDb-1?'fail':fir.minStopQDb<s.fir.attenDb+2?'warn':'pass','fir',fir.minStopQDb===null?'This response has no stopband to measure':'Increase taps to ~'+fir.kTaps+' or widen coefficient bits');
   mk('IIR max pole radius |p|',icFmt(iir.maxPoleR),'≤ 0.980',
     iir.maxPoleR>=1?'fail':iir.maxPoleR>0.98?'warn':'pass','iir','Lower order or raise fc relative to fs');
   mk('Accumulator bit growth',fix.reqAccBits+' bits','≤ '+s.bitsAcc+' bits',
@@ -17114,11 +17142,11 @@ function dspEvaluateHw(s){
   const fir = dspEvaluateFir(s), fft = dspEvaluateFft(s), hw = s.hw;
   const fclkHz = s.clkMhz * 1e6;
   const foldK = Math.max(1, Math.floor(fclkHz / Math.max(1, s.fs)));
-  const symTaps = Math.ceil(fir.nonZeroTaps / 2);
+  const symTaps = fir.sym ? Math.ceil(fir.nonZeroTaps / 2) : fir.nonZeroTaps;
   const archs = [
     {name:'Direct-Form FIR (parallel)',dsp:fir.nonZeroTaps,bram:0,latCyc:Math.ceil(Math.log2(fir.N))+2,notes:'1 sample/clk, no pre-adder folding'},
     {name:'Transposed FIR (pipelined)',dsp:fir.nonZeroTaps,bram:0,latCyc:fir.N+1,notes:'High fmax, critical path = 1 MAC'},
-    {name:'Symmetric-Folded FIR',dsp:symTaps,bram:0,latCyc:symTaps+3,notes:'Uses DSP48 pre-adder (2× DSP savings)'},
+    {name:'Symmetric-Folded FIR',dsp:symTaps,bram:0,latCyc:symTaps+3,notes:fir.sym?'Uses DSP48 pre-adder (2× DSP savings)':'These taps are not mirrored, so nothing can be folded'},
     {name:'Time-Multiplexed (K='+foldK+'×)',dsp:Math.ceil(symTaps/foldK),bram:Math.ceil(fir.N*4/18432),latCyc:foldK+4,notes:'Shares DSP48 across K='+foldK+' cycles'},
     {name:'Radix-2 SDF Pipelined FFT (N='+s.fft.n+')',dsp:Math.round(Math.log2(s.fft.n))*4,bram:Math.ceil(s.fft.n*8/2048),latCyc:s.fft.n,notes:'Continuous 1 sample/clk streaming'},
     {name:'Radix-4 Burst FFT (N='+s.fft.n+')',dsp:12,bram:Math.ceil(s.fft.n*8/2048),latCyc:Math.round(s.fft.n*Math.log2(s.fft.n)/4),notes:'Lowest DSP area, burst I/O'}
@@ -17277,7 +17305,7 @@ function dspEvaluatePareto(s){
     const copy = {...s, bitsCoef:b};
     const ev = dspEvaluateFir(copy), csd = dspEvaluateCsd(copy);
     pts.push({bits:b, stopDb:ev.minStopQDb, adders:csd.adders});
-    if(minPassBits===null && ev.minStopQDb >= s.fir.attenDb) minPassBits = b;
+    if(minPassBits===null && ev.minStopQDb!==null && ev.minStopQDb >= s.fir.attenDb) minPassBits = b;
   }
   return {pts,minPassBits};
 }
@@ -17361,7 +17389,7 @@ function dspToCsd(val){
   return terms;
 }
 function dspEvaluateCsd(s){
-  const fir = dspEvaluateFir(s), half = Math.ceil(fir.N/2);
+  const fir = dspEvaluateFir(s), half = fir.sym ? Math.ceil(fir.N/2) : fir.N;
   let binOnes = 0, csdDigits = 0, adders = 0;
   const tapTerms = [];
   for(let i=0;i<half;i++){
@@ -17489,13 +17517,17 @@ module ddc_iq_mixer #(
 );
   localparam int W_PROD = W_IN + W_LO;
   logic signed [W_PROD-1:0] i_prod, q_prod;
+  logic prod_valid;
   always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin i_prod<='0; q_prod<='0; i_out<='0; q_out<='0; valid_out<=1'b0; end
+    if (!rst_n) begin i_prod<='0; q_prod<='0; i_out<='0; q_out<='0; prod_valid<=1'b0; valid_out<=1'b0; end
     else begin
-      valid_out <= valid_in;
+      prod_valid <= valid_in;
+      valid_out  <= prod_valid;
       if (valid_in) begin
         i_prod <= x_in * lo_cos;
         q_prod <= -(x_in * lo_sin);
+      end
+      if (prod_valid) begin
         i_out  <= i_prod[W_PROD-2 -: W_OUT];
         q_out  <= q_prod[W_PROD-2 -: W_OUT];
       end
@@ -17610,41 +17642,46 @@ module cic_decimator #(
 endmodule\n`;
   }
   if(lang==='c_iir'){
-    const q=s.bitsCoef-2, sc=1<<q;
+    const q=iir.fracQ, sc=2**q;
     const f32=iir.sections.map((sec,i)=>`  /* S${i+1} */ ${sec.b[0].toFixed(7)}f, ${sec.b[1].toFixed(7)}f, ${sec.b[2].toFixed(7)}f, ${(-sec.a[1]).toFixed(7)}f, ${(-sec.a[2]).toFixed(7)}f`).join(',\n');
     const qint=iir.sections.map((sec,i)=>`  /* S${i+1} Q${q} */ ${Math.round(sec.b[0]*sc)}, ${Math.round(sec.b[1]*sc)}, ${Math.round(sec.b[2]*sc)}, ${Math.round(-sec.a[1]*sc)}, ${Math.round(-sec.a[2]*sc)}`).join(',\n');
     return `/* CMSIS-DSP IIR Biquad Cascade (DF-II Transposed) — ${s.meta.name} */\n/* Note: CMSIS-DSP negates feedback a1, a2: y[n] = b0*x[n] + b1*x[n-1] + b2*x[n-2] + a1*y[n-1] + a2*y[n-2] */\n#define IIR_NUM_STAGES ${iir.sections.length}\nstatic const float iir_sos_f32[5 * IIR_NUM_STAGES] = {\n${f32}\n};\nstatic const int32_t iir_sos_q${q}[5 * IIR_NUM_STAGES] = {\n${qint}\n};\n`;
   }
   if(lang==='sv_iir'){
-    const q=s.bitsCoef-2, sc=1<<q;
-    const qi=v=>Math.round(v*sc);
-    const body=iir.sections.map((sec,i)=>`  // Section ${i+1} (Q${q}): b=[${sec.b.map(v=>v.toFixed(5)).join(', ')}], a=[1, ${sec.a[1].toFixed(5)}, ${sec.a[2].toFixed(5)}]
-  localparam signed [${s.bitsCoef-1}:0] S${i}_B0=${qi(sec.b[0])}, S${i}_B1=${qi(sec.b[1])}, S${i}_B2=${qi(sec.b[2])}, S${i}_A1=${qi(sec.a[1])}, S${i}_A2=${qi(sec.a[2])};`).join('\n');
-    return `// Synthesizable Transposed Direct-Form II IIR Biquad RTL — ${s.meta.name}
-// Fs = ${s.fs} Hz, ${iir.sections.length} SOS section(s), Q${q} coefficients, ${s.bitsAcc}-bit accumulator
+    const q=iir.fracQ, sc=2**q, qi=v=>Math.round(v*sc), secs=iir.sections, each=f=>secs.map(f).join('\n'), last=secs.length-1;
+    const wAcc=Math.max(s.bitsAcc, s.bitsIn+s.bitsCoef+7);
+    return `// Synthesizable Transposed Direct-Form II IIR Biquad RTL - ${s.meta.name}
+// Fs = ${s.fs} Hz, ${secs.length} SOS section(s) in cascade, Q${q} coefficients, ${wAcc}-bit accumulators
+// One sample per valid_in. Sections pass 4 guard bits on; the output is rounded and saturates.
 module iir_biquad_df2t #(
-  parameter int W_IN=${s.bitsIn}, W_COEF=${s.bitsCoef}, W_ACC=${s.bitsAcc}, FRAC=${q}
+  parameter int W_IN=${s.bitsIn}, W_COEF=${s.bitsCoef}, W_ACC=${wAcc}, FRAC=${q}
 )(
   input  logic clk, rst_n, valid_in,
   input  logic signed [W_IN-1:0]  x_in,
   output logic valid_out,
   output logic signed [W_IN-1:0]  y_out
 );
-${body}
-  logic signed [W_ACC-1:0] z1, z2, acc;
-  logic signed [W_IN-1:0]  y_s0;
-  always_comb begin
-    acc  = (x_in * S0_B0) + z1;
-    y_s0 = acc >>> FRAC;
-  end
+  localparam int W_S = W_IN + 4;
+  localparam logic signed [W_S-1:0] Y_MAX = (1 <<< (W_IN-1)) - 1, Y_MIN = -(1 <<< (W_IN-1));
+${each((sec,i)=>`  // Section ${i+1} (Q${q}): b=[${sec.b.map(v=>v.toFixed(5)).join(', ')}], a=[1, ${sec.a[1].toFixed(5)}, ${sec.a[2].toFixed(5)}]
+  localparam logic signed [W_COEF-1:0] S${i}_B0=${qi(sec.b[0])}, S${i}_B1=${qi(sec.b[1])}, S${i}_B2=${qi(sec.b[2])}, S${i}_A1=${qi(sec.a[1])}, S${i}_A2=${qi(sec.a[2])};
+  logic signed [W_ACC-1:0] acc_${i}, z1_${i}, z2_${i};
+  logic signed [W_S-1:0] x_${i}, y_${i};
+  assign x_${i} = ${i?'y_'+(i-1):'x_in'};
+  assign acc_${i} = x_${i} * S${i}_B0 + z1_${i} + (1 <<< (FRAC-1));
+  assign y_${i} = acc_${i} >>> FRAC;`)}
   always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin z1 <= '0; z2 <= '0; y_out <= '0; valid_out <= 1'b0; end
-    else begin
+    if (!rst_n) begin
+${each((_,i)=>`      z1_${i} <= '0; z2_${i} <= '0;`)}
+      y_out <= '0; valid_out <= 1'b0;
+    end else begin
       valid_out <= valid_in;
       if (valid_in) begin
-        z1    <= (x_in * S0_B1) - (y_s0 * S0_A1) + z2;
-        z2    <= (x_in * S0_B2) - (y_s0 * S0_A2);
-        y_out <= y_s0;
+${each((_,i)=>`        z1_${i} <= x_${i} * S${i}_B1 - y_${i} * S${i}_A1 + z2_${i};
+        z2_${i} <= x_${i} * S${i}_B2 - y_${i} * S${i}_A2;`)}
+        if (y_${last} > Y_MAX) y_out <= Y_MAX[W_IN-1:0];
+        else if (y_${last} < Y_MIN) y_out <= Y_MIN[W_IN-1:0];
+        else y_out <= y_${last}[W_IN-1:0];
       end
     end
   end
@@ -17677,35 +17714,30 @@ subplot(2,1,2); grpdelay(b_fir, 1, 512, fs); grid on;\n`;
     return '// Verilog $readmemh HEX ROM ('+fir.N+' x '+s.bitsCoef+'-bit two\'s complement)\n'+
       fir.hInt.map(v=>toHex(v,s.bitsCoef)).join('\n')+'\n';
   }
-  if(lang==='sv_csd'){
-    const csd = dspEvaluateCsd(s);
-    const exprs = csd.tapTerms.map(t=>{
-      if(!t.csd.length) return '  // Tap '+t.idx+': 0 (omitted)';
-      const sum = t.csd.map(d=>(d.s<0?'-':'+')+'(p'+t.idx+' <<< '+d.bit+')').join(' ');
-      return '  assign m'+t.idx+' = '+sum+'; // coef='+t.val+' ('+t.csd.length+' CSD digits)';
-    }).join('\n');
-    return '// Multiplierless CSD Shift-Add FIR ('+s.meta.name+')\n'+
-      '// Total CSD digits: '+csd.csdDigits+' vs '+csd.binOnes+' binary 1s ('+csd.savingsPct.toFixed(1)+'% reduction, 0 DSP48s)\n'+
-      'module fir_csd #(parameter int IN_W='+s.bitsIn+', ACC_W='+s.bitsAcc+') (\n'+
-      '  input logic signed [IN_W-1:0] p [0:'+(csd.half-1)+'],\n  output logic signed [ACC_W-1:0] y_out\n);\n'+
-      exprs+'\nendmodule\n';
-  }
-  if(lang==='sv_rtl'){
-    const B = s.bitsCoef, half = Math.ceil(fir.N/2);
-    return '// Synthesizable AXI-Stream Symmetric-Folded FIR ('+s.meta.name+')\n'+
-      'module fir_axis_sym #(\n  parameter int N_TAPS = '+fir.N+',\n  parameter int IN_W = '+s.bitsIn+',\n  parameter int COEF_W = '+B+',\n  parameter int ACC_W = '+s.bitsAcc+'\n)(\n'+
+  if(lang==='sv_csd' || lang==='sv_rtl'){
+    // Mirrored taps share one multiplier behind a pre-adder; taps that are not mirrored each get their own.
+    const B = s.bitsCoef, N = fir.N, shiftAdd = lang==='sv_csd', csd = shiftAdd ? dspEvaluateCsd(s) : null, count = fir.sym ? Math.ceil(N/2) : N;
+    const name = shiftAdd ? 'fir_csd' : fir.sym ? 'fir_axis_sym' : 'fir_axis', sign = fir.sym<0 ? '-' : '+';
+    const taps = i => !fir.sym || i===N-1-i ? 'dline['+i+']' : '(dline['+i+'] '+sign+' dline['+(N-1-i)+'])';
+    return '// Synthesizable AXI-Stream '+(shiftAdd?'Multiplierless CSD Shift-Add ':fir.sym?'Symmetric-Folded ':'Direct-Form ')+'FIR ('+s.meta.name+')\n'+
+      (fir.sym<0?'// Antisymmetric taps: the pre-adder subtracts.\n':fir.sym?'':'// These taps are not mirrored, so nothing is folded.\n')+
+      (csd?'// Total CSD digits: '+csd.csdDigits+' vs '+csd.binOnes+' binary 1s ('+csd.savingsPct.toFixed(1)+'% reduction, 0 DSP48s)\n':'')+
+      'module '+name+' #(\n  parameter int N_TAPS = '+N+',\n  parameter int IN_W = '+s.bitsIn+',\n  parameter int COEF_W = '+B+',\n  parameter int ACC_W = '+s.bitsAcc+'\n)(\n'+
       '  input  logic clk, input logic rst_n,\n  input  logic s_axis_tvalid, input logic signed [IN_W-1:0] s_axis_tdata,\n'+
       '  output logic m_axis_tvalid, output logic signed [IN_W-1:0] m_axis_tdata\n);\n'+
-      '  localparam int HALF = '+half+';\n'+
-      '  localparam logic signed [COEF_W-1:0] H [0:HALF-1] = \'{'+fir.hInt.slice(0,half).map(v=>(v<0?'-':'')+B+"'sd"+Math.abs(v)).join(', ')+'};\n'+
+      (csd?'':'  localparam int N_COEF = '+count+';\n  // Last coefficient first, so that coefficient i is at bit i*COEF_W\n'+
+        '  localparam logic [N_COEF*COEF_W-1:0] H = {'+fir.hInt.slice(0,count).reverse().map(v=>(v<0?'-':'')+B+"'sd"+Math.abs(v)).join(', ')+'};\n')+
       '  logic signed [IN_W-1:0] dline [0:N_TAPS-1];\n  logic signed [ACC_W-1:0] acc, rounded;\n'+
       '  always_ff @(posedge clk or negedge rst_n) begin\n    if (!rst_n) begin\n'+
       '      m_axis_tvalid <= 1\'b0; m_axis_tdata <= \'0;\n      for (int i=0;i<N_TAPS;i++) dline[i] <= \'0;\n'+
       '    end else begin\n      m_axis_tvalid <= s_axis_tvalid;\n      if (s_axis_tvalid) begin\n'+
       '        dline[0] <= s_axis_tdata;\n        for (int i=1;i<N_TAPS;i++) dline[i] <= dline[i-1];\n'+
-      '        acc = \'0;\n        for (int i=0;i<HALF;i++) begin\n'+
-      '          if (i == N_TAPS-1-i) acc += dline[i] * H[i];\n'+
-      '          else acc += (dline[i] + dline[N_TAPS-1-i]) * H[i]; // pre-adder symmetry\n        end\n'+
+      '        acc = \'0;\n'+
+      (csd ? csd.tapTerms.filter(t=>t.csd.length).map(t=>'        acc = acc'+t.csd.map(d=>(d.s<0?' - ':' + ')+'('+taps(t.idx)+' <<< '+d.bit+')').join('')+'; // tap '+t.idx+' = '+t.val+'\n').join('')
+        : '        for (int i=0;i<N_COEF;i++) begin\n'+(fir.sym?
+          '          if (i == N_TAPS-1-i) acc = acc + dline[i] * $signed(H[i*COEF_W +: COEF_W]);\n'+
+          '          else acc = acc + (dline[i] '+sign+' dline[N_TAPS-1-i]) * $signed(H[i*COEF_W +: COEF_W]); // pre-adder\n'
+          :'          acc = acc + dline[i] * $signed(H[i*COEF_W +: COEF_W]);\n')+'        end\n')+
       '        rounded = (acc + (1 <<< (COEF_W-2))) >>> (COEF_W-1);\n'+
       '        if (rounded > (1 <<< (IN_W-1))-1) m_axis_tdata <= (1 <<< (IN_W-1))-1;\n'+
       '        else if (rounded < -(1 <<< (IN_W-1))) m_axis_tdata <= -(1 <<< (IN_W-1));\n'+
@@ -17862,8 +17894,8 @@ function dspGroupDelaySvg(fs,h,sections){
   return '<svg viewBox="0 0 '+W+' '+H+'" class="u-blk6" role="img" aria-label="Filter group delay in samples">'+
     '<rect x="48" y="12" width="452" height="80" fill="var(--bg)" stroke="var(--border)"/>'+
     '<path d="'+path+'" fill="none" stroke="#a78bfa" stroke-width="1.9"/>'+
-    '<text x="42" y="18" text-anchor="end" fill="var(--muted)" font-size="10">'+icFmt(hi)+' s</text>'+
-    '<text x="42" y="92" text-anchor="end" fill="var(--muted)" font-size="10">'+icFmt(lo)+' s</text>'+
+    '<text x="42" y="18" text-anchor="end" fill="var(--muted)" font-size="10">'+icFmt(hi)+'</text>'+
+    '<text x="42" y="92" text-anchor="end" fill="var(--muted)" font-size="10">'+icFmt(lo)+'</text>'+
     '<text x="274" y="108" text-anchor="middle" fill="#a78bfa" font-size="10">Group Delay τg (samples) · Range '+icFmt(lo)+'–'+icFmt(hi)+' samp ('+icFmt(hi*1e6/fs)+' µs peak)</text></svg>';
 }
 function dspImpulseStepSvg(h,sections){
@@ -17948,17 +17980,19 @@ function renderDspDashboard(box,s){
   ui('dspGoExport').onclick=()=>dspGo('export');
 }
 function renderDspFir(box,s){
-  const f = s.fir, ev = dspEvaluateFir(s);
+  const f = s.fir, ev = dspEvaluateFir(s), band = f.type==='bpf'||f.type==='bsf';
+  const edges = band ? ['Lower cutoff','Upper cutoff'] : f.type==='hpf' ? ['Stopband edge','Passband edge'] : ['Passband edge','Stopband edge'];
   box.innerHTML = '<div class="pb-split">'+
     '<section class="ic-box"><h3>FIR filter specification</h3>'+
       '<div class="pb-presets">'+
-        '<label for="dspFirType">Response<select id="dspFirType" aria-label="FIR response type">'+icOption('lpf','Low-Pass',f.type)+icOption('hpf','High-Pass',f.type)+icOption('bpf','Band-Pass',f.type)+icOption('bsf','Band-Stop',f.type)+icOption('equiripple','Equiripple (Remez/IRLS)',f.type)+icOption('halfband','Half-Band (50% MACs)',f.type)+icOption('ciccomp','CIC Inverse-Sinc Comp.',f.type)+icOption('hilbert','Hilbert 90° Transformer',f.type)+icOption('diff','Band-Limited Differentiator',f.type)+'</select></label>'+
+        '<label for="dspFirType">Response<select id="dspFirType" aria-label="FIR response type">'+icOption('lpf','Low-Pass',f.type)+icOption('hpf','High-Pass',f.type)+icOption('bpf','Band-Pass',f.type)+icOption('bsf','Band-Stop',f.type)+icOption('equiripple','Equiripple (Parks-McClellan)',f.type)+icOption('halfband','Half-Band (50% MACs)',f.type)+icOption('ciccomp','CIC Inverse-Sinc Comp.',f.type)+icOption('hilbert','Hilbert 90° Transformer',f.type)+icOption('diff','Band-Limited Differentiator',f.type)+'</select></label>'+
         '<label for="dspFirWin">Window<select id="dspFirWin" aria-label="FIR window function">'+Object.entries(dspWindows).map(([k,w])=>icOption(k,w.name,f.win)).join('')+'</select></label>'+
       '</div>'+
       '<div class="ic-fields">'+
         '<label>Tap count (odd)<span class="ic-input"><input type="number" step="2" min="5" max="255" aria-label="FIR tap count" data-fir="taps" value="'+f.taps+'"></span></label>'+
-        '<label>Passband fp<span class="ic-input"><input type="number" step="any" min="1" aria-label="FIR passband edge Hz" data-fir="fp" value="'+f.fp+'"><small>Hz</small></span></label>'+
-        '<label>Stopband fsb<span class="ic-input"><input type="number" step="any" min="1" aria-label="FIR stopband edge Hz" data-fir="fsb" value="'+f.fsb+'"><small>Hz</small></span></label>'+
+        '<label>'+edges[0]+'<span class="ic-input"><input type="number" step="any" min="1" aria-label="FIR '+edges[0].toLowerCase()+' Hz" data-fir="fp" value="'+f.fp+'"><small>Hz</small></span></label>'+
+        '<label>'+edges[1]+'<span class="ic-input"><input type="number" step="any" min="1" aria-label="FIR '+edges[1].toLowerCase()+' Hz" data-fir="fsb" value="'+f.fsb+'"><small>Hz</small></span></label>'+
+        (band?'<label>Transition width<span class="ic-input"><input type="number" step="any" min="1" aria-label="FIR transition width Hz" data-fir="trans" value="'+dspFirTransition(s)+'"><small>Hz</small></span></label>':'')+
         '<label>Target atten.<span class="ic-input"><input type="number" step="2" min="10" max="120" aria-label="FIR target stopband attenuation dB" data-fir="attenDb" value="'+f.attenDb+'"><small>dB</small></span></label>'+
         '<label>Kaiser β<span class="ic-input"><input type="number" step="0.2" min="0" max="15" aria-label="Kaiser beta parameter" data-fir="beta" value="'+f.beta+'"></span></label>'+
       '</div>'+
@@ -17968,9 +18002,9 @@ function renderDspFir(box,s){
     '</section>'+
     '<section class="ic-box"><h3>Magnitude &amp; Group Delay (Float vs Q'+(s.bitsCoef-1)+')</h3>'+
       '<div class="pb-kpi-grid">'+
-        '<div class="pb-kpi"><small>Stopband (Float / Quant)</small><strong>'+icFmt(ev.minStopDb)+' / '+icFmt(ev.minStopQDb)+' dB</strong></div>'+
-        '<div class="pb-kpi"><small>Passband Ripple</small><strong>±'+icFmt(ev.maxPassRip)+' dB</strong></div>'+
-        '<div class="pb-kpi"><small>Group Delay</small><strong>'+icFmt(ev.groupDelayMs)+' ms ('+(ev.N-1)/2+' samp)</strong></div>'+
+        '<div class="pb-kpi"><small>Stopband (Float / Quant)</small><strong>'+(ev.minStopDb===null?'Not measured':icFmt(ev.minStopDb)+' / '+icFmt(ev.minStopQDb)+' dB')+'</strong></div>'+
+        '<div class="pb-kpi"><small>Passband Ripple</small><strong>'+(ev.maxPassRip===null?'Not measured':'±'+icFmt(ev.maxPassRip)+' dB')+'</strong></div>'+
+        '<div class="pb-kpi"><small>Group Delay</small><strong>'+icFmt(ev.groupDelayMs)+' ms ('+icFmt(ev.groupDelaySamp)+' samp)</strong></div>'+
         '<div class="pb-kpi"><small>L1 Gain / Non-Zero Taps</small><strong>'+icFmt(ev.l1)+' · '+ev.nonZeroTaps+'/'+ev.N+'</strong></div>'+
       '</div>'+
       dspMagSvg(ev.resp,ev.respQ,s.fs,f.attenDb)+dspGroupDelaySvg(s.fs,ev.h,null)+dspImpulseStepSvg(ev.h,null)+
@@ -17987,17 +18021,17 @@ function renderDspIir(box,s){
   box.innerHTML = '<div class="pb-split">'+
     '<section class="ic-box"><h3>IIR biquad / SOS design</h3>'+
       '<div class="pb-presets">'+
-        '<label for="dspIirFam">Prototype<select id="dspIirFam" aria-label="IIR prototype family">'+icOption('butter','Butterworth',ir.family)+icOption('cheby1','Chebyshev I (0.5 dB)',ir.family)+icOption('eq','Audio EQ Biquad',ir.family)+'</select></label>'+
+        '<label for="dspIirFam">Prototype<select id="dspIirFam" aria-label="IIR prototype family">'+icOption('butter','Butterworth',ir.family)+icOption('cheby1','Chebyshev I ('+dspChebyRippleDb+' dB)',ir.family)+icOption('eq','Audio EQ Biquad',ir.family)+'</select></label>'+
         '<label for="dspIirType">Type<select id="dspIirType" aria-label="IIR filter type">'+icOption('lpf','Low-Pass',ir.type)+icOption('hpf','High-Pass',ir.type)+icOption('bpf','Band-Pass',ir.type)+icOption('notch','Notch',ir.type)+icOption('peak','Peaking EQ',ir.type)+'</select></label>'+
       '</div>'+
       '<div class="ic-fields">'+
-        '<label for="dspIirOrd">Order<select id="dspIirOrd" aria-label="IIR filter order">'+icOption(2,'2nd-order (1 SOS)',ir.order)+icOption(4,'4th-order (2 SOS)',ir.order)+'</select></label>'+
+        '<label for="dspIirOrd">Order<select id="dspIirOrd" aria-label="IIR filter order"'+(ev.single?' disabled title="EQ and peaking filters are a single 2nd-order section"':'')+'>'+icOption(2,'2nd-order (1 SOS)',ev.single?2:ir.order)+icOption(4,'4th-order (2 SOS)',ev.single?2:ir.order)+'</select></label>'+
         '<label>Cutoff / center fc<span class="ic-input"><input type="number" step="any" min="1" aria-label="IIR cutoff frequency Hz" data-iir="fc" value="'+ir.fc+'"><small>Hz</small></span></label>'+
         '<label>Quality factor Q<span class="ic-input"><input type="number" step="0.1" min="0.1" max="30" aria-label="IIR Q factor" data-iir="q" value="'+ir.q+'"></span></label>'+
         '<label>Peak gain<span class="ic-input"><input type="number" step="1" min="-24" max="24" aria-label="Peaking EQ gain dB" data-iir="gainDb" value="'+ir.gainDb+'"><small>dB</small></span></label>'+
       '</div>'+
       dspZPlaneSvg(ev.poles,ev.zeros)+
-      '<p style="text-align:center;margin-top:4px">× Poles · ○ Zeros · Float |p| = <b>'+icFmt(ev.maxPoleR)+'</b> · Q'+(s.bitsCoef-2)+' |p| = <b>'+icFmt(ev.maxPoleRQ)+'</b> '+boardBadge(ev.stableQ?(ev.maxPoleRQ>0.98?'warn':'pass'):'fail',ev.stableQ?'Stable':'Quant. Unstable')+'</p>'+
+      '<p style="text-align:center;margin-top:4px">× Poles · ○ Zeros · Float |p| = <b>'+icFmt(ev.maxPoleR)+'</b> · Q'+ev.fracQ+' |p| = <b>'+icFmt(ev.maxPoleRQ)+'</b> '+boardBadge(ev.stableQ?(ev.maxPoleRQ>0.98?'warn':'pass'):'fail',ev.stableQ?'Stable':'Quant. Unstable')+'</p>'+
     '</section>'+
     '<section class="ic-box"><h3>Frequency response, Group Delay &amp; SOS</h3>'+
       dspMagSvg(ev.resp,null,s.fs,null)+dspGroupDelaySvg(s.fs,null,ev.sections)+dspImpulseStepSvg(null,ev.sections)+
@@ -18106,9 +18140,9 @@ function dspSignoffReportMd(s){
     `- **Word Lengths:** Input ${s.bitsIn}b · Coeff ${s.bitsCoef}b (Q${s.bitsCoef-1}) · Accumulator ${s.bitsAcc}b\n\n`+
     `## 2. FIR Filter (${s.fir.type.toUpperCase()}, ${fir.N} taps)\n`+
     `- **Edges:** fp = ${s.fir.fp} Hz, fsb = ${s.fir.fsb} Hz\n`+
-    `- **Stopband Attenuation:** ${icFmt(fir.minStopDb)} dB (float) / ${icFmt(fir.minStopQDb)} dB (quantized)\n`+
-    `- **Passband Ripple:** ±${icFmt(fir.maxPassRip)} dB · **Group Delay:** ${icFmt(fir.groupDelayMs)} ms (${(fir.N-1)/2} samples)\n\n`+
-    `## 3. IIR Biquad Cascade (${s.iir.family.toUpperCase()}, Order ${s.iir.order}, fc = ${s.iir.fc} Hz)\n`+
+    `- **Stopband Attenuation:** ${fir.minStopDb===null?'Not measured':icFmt(fir.minStopDb)+' dB (float) / '+icFmt(fir.minStopQDb)+' dB (quantized)'}\n`+
+    `- **Passband Ripple:** ${fir.maxPassRip===null?'Not measured':'±'+icFmt(fir.maxPassRip)+' dB'} · **Group Delay:** ${icFmt(fir.groupDelayMs)} ms (${icFmt(fir.groupDelaySamp)} samples)\n\n`+
+    `## 3. IIR Biquad Cascade (${s.iir.family.toUpperCase()}, Order ${iir.single?2:s.iir.order}, fc = ${s.iir.fc} Hz)\n`+
     `- **Max Pole Radius:** ${icFmt(iir.maxPoleR)} (float) / ${icFmt(iir.maxPoleRQ)} (quantized) — **${iir.stableQ?'PASS (Stable)':'FAIL (Unstable)'}**\n\n`+
     `## 4. Multirate CIC Decimator\n`+
     `- **Config:** R = ${s.multi.r}, M = ${s.multi.mDelay}, N = ${s.multi.nStages} · **Hogenauer Bit Growth:** +${wGrowth}b (W_ACC = ${s.bitsIn+wGrowth}b)\n\n`+
@@ -18157,7 +18191,7 @@ function renderDspFixed(box,s){
     '<path d="'+pPath+'" fill="none" stroke="var(--cyan)" stroke-width="2.1"/>'+
     par.pts.map((pt,i)=>'<circle cx="'+(48+440*(i/(par.pts.length-1)))+'" cy="'+(14+110*(100-Math.max(20,Math.min(100,pt.stopDb)))/80)+'" r="3.5" fill="var(--cyan)"/>').join('')+
     '<text x="48" y="138" fill="var(--muted)" font-size="10">8 bits</text><text x="488" y="138" text-anchor="end" fill="var(--muted)" font-size="10">20 bits</text>'+
-    '<text x="268" y="138" text-anchor="middle" fill="var(--muted)" font-size="10.5">Coef Bits vs Quantized Stopband (dB) · Min passing: '+(par.minPassBits?par.minPassBits+' bits':'Needs more taps')+'</text></svg>';
+    '<text x="268" y="138" text-anchor="middle" fill="var(--muted)" font-size="10.5">Coef Bits vs Quantized Stopband (dB) · Min passing: '+(par.pts[0].stopDb===null?'no stopband to measure':par.minPassBits?par.minPassBits+' bits':'Needs more taps')+'</text></svg>';
   box.innerHTML = '<div class="pb-split">'+
     '<section class="ic-box"><h3>Fixed-point Qm.n &amp; architecture</h3>'+
       '<div class="ic-fields">'+

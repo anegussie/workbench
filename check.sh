@@ -30,6 +30,7 @@ if runs models; then
   node scripts/test-cpu.cjs
   node scripts/test-gpu.cjs
   node scripts/test-eda.cjs
+  node scripts/test-dsp.cjs
   node scripts/test-analysis.cjs
 fi
 
