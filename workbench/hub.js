@@ -29,7 +29,96 @@ const WorkbenchHub=(()=>{
     return {[transferKey]:{...readHandoffs(),[key]:
       {source,input,description,destination,location,received,railId,revision:projectFiles.meta().rev,at:new Date().toISOString(),acceptedAt:null}}};
   }
+  let dspUndo=null;
+  const analogInputs=s=>[s.filter.f0Hz,anaEvaluateBudget(s).enob];
+  const dspInputs=s=>[s.fir.fp,s.iir.fc,s.fs,s.bitsIn];
+  function writeDsp(next,records){
+    const projects=dspProjects.map(p=>p.id===dspActiveProjId?{...p,state:structuredClone(next)}:p);
+    projectFiles.setItems(structuredClone({[dspKey]:next,[dspProjKey]:{activeId:dspActiveProjId,projects},[transferKey]:records}));
+    dspState=next;
+    dspProjects=projects;
+    statusChanged();
+  }
+  function previewDsp(host){
+    const input=analogInputs(anaState), [cutoff,enob]=input;
+    const before=structuredClone(dspState), next=structuredClone(before), id=dspActiveProjId;
+    next.fir.fp=next.iir.fc=Math.max(10,cutoff);
+    next.fs=Math.max(next.fs,Math.round(cutoff*4),Math.ceil(next.fir.fp*4));
+    next.bitsIn=Math.max(8,Math.min(24,Math.round(enob)));
+    const labels=['FIR passband (Hz)','IIR cutoff (Hz)','Sample rate (Hz)','Input bits'];
+    host.innerHTML='<h4>Transfer to '+esc(next.meta.name)+'</h4>'+
+      icTable(['Input','Current','Proposed'],labels.map((label,i)=>[label,dspInputs(before)[i],dspInputs(next)[i]]))+
+      '<p>Input width uses the estimated '+icFmt(enob)+' ENOB, rounded and limited to 8–24 bits.</p>'+
+      '<div class="ic-actions"><button data-dsp-apply>Apply to DSP</button><button data-dsp-cancel>Cancel</button></div>';
+    host.querySelector('[data-dsp-cancel]').onclick=()=>host.replaceChildren();
+    host.querySelector('[data-dsp-apply]').onclick=()=>{
+      if(id!==dspActiveProjId||JSON.stringify(dspState)!==JSON.stringify(before)||
+        JSON.stringify(input)!==JSON.stringify(analogInputs(anaState))){
+        host.textContent='Inputs changed. Preview again.';return;
+      }
+      const records=readHandoffs(), applied=handoffEntry('dsp','Analog filter and noise budget',input,
+        icFmt(cutoff)+' Hz and '+icFmt(enob)+' ENOB to DSP',{destination:id,received:dspInputs(next)})[transferKey];
+      try{writeDsp(next,applied);}catch(error){host.textContent=error.message;return;}
+      dspUndo={id,before,records,after:JSON.stringify(next),applied:JSON.stringify(applied)};
+      startDesign('dsp');
+      dspGo('fir');
+    };
+  }
+  function bindDspUndo(button){
+    const u=dspUndo;
+    button.hidden=!u||u.id!==dspActiveProjId;
+    button.onclick=()=>{
+      if(!u||u!==dspUndo||u.id!==dspActiveProjId||JSON.stringify(dspState)!==u.after||
+          JSON.stringify(readHandoffs())!==u.applied){
+        ui('dspMessage').textContent='Destination or transfers changed. Undo is unavailable.';return;
+      }
+      try{writeDsp(u.before,u.records);}catch(error){ui('dspMessage').textContent=error.message;return;}
+      dspUndo=null;
+      renderDsp();
+    };
+  }
+  // A DSP filter constrains the Analog anti-alias filter only after a transfer.
+  let filterUndo=null;
+  const filterInputs=s=>[s.fir.fp,s.fs];
+  function previewFilter(host){
+    const input=filterInputs(dspState), source=dspActiveProjId;
+    const before=structuredClone(anaState), next=structuredClone(before);
+    next.filter.f0Hz=Math.max(10,input[0]);
+    const current=anaEvaluateFilter(before), proposed=anaEvaluateFilter(next);
+    host.innerHTML='<h4>Analog filter preview</h4>'+icTable(['Parameter','Current','Proposed'],[
+      ['Cutoff (Hz)',before.filter.f0Hz,next.filter.f0Hz],
+      ['GBW margin',icFmt(current.gbwMargin)+'×',icFmt(proposed.gbwMargin)+'×'],
+      ['Below input Nyquist',before.filter.f0Hz<input[1]/2?'Yes':'No',next.filter.f0Hz<input[1]/2?'Yes':'No']
+    ])+'<p>Uses the FIR passband edge as a starting cutoff. Check attenuation at the folding bands.</p>'+
+      '<div class="ic-actions"><button data-filter-apply>Apply to Analog</button><button data-filter-cancel>Cancel</button></div>';
+    host.querySelector('[data-filter-cancel]').onclick=()=>host.replaceChildren();
+    host.querySelector('[data-filter-apply]').onclick=()=>{
+      if(source!==dspActiveProjId||JSON.stringify(input)!==JSON.stringify(filterInputs(dspState))||
+          JSON.stringify(before)!==JSON.stringify(anaState)){host.textContent='Inputs changed. Preview again.';return;}
+      const records=readHandoffs(), entry=handoffEntry('filter','DSP FIR',input,
+        icFmt(input[0])+' Hz passband at '+icFmt(input[1])+' Hz to Analog filter',
+        {location:source,received:[next.filter.f0Hz]});
+      try{projectFiles.setItems(structuredClone({'pt.ana.v1':next,...entry}));}
+      catch(error){host.textContent=error.message;return;}
+      filterUndo={before,records,after:JSON.stringify(next),applied:JSON.stringify(entry[transferKey])};
+      anaState=next;startDesign('ana');statusChanged();anaGoto('filter');
+    };
+  }
+  function bindFilterUndo(button){
+    button.hidden=!filterUndo;
+    button.onclick=()=>{
+      const u=filterUndo;
+      if(!u||JSON.stringify(anaState)!==u.after||JSON.stringify(readHandoffs())!==u.applied){
+        ui('anaDspPreview').textContent='Destination or transfers changed. Undo is unavailable.';return;
+      }
+      try{projectFiles.setItems(structuredClone({'pt.ana.v1':u.before,[transferKey]:u.records}));}
+      catch(error){ui('anaDspPreview').textContent=error.message;return;}
+      anaState=u.before;filterUndo=null;statusChanged();renderAna();
+    };
+  }
   const handoffDependentsMap={
+    filter:['Analog cutoff and GBW margin','Signal-chain bandwidth'],
+    dsp:['FIR and IIR response','Fixed-point verification'],
     smps:['Analog signal-chain power rail','Analog verification dashboard','Projects verification (Analog)'],
     rail:['PCB rail inspector','Power tree','Manufacturing review (DRC-Elec)','Projects verification (PCB)'],
     gpuRail:['PCB rail inspector','Power tree','Manufacturing review (DRC-Elec)','Projects verification (PCB)'],
@@ -40,7 +129,9 @@ const WorkbenchHub=(()=>{
     const records=readHandoffs(); const r=records[key]; if(!r) return false;
     let received=null;
     try{
-      if(key==='smps') received=smpsInputs(anaState.smps);
+      if(key==='filter') received=[anaState.filter.f0Hz];
+      else if(key==='dsp'&&r.destination===dspActiveProjId) received=dspInputs(dspState);
+      else if(key==='smps') received=smpsInputs(anaState.smps);
       else if(board.meta.id===r.destination){
         if(isRail(key)){ const rail=board.rails.find(row=>row.transferId===r.location); if(rail) received=[rail.volts,rail.amps]; }
         else if(key==='trace'){ const rail=board.rails.findIndex(row=>row.transferId===r.railId);
@@ -50,7 +141,7 @@ const WorkbenchHub=(()=>{
     if(!received) return false;
     records[key]={...r,received,acceptedAt:new Date().toISOString()};
     try{ projectFiles.setItems({[transferKey]:records}); }catch{ return false; }
-    try{ if(state.tab==='ana') renderAna(); else if(state.tab==='pcb') renderBoard(); }catch{}
+    try{ if(state.tab==='ana') renderAna(); else if(state.tab==='pcb') renderBoard(); else if(state.tab==='dsp') renderDsp(); }catch{}
     return true;
   }
   function status(chip,message){
@@ -220,9 +311,13 @@ const WorkbenchHub=(()=>{
   function handoffStates(records=readHandoffs(),data=null){
     return Object.entries(records).map(([key,r])=>{
       const pcb=data?.[boardKey]||board;
-      const input=key==='trace'?traceInputs(data?(data[TOOLS_KEY]||{}):tools):chips[chipOf(r)].estimate(data);
+      const input=key==='filter'?(r.location===(data?data[dspProjKey]?.activeId:dspActiveProjId)?
+        filterInputs(data?data[dspKey]:dspState):null):key==='dsp'?analogInputs(data?data['pt.ana.v1']:anaState):key==='trace'?traceInputs(data?(data[TOOLS_KEY]||{}):tools):chips[chipOf(r)].estimate(data);
       let received;
-      if(key==='smps') received=smpsInputs((data?.['pt.ana.v1']||anaState).smps);
+      if(key==='filter') received=[(data?data['pt.ana.v1']:anaState).filter.f0Hz];
+      else if(key==='dsp'){
+        if(r.destination===(data?data[dspProjKey]?.activeId:dspActiveProjId)) received=dspInputs(data?data[dspKey]:dspState);
+      }else if(key==='smps') received=smpsInputs((data?.['pt.ana.v1']||anaState).smps);
       else if(pcb.meta.id===r.destination){
         if(isRail(key)){
           const rail=pcb.rails.find(row=>row.transferId===r.location);
@@ -235,7 +330,7 @@ const WorkbenchHub=(()=>{
       const states=[!input?'Source snapshot unavailable':JSON.stringify(input)===JSON.stringify(r.input)?'Source matches':'Source changed',
         !r.received?'Destination snapshot unavailable':!received?'Destination unavailable':
         JSON.stringify(received)===JSON.stringify(r.received)?'Destination matches':'Destination changed'];
-      const stale=states.some(x=>x==='Source changed'||x==='Destination changed');
+      const stale=states.some(x=>x!=='Source matches'&&x!=='Destination matches');
       return {key,record:r,states,stale,dependents:handoffDependents(key)};
     });
   }
@@ -251,7 +346,7 @@ const WorkbenchHub=(()=>{
   }
   function destinationWarnings(keys){
     const warnings=handoffStates().filter(({key,record,states})=>keys.includes(key)&&
-      (key==='smps'||record.destination===board.meta.id)&&states.some(s=>s!=='Source matches'&&s!=='Destination matches'));
+      (key==='smps'||key==='filter'||record.destination===(key==='dsp'?dspActiveProjId:board.meta.id))&&states.some(s=>s!=='Source matches'&&s!=='Destination matches'));
     if(!warnings.length) return '';
     const html='<div class="ic-box" role="status"><strong>Transferred inputs need review</strong><ul>'+
       warnings.map(({key,record,states,dependents})=>'<li>'+esc([record.description,...states].join(' · '))+
@@ -279,6 +374,18 @@ const WorkbenchHub=(()=>{
     }
   }
   const problemIcons={fail:'🔴',warn:'🟡',unverified:'⚪',invalid:'🔴',stale:'🟠',running:'🔵'};
+  // Review, Projects and Problems judge the same limits, including marginal results.
+  function chipChecks(tab,s){
+    const gpu=tab==='gpu', rows=gpu?gpuLimitRows(s):cpuLimitRows(s);
+    return rows.filter(r=>r.status!=='none').map(r=>{
+      const basis=r.basis==='Synthesized'?(gpu?'FMA lane':'CPU logic')+' synthesis before placement':
+        r.basis==='Measured'?(gpu?'Warp cycle simulation · scaled to GPU':'Program cycle simulation'):'Estimated';
+      return {tab,task:'dashboard',name:chips[tab].label+' '+r.name.toLowerCase()+' limit',
+        calc:r.valueText,target:r.limitText,marginText:r.marginText,status:r.status,
+        basis:basis+(gpu&&['gflops','powerW'].includes(r.id)?' · '+gpuKernels[s.kernel].name:''),
+        hint:r.why+'. '+r.fix,focus:r.id==='clock'?'#'+tab+'Mhz':'[data-limit="'+r.id+'"]'};
+    });
+  }
   function collectProblems(){
     const out=[];
     const push=(tab,task,name,status,calc,target,basis,hint,key)=>{ if(status==='pass')return;
@@ -290,21 +397,20 @@ const WorkbenchHub=(()=>{
         push('pcb',c.task,c.name,c.status,c.calcText,c.targetText,'Estimated',c.hint); } });
     safe(()=>{ for(const r of anaVerificationChecks(anaState)) push('ana',r.t,r.name,r.st,r.val,r.tgt,'Estimated',''); });
     safe(()=>{
-      for(const r of cpuLimitRows(cpuState)) if(r.status!=='none')
-        push('cpu','dashboard','CPU '+r.name.toLowerCase()+' limit',r.status,r.valueText,r.limitText,r.basis==='Estimate'?'Estimated':r.basis,r.why+'. '+r.fix);
+      out.push(...chipChecks('cpu',cpuState).filter(r=>r.status!=='pass'));
       const rtl=cpuRtlStatus(cpuState);
       if(rtl) push('cpu','rtl','RTL regression',rtl.simOk?'pass':rtl.runs?'fail':'unverified',rtl.runs?rtl.simDetail:'No recorded run of this RTL','Every test program passes',
         rtl.runs?'Recorded':'Missing evidence','Run the test suite on RTL & Verification');
     });
     safe(()=>{
-      for(const r of gpuLimitRows(gpuState)) if(r.status!=='none')
-        push('gpu','dashboard','GPU '+r.name.toLowerCase()+' limit',r.status,r.valueText,r.limitText,r.basis==='Estimate'?'Estimated':r.basis,r.why+'. '+r.fix);
+      out.push(...chipChecks('gpu',gpuState).filter(r=>r.status!=='pass'));
     });
+    safe(()=>out.push(...dspPipelineChecks(dspState).checks.filter(r=>r.status!=='pass')));
     safe(()=>{ for(const c of dspCheckAll(dspState).checks) push('dsp',c.task,c.name,c.status,c.calc,c.target,'Estimated',c.hint); });
     safe(()=>{ for(const c of antCheckAll(antState).checks) push('ant',c.task,c.name,c.status,c.calc,c.target,'Estimated',c.hint); });
     safe(()=>{ for(const {key,record,states} of handoffStates()){
       if(states.every(x=>x==='Source matches'||x==='Destination matches'))continue;
-      const dest=key==='smps'?['ana','smps']:key==='trace'?['pcb','trace']:['pcb','power'];
+      const dest=key==='filter'?['ana','filter']:key==='dsp'?['dsp','fir']:key==='smps'?['ana','smps']:key==='trace'?['pcb','trace']:['pcb','power'];
       push(dest[0],dest[1],'Transferred input: '+record.description,'stale',states.join(' · '),'Source and destination match','Handoff · downstream: '+handoffDependents(key).join(', '),'Update, undo, or accept the destination');
     }});
     const rank={fail:0,invalid:1,stale:2,warn:3,unverified:4};
@@ -316,10 +422,16 @@ const WorkbenchHub=(()=>{
     ana:{budget:'[data-ab="gain"]',filter:'[data-af="f0Hz"]',smps:'[data-as="voutV"]',inamp:'[data-ai="gain"]'},
     cpu:{dashboard:'#cpuMhz',rtl:'#rtVerify,#cpuUse'},
     gpu:{dashboard:'#gpuMhz'},
-    dsp:{},ant:{}
+    dsp:{fir:'[data-fir="taps"]',iir:'#dspIirOrd',multirate:'[data-mu="r"]',fixed:'#dspBAcc',fft:'#dspFftN',
+      chain:'#dspRunMask',sandbox:'#dspSbTgt',rtos:'[data-rt="frameN"]',resamp:'#dspVerifyResamp'},ant:{}
   };
   function problemFocusFor(tab,task,name=''){
     const n=String(name).toLowerCase();
+    if(tab==='dsp'){
+      if(n.includes('quantized')||n.includes('stopband'))return '#dspBCoef';
+      if(n.includes('accumulator'))return '#dspBAcc';
+      if(n.includes('transferred input'))return '#dspFs';
+    }
     if(tab==='pcb'){
       if(n.includes('trace width')||n.includes('min trace')) return '#pb-width';
       if(n.includes('spacing')||n.includes('clearance')) return '#pb-line';
@@ -358,7 +470,9 @@ const WorkbenchHub=(()=>{
       if(task==='ota'&&key) focusSel='[data-sch-lever]';
     }
     try{
-      if(typeof benches!=='undefined'&&benches[tab]&&Object.hasOwn(benches[tab].tasks,task)) benches[tab].go(task);
+      if(tab==='gpu') gpuGo(task);
+      else if(tab==='cpu') cpuGo(task);
+      else if(typeof benches!=='undefined'&&benches[tab]&&Object.hasOwn(benches[tab].tasks,task)) benches[tab].go(task);
       else switchTab(tab);
     }catch{ try{switchTab(tab)}catch{} }
     setTimeout(()=>focusProblemControl(tab,task,focusSel),450);
@@ -442,5 +556,5 @@ const WorkbenchHub=(()=>{
     btn.textContent=n?'Problems ('+n+(f?' · '+f+' failed':'')+')':'Problems';
     btn.title='Shared problems panel across all disciplines';
   }
-  return {statusChanged,toPower,toPowerAlternative,openAnaAlternative,proposedSmps,toPcb,chips,chipOf,previewTransfer,undoTransfer,elementToTool,runLocalSpice,traceHandoff,handoffNotes,destinationWarnings,handoffDependents,acceptHandoff,collectProblems,renderProblems,openProblems,refreshProblemCount,gotoProblem,problemFocusFor,focusProblemControl,refreshStatusBar,statusContext};
+  return {statusChanged,previewFilter,bindFilterUndo,previewDsp,bindDspUndo,toPower,toPowerAlternative,openAnaAlternative,proposedSmps,toPcb,chips,chipOf,chipChecks,previewTransfer,undoTransfer,elementToTool,runLocalSpice,traceHandoff,handoffStates,handoffNotes,destinationWarnings,handoffDependents,acceptHandoff,collectProblems,renderProblems,openProblems,refreshProblemCount,gotoProblem,problemFocusFor,focusProblemControl,refreshStatusBar,statusContext};
 })();

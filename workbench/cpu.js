@@ -558,9 +558,9 @@ function cpuBindLimits(root,s) {
   });
 }
 // The reference RTL of this configuration as the RTL page last ran it: its test programs in Icarus and Verilator lint.
-function cpuRtlStatus(s) {
+function cpuRtlStatus(s,runs) {
   if (!['RV32I','RV32IM'].includes(s.isa) || ![1,5].includes(+s.stages)) return null;
-  let runs=[]; try { runs=JSON.parse(projectFiles.getItem('pt.cpu.rtl.1.runs')||'[]'); } catch {}
+  if(runs===undefined) try { runs=JSON.parse(projectFiles.getItem('pt.cpu.rtl.1.runs')||'[]'); } catch {}
   const src=icHash(cpuRtl(s)), latest=new Map();
   // Newest first: the first run of each program is its latest.
   for (const r of Array.isArray(runs)?runs:[]) if (r&&r.mode==='reference'&&r.src===src&&!latest.has(r.name)) latest.set(r.name,r);

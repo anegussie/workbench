@@ -188,5 +188,7 @@ function dspResampleEvidence(s,stage){
       (ref.match?'matched all '+ref.count+' fixed-point samples.':
         'failed to match at '+(ref.firstMismatch<0?'the output count':'output sample '+ref.firstMismatch)+'.'))
   ];
-  return {points,details};
+  const failed=!check.floatMatch||!check.fixedMatch||!check.match||
+    sweep.rows.some(row=>row.points.some(p=>row.minimum?p.db<row.limit:p.db>row.limit));
+  return {points,details,failed};
 }
