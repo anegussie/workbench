@@ -18,8 +18,8 @@ const NOT_SIMULATED = 'ngspice was not found, so nothing was simulated.';
 const EVIDENCE = {
   evaluate_ota: () => label('estimate', 1, 'Estimated with the workbench equations at the nominal corner only. Not simulated.'),
   run_pvt_45: () => label('estimate', 45, `Estimated with the workbench equations over ${PVT45}. Not simulated.`),
-  optimize_ota: () => label('estimate', 45, `Estimated with the workbench equations over ${PVT45}, offset and noise at the nominal corner. Not simulated.`),
-  explain_design: () => label('estimate', 45, `Causes and fixes from the workbench equations over ${PVT45}, offset and noise at the nominal corner. Not simulated.`),
+  optimize_ota: () => label('estimate', 45, `Estimated with the workbench equations over ${PVT45}, offset at the nominal corner. Not simulated.`),
+  explain_design: () => label('estimate', 45, `Causes and fixes from the workbench equations over ${PVT45}, offset at the nominal corner. Not simulated.`),
   run_monte_carlo: (a, r) => label('estimate', 1, `Estimated with the workbench equations over ${r.trials} random trials of process spread and mismatch. Not simulated.`),
   export_spice: () => label('not run', 0, 'A netlist, schematic or layout script only. Nothing was simulated or checked.'),
   parse_simulator_output: () => label('your file', 0, 'Read from the text you gave. The workbench did not produce or check these numbers.'),
@@ -55,6 +55,7 @@ const EVIDENCE = {
     return label(proof.source === 'synthesized' ? 'synthesis before placement' : 'estimate', 1, proof.says + ' Found by a search, so a better design may exist.');
   },
   simulate_gpu_kernel: () => label('cycle simulation', 0, 'Counted cycle by cycle on a model of one compute unit\'s warp scheduler with the kernel\'s instruction mix, L2 hit rate and bandwidth share. Not the RTL, and it leaves out bank conflicts, the instruction cache and caches other than the L2.'),
+  evaluate_analog: () => label('estimate', 1, 'Estimated with the Analog page\'s equations at nominal values, with ideal parts and single-pole op-amps. Not simulated.'),
   synthesize_cpu: (a, r) => r.synthesized
     ? label('synthesis before placement', 1, `Yosys + OpenSTA on ${r.library}, at one target clock, before placement. Placement and wiring slow a real layout further. Not signed off.`)
     : label('not run', 0, 'Nothing was synthesized: ' + r.error)

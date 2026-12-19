@@ -372,7 +372,9 @@ Six stages clock faster and take two more cycles per result. On SKY130 and
 GF180 the clock is that lane synthesized with Yosys and timed with OpenSTA at
 the typical corner, before placement. The schedulers, the crossbar between
 lanes and the wiring are not synthesized. Other processes take the stage depth
-measured on SKY130. Area and power are estimates from the process profile;
+measured on SKY130. Area and power are estimates from the process profile. The
+power of a lane's gates is fitted to its netlist running random operands, with no
+clock gating;
 throughput labeled **Measured** is the warp scheduler's cycle simulation of
 one CU scaled to all of them. It leaves out bank conflicts, the instruction
 cache and caches other than the L2.
@@ -390,7 +392,8 @@ The app never contacts a model by itself. To ask one about the open design:
    The default is `http://127.0.0.1:1235/v1/chat/completions`.
 2. Run `node scripts/wb-bridge.cjs`.
 3. Select **Assistant** at the top of the app, open **Model on this computer**
-   and choose **Check**. Then ask about the open amplifier, CPU or GPU.
+   and choose **Check**. Then ask about the open amplifier,
+   CPU, GPU or board analog design.
 
 The panel shows each tool the model ran and whether its numbers are an
 estimate or a simulation. A proposed design can be previewed, applied and
@@ -412,8 +415,8 @@ and says **Given twice, so check which you meant**.
 tools through `scripts/ic-mcp.cjs`. See `AGENTS.md` for the setup, the tools and
 the rules for reporting their numbers.
 
-**Testing a model.** `scripts/llm-eval.cjs` asks 62 questions and checks the
-answers against the tools. Add `--per-kind 2` for a 14-question sample and
+**Testing a model.** `scripts/llm-eval.cjs` asks 68 questions and checks the
+answers against the tools. Add `--per-kind 2` for a 16-question sample and
 `--replies` to save each answer. Read the failed answers before trusting a
 score, because the scorer can misjudge wording.
 

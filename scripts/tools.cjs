@@ -13,6 +13,7 @@ const { withEvidence } = require('./evidence.cjs');
 const { cpu } = require('./cpu-cli.cjs');
 const cpuTools = require('./cpu-tools.cjs');
 const gpuTools = require('./gpu-tools.cjs');
+const analog = require('./analog-tools.cjs');
 
 const str = (description, values) => ({ type: 'string', description, ...(values ? { enum: values } : {}) });
 const num = (description, min = 0) => ({ type: 'number', description, minimum: min });
@@ -35,7 +36,7 @@ const SPECS = 'gain, bandwidth, phase margin, power, saturation headroom, output
 // The CPU core, as on the CPU dashboard. Values left out take the dashboard defaults (SKY130, RV32I, 5 stages, forwarding).
 // The GPU, as on the GPU page. Values left out take the preset's (default: the Edge GPU, 28 nm, 8 CUs, LPDDR5).
 const gpuArgs = {
-  preset: str('Start from an example GPU', Object.keys(gpuTools.gpu.gpuPresets)),
+  preset: str('Start from an example GPU: tiny is the Teaching GPU, edge the Edge GPU, mobile the Mobile GPU, server the Server GPU', Object.keys(gpuTools.gpu.gpuPresets)),
   node: str('Process', Object.keys(gpuTools.gpu.gpuNodes)),
   cus: num('Compute units', 1), lanes: { type: 'number', enum: [...gpuTools.gpu.gpuLaneChoices], description: 'SIMD lanes per compute unit' },
   maxWarps: num('Warps a compute unit keeps resident, 4 to 64', 4), regKb: num('Register file per CU, KB', 8), smemKb: num('Shared memory per CU, KB'),
@@ -47,6 +48,14 @@ const gpuArgs = {
   launch: { ...obj({ threads: num('Threads per block, a multiple of 32 up to 1024', 32), regs: num('Registers per thread, 16 to 255', 16), smem: num('Shared memory per block, bytes') }), description: 'Launch of the kernel, overriding its default' },
   limits: { ...obj({ gflops: num('Least throughput, GFLOP/s'), powerW: num('Most power, W'), areaMm2: num('Most die area, mm²') }), description: 'Limits to check' },
   policy: str('Warp scheduler: greedy then oldest, or round robin', ['gto', 'lrr'])
+};
+
+// The board analog design, block by block, as on the Analog page. Values left out take the page's defaults.
+const analogArgs = {
+  block: str('Answer about this block only, with its settings and results: budget (op-amp error and noise), filter, tia (photodiode amplifier), inamp, smps (buck or boost converter), adc (SAR driver), chain. Left out: every check', analog.BLOCKS),
+  preset: str('Start from an example: sensor (16-bit front end, the default) or photodiode (10 MHz receiver)', ['sensor', 'photodiode']),
+  ...Object.fromEntries(Object.entries(analog.FIELDS).map(([b, fields]) => [b, obj(Object.fromEntries(Object.entries(fields).map(([k, f]) => [k, analog.isChoice(f) ? str(f[0], f[1]) : num(analog.nameOf(f), f[2])])))])),
+  stages: str('Signal chain in order, such as source,inamp,filter,adc. Stages: ' + analog.STAGES.join(', '))
 };
 
 const core = {
@@ -66,9 +75,9 @@ const core = {
 const TOOLS = [
   ['evaluate_ota', 'Estimate OTA gain, bandwidth, phase margin, slew rate, power, offset, noise, output swing, input common-mode range, PSRR and CMRR at the nominal corner.',
     obj({ ...design, ota }), a => runCommand('evaluate', a)],
-  ['run_pvt_45', `Estimate ${SPECS} over 45 PVT corners (5 processes x 3 supplies x 3 temperatures). Returns worst-case margins, with offset and noise at the nominal corner, and suggested fixes.`,
+  ['run_pvt_45', `Estimate ${SPECS} over 45 PVT corners (5 processes x 3 supplies x 3 temperatures). Returns worst-case margins, with offset at the nominal corner, and suggested fixes.`,
     obj({ ...design, ota }), a => runCommand('pvt', a)],
-  ['optimize_ota', `Size an OTA so the estimates meet ${SPECS} over 45 PVT corners, plus nominal offset and noise. Returns sizes, margins and a power against bandwidth front. gap is 0 only when every limit is met.`,
+  ['optimize_ota', `Size an OTA so the estimates meet ${SPECS} and noise over 45 PVT corners, plus nominal offset. Returns sizes, margins and a power against bandwidth front. gap is 0 only when every limit is met.`,
     obj({ ...design, ota }), a => runCommand('optimize', a)],
   ['explain_design', 'Explain why a sized OTA misses its limits: for each one, the worst corner and the cause (stage gains, the poles that cost phase margin, the transistor short of headroom, offset and noise sources). Then a chain of single changes, each checked over 45 corners, and what it still leaves missed. Pass the sizes in ota.',
     obj({ ...design, ota }), a => runCommand('explain', a)],
@@ -101,7 +110,7 @@ const TOOLS = [
     obj({ spec: str('The system in words') }, ['spec']), a => codesignSystem(a.spec)],
   ['evaluate_cpu', 'RISC-V core clock (fmax, slack against the target, critical stage), CPI estimate, MIPS, CoreMark/MHz, area and power. Clock and area are Yosys + OpenSTA results before placement when this exact core was synthesized, otherwise estimates; CPI and power are always estimates.',
     obj(core), a => cpuTools.evaluateCpu(a)],
-  ['simulate_cpu_program', 'Run a program on the RV32I or RV32IM pipeline simulator (1 or 5 stages) with its branch predictor and caches, and measure CPI split by cause: pipeline fill and branch flushes, data hazards, divides, multiplies and cache waits. Each commit is checked against a single-cycle reference.',
+  ['simulate_cpu_program', 'Run a program on the RV32I or RV32IM pipeline simulator (1 or 5 stages) with its branch predictor and caches, and measure CPI split by cause: pipeline fill and branch flushes, data hazards, divides, multiplies and cache waits. Leave out every setting the user did not give, caches and clock included: the values of the workbench then apply, and any you fill in are yours, not defaults. Each commit is checked against a single-cycle reference.',
     obj({ ...core, program: str('A sample program: ' + Object.entries(cpu.cpuSimPrograms).map(([k, p]) => k + ' (' + p.name + ')').join(', ')), asm: str('Your own RISC-V assembly instead of a sample') }),
     a => cpuTools.simulateCpuProgram(a)],
   ['synthesize_cpu', 'Synthesize the RV32I or RV32IM core with Yosys and time it with OpenSTA on the SKY130 or GF180 cells at the target clock, before placement: whether it closes, the worst slack, critical path and area. Needs yosys, sta and the PDK. RV32I takes seconds and RV32IM with the twocycle multiplier about a minute; with the native or array multiplier RV32IM takes up to 20 minutes.',
@@ -113,7 +122,9 @@ const TOOLS = [
       sweep: bool('Also measure issue slots used from 1 warp to the most a CU holds') }),
     a => gpuTools.simulateGpuKernel(a)],
   ['optimize_gpu', 'Search for GPUs that meet throughput, power and area limits on one kernel: the design with the most throughput, the lowest power, the smallest die and the best efficiency, or the closest design and what it misses. Give at least one limit. Every setting you give stays fixed, so give only what the user fixed; compute units, lanes, FMA stages, clock, memory channels and SRAM sizes left out may change. It is a search, not a proof of the optimum. Takes a few seconds.',
-    obj({ ...gpuArgs, anyMemory: bool('Also let the search change the DRAM type (default: keep it)') }), a => gpuTools.optimizeGpu(a)]
+    obj({ ...gpuArgs, anyMemory: bool('Also let the search change the DRAM type (default: keep it)') }), a => gpuTools.optimizeGpu(a)],
+  ['evaluate_analog', 'Check a board-level analog design: op-amp DC error and ENOB, active filter, photodiode amplifier (phase margin, bandwidth, noise), instrumentation amplifier headroom, buck or boost converter, SAR ADC driver and the signal chain. Each check has its value, limit and whether it is met, with the cause of a miss. To try a change, pass the settings that change.',
+    obj(analogArgs), a => analog.evaluateAnalog(a)]
 ].map(([name, description, parameters, run]) => ({ name, description, parameters, run }));
 
 // A local model has little room, and the descriptions of the tools below fill a third of it. So it gets the groups its
@@ -128,7 +139,9 @@ const GROUPS = {
   cpu: { says: 'evaluate, simulate and synthesize RISC-V CPU cores', tools: ['evaluate_cpu', 'simulate_cpu_program', 'synthesize_cpu'],
     words: /\b(?:cpus?|processors?|risc-?v|rv(?:32|64)\w*|cpi|ipc|mips|coremark|branch predict\w*|pipeline[sd]?|assembly)\b/i },
   gpu: { says: 'evaluate GPUs, simulate their kernels and search for designs', tools: ['evaluate_gpu', 'simulate_gpu_kernel', 'optimize_gpu'],
-    words: /\b(?:gpus?|warps?|compute units?|shaders?|cuda|simd|sgemm|roofline|[gt]?flops?|[gt]flop\/s|occupancy|fma)\b/i }
+    words: /\b(?:gpus?|warps?|compute units?|shaders?|cuda|simd|sgemm|roofline|[gt]?flops?|[gt]flop\/s|occupancy|fma)\b/i },
+  analog: { says: 'check a board-level analog design: op-amp error, filters, photodiode and instrumentation amplifiers, buck and boost converters, ADC drivers', tools: ['evaluate_analog'],
+    words: /\b(?:analog|photodiode|tia|transimpedance|in-?amp|instrumentation|wheatstone|signal[- ]chain|enob|sar|adc driver|buck|boost|smps|switching regulator|notch|twin-t|butterworth|bessel|mfb)\b/i }
 };
 const ALWAYS = TOOLS.map(t => t.name).filter(n => !Object.values(GROUPS).some(g => g.tools.includes(n)));
 const ALWAYS_WORDS = /\b(?:element|melting|boiling|density|resistivity|atomic|bandgap|mobility|interconnects?|thin[- ]film|microstrip|impedance|trace|permittivity|antennas?|patch|filters?|sallen|rc|ldo|regulator|touchstone|s11|singular matrix|co-?design|sensor node)\b/i;
@@ -138,6 +151,8 @@ const ALWAYS_WORDS = /\b(?:element|melting|boiling|density|resistivity|atomic|ba
 function groupsFor(prompt, { history = [], open } = {}) {
   const named = text => {
     const hit = Object.keys(GROUPS).filter(k => GROUPS[k].words.test(text));
+    // A photodiode amplifier or a filter's op-amp is board design. It needs the OTA tools only when an OTA is named too.
+    if (hit.includes('analog') && !/\b(?:otas?|miller|folded|telescopic|cascodes?|tail current|input pair|diff(?:erential)?[- ]pair)\b/i.test(text)) hit.splice(0, hit.length, ...hit.filter(k => k !== 'amplifier'));
     if (/\bsimulat/i.test(text) && (hit.join() === 'amplifier' || (!hit.length && open === 'amplifier'))) hit.push('simulation'); // cores and GPUs have simulators of their own
     return hit;
   };

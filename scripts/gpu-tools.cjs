@@ -7,7 +7,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const gpu = vm.runInNewContext(['gpu.js', 'gpusearch.js'].map(f => fs.readFileSync(path.join(__dirname, '..', 'workbench', f), 'utf8')).join('\n') +
-  '\n({gpuNodes,gpuMems,gpuKernels,gpuPresets,gpuDefaults,gpuValidateState,gpuEvaluate,gpuSimulate,gpuMeasure,gpuWarpSweep,gpuOccupancy,gpuOccupancyStep,gpuEvidence,gpuLaunchOf,gpuRanges,gpuLaneChoices,gpuFmaDepths,gpuLaneSynth,gpuResult,gpuSearch,gpuSearchSteps,gpuSearchFields,gpuSearchDefault,gpuSearchGoals})');
+  '\n({gpuNodes,gpuMems,gpuKernels,gpuPresets,gpuDefaults,gpuValidateState,gpuEvaluate,gpuPowerAt,gpuSimulate,gpuMeasure,gpuWarpSweep,gpuOccupancy,gpuOccupancyStep,gpuEvidence,gpuLaunchOf,gpuRanges,gpuLaneChoices,gpuFmaDepths,gpuLaneSynth,gpuResult,gpuSearch,gpuSearchSteps,gpuSearchFields,gpuSearchDefault,gpuSearchGoals})');
 
 // The fields a tool may set, checked by the page's own validator: anything out of range is an error, never a silent default.
 const FIELDS = ['node', 'cus', 'lanes', 'maxWarps', 'regKb', 'smemKb', 'l2Kb', 'mem', 'channels', 'targetMhz', 'fmaDepth', 'matrix', 'kernel', 'policy'];

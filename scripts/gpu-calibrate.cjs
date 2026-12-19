@@ -112,4 +112,4 @@ async function main() {
   if (a.update) { fs.writeFileSync(SAVED, text); console.log('saved ' + SAVED); }
 }
 if (require.main === module) main().catch(e => { console.error(e.message); process.exitCode = 1; });
-module.exports = { calibrate, closeAt, SAVED };
+module.exports = { calibrate, closeAt, gpu, SAVED };

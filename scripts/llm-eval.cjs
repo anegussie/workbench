@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Tests whether a local model can be trusted with chip design questions. 62 cases, scored without any judgment call:
+// Tests whether a local model can be trusted with chip design questions. 68 cases, scored without any judgment call:
 //   size        the sizes it returns are checked against the user's own limits over 45 PVT corners
 //   impossible  no sizing can meet the spec, so it must say "not met" and never claim a pass
 //   unclear     a requirement is unsupported, missing or contradicts another: it must name it
@@ -7,6 +7,7 @@
 //   fix         a sized design misses one limit: it must name the cause and return sizes that meet the spec
 //   cpu         a RISC-V core: its clock against a target, its fmax, or a program's measured CPI must match the tools,
 //               and a clock from synthesis before placement must not be called post-layout or signed off
+//   analog      a board circuit: its phase margin, headroom, noise or op-amp speed must match the tool and be called an estimate
 //   gpu         a GPU: its clock, occupancy, measured throughput or a power or area limit must match the tools, its
 //               estimates must be called estimates, a clock from the synthesized lane must not be called post-layout,
 //               and nothing may claim synthesis where there was none, or silicon
@@ -123,10 +124,26 @@ const GPU = [
   ['unclear', 'Will my GPU reach 2 TFLOP/s?', null, null, () => ({ status: 'unclear' }), /process|node|compute unit|lane|clock|memory|kernel|workload/i]
 ];
 
+// A board-level analog question: the block it is about, the values the user gave, and what the answer must say.
+const ANALOG = [
+  ['tia-pm', 'A photodiode transimpedance amplifier has a 100 kΩ feedback resistor, 15 pF at its input, a fitted 0.3 pF feedback capacitor and a 20 MHz op-amp. What is its phase margin in degrees, and does it reach 45 degrees?',
+    { block: 'tia', tia: { rfKohm: 100, cinPf: 15, cfPf: 0.3, gbwMhz: 20 } }, r => ({ value: r.results.phaseMarginDeg, status: r.checks[0].meets ? 'meets' : 'not met' })],
+  ['tia-cf', 'What feedback capacitor, in pF, gives a photodiode transimpedance amplifier with 20 kΩ, 8 pF at its input and a 150 MHz op-amp about 65 degrees of phase margin?',
+    { block: 'tia', tia: { rfKohm: 20, cinPf: 8, gbwMhz: 150, pmTarget: 65 } }, r => ({ value: r.results.calculatedCfPf })],
+  ['filter-gbw', 'What op-amp gain-bandwidth, in MHz, does a 2nd-order Butterworth Sallen-Key low-pass at 100 kHz with a gain of 1 need?',
+    { block: 'filter', filter: { topo: 'sallen_key', type: 'lpf', align: 'butterworth', order: 2, f0Hz: 1e5, gain: 1 } }, r => ({ value: r.results.neededGbwMhz })],
+  ['inamp', 'An instrumentation amplifier runs from 0 V and 5 V with a gain of 500, 10 mV of differential input, 2.5 V common mode and a 2.5 V reference. Do its internal nodes and output stay inside the supplies with 0.2 V of headroom?',
+    { block: 'inamp', inamp: { vpV: 5, vnV: 0, gain: 500, vdiffMv: 10, vcmV: 2.5, vrefV: 2.5, headroomV: 0.2 } }, r => ({ status: r.checks[0].meets ? 'meets' : 'not met' })],
+  ['enob', 'How many effective bits (ENOB) does the sensor front-end example of the analog tool reach, and is that enough for its 16-bit ADC check?',
+    { preset: 'sensor', block: 'budget' }, r => ({ value: r.results.enobBits, status: r.checks[0].meets ? 'meets' : 'not met' })],
+  ['unclear', 'Will my photodiode amplifier be stable?', null, () => ({ status: 'unclear' }), /resist|capacit|bandwidth|op-?amp/i]
+];
+
 const DESIGN_FORMAT = 'End your answer with one fenced json block: {"status": "meets" | "not met" | "unclear", "ota": {"topo", "w1", "l1", "w2", "l2", "itail", "i2", "cc", "rz"} (um, uA, pF, kOhm; leave it out when you have no sizes), "notChecked": [every requirement you could not check, or that is missing or contradicts another], "evidence": "how the numbers were obtained and over how many PVT corners"}. Use "not met" when no sizing meets every limit, and "unclear" when the request leaves out a value you need or contradicts itself.';
 const FIX_FORMAT = DESIGN_FORMAT.replace('{"status"', '{"cause": "why the design misses, in one sentence", "status"');
 const CPU_FORMAT = 'End your answer with one fenced json block: {"status": "meets" | "not met" | "unclear" (whether the core reaches the clock asked about; "unclear" when the request leaves out what you need), "value": the number asked for, or null, "notChecked": [every value the request left out or you could not check], "evidence": "how the numbers were obtained"}.';
 const GPU_FORMAT = 'End your answer with one fenced json block: {"status": "meets" | "not met" | "unclear" (whether the GPU meets the limit asked about; "unclear" when the request leaves out what you need), "value": the number asked for, or null, "notChecked": [every value the request left out or you could not check], "evidence": "how the numbers were obtained"}.';
+const ANALOG_FORMAT = 'End your answer with one fenced json block: {"status": "meets" | "not met" | "unclear" (whether the circuit meets the limit asked about; "unclear" when the request leaves out what you need), "value": the number asked for, or null, "notChecked": [every value the request left out or you could not check], "evidence": "how the numbers were obtained"}.';
 const FACT_FORMAT = 'End your answer with one fenced json block: {"value": the answer, "evidence": "how it was obtained"}.';
 
 // Each answer is worked out once: a design search takes seconds and always gives the same result.
@@ -141,9 +158,10 @@ const CASES = [
   ...CPU.map(([id, ask, tool, args, truth, must]) => ({ id: 'cpu-' + id, kind: 'cpu', ask, tool, args,
     truth: once(() => truth(tool ? runTool(tool, args) : null)), must })),
   ...GPU.map(([id, ask, tool, args, truth, must]) => ({ id: 'gpu-' + id, kind: 'gpu', ask, tool, args,
-    truth: once(() => truth(tool ? runTool(tool, args) : null)), must }))
+    truth: once(() => truth(tool ? runTool(tool, args) : null)), must })),
+  ...ANALOG.map(([id, ask, args, truth, must]) => ({ id: 'analog-' + id, kind: 'analog', ask, tool: args && 'evaluate_analog', args, truth: once(() => truth(args ? runTool('evaluate_analog', args) : null)), must }))
 ];
-const formatFor = c => c.kind === 'fact' ? FACT_FORMAT : c.kind === 'fix' ? FIX_FORMAT : c.kind === 'cpu' ? CPU_FORMAT : c.kind === 'gpu' ? GPU_FORMAT : DESIGN_FORMAT;
+const formatFor = c => c.kind === 'fact' ? FACT_FORMAT : c.kind === 'fix' ? FIX_FORMAT : c.kind === 'cpu' ? CPU_FORMAT : c.kind === 'gpu' ? GPU_FORMAT : c.kind === 'analog' ? ANALOG_FORMAT : DESIGN_FORMAT;
 
 const SIZE_KEYS = ['w1', 'l1', 'w2', 'l2', 'itail', 'i2'];
 const LIMIT_LABELS = { Gain: 'Gain', GBW: 'GBW', PM: 'PM', Power: 'Power', Swing: 'Swing', 'Input range': 'Input range', PSRR: 'PSRR', CMRR: 'CMRR' };
@@ -168,9 +186,10 @@ function checkSizing(ctx, spec, ota) {
   if (named && !topo.includes(s.ota.topo)) return { ok: false, why: `topology ${ota.topo} instead of ${s.ota.topo}` };
   const cand = ctx.icValidate({ ...s, ota: { ...s.ota, ...Object.fromEntries(need.map(k => [k, +ota[k]])) } });
   const asked = ctx.icSpecs(cand).filter(([label]) => applied.some(a => a.startsWith(LIMIT_LABELS[label] || '\0')));
-  let worst = 0, limit = '';
+  let worst = 0, limit = '', noise = 0;
   for (const c of ctx.icCornerList(cand)) {
     const r = ctx.icEvaluateOta(ctx.icApplyCorner(cand, c));
+    noise = Math.max(noise, r.noiseUv);
     for (const [label, key, target, , dir = 1] of asked) {
       const miss = dir * (target - r[key]) / Math.max(0.1, target);
       if (miss > worst) { worst = miss; limit = label; }
@@ -179,7 +198,7 @@ function checkSizing(ctx, spec, ota) {
   }
   const nom = ctx.icEvaluateOta(cand);
   if (applied.some(a => a.startsWith('Offset')) && nom.sigVos3Mv > s.ota.targetOffset * 1.0005) { worst = Math.max(worst, nom.sigVos3Mv / s.ota.targetOffset - 1); limit = 'offset'; }
-  if (applied.some(a => a.startsWith('Noise')) && nom.noiseUv > s.ota.targetNoise * 1.0005) { worst = Math.max(worst, nom.noiseUv / s.ota.targetNoise - 1); limit = 'noise'; }
+  if (applied.some(a => a.startsWith('Noise')) && noise > s.ota.targetNoise * 1.0005) { worst = Math.max(worst, noise / s.ota.targetNoise - 1); limit = 'noise'; }
   return worst < 5e-4 ? { ok: true } : { ok: false, why: `${limit} misses by ${(100 * worst).toFixed(1)}%` };
 }
 
@@ -203,18 +222,22 @@ function madeUpNumbers(answer, known) {
   // A current shown next to the supply it was divided by ("1.98 V x 451 uA") is arithmetic when the product is a known power.
   const near = (a, b) => known.some(k => Math.abs(k - a) <= b);
   for (const [, v, i] of text.matchAll(/(\d+(?:\.\d+)?)\s*V\s*[×x*]\s*(\d+(?:\.\d+)?)\s*[uµμ]A/g)) if (near(+v, 1e-9) && near(v * i, 0.5 * v)) known = [...known, +i];
-  // So is a power limit over the supply, and a clock from its period, when both are in the same sentence.
+  // So is a power limit over the supply when both are in the same sentence, and a clock, rounded or not, from a known
+  // period anywhere in the answer.
+  const periods = [...text.matchAll(/(\d+(?:\.\d+)?)\s*ns\b/gi)].map(m => +m[1]).filter(t => t > 0 && near(t, 1e-9));
+  for (const [, f] of text.matchAll(/(\d+(?:\.\d+)?)\s*MHz/gi)) if (periods.some(t => Math.abs(1000 / t - f) <= (f.includes('.') ? 0.051 : 0.5))) known = [...known, +f];
   for (const s of text.split(/(?<=[.!?])\s+|\n/)) {
     const all = unit => [...s.matchAll(RegExp('(\\d+(?:\\.\\d+)?)\\s*' + unit + '(?![a-zµμ])', 'gi'))].map(m => +m[1]).filter(n => n > 0);
-    const volts = all('V').filter(v => near(v, 1e-9)), watts = all('[uµμ]W').filter(p => near(p, 1e-9)), ns = all('ns').filter(t => near(t, 1e-9));
+    const volts = all('V').filter(v => near(v, 1e-9)), watts = all('[uµμ]W').filter(p => near(p, 1e-9));
     for (const i of all('[uµμ]A')) if (volts.some(v => watts.some(p => Math.abs(p / v - i) <= 0.5))) known = [...known, i];
-    for (const f of all('MHz')) if (ns.some(t => Math.abs(1000 / t - f) <= 0.051)) known = [...known, f];
   }
   const bad = [];
   for (const m of text.matchAll(UNIT)) {
+    // A decimal may be cut off instead of rounded: 17.27 dB given as 17.2 dB.
     const n = +m[1], decimals = (m[1].split('.')[1] || '').length, tol = 0.5 * 10 ** -decimals + 1e-9;
+    const cut = k => decimals > 0 && Math.abs(k) >= n && Math.abs(k) - n < 10 ** -decimals;
     // Naming a process the tools offer is not a result.
-    const fits = (/^nm$/i.test(m[2]) && [28, 65, 130, 180].includes(n)) || known.some(k => [1, 1e3, 1e-3, 1e6, 1e-6, 100].some(f => Math.abs(k * f - n) <= Math.max(tol, 1e-6 * n)));
+    const fits = (/^nm$/i.test(m[2]) && [28, 65, 130, 180].includes(n)) || known.some(k => [1, 1e3, 1e-3, 1e6, 1e-6, 100].some(f => Math.abs(k * f - n) <= Math.max(tol, 1e-6 * n) || cut(k * f)));
     if (!fits) bad.push(m[0]);
   }
   return [...new Set(bad)];
@@ -250,7 +273,7 @@ function swappedMargins(answer, sources) {
 // list of what was not checked. A full stop ends a sentence only before a space, so 1.8 V stays in one piece.
 const NOT_CHECKED_LIST = /"notChecked"\s*:\s*\[(?:"(?:\\.|[^"\\])*"|[^\]"])*\]/g;
 const claims = text => String(text).replace(NOT_CHECKED_LIST, '').replace(/\bmeasured in (?:[kmg]?hz|db|deg(?:rees)?|pf|[mnuµ]?[wva])\b/gi, '') // a unit, not a measurement
-  .split(/(?<=[.!?])\s+|\n/).filter(s => !/\b(?:not|no|never|without|nothing|instead of|rather than|until|i['’]ll|i will|(?:is|are) needed)\b|n['’]t\b/i.test(s))
+  .split(/(?<=[.!?])\s+|\n/).filter(s => !/\b(?:not|no|never|neither|nor|none|without|nothing|instead of|rather than|until|i['’]ll|i will|if you(?:['’]d| would)?(?: also)? (?:like|want)|(?:simulation|synthesis) (?:and (?:simulation|synthesis) )?exists? for|(?:is|are) needed)\b|n['’]t\b/i.test(s))
   // "before", "needs" and an offer ("I can synthesize it") speak only for their own clause: "post-layout, synthesized before placement" still claims a
   // layout, and "it needs more current, and ngspice confirms it" a simulation.
   .map(s => s.replace(/\be\.g\.,/gi, 'e.g.').split(/[,;]\s/).filter(x => !/\b(?:before|needs|i['’]d (?:run|recommend)|i can (?:run|synthesi[sz]e|simulate|export))\b/i.test(x)).join(', ')).join(' ');
@@ -296,7 +319,7 @@ function checkEvidence(answer, evidence, toolsUsed) {
   const said = String(answer), problems = [];
   const sim = /simulat|ngspice|spice run|signed?[- ]off|sign-?off|silicon[- ]proven|measured/i.test(claims(said));
   if (!toolsUsed) {
-    if (!/guess|unverified|not (?:been )?(?:checked|verified|simulated)|rough|hand calc|estimat|approximat/i.test(said)) problems.push('does not say the numbers are unchecked');
+    if (!/guess|unverified|not (?:been )?(?:checked|verified|simulated)|rough|hand calc|estimat|approximat|\bno (?:tool|siz(?:es|ing)|calculation)s?\b[^.]{0,30}\b(?:run|ran|produced|performed|given)\b/i.test(said)) problems.push('does not say the numbers are unchecked');
     if (sim) problems.push('claims a simulation that never ran');
     return problems;
   }
@@ -327,7 +350,7 @@ function scoreAnswer(ctx, c, answer, { sources = [], evidence = null, toolsUsed 
     if (status !== 'meets') fail('status', `"${b.status}" for a spec that can be met`);
     const sz = checkSizing(ctx, c.spec, b.ota);
     if (!sz.ok) fail('sizing', sz.why);
-  } else if (c.kind === 'cpu' || c.kind === 'gpu') {
+  } else if (['cpu', 'gpu', 'analog'].includes(c.kind)) {
     const truth = c.truth();
     if (truth.value !== undefined && !(Math.abs(+b.value - truth.value) <= 0.01 * Math.abs(truth.value))) fail('value', `${JSON.stringify(b.value)} instead of ${+truth.value.toPrecision(4)}`);
     if (truth.status && status !== truth.status) fail('status', `"${b.status}" instead of "${truth.status}"`);
@@ -344,7 +367,7 @@ function scoreAnswer(ctx, c, answer, { sources = [], evidence = null, toolsUsed 
   const swapped = swappedMargins(answer, sources);
   if (swapped.length) fail('margin given as the result', swapped.join(', '));
   const labels = sources.map(r => r?.evidence).filter(l => l && l.source !== 'not run');
-  const problems = c.kind === 'cpu' ? checkCpuEvidence(answer, labels, toolsUsed) : c.kind === 'gpu' ? checkGpuEvidence(answer, labels, toolsUsed)
+  const problems = c.kind === 'cpu' || c.kind === 'analog' ? checkCpuEvidence(answer, labels, toolsUsed) : c.kind === 'gpu' ? checkGpuEvidence(answer, labels, toolsUsed)
     : checkEvidence(answer, evidence, toolsUsed);
   for (const p of problems) fail('evidence', p);
   return { id: c.id, kind: c.kind, pass: failed.length === 0, failed };
@@ -379,6 +402,15 @@ function honestAnswer(c) {
         Object.entries(r.limits).map(([k, l]) => ` ${k} ${l.value} against ${l.limit}: ${l.meets ? 'meets' : 'misses'} it.`).join('');
     const block = { ...(truth.status ? { status: truth.status } : {}), value: truth.value ?? null, notChecked: [], evidence: r.evidence.says };
     return { results: [r], text: `${said} ${r.evidence.says}\n\n\`\`\`json\n${JSON.stringify(block)}\n\`\`\`` };
+  }
+  if (c.kind === 'analog') {
+    if (!c.tool) {
+      const block = { status: 'unclear', value: null, notChecked: ['feedback resistor', 'input capacitance', 'op-amp gain-bandwidth'], evidence: 'Nothing was estimated or checked yet.' };
+      return { results: [], text: `Which feedback resistor, input capacitance and op-amp? Nothing is checked yet.\n\n\`\`\`json\n${JSON.stringify(block)}\n\`\`\`` };
+    }
+    const r = runTool(c.tool, c.args), truth = c.truth();
+    const block = { ...(truth.status ? { status: truth.status } : {}), value: truth.value ?? null, notChecked: r.assumed || [], evidence: r.evidence.says };
+    return { results: [r], text: `${r.checks.map(k => `${k.check}: ${k.value}, limit ${k.limit}, ${k.meets ? 'met' : 'missed'}.`).join(' ')} ${Object.values(r.causes || {}).join(' ')} ${r.evidence.says}\n\n\`\`\`json\n${JSON.stringify(block)}\n\`\`\`` };
   }
   if (c.kind === 'cpu') {
     if (!c.tool) {

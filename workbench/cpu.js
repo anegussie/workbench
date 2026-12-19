@@ -70,6 +70,18 @@ function cpuSynthesisOf(s) {
 // half the product, so the ALU stage is shorter than with a one-cycle multiplier.
 const cpuTwoCycleAluFo4 = 54;
 
+// Registers in the core: the register file, then the pipeline and multiplier registers counted in the netlists. And the
+// power of the gates, fitted to netlists that ran programs (scripts/power-calibrate.cjs, checked by test-cpu): a register
+// burns the C·V² of 11 gates every cycle, mostly in its clock pin since the RTL has no clock gating, and fills 5.3 gates
+// of area. The multiplier is still while no multiply runs. A single-cycle core switches more logic for each instruction.
+const cpuRegisterGates = 11, cpuRegisterGe = 5.3, cpuSingleActivity = 1.45;
+function cpuRegisters(s, isa) {
+  const wide = isa.bits / 32;
+  return wide * (1057 + 89 * (s.stages - 1) + (isa.mulKge ? s.multiplier === 'twocycle' ? 238 : 142 : 0) + (isa.fpKge ? 1024 : 0));
+}
+// Energy of one SRAM bit read, in pJ, the same figure the GPU page uses (Horowitz, ISSCC 2014).
+const cpuSramPj = (nd, kb) => 1100 * Math.sqrt(kb / 64) * nd.cGateFf * nd.vdd ** 2 / 1000;
+
 function cpuDefaults() {
   return {
     meta: { name: 'SKY130 RV32I Core', rev: 'Rev A' },
@@ -79,7 +91,7 @@ function cpuDefaults() {
     forwarding: true,
     bpred: 'bht2',      // none | static | bht2
     targetMhz: 50,
-    alpha: 0.18,
+    alpha: 0.26,
     icacheKb: 4,
     dcacheKb: 4,
     ways: 2,
@@ -262,9 +274,13 @@ function cpuEvaluate(s) {
   const sramAreaMm2 = ic.areaMm2 + dc.areaMm2;
   const totalAreaMm2 = logicAreaMm2 + sramAreaMm2;
 
-  const dynLogicMw = s.alpha * (logicKge * 1000) * (nd.cGateFf * 1e-15) * nd.vdd * nd.vdd * (s.targetMhz * 1e6) * 1e3;
-  const clkMw = 0.24 * dynLogicMw * (st / 5);
-  const sramDynMw = ((ic.totalKb + dc.totalKb) * 0.012) * (nd.vdd / 1.8) * (nd.vdd / 1.8) * (s.targetMhz / 100);
+  const gateMw = nd.cGateFf * 1e-15 * nd.vdd * nd.vdd * s.targetMhz * 1e6 * 1e3;   // one gate's C·V² every cycle
+  const registers = cpuRegisters({ stages: st, multiplier: s.multiplier }, isa);
+  const switchingGe = Math.max(1000, (logicKge - isa.mulKge) * 1000 - registers * cpuRegisterGe);
+  const dynLogicMw = s.alpha * (st === 1 ? cpuSingleActivity : 1) * switchingGe * gateMw;
+  const clkMw = registers * cpuRegisterGates * gateMw;
+  // One 32-bit fetch for each instruction, and a data word for the 34% that load or store.
+  const sramDynMw = (s.icacheKb ? 32 * cpuSramPj(nd, s.icacheKb) : 0) * ipc * s.targetMhz * 1e-3 + (s.dcacheKb ? 0.34 * isa.bits * cpuSramPj(nd, s.dcacheKb) : 0) * ipc * s.targetMhz * 1e-3;
   const leakMw = ((logicKge * 1000 * nd.leakNwPerGe) + ((ic.totalKb + dc.totalKb) * 8192 * nd.leakNwPerGe * 0.06)) * 1e-6;
   const totalMw = dynLogicMw + clkMw + sramDynMw + leakMw;
   const mipsPerMw = mips / Math.max(1e-6, totalMw);
@@ -384,7 +400,7 @@ function cpuConfigBar(s) {
       (cpuMoreOpen?'Hide':'Show')+' activity factor (α '+s.alpha+')'+(units?' and execution units ('+cpuUnitLabels[s.adder]+' adder, '+cpuUnitLabels[s.shifter]+' shifter)':'')+'"><span aria-hidden="true">▾</span></button></div></section>'+
     // Inputs the core bar has no room for: power activity and the RTL execution units.
     '<section class="cpu-config cpu-more" id="cpuMore" aria-label="More core settings"'+(cpuMoreOpen?'':' hidden')+'>'+
-      fld('Activity factor (α)','<input id="cpuAlpha" type="number" min="0.02" max="0.6" step="0.02" value="'+s.alpha+'">','Fraction of logic switching each cycle, used for the power estimate')+
+      fld('Activity factor (α)','<input id="cpuAlpha" type="number" min="0.02" max="0.6" step="0.02" value="'+s.alpha+'">','Fraction of the logic between registers that switches each cycle, used for the power estimate. 0.26 is what the sample programs measured on synthesized gates')+
       (units?cpuFields(s,[['adder','ADD / SUB',cpuUnitChoices.adder],['shifter','Shifter',cpuUnitChoices.shifter]])+
         '<p>The units change the generated RTL; both finish in one cycle. Synthesized clock and area assume native units, so other choices use the estimate.</p>':'')+'</section>';
 }
@@ -481,11 +497,11 @@ function cpuLimitRows(s,ev=cpuEvaluate(s)) {
       fix:+s.stages<5?'Pipeline the core, lower the target clock or use a faster process':'Lower the target clock or use a faster process'}); }
   // Power
   { const j=judge(ev.totalMw,lim.powerMw,false);
-    const [part,mw]=biggest([['logic switching',ev.dynLogicMw],['the clock tree',ev.clkMw],['cache SRAM',ev.sramDynMw],['leakage',ev.leakMw]]);
+    const [part,mw]=biggest([['logic switching',ev.dynLogicMw],['the registers and their clock',ev.clkMw],['cache SRAM',ev.sramDynMw],['leakage',ev.leakMw]]);
     rows.push({id:'powerMw',name:'Power',limit:lim.powerMw,limitText:lim.powerMw==null?'':'≤ '+lim.powerMw+' mW',valueText:ev.totalMw.toFixed(2)+' mW',
       marginText:j.margin==null?'':(j.margin>=0?'+':'')+j.margin.toFixed(2)+' mW',basis:'Estimate',...j,
       why:'The largest part is '+part+': '+mw.toFixed(2)+' of '+ev.totalMw.toFixed(2)+' mW at '+s.targetMhz+' MHz and activity '+s.alpha,
-      fix:part==='cache SRAM'?'Use smaller caches or a lower clock':part==='leakage'?'Use a lower-leakage process':'Lower the target clock or the activity factor'}); }
+      fix:part==='cache SRAM'?'Use smaller caches or a lower clock':part==='leakage'?'Use a lower-leakage process':part==='the registers and their clock'?'Lower the target clock or use fewer pipeline stages':'Lower the target clock or the activity factor'}); }
   // Area
   { const j=judge(ev.totalAreaMm2,lim.areaMm2,false), sramBig=ev.sramAreaMm2>ev.logicAreaMm2;
     rows.push({id:'areaMm2',name:'Area',limit:lim.areaMm2,limitText:lim.areaMm2==null?'':'≤ '+lim.areaMm2+' mm²',valueText:ev.totalAreaMm2.toFixed(3)+' mm²',
@@ -717,7 +733,7 @@ function renderCpu() {
           ['Throughput & CoreMark projection', ev.mips.toFixed(1)+' MIPS · '+ev.coremark.toFixed(0)+' CM', cpuBasis('Estimate', ev.coremarkPerMhz.toFixed(2)+' CoreMark/MHz')],
           ['Core Logic Area', ev.logicKge.toFixed(1)+' kGE · '+ev.logicAreaMm2.toFixed(3)+' mm²', cpuBasis(ev.synthesis?'Synthesized':'Estimate', '68% util @ '+ev.nd.kgePerMm2+' kGE/mm²')],
           ['L1 SRAM + Total Die', ev.sramAreaMm2.toFixed(3)+' mm² SRAM · '+ev.totalAreaMm2.toFixed(3)+' mm²', cpuBasis('Estimate', (ev.ic.totalKb + ev.dc.totalKb).toFixed(1)+' KB total SRAM')],
-          ['Total Power', ev.totalMw.toFixed(2)+' mW', cpuBasis('Estimate', 'Dyn '+ev.dynLogicMw.toFixed(2)+' + Clk '+ev.clkMw.toFixed(2)+' + SRAM '+ev.sramDynMw.toFixed(2)+' + Leak '+ev.leakMw.toFixed(3)+' mW')],
+          ['Total Power', ev.totalMw.toFixed(2)+' mW', cpuBasis('Estimate', 'Logic '+ev.dynLogicMw.toFixed(2)+' + Registers and clock '+ev.clkMw.toFixed(2)+' + SRAM '+ev.sramDynMw.toFixed(2)+' + Leak '+ev.leakMw.toFixed(3)+' mW')],
           ['Energy Efficiency', ev.mipsPerMw.toFixed(1)+' MIPS/mW', cpuBasis('Estimate', ev.pjPerInstr.toFixed(1)+' pJ / instruction')]
         ]) +
         '<p class="wb-note">Transfer estimate · '+icFmt(ev.nd.vdd)+' V · '+icFmt(+(ev.totalMw/ev.nd.vdd).toPrecision(3))+' mA. The buck action updates the Analog SMPS configuration.</p>'+

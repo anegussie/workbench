@@ -10326,7 +10326,7 @@ function icDefaultEkv(){ return {n:1.35,ecrit:6.0,avt:4.0,abeta:1.5,gamma:0.67,k
 function icDefaultCorners(){ return {active:'TT',vddTol:10,tMin:-40,tMax:125,dvth:0.06,muScale:0.15,trials:200,seed:4242,goal:95,variation:'both',ageVth:0,ageMu:0}; }
 // Designs saved before these fields were stored were judged against 100 µVrms and without layout, so they keep both.
 function icSavedOta(s){ return {...icDefaultOta(),targetNoise:100,parasitics:false,...s.ota}; }
-function icDefaultOta(){ return {topo:'miller',itail:100,i2:120,w1:20,l1:0.5,w2:40,l2:0.5,cl:2.0,cc:0.8,rz:1.2,targetGbw:40,targetPm:60,targetGain:60,targetPower:500,targetOffset:5,targetNoise:150,targetHead:0.05,targetSwing:0.5,targetCm:0.2,targetPsrr:40,targetCmrr:40,parasitics:true}; }
+function icDefaultOta(){ return {topo:'miller',itail:100,i2:120,w1:20,l1:0.5,w2:40,l2:0.5,cl:2.0,cc:0.8,rz:1.2,targetGbw:40,targetPm:60,targetGain:60,targetPower:500,targetOffset:5,targetNoise:175,targetHead:0.05,targetSwing:0.5,targetCm:0.2,targetPsrr:40,targetCmrr:40,parasitics:true}; }
 function icDefaultEm(){ return {jmax:[1.0,1.0,1.5,1.5,3.0],ccFactor:0.15,miller:1.5,repR:250,repCin:8,ocvPct:5}; }
 function icDefaultLdo(){ return {vin:1.8,vout:1.2,iload:50,iq:40,cout:2.2,esr:150,rpass:2.0,eaGainDb:55,eaPoleKhz:200,vbe0:680,vbeTc:-2.0,nRatio:8,r2r1:11.1,eaVosMv:1.5}; }
 function icDefaultPll(){ return {fref:25,ndiv:80,icp:100,kvco:120,fbw:500,pmTgt:55,vcoPn:-115,bits:12,csamp:2.0,ron:150,tsampNs:15,capMatchPct:0.1}; }
@@ -10923,6 +10923,7 @@ function icCheckAll(s){
   const worstSwing = otaCorners.reduce((a,b)=>b.r.swingV<a.r.swingV?b:a);
   const worstCm = otaCorners.reduce((a,b)=>b.r.cmV<a.r.cmV?b:a);
   const nomOta = otaCorners[0].r;
+  const worstNoise = icWorstNoise(otaCorners);
   const emEv = icEvaluateEm(s);
   const checks = [];
   const mk = (name,corner,calc,target,status,task,hint,spec)=>checks.push({name,corner,calc,target,status,task,hint,...spec});
@@ -10947,8 +10948,8 @@ function icCheckAll(s){
     worstPm.r.pmDeg<o.targetPm?'fail':worstPm.r.pmDeg<o.targetPm+5?'warn':'pass','ota',o.topo==='miller'?'Increase CC, tune nulling RZ or boost stage-2 gm2':'Raise cascode gm or lower the GBW',spec('pmDeg',worstPm,o.targetPm,'°'));
   mk('Input-referred offset (3σ)','TT / '+s.values.temp+'°C',icFmt(nomOta.sigVos3Mv)+' mV','≤ '+o.targetOffset+' mV',
     nomOta.sigVos3Mv>o.targetOffset?'fail':nomOta.sigVos3Mv>0.8*o.targetOffset?'warn':'pass','noise','Increase input pair area W1·L1',spec('sigVos3Mv',otaCorners[0],o.targetOffset,'mV',-1));
-  mk('Integrated noise (RMS)','TT / '+s.values.temp+'°C',icFmt(nomOta.noiseUv)+' µVrms','≤ '+o.targetNoise+' µVrms',
-    nomOta.noiseUv>o.targetNoise?'fail':nomOta.noiseUv>0.85*o.targetNoise?'warn':'pass','noise','Raise gm1 or widen input pair to reduce 1/f',spec('noiseUv',otaCorners[0],o.targetNoise,'µVrms',-1));
+  mk('Integrated noise (RMS)',icCondition(worstNoise.c),icFmt(worstNoise.r.noiseUv)+' µVrms','≤ '+o.targetNoise+' µVrms',
+    worstNoise.r.noiseUv>o.targetNoise?'fail':worstNoise.r.noiseUv>0.85*o.targetNoise?'warn':'pass','noise','Raise gm1 or widen input pair to reduce 1/f',spec('noiseUv',worstNoise,o.targetNoise,'µVrms',-1));
   mk('Quiescent power',icCondition(worstPwr.c),icFmt(worstPwr.r.powerUw)+' µW','≤ '+o.targetPower+' µW',
     worstPwr.r.powerUw>o.targetPower?'fail':worstPwr.r.powerUw>o.targetPower*0.85?'warn':'pass','ota','Reduce Itail or stage-2 bias current',spec('powerUw',worstPwr,o.targetPower,'µW',-1));
   mk('Saturation headroom',icCondition(worstHead.c),icFmt(worstHead.r.headMargin)+' V','≥ '+o.targetHead+' V',
@@ -20270,9 +20271,9 @@ function anaDefaults(){
     budget:{gain:10,rsOhm:1000,rfOhm:9000,vosUv:50,driftUvC:0.5,deltaTC:40,ibNa:2,resTolPct:0.1,cmrrDb:100,enNv:8.0,inPa:0.5,fcHz:15,bwHz:10000,vfsV:4.096,adcBits:16},
     mc:{metric:'gain',rTolPct:1.0,cTolPct:5.0,tcrPpm:50,deltaTC:40,limitPct:2.5,trials:500,seed:1337},
     filter:{topo:'sallen_key',type:'lpf',align:'butterworth',order:2,f0Hz:10000,gain:1.0,cNf:10,gbwMhz:10,qTarget:5.0},
-    tia:{rfKohm:100,cinPf:15,gbwMhz:20,pmTarget:65,enNv:5.0,routOhm:50,cloadPf:1000,acl:1},
+    tia:{rfKohm:100,cinPf:15,cfPf:0,gbwMhz:20,pmTarget:65,enNv:5.0,routOhm:50,cloadPf:1000,acl:1},
     inamp:{vpV:5.0,vnV:0.0,gain:100,r1Kohm:25,vcmV:2.5,vdiffMv:10,vrefV:2.5,headroomV:0.2,vexcV:5.0,rbOhm:350,sensMvV:2.0,mismatchPct:0.05},
-    smps:{topo:'buck',vinV:12.0,voutV:3.3,ioutA:2.0,fswKhz:500,rippleRatio:0.30,coutUf:47,esrMohm:15,rdsOnMohm:45,tswNs:20,fcKhz:50},
+    smps:{topo:'buck',vinV:12.0,voutV:3.3,ioutA:2.0,fswKhz:500,rippleRatio:0.30,coutUf:47,esrMohm:15,rdsOnMohm:45,tswNs:20,fcKhz:50,comp:'type3',vrampV:1},
     adc:{bits:16,tacqNs:500,cshPf:25,cfltMult:20,vrefV:4.096,vccV:5.0,vthV:2.7,vtlV:2.3,r1Kohm:10},
     sense:{iMaxA:5.0,vDropMaxMv:50,shuntTcrPpm:50,shuntRthCW:40,ampVosUv:50,faultV:24,clampV:5.3,rProtOhm:1000,divVin:12.0,divVout:3.3,divScaleKohm:10,xtalMhz:16,xtalClPf:12,xtalCstrayPf:4,xtalEsrOhm:60,xtalC0Pf:3.5,xtalVdd:3.3,xtalMaxDlUw:100},
     refldo:{vinMinV:5.0,vinMaxV:6.0,vzV:3.3,izMinMa:2.0,izMaxMa:50.0,iloadMaxMa:15.0,refEnNv:35,refRohm:1000,refCuf:10,smpsRipMv:25,smpsFswKhz:500,ldoPsrrDb:45,piLuh:4.7,piCuf:10},
@@ -20298,7 +20299,7 @@ function anaValidate(s){
     filter:{...d.filter,...(s.filter||{})},
     tia:{...d.tia,...(s.tia||{})},
     inamp:{...d.inamp,...(s.inamp||{})},
-    smps:{...d.smps,...(s.smps||{})},
+    smps:{...d.smps,...(s.smps?{comp:'type2',...s.smps}:{})},   // designs saved before Type-III existed keep their network
     adc:{...d.adc,...(s.adc||{})},
     sense:{...d.sense,...(s.sense||{})},
     refldo:{...d.refldo,...(s.refldo||{})},
@@ -20457,7 +20458,8 @@ function anaLoopBodeSvg(pts, title){
     '<line x1="'+pad+'" y1="'+y0.toFixed(1)+'" x2="'+(w-pad)+'" y2="'+y0.toFixed(1)+'" stroke="#64748b" stroke-dasharray="3,3" stroke-width="1"/>'+
     '<path d="'+pDb+'" fill="none" stroke="#38bdf8" stroke-width="2"/>'+
     '<path d="'+pPh+'" fill="none" stroke="#f59e0b" stroke-dasharray="4,2" stroke-width="1.5"/>'+
-    '<text x="'+pad+'" y="14" fill="#94a3b8" font-size="10">'+esc(title)+' · Mag (dB, blue) · Phase (°, amber)</text>'+
+    '<text x="'+pad+'" y="14" fill="#94a3b8" font-size="10">'+esc(title)+'</text>'+
+    '<text x="'+pad+'" y="'+(h-8)+'" fill="#94a3b8" font-size="10"><tspan fill="#38bdf8">Magnitude (dB)</tspan> · <tspan fill="#f59e0b">Phase (°)</tspan></text>'+
   '</svg>';
 }
 
@@ -20676,12 +20678,12 @@ function anaTiaSchematicSvg(t, r){
   const S = anaSym;
   const b = S.txt(24,26,'Photodiode','#94a3b8','start',9)+
     S.w(54,40,54,84)+'<polygon points="46,72 62,72 54,56" fill="#13202a" stroke="#4ade80" stroke-width="1.4"/>'+S.w(46,56,62,56,'#4ade80')+S.gnd(54,84)+
-    S.w(54,48,176,48)+S.dot(112,48)+S.cv(112,72,'Cin',t.cinPf+'pF')+S.w(112,48,112,60)+S.gnd(112,84)+
+    S.w(54,48,176,48)+S.dot(88,48)+S.cv(88,72,'Cin',t.cinPf+'pF')+S.w(88,48,88,60)+S.gnd(88,84)+
     S.dot(148,48)+S.w(148,48,148,22)+S.w(148,22,202,22)+S.rh(220,22,'Rf',t.rfKohm+'kΩ')+S.w(238,22,296,22)+S.w(296,22,296,58)+S.dot(296,58)+
-    S.w(148,48,148,38)+S.w(148,38,208,38)+S.ch(220,38,'Cf',r.cfOptPf.toFixed(1)+'pF')+S.w(232,38,296,38)+
+    S.w(148,48,148,38)+S.w(148,38,208,38)+S.part('Cf',S.ch(220,38,'','')+S.txt(264,34,'Cf '+r.cfPf.toFixed(2)+'pF','#f59e0b','middle',9))+S.w(232,38,296,38)+
     S.op(198,58,true,'U1')+S.w(158,68,176,68)+S.gnd(158,68)+
-    S.w(220,58,318,58)+S.rh(336,58,'Riso',icFmt(r.risoOptOhm)+'Ω')+S.w(354,58,402,58)+S.dot(382,58)+
-    S.cv(382,82,'CL',t.cloadPf+'pF')+S.w(382,58,382,70)+S.gnd(382,94)+S.txt(420,62,'Vout','#e2e8f0','middle');
+    S.w(220,58,318,58)+S.rh(336,58,'Riso',icFmt(r.risoOptOhm)+'Ω')+S.w(354,58,402,58)+S.dot(368,58)+
+    S.cv(368,82,'CL',t.cloadPf+'pF')+S.w(368,58,368,70)+S.gnd(368,94)+S.txt(420,62,'Vout','#e2e8f0','middle');
   return anaSchemWrap('anaSvgTia','Photodiode TIA + Output Riso Schematic',b,116);
 }
 
@@ -20748,14 +20750,18 @@ function anaGenerateKicadSch(s, mode){
   const parts = [];
   if(mode==='tia'){
     const r = anaEvaluateTia(s);
-    parts.push(['R1','Device:R',s.tia.rfKohm+'k',100,60],['C1','Device:C',r.cfOptPf.toFixed(2)+'pF',100,45],['C2','Device:C',s.tia.cinPf+'pF',75,75],['U1','Amplifier_Operational:OPAMP','TIA_OPAMP',100,80]);
+    parts.push(['R1','Device:R',s.tia.rfKohm+'k',100,60],['C1','Device:C',r.cfPf.toFixed(2)+'pF',100,45],['C2','Device:C',s.tia.cinPf+'pF',75,75],['U1','Amplifier_Operational:OPAMP','TIA_OPAMP',100,80]);
   } else if(mode==='inamp'){
     const r = anaEvaluateInamp(s);
     parts.push(['RG','Device:R',r.rgSnapOhm.toFixed(1)+'R',90,70],['R1','Device:R',s.inamp.r1Kohm+'k',110,55],['R2','Device:R',s.inamp.r1Kohm+'k',110,85],['U1','Amplifier_Instrumentation:INA','INAMP',130,70]);
   } else if(mode==='smps'){
     const r = anaEvaluateSmps(s);
     if(!r.lUh) return '';
-    parts.push(['L1','Device:L',r.lUh.toFixed(1)+'uH',100,60],['C1','Device:C',s.smps.coutUf+'uF',125,75],['R1','Device:R',r.rcKohm.toFixed(1)+'k',150,60],['C2','Device:C',r.ccNf.toFixed(2)+'nF',165,60]);
+    parts.push(['L1','Device:L',r.lUh.toFixed(1)+'uH',100,60],['C1','Device:C',s.smps.coutUf+'uF',125,75]);
+    // The output capacitor is C1 on the board, so the compensator's C1, C2 and C3 become C2, C3 and C4.
+    if(r.type3) [['R1','r1',150,60],['R2','r2',180,60],['R3','r3',150,85],['C2','c1',195,60],['C3','c2',180,40],['C4','c3',165,85]].forEach(([ref,k,x,y])=>
+      parts.push([ref,ref[0]==='R'?'Device:R':'Device:C',ref[0]==='R'?+(r.type3[k]/1e3).toPrecision(3)+'k':+(r.type3[k]*1e9).toPrecision(2)+'nF',x,y]));
+    else parts.push(['R1','Device:R',r.rcKohm.toFixed(1)+'k',150,60],['C2','Device:C',r.ccNf.toFixed(2)+'nF',165,60],['C3','Device:C',r.ccpPf.toFixed(0)+'pF',180,60]);
   } else {
     const f = anaEvaluateFilter(s), st = f.stages[0];
     parts.push(['R1','Device:R',st.r1.toFixed(1)+'R',85,60],['R2','Device:R',st.r2.toFixed(1)+'R',110,60],['C1','Device:C',st.c1Nf.toFixed(2)+'nF',100,40],['C2','Device:C',st.c2Nf.toFixed(2)+'nF',125,80],['U1','Amplifier_Operational:OPAMP','FILTER_OPAMP',145,65]);
@@ -20778,12 +20784,19 @@ function anaEvaluateTia(s){
   const pmScale = t.pmTarget >= 60 ? 1.414 : 1.0;
   const cfOptF = pmScale * Math.sqrt(cin / (2 * Math.PI * rf * gbw));
   const cfOptPf = cfOptF * 1e12;
-  const bwHz = 1 / (2 * Math.PI * rf * cfOptF);
-  const noiseGainPeak = 1 + cin / cfOptF;
-  const pmEstDeg = t.pmTarget >= 60 ? 65.5 : 45.0;
-  const kT4 = 4 * 1.380649e-23 * 300;
-  const vThermalRms = Math.sqrt(kT4 * rf * 1.57 * bwHz);
-  const vAmpRms = (t.enNv * 1e-9) * noiseGainPeak * Math.sqrt(1.57 * bwHz);
+  // The capacitor fitted, or the calculated one while none is entered.
+  const cf = t.cfPf > 0 ? t.cfPf * 1e-12 : cfOptF, w = 2 * Math.PI * gbw, deg = 180 / Math.PI;
+  const noiseGainPeak = 1 + cin / cf;
+  // Single-pole op-amp: the loop gain crosses 1 where (GBW/f)·|1 + jf/fz| = |1 + jf/fp|, and the phase is read there.
+  const tp = rf * (cin + cf), tz = rf * cf;
+  let lo = 1, hi = gbw * 2;
+  for(let i=0;i<60;i++){ const f = Math.sqrt(lo * hi), x = 2 * Math.PI * f; if(gbw / f * Math.hypot(1, x * tz) > Math.hypot(1, x * tp)) lo = f; else hi = f; }
+  const pmEstDeg = 90 + (Math.atan(2 * Math.PI * lo * tz) - Math.atan(2 * Math.PI * lo * tp)) * deg;
+  // Closed loop Rf / (1 + a1·s + a2·s²): its -3 dB point, and its noise integrated over all frequencies.
+  const a1 = tz + 1 / w, a2 = tp / w, b = a1 * a1 - 2 * a2;
+  const bwHz = Math.sqrt((Math.hypot(b, 2 * a2) - b) / (2 * a2 * a2)) / (2 * Math.PI);
+  const vThermalRms = Math.sqrt(4 * 1.380649e-23 * 300 * rf / (4 * a1));
+  const vAmpRms = t.enNv * 1e-9 * Math.sqrt((1 + tp * tp / a2) / (4 * a1));
   const rmsOutUv = Math.hypot(vThermalRms, vAmpRms) * 1e6;
 
   const cload = Math.max(1e-12, t.cloadPf * 1e-12);
@@ -20792,7 +20805,7 @@ function anaEvaluateTia(s){
   const cloadStable = fpLoadHz > 2 * fclHz;
   const risoOptOhm = anaSnap(Math.max(5, 1 / (2 * Math.PI * (fclHz / 3) * cload)), ANA_E96);
   const cfDualPf = (10 * risoOptOhm * cload) * 1e12;
-  return { cfOptPf, bwKhz:bwHz/1000, noiseGainPeak, pmEstDeg, rmsOutUv, fpLoadKhz:fpLoadHz/1000, fclKhz:fclHz/1000, cloadStable, risoOptOhm, cfDualPf, pass: pmEstDeg>=45 };
+  return { cfOptPf, cfPf:cf*1e12, bwKhz:bwHz/1000, noiseGainPeak, pmEstDeg, rmsOutUv, fpLoadKhz:fpLoadHz/1000, fclKhz:fclHz/1000, cloadStable, risoOptOhm, cfDualPf, pass: pmEstDeg>=45 };
 }
 
 function anaEvaluateInamp(s){
@@ -20816,6 +20829,12 @@ function anaEvaluateInamp(s){
 
 function anaSmpsLoopPoint(r,fKhz){
   const normalized=fKhz/r.fLcKhz;
+  if(r.type3){ // the response of the fitted parts, not normalized
+    const c=r.type3, lead=fKhz/c.fz2, mid=fKhz/c.fz1, p1=fKhz/c.fp1, p2=fKhz/c.fp2, out=fKhz/r.fEsrKhz, rhp=r.rhpKhz?fKhz/r.rhpKhz:0;
+    return {gain:r.plantGain*Math.hypot(1,out)*Math.hypot(1,rhp)/Math.hypot(1-normalized**2,normalized/r.Q)*
+        Math.hypot(1,mid)*Math.hypot(1,lead)/(fKhz/c.f0*Math.hypot(1,p1)*Math.hypot(1,p2)),
+      phase:(-Math.atan2(normalized/r.Q,1-normalized**2)+Math.atan(out)-Math.atan(rhp)+Math.atan(mid)+Math.atan(lead)-Math.atan(p1)-Math.atan(p2))*180/Math.PI-90};
+  }
   const esr=fKhz/r.fEsrKhz, zero=fKhz/r.compZero, pole=fKhz/r.compPole;
   const rhp=r.rhpKhz?fKhz/r.rhpKhz:0;
   return {
@@ -20825,11 +20844,32 @@ function anaSmpsLoopPoint(r,fKhz){
       Math.atan(pole)-Math.atan(rhp))*180/Math.PI-90
   };
 }
+// A Type-III voltage-mode compensator around an ideal error amplifier: two zeros at the LC double pole, one pole on the
+// ESR zero and one at half the switching frequency. The parts are snapped to E96 and E12, and the zeros, poles, gain
+// and crossover are then those of the snapped parts. vrampV is the peak-to-peak PWM ramp.
+function anaSmpsType3(r,{boost,vin,vout,vrampV,fswKhz}){
+  const kHz=1e3, target=r.fcKhz, r1=10e3, z=Math.min(r.fLcKhz,target/2), p1=Math.min(Math.max(r.fEsrKhz,target*2),fswKhz/2), p2=fswKhz/2;
+  r.plantGain=(boost?vin/(1-r.D)**2:vin)/vrampV;
+  const build=r2=>{
+    const c1=anaSnap(1/(2*Math.PI*z*kHz*r2),ANA_E12), c3=anaSnap((1/z-1/p1)/(2*Math.PI*kHz*r1),ANA_E12), r3=anaSnap(1/(2*Math.PI*p1*kHz*c3),ANA_E96);
+    const c2=anaSnap(c1/Math.max(0.1,2*Math.PI*p2*kHz*r2*c1-1),ANA_E12);
+    return {r1,r2,r3,c1,c2,c3,f0:1/(2*Math.PI*r1*(c1+c2)*kHz),fz1:1/(2*Math.PI*r2*c1*kHz),fz2:1/(2*Math.PI*(r1+r3)*c3*kHz),
+      fp1:1/(2*Math.PI*r3*c3*kHz),fp2:(c1+c2)/(2*Math.PI*r2*c1*c2*kHz)};
+  };
+  // R2 sets the gain, so it is scaled until the loop crosses 1 at the target, then the real crossover is read back.
+  let r2=10e3;
+  for(let i=0;i<20;i++){ r.type3=build(r2); r2=Math.min(1e8,Math.max(10,r2/anaSmpsLoopPoint(r,target).gain)); }
+  r.type3=build(anaSnap(r2,ANA_E96));
+  let lo=target/4, hi=Math.min(target*4,fswKhz);
+  for(let i=0;i<60;i++){ const f=Math.sqrt(lo*hi); if(anaSmpsLoopPoint(r,f).gain>1) lo=f; else hi=f; }
+  r.fcKhz=lo;
+  r.rcKohm=r.type3.r2/1e3; r.ccNf=r.type3.c1*1e9; r.ccpPf=r.type3.c2*1e12;
+}
 function anaEvaluateSmps(s){
-  const {topo,vinV:vin,voutV:vout,ioutA:iout,fswKhz,rippleRatio,coutUf,esrMohm,rdsOnMohm,tswNs,fcKhz:targetFc}=s.smps;
+  const {topo,vinV:vin,voutV:vout,ioutA:iout,fswKhz,rippleRatio,coutUf,esrMohm,rdsOnMohm,tswNs,fcKhz:targetFc,comp,vrampV}=s.smps;
   const invalid=message=>({status:'invalid',message,pass:false});
   if(!['buck','boost'].includes(topo)||
-    ![vin,vout,iout,fswKhz,rippleRatio,coutUf,esrMohm,rdsOnMohm,tswNs,targetFc].every(x=>Number.isFinite(x)&&x>0))
+    ![vin,vout,iout,fswKhz,rippleRatio,coutUf,esrMohm,rdsOnMohm,tswNs,targetFc,vrampV].every(x=>Number.isFinite(x)&&x>0))
     return invalid('Enter finite, positive SMPS parameters.');
   const boost=topo==='boost';
   if(boost?vout<=vin:vout>=vin) return invalid(boost?'Boost output must exceed input voltage.':'Buck output must be below input voltage.');
@@ -20857,12 +20897,13 @@ function anaEvaluateSmps(s){
   const ccpPf=1/(2*Math.PI*compPole*1e3*rcKohm*1e3)*1e12;
   const r={D,ilAvg,dIl,iPk,iCrit,ccm,lUh:lH*1e6,vRipEsrMv,vRipCapMv,vRipTotMv:vRipEsrMv+vRipCapMv,
     pLossW,effPct,fLcKhz,fEsrKhz,rhpKhz,Q,fcKhz,compZero,compPole,rcKohm,ccNf,ccpPf};
-  const cross=anaSmpsLoopPoint(r,fcKhz), pmDeg=180+cross.phase;
+  if(comp==='type3') anaSmpsType3(r,{boost,vin,vout,vrampV,fswKhz});
+  const cross=anaSmpsLoopPoint(r,r.fcKhz), pmDeg=180+cross.phase;
   if(!Number.isFinite(pmDeg)||!Number.isFinite(cross.gain)||cross.gain<=0||
     Object.values(r).some(x=>typeof x==='number'&&!Number.isFinite(x))) return invalid('The result falls outside the numeric range.');
   const ambiguous=Array.from({length:80},(_,i)=>{
     const factor=Math.pow(10,(i%40+1)/16);
-    const above=i>=40, f=above?fcKhz*factor:fcKhz/factor;
+    const above=i>=40, f=above?r.fcKhz*factor:r.fcKhz/factor;
     if(f>=fswKhz/2) return false;
     const relative=anaSmpsLoopPoint(r,f).gain/cross.gain;
     return above?relative>1:relative<1;
@@ -20898,7 +20939,7 @@ function anaGenerateSpice(s, mode){
       'Ipd 0 inv AC 1u\n'+
       'Cin inv 0 '+s.tia.cinPf+'p\n'+
       'Rf inv out '+s.tia.rfKohm+'k\n'+
-      'Cf inv out '+r.cfOptPf.toFixed(2)+'p\n'+
+      'Cf inv out '+r.cfPf.toFixed(2)+'p\n'+
       '* 1-pole behavioral op-amp (A0=1e5, GBW='+s.tia.gbwMhz+' MHz)\n'+
       'Gop 0 pole 0 inv 1m\n'+
       'Rpole pole 0 1e8\n'+
@@ -21070,7 +21111,7 @@ function anaSignoffReportMd(s){
     `## 2. Active Filter (${s.filter.topo}, ${s.filter.type.toUpperCase()}, f0 = ${icFmt(s.filter.f0Hz)} Hz)\n`+
     `- **Max Q:** ${f.qMax.toFixed(2)} · **Req. GBW:** ${f.reqGbwMhz.toFixed(2)} MHz · **GBW Margin:** ${f.gbwMargin.toFixed(1)}× (**${f.pass?'PASS':'REVIEW'}**)\n\n`+
     `## 3. Photodiode TIA & Capacitive-Load Stability\n`+
-    `- **BW:** ${t.bwKhz.toFixed(1)} kHz · **Cf (opt):** ${t.cfOptPf.toFixed(2)} pF · **Phase Margin:** ${t.pmEstDeg.toFixed(1)}° (**${t.pass?'PASS':'REVIEW'}**)\n`+
+    `- **BW:** ${t.bwKhz.toFixed(1)} kHz · **Cf:** ${t.cfPf.toFixed(2)} pF · **Phase Margin:** ${t.pmEstDeg.toFixed(1)}° (**${t.pass?'PASS':'REVIEW'}**)\n`+
     `- **Riso (opt):** ${t.risoOptOhm.toFixed(1)} Ω · **Output Noise:** ${t.rmsOutUv.toFixed(1)} µVrms\n\n`+
     `## 4. 3-Op-Amp In-Amp & SMPS / SAR ADC Driver\n`+
     `- **In-Amp:** Rg = ${icFmt(ia.rgSnapOhm)} Ω · CMRR = ${ia.cmrrDb.toFixed(1)} dB · Diamond = **${ia.pass?'PASS':'CLIP'}**\n`+
@@ -21184,7 +21225,7 @@ function renderAnaFilter(box,s){
 
 function renderAnaTia(box,s){
   const t = s.tia, r = anaEvaluateTia(s);
-  const rf = t.rfKohm*1000, cin = t.cinPf*1e-12, cf = r.cfOptPf*1e-12, gbw = t.gbwMhz*1e6;
+  const rf = t.rfKohm*1000, cin = t.cinPf*1e-12, cf = r.cfPf*1e-12, gbw = t.gbwMhz*1e6;
   const fStart = Math.max(100, r.bwKhz*20), fEnd = gbw*2;
   const tiaPts = [];
   for(let i=0;i<=40;i++){
@@ -21200,6 +21241,7 @@ function renderAnaTia(box,s){
     '<section class="ic-box"><h3>Photodiode TIA compensator</h3><div class="ic-fields">'+
       '<label>Feedback Rf<span class="ic-input"><input type="number" step="5" aria-label="TIA feedback resistor kOhm" data-at="rfKohm" value="'+t.rfKohm+'"><small>kΩ</small></span></label>'+
       '<label>Input Cap Cin<span class="ic-input"><input type="number" step="1" aria-label="Total input capacitance pF" data-at="cinPf" value="'+t.cinPf+'"><small>pF</small></span></label>'+
+      '<label>Fitted Cf<span class="ic-input"><input type="number" step="0.1" min="0" aria-label="Fitted feedback capacitor pF, empty for the calculated value" placeholder="'+r.cfOptPf.toFixed(2)+'" data-at="cfPf" value="'+(t.cfPf||'')+'"><small>pF</small></span></label>'+
       '<label>Op-Amp GBW<span class="ic-input"><input type="number" step="5" aria-label="TIA op-amp GBW MHz" data-at="gbwMhz" value="'+t.gbwMhz+'"><small>MHz</small></span></label>'+
       '<label>Op-Amp en<span class="ic-input"><input type="number" step="0.5" aria-label="TIA op-amp voltage noise nV per rtHz" data-at="enNv" value="'+t.enNv+'"><small>nV/√Hz</small></span></label>'+
       '<label>Target Phase Margin<select aria-label="TIA target phase margin" data-at-num="pmTarget">'+icOption(65,'65° (Maximally Flat Butterworth)',t.pmTarget)+icOption(45,'45° (Max Bandwidth)',t.pmTarget)+'</select></label>'+
@@ -21221,7 +21263,7 @@ function renderAnaTia(box,s){
     '</div><div class="pb-warn-list"><div class="pb-warn-item '+(r.cloadStable?'pass':'warn')+'">'+
       (r.cloadStable ? 'Uncompensated load pole is >2× loop bandwidth (stable).' : 'Load pole falls inside loop bandwidth: insert Riso ≈ '+icFmt(r.risoOptOhm)+' Ω (or add dual-feedback Cf ≈ '+icFmt(r.cfDualPf)+' pF to preserve DC accuracy).')+
     '</div></div>'+anaTiaSchematicSvg(t,r)+'</section></div>';
-  box.querySelectorAll('[data-at]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>0){ t[el.dataset.at]=x; anaSaveStorage(); renderAnaTia(box,s); } });
+  box.querySelectorAll('[data-at]').forEach(el=>el.onchange=()=>{ const x=el.value===''&&el.dataset.at==='cfPf'?0:el.valueAsNumber; if(Number.isFinite(x)&&(x>0||el.dataset.at==='cfPf'&&x===0)){ t[el.dataset.at]=x; anaSaveStorage(); renderAnaTia(box,s); } });
   box.querySelectorAll('[data-at-num]').forEach(el=>el.onchange=()=>{ t[el.dataset.atNum]=+el.value; anaSaveStorage(); renderAnaTia(box,s); });
   anaBindSvgDl(box);
 }
@@ -21286,6 +21328,8 @@ function renderAnaSmps(box,s){
       '<label>Output Cout<span class="ic-input"><input type="number" step="10" aria-label="Output capacitance uF" data-as="coutUf" value="'+p.coutUf+'"><small>µF</small></span></label>'+
       '<label>Cap ESR<span class="ic-input"><input type="number" step="2" aria-label="Output capacitor ESR mOhm" data-as="esrMohm" value="'+p.esrMohm+'"><small>mΩ</small></span></label>'+
       '<label>FET Rds(on)<span class="ic-input"><input type="number" step="5" aria-label="MOSFET Rds on mOhm" data-as="rdsOnMohm" value="'+p.rdsOnMohm+'"><small>mΩ</small></span></label>'+
+      '<label>Compensator<select aria-label="Loop compensator" data-as-str="comp">'+icOption('type3','Type-III',p.comp)+icOption('type2','Type-II',p.comp)+'</select></label>'+
+      (p.comp==='type3'?'<label>PWM ramp<span class="ic-input"><input type="number" step="0.1" aria-label="PWM ramp V peak to peak" data-as="vrampV" value="'+p.vrampV+'"><small>Vpp</small></span></label>':'')+
       '<label>Target fc<span class="ic-input"><input type="number" step="5" aria-label="Target loop crossover kHz" data-as="fcKhz" value="'+p.fcKhz+'"><small>kHz</small></span></label>'+
     '</div></section>'+
     (smpsPts.length?'<section class="ic-box"><h3>Magnetics, efficiency &amp; estimated CCM loop</h3>'+
@@ -21295,12 +21339,14 @@ function renderAnaSmps(box,s){
         '<div class="pb-kpi"><small>Output Ripple</small><strong>'+r.vRipTotMv.toFixed(1)+' mVpp</strong></div>'+
         '<div class="pb-kpi"><small>Est. Efficiency</small><strong>'+r.effPct.toFixed(1)+'%</strong></div>'+
       '</div>'+
-      anaLoopBodeSvg(smpsPts, 'SMPS Loop Gain T(jω) · fc ≈ '+r.fcKhz.toFixed(1)+' kHz · PM ≈ '+r.pmDeg+'°')+
+      anaLoopBodeSvg(smpsPts, 'SMPS Loop Gain T(jω) · fc ≈ '+r.fcKhz.toFixed(1)+' kHz · PM ≈ '+r.pmDeg.toFixed(1)+'°')+
       '<table class="pb-table"><thead><tr><th>Loop / Compensation Parameter</th><th class="num">Value</th><th class="num">Notes</th></tr></thead><tbody>'+
         '<tr><td><b>Duty Cycle D</b></td><td class="num">'+(r.D*100).toFixed(1)+'%</td><td class="num">ΔIL = '+r.dIl.toFixed(2)+' A</td></tr>'+
         '<tr><td><b>LC Double Pole fLC</b></td><td class="num">'+r.fLcKhz.toFixed(2)+' kHz</td><td class="num">ESR zero '+r.fEsrKhz.toFixed(1)+' kHz</td></tr>'+
-        '<tr><td><b>Comp. Rc / Cc / Ccp</b></td><td class="num">'+r.rcKohm.toFixed(1)+' kΩ / '+r.ccNf.toFixed(2)+' nF / '+r.ccpPf.toFixed(0)+' pF</td><td class="num">Loss = '+r.pLossW.toFixed(2)+' W</td></tr>'+
-      '</tbody></table><p>Average CCM model with Type-II compensation. Loop gain is normalized at the estimated crossover.</p>'+anaSmpsSchematicSvg(p,r)+
+        (r.type3?'<tr><td><b>Comp. R1 / R2 / R3</b></td><td class="num">'+[r.type3.r1,r.type3.r2,r.type3.r3].map(x=>icFmt(+(x/1e3).toPrecision(3))).join(' / ')+' kΩ</td><td class="num">Loss = '+r.pLossW.toFixed(2)+' W</td></tr>'+
+        '<tr><td><b>Comp. C1 / C2 / C3</b></td><td class="num">'+[r.type3.c1,r.type3.c2,r.type3.c3].map(x=>icFmt(+(x*1e9).toPrecision(2))).join(' / ')+' nF</td><td class="num">Zeros '+r.type3.fz1.toFixed(1)+' and '+r.type3.fz2.toFixed(1)+' kHz</td></tr>':
+        '<tr><td><b>Comp. Rc / Cc / Ccp</b></td><td class="num">'+r.rcKohm.toFixed(1)+' kΩ / '+r.ccNf.toFixed(2)+' nF / '+r.ccpPf.toFixed(0)+' pF</td><td class="num">Loss = '+r.pLossW.toFixed(2)+' W</td></tr>')+
+      '</tbody></table><p>'+(r.type3?'Average CCM model with the Type-III parts above: R1 from the output to the amplifier\'s inverting input, with R3 and C3 in series across it, and R2 and C1 in series from there to its output, with C2 across both. Ideal error amplifier. PWM and sampling delay are left out.':'Average CCM model with Type-II compensation. Loop gain is normalized at the estimated crossover.')+'</p>'+anaSmpsSchematicSvg(p,r)+
       '</section>':'')+'</div>';
   if(r.message) box.insertAdjacentHTML('afterbegin','<p role="status" class="wb-note">'+esc(r.message)+'</p>');
   box.querySelectorAll('[data-as]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>0){ p[el.dataset.as]=x; anaSaveStorage(); renderAnaSmps(box,s); } });
@@ -21499,6 +21545,17 @@ function renderAnaSpice(box,s){
 
 // Which part of the drawn circuit sets a failing or marginal analog check, and why.
 function anaLimitingPart(topo,s){
+  if(topo==='budget'){
+    const r=anaEvaluateBudget(s), most=list=>list.reduce((a,b)=>b[1]>a[1]?b:a), why=[];
+    if(!r.pass) why.push(most([['Op-amp voltage noise',s.budget.enNv],['Resistor thermal noise',r.enR],['Op-amp current noise in the source resistance',r.enI]])[0]+' is the largest noise source. Lower it, the gain or the bandwidth.');
+    if(r.dcRtiUv>r.lsbUv) why.push(most([['Offset and its drift',r.vosTotUv],['Bias current in the source resistance',r.ibErrUv],['Common-mode error',r.cmrrErrUv]])[0]+' is the largest DC error. Use a more precise op-amp or calibrate it out.');
+    return {parts:[],why:why.join(' ')};
+  }
+  if(topo==='tia') return {parts:['Cf'],why:'Cf returns too little phase where the noise gain crosses the op-amp gain. Raise Cf toward '+anaEvaluateTia({...s,tia:{...s.tia,cfPf:0}}).cfOptPf.toFixed(2)+' pF.'};
+  if(topo==='chain'){
+    const c=anaChainEvaluate(s), bad=c.rows.find(r=>r.status==='fail'), slow=c.rows.reduce((a,r)=>r.stageBw<a.stageBw?r:a,c.rows[0]);
+    return {parts:[],why:bad?bad.label+' fails first: '+bad.note+'.':c.bwHz<s.filter.f0Hz?slow.label+' has the least bandwidth, '+icFmt(slow.stageBw)+' Hz.':''};
+  }
   if(topo==='filter') return {parts:['U1'],why:'The op-amp GBW ('+icFmt(s.filter.gbwMhz)+' MHz) sets this margin. Use a faster op-amp or lower Q·f0.'};
   if(topo==='adc') return {parts:['Cflt'],why:'Cflt sets the sampled kT/C noise. Increase Cflt to lower it.'};
   if(topo==='inamp'){
@@ -21509,7 +21566,8 @@ function anaLimitingPart(topo,s){
     const r=anaEvaluateSmps(s);
     if(!r.lUh||r.message) return {parts:[],why:r.message||''};
     return r.effPct<82 ? {parts:s.smps.topo==='boost'?['Qsw']:['Qhs','Qls'],why:'Switch conduction and switching loss set the efficiency. Lower Rds(on), switching time or fsw.'}
-      : {parts:['L','Cout'],why:'The L and Cout double pole costs more phase than the modeled compensator zero returns. Retuning crossover, Cout or ESR moves it only a few degrees. Plan a Type-III network.'};
+      : {parts:['L','Cout'],why:s.smps.comp==='type3'?(r.rhpKhz?'The boost stage\'s right-half-plane zero at '+icFmt(+r.rhpKhz.toPrecision(3))+' kHz and the output double pole cost more phase than Type-III returns. Lower the crossover.':'The output double pole sits too close to the crossover. Raise the crossover, or the output capacitance, to move them apart.')
+        :'The L and Cout double pole costs more phase than one compensator zero returns. Switch the compensator to Type-III.'};
   }
   return {parts:[],why:''};
 }
@@ -21529,7 +21587,7 @@ function renderAnaSchematics(box,s){
       '<div class="pb-kpi"><small>Closed-Loop BW</small><strong>'+icFmt(r.bwKhz)+' kHz</strong></div>'+
       '<div class="pb-kpi"><small>Noise Gain Peak</small><strong>'+r.noiseGainPeak.toFixed(1)+'×</strong></div>'+
       '<div class="pb-kpi"><small>Output Noise</small><strong>'+icFmt(r.rmsOutUv)+' µVrms</strong></div>';
-    rows = [['Rf, Cf','TIA Feedback',s.tia.rfKohm+' kΩ / '+r.cfOptPf.toFixed(2)+' pF','BW = '+icFmt(r.bwKhz)+' kHz · PM ≈ '+r.pmEstDeg.toFixed(0)+'°'],
+    rows = [['Rf, Cf','TIA Feedback',s.tia.rfKohm+' kΩ / '+r.cfPf.toFixed(2)+' pF','BW = '+icFmt(r.bwKhz)+' kHz · PM ≈ '+r.pmEstDeg.toFixed(0)+'°'],
       ['Riso, CL','Output Isolation',icFmt(r.risoOptOhm)+' Ω / '+s.tia.cloadPf+' pF','Dual-FB Cf = '+icFmt(r.cfDualPf)+' pF']];
   } else if(topo==='inamp'){
     const r = anaEvaluateInamp(s);

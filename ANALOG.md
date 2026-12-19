@@ -20,7 +20,7 @@ The workspace opens on the **Analog Verification Dashboard** and provides board-
 
 ## 4. Photodiode TIA & Capacitive-Load Stability (`TIA & Stability`)
 
-- **Photodiode TIA**: Computes optimal feedback capacitance ($C_f$) for $65^\circ$ Butterworth or $45^\circ$ max-bandwidth phase margin, closed-loop $-3\text{ dB}$ bandwidth, noise gain peaking ($1 + C_{\text{in}}/C_f$), output RMS noise, and plots a dual-trace **Loop-Gain Bode SVG**.
+- **Photodiode TIA**: Computes the feedback capacitance ($C_f$) for a $65^\circ$ Butterworth or $45^\circ$ max-bandwidth target. Enter the capacitor you fitted to see its own phase margin. Also computes the phase margin where the loop gain crosses 1, the closed-loop $-3\text{ dB}$ bandwidth, noise gain peaking ($1 + C_{\text{in}}/C_f$) and output RMS noise for a single-pole op-amp, and plots a dual-trace **Loop-Gain Bode SVG**.
 - **Capacitive-load stability**: Computes the open-loop load pole $f_{pL} = 1/(2\pi R_{\text{out}} C_L)$ and sizes an out-of-loop isolation resistor ($R_{\text{iso}}$, E96) and in-the-loop dual-feedback capacitor ($C_f$).
 
 ## 5. Instrumentation Amplifier & Wheatstone Bridge (`In-Amp & Bridge`)
@@ -31,7 +31,7 @@ The workspace opens on the **Analog Verification Dashboard** and provides board-
 ## 6. SMPS Buck / Boost & Type-II/III Loop Compensator (`SMPS & Loop`)
 
 - Sizes synchronous Buck or Boost inductance ($L$), ripple current ($\Delta I_L$), peak current ($I_{\text{pk}}$), CCM/DCM boundary, output voltage ripple (capacitive + ESR), and estimated MOSFET efficiency.
-- Computes LC double pole ($f_{LC}$), ESR zero ($f_{\text{esr}}$), Type-II/III error-amplifier compensation values ($R_c, C_c, C_{cp}$), and plots the **SMPS Loop-Gain Bode SVG**.
+- Computes LC double pole ($f_{LC}$), ESR zero ($f_{\text{esr}}$), error-amplifier compensation values. **Type-III** (the default, voltage mode) lists its six parts in E96 and E12 values, and the crossover and phase margin are those of the snapped parts with the PWM ramp you enter; **Type-II** lists $R_c, C_c, C_{cp}$ with the loop normalized at the crossover. PWM and sampling delay are left out, and plots the **SMPS Loop-Gain Bode SVG**.
 
 ## 7. SAR ADC Kickback RC & Comparator Hysteresis (`ADC & Schmitt`)
 

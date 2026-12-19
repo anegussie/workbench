@@ -258,6 +258,10 @@ suite('Analog circuit design models and workspace', async () => {
       const r = anaEvaluateTia(anaState);
       return r.cfOptPf>0 && r.bwKhz>0 && r.noiseGainPeak>1 && r.risoOptOhm>0 && r.cfDualPf>0;
     }));
+    await page.fill('[data-at="cfPf"]','0.2'); await page.keyboard.press('Tab');
+    check('a fitted Cf that is too small fails the phase margin check',await page.evaluate(()=>anaEvaluateTia(anaState).pmEstDeg<20 && anaVerificationChecks(anaState).find(c=>c.t==='tia').st==='fail' && /PM ≈ 14°/.test(ui('anaCustom').textContent) && anaGenerateSpice(anaState,'tia').includes('Cf inv out 0.20p')));
+    await page.fill('[data-at="cfPf"]',''); await page.keyboard.press('Tab');
+    check('clearing the fitted Cf returns to the calculated one',await page.evaluate(()=>anaState.tia.cfPf===0 && anaEvaluateTia(anaState).cfPf===anaEvaluateTia(anaState).cfOptPf));
     await task('inamp');
     check('3-op-amp In-Amp computes RG, CMRR and diamond-plot internal node checks',await page.evaluate(()=>{
       const r = anaEvaluateInamp(anaState);
@@ -268,6 +272,12 @@ suite('Analog circuit design models and workspace', async () => {
       const r = anaEvaluateSmps(anaState);
       return r.lUh>0 && r.iPk>anaState.smps.ioutA && r.effPct>85 && r.rcKohm>0 && r.ccNf>0;
     }));
+    const smpsPage=()=>page.evaluate(()=>({pm:anaEvaluateSmps(anaState).pmDeg,st:anaVerificationChecks(anaState).find(c=>c.t==='smps').st,text:ui('anaCustom').textContent,
+      ramp:!!document.querySelector('[data-as="vrampV"]'),parts:(anaGenerateKicadSch(anaState,'smps').match(/"Reference" "[^"]+"/g)||[]).map(x=>x.split('"')[3]).sort().join()}));
+    const type3=await smpsPage(); await page.selectOption('[data-as-str="comp"]','type2'); const type2=await smpsPage(); await page.selectOption('[data-as-str="comp"]','type3'); const back=await smpsPage();
+    check('the default converter is stable with Type-III, fails with Type-II, and the KiCad file holds every compensator part',
+      type3.pm>55 && type3.st==='pass' && type3.ramp && /Comp\. R1 \/ R2 \/ R3/.test(type3.text) && type3.parts==='C1,C2,C3,C4,L1,R1,R2,R3' &&
+      type2.pm<0 && type2.st==='fail' && !type2.ramp && /Comp\. Rc \/ Cc \/ Ccp/.test(type2.text) && type2.parts==='C1,C2,C3,L1,R1' && back.pm===type3.pm, JSON.stringify([type3,type2].map(x=>({...x,text:''}))));
     await task('adc');
     check('SAR ADC kickback RC and Schmitt trigger compute Rflt, kT/C and R2',await page.evaluate(()=>{
       const r = anaEvaluateAdc(anaState);
@@ -2372,7 +2382,18 @@ suite('Assistant panel: steps, preview, apply and undo', async () => {
     check('apply changes the open core and undo restores it', applied && await page.evaluate(() => cpuState.stages === 5 && cpuState.forwarding && ui('cpuStages').value === '5'));
     await page.click('[data-as-preview]'); await page.click('[data-as-apply]'); await page.evaluate(() => { cpuState.stages = 7; asstPaint(); });
     check('undo is withdrawn once the design has been edited', await page.locator('[data-as-undo]').count() === 0);
-    await page.evaluate(() => { cpuPreset('bal'); icState.node = 'gf180'; switchTab('ic'); asst.log = []; });
+    // The open analog block goes with the question; a change to it is previewed, applied and undone.
+    await page.evaluate(() => { cpuPreset('bal'); anaState = anaDefaults(); anaGoto('tia'); asst.log = []; });
+    lines = [{ type: 'result', tool: 'evaluate_analog', ok: true, evidence: 'Estimated.', proposals: [{ kind: 'ana', label: 'Change', fields: { 'tia.cfPf': 0.3, 'chain.stages': 'source,tia,adc' }, names: { 'tia.cfPf': 'Fitted <Cf> (pF)' } }] }, { type: 'done', model: 'm', reply: 'ok' }];
+    await ask('Smaller Cf?'); await page.click('[data-as-preview]');
+    const sent = asked.at(-1).design, card = await page.locator('.as-card').innerText();
+    check('the open analog block goes with the question', sent.kind === 'ana' && sent.args.block === 'tia' && sent.args.tia.gbwMhz === 20 && sent.args.stages === 'source,inamp,filter,adc' && sent.args.chain.stages === undefined, JSON.stringify(sent));
+    check('an analog preview names the setting and shows the check it breaks', /Fitted <Cf> \(pF\)\s+0\s+0\.3/.test(card) && /TIA Closed-Loop BW[^\n]*PM ≥ 45°\s+1386 kHz · 66°\s+[\d.]+ kHz · \d+° \(misses\)/.test(card) && await page.evaluate(() => anaState.tia.cfPf === 0), card);
+    await page.click('[data-as-apply]');
+    const tiaSet = await page.evaluate(() => anaState.tia.cfPf === 0.3 && anaState.chain.stages.join() === 'source,tia,adc' && document.querySelector('[data-at="cfPf"]').value === '0.3' && JSON.parse(projectFiles.getItem('pt.ana.v1')).tia.cfPf === 0.3);
+    await page.click('[data-as-undo]');
+    check('apply changes the open analog design and undo restores it', tiaSet && await page.evaluate(() => anaState.tia.cfPf === 0 && anaState.chain.stages.length === 4 && document.querySelector('[data-at="cfPf"]').value === ''));
+    await page.evaluate(() => { icState.node = 'gf180'; switchTab('ic'); asst.log = []; });
     lines = [{ type: 'result', tool: 'optimize_ota', ok: true, evidence: 'e', proposals: [{ kind: 'ic', label: 'Sizes', node: 'sky130', load: 2, fields: { topo: 'miller', w1: 33 } }] }, { type: 'done', model: 'm', reply: 'ok' }];
     await ask('Size it'); await page.click('[data-as-preview]');
     check('sizes for another process cannot be applied', await page.locator('[data-as-apply]').count() === 0 && /Sized for SKY130.*GF180/.test(await page.locator('.as-card').innerText()));
@@ -2391,7 +2412,7 @@ suite('Assistant panel: steps, preview, apply and undo', async () => {
     check('sizes that meet the limits replace the closest ones', await cards.count() === 1 && /^Sizes the assistant found/.test(await cards.innerText()));
     await cards.locator('[data-as-preview]').click();
     check('opening a preview brings it into view', await page.evaluate(() => { const c = [...document.querySelectorAll('.as-card')].at(-1).getBoundingClientRect(), log = document.querySelector('.as-log').getBoundingClientRect(); return c.top >= log.top - 2 && (c.bottom <= log.bottom + 2 || c.top - log.top < 2) || [c.top, c.bottom, log.top, log.bottom]; }));
-    check('the preview compares offset and noise too', /Offset \(nominal\)\s+≤[\s\S]*Noise \(nominal\)\s+≤/.test(await cards.innerText()));
+    check('the preview compares offset and noise too', /Offset \(nominal\)\s+≤[\s\S]*Noise\s+≤/.test(await cards.innerText()));
     await page.evaluate(() => { asst.log = asst.log.slice(0, 1); });
     lines = null; await ask('Again');
     check('a missing bridge says how to start it, and the earlier answer was sent as history', /node scripts\/wb-bridge\.cjs/.test(await page.locator('article').last().innerText()) && asked.at(-1).history.length === 2);
@@ -2426,7 +2447,7 @@ suite('CPU limits and review', async () => {
       await page.evaluate(() => /Measured.*Sum 1\.\.10/.test(document.querySelector('#cpu-view .cpu-limits tbody tr:last-child').cells[4].innerText)), JSON.stringify(st));
     check('a miss names its largest cause and the change that reduces it', await page.evaluate(() => {
       const why = [...document.querySelectorAll('#cpu-view .cpu-why li')].map(l => l.innerText);
-      return why.length === 2 && /^Power 1\.64 mW vs ≤ 1\.5 mW\. The largest part is logic switching: 1\.28 of 1\.64 mW .* Lower the target clock or the activity factor\.$/.test(why[0]) &&
+      return why.length === 2 && /^Power 7\.73 mW vs ≤ 1\.5 mW\. The largest part is the registers and their clock: 4\.53 of 7\.73 mW .* Lower the target clock or use fewer pipeline stages\.$/.test(why[0]) &&
         /^CPI 2\.44 vs ≤ 2\. The largest addition is I-cache misses: \+0\.59 .* Use a larger I-cache or a shorter miss penalty\.$/.test(why[1]) || why;
     }));
     check('a cleared limit is not checked and a non-positive one is refused', await page.evaluate(() => {
@@ -3890,7 +3911,7 @@ suite('engineering review and transfers',async()=>{
     }));
     await visitTab(page,'gpu');
     await page.click('#gpuToPwr');
-    check('GPU transfer preview names the GPU and its core current',await page.evaluate(()=>/GPU estimate/.test(ui('gpuTransferPreview').innerText)&&/3\.1\d* A/.test(ui('gpuTransferPreview').innerText)));
+    check('GPU transfer preview names the GPU and its core current',await page.evaluate(()=>/GPU estimate/.test(ui('gpuTransferPreview').innerText)&&/3\.8\d* A/.test(ui('gpuTransferPreview').innerText)));
     await page.click('[data-transfer-apply]');
     check('GPU handoff sizes the SMPS for the core current without the DRAM power',await page.evaluate(()=>{
       const ev=gpuResult(gpuState);
@@ -3987,7 +4008,7 @@ suite('engineering correctness and project round trip',async()=>{
       const visible=dlg.open && problems.length>0 && dlg.querySelector('#problemsBody').innerText.length>0;
       document.querySelector('[data-prob-go]')?.click();
       await new Promise(r=>setTimeout(r,400));
-      return hasFail&&domains.has('ic')&&domains.has('pcb')&&visible&&['ic','pcb','ana','cpu'].includes(state.tab);
+      return hasFail&&domains.has('ic')&&domains.has('pcb')&&visible&&state.tab===problems[0].tab;
     }));
     check('status bar shows project, context conditions, verification counts and opens problems',await page.evaluate(async()=>{
       startDesign('ic');
@@ -4141,7 +4162,7 @@ suite('scoped requirements, review reports and revision history',async()=>{
     await act('add-spec').click();
     await field(1,'metric').selectOption('cpuPower');
     await field(1,'op').selectOption('max');
-    await field(1,'target').fill('5');
+    await field(1,'target').fill('10');
     await field(1,'label').fill('CPU power ceiling');
     await act('add-spec').click();
     await field(2,'metric').selectOption('otaGain');
@@ -9848,6 +9869,7 @@ suite('workspace first view: schematic with margins, remembered task, Fix routin
       icState.ota.topo = keep; icSaveStorage(); return seen.every(Boolean);
     }));
 
+    await page.evaluate(() => { anaState.smps.comp = 'type2'; }); // too little phase for this converter, so one check fails
     await visitTab(page, 'ana');
     const ana = await page.evaluate(() => ({ task: anaTask, topo: ui('anaSchTopo').value, cards: ui('anaCustom').querySelectorAll('[data-sch-spec]').length,
       rows: anaVerificationChecks(anaState), problems: ui('anaCustom').querySelectorAll('[data-sch-problem]').length, outlined: ui('anaCustom').querySelectorAll('.sch-limit').length }));
@@ -10328,7 +10350,7 @@ suite('IC stage checklists: warnings, accepted reasons, review', async () => {
     }));
     check('a spec line sets the offset and noise limits', await page.evaluate(() => {
       const o = t => icParseSpecPrompt(t, icDefaults()).state.ota, a = o('SKY130 Folded OTA 60 dB 8 mV offset 120 uVrms noise'), b = o('OTA 50 dB offset under 7 mV, noise <= 90 µV'), d = o('OTA 50 dB');
-      return [a.targetOffset, a.targetNoise, b.targetOffset, b.targetNoise, d.targetOffset, d.targetNoise, icSkyOtaPreset().ota.targetNoise].join() === '8,120,7,90,5,150,150';
+      return [a.targetOffset, a.targetNoise, b.targetOffset, b.targetNoise, d.targetOffset, d.targetNoise, icSkyOtaPreset().ota.targetNoise].join() === '8,120,7,90,5,175,175';
     }));
     check('cascode bias leaves the device behind it 60 mV past saturation and follows temperature, not process', await page.evaluate(() =>
       [['folded', s => s.ota.i2, '0'], ['telescopic', s => s.ota.itail / 2, 'ntr']].every(([topo, id, ref]) => {

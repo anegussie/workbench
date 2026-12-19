@@ -30,7 +30,7 @@ function evaluateCpu(args) {
     performance: { cpiEstimate: r(ev.cpi), ipc: r(ev.ipc), mips: r(ev.mips), coremarkPerMhz: r(ev.coremarkPerMhz),
       stalls: { loadUse: r(ev.loadUseStall, 2), branch: r(ev.branchStall, 2), memory: r(ev.memStall, 2) } },
     area: { logicKge: r(ev.logicKge), logicMm2: r(ev.logicAreaMm2), sramMm2: r(ev.sramAreaMm2), totalMm2: r(ev.totalAreaMm2), source: ev.synthesis ? 'synthesized' : 'estimate' },
-    power: { totalMw: r(ev.totalMw), dynamicMw: r(ev.dynLogicMw), clockMw: r(ev.clkMw), sramMw: r(ev.sramDynMw), leakageMw: r(ev.leakMw, 2), pjPerInstruction: r(ev.pjPerInstr) }
+    power: { totalMw: r(ev.totalMw), dynamicMw: r(ev.dynLogicMw), registersAndClockMw: r(ev.clkMw), sramMw: r(ev.sramDynMw), leakageMw: r(ev.leakMw, 2), pjPerInstruction: r(ev.pjPerInstr) }
   };
 }
 

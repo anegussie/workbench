@@ -114,7 +114,7 @@ function gpuLimitRows(s, ev = gpuResult(s), m = gpuMeasure(s)) {
     rows.push({ id: 'gflops', name: 'Throughput', limit: lim.gflops, limitText: lim.gflops == null ? '' : '≥ ' + gpuRate(lim.gflops), valueText: gpuRate(g),
       marginText: j.margin == null ? '' : (j.margin >= 0 ? '+' : '-') + gpuRate(Math.abs(j.margin)), basis: m.warps ? 'Measured' : 'Estimate', ...j,
       note: k.name.split(' ')[0] + (m.warps ? ', warp scheduler' : ''), why, fix }); }
-  { const j = judge(ev.powerW, lim.powerW, false), parts = { 'logic switching': ev.power.logic, 'the clock tree': ev.power.clock, 'register reads': ev.power.rf,
+  { const j = judge(ev.powerW, lim.powerW, false), parts = { 'logic switching': ev.power.logic, 'the registers and their clock': ev.power.clock, 'register reads': ev.power.rf,
       'shared memory': ev.power.smem, 'the L2': ev.power.l2, 'DRAM transfers': ev.power.dram, leakage: ev.power.leak };
     const [part, w] = biggest(Object.entries(parts));
     rows.push({ id: 'powerW', name: 'Power', limit: lim.powerW, limitText: lim.powerW == null ? '' : '≤ ' + lim.powerW + ' W', valueText: gpuSig(ev.powerW) + ' W',
