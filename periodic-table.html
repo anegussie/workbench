@@ -1243,6 +1243,13 @@ body[data-theme=light] .sch-plot-wrap svg{background:#0b1219;border-radius:6px}
 .pb-table tr.pb-click{cursor:pointer}
 .pb-table tr.pb-click:hover{background:var(--bg3)}
 .pb-wide{grid-column:1/-1}
+.ic-fields .opamp-pick{grid-column:1/-1}
+.opamp-note{margin:8px 0;font-size:12px;line-height:1.5}
+.opamp-compare{margin-top:12px}
+.opamp-compare summary{cursor:pointer;font-weight:600}
+.opamp-compare td small{color:var(--mu)}
+.opamp-compare td.miss,.opamp-compare td.miss small{color:var(--red,#f87171)}
+.opamp-compare tr[aria-current]{background:var(--hover,rgba(148,163,184,.12))}
 .pb-split{display:grid;grid-template-columns:minmax(310px,0.95fr) minmax(0,1.35fr);gap:12px}
 @media(max-width:1080px){.pb-split{grid-template-columns:minmax(0,1fr)}}
 .pb-tree-wrap{background:var(--bg);border:var(--edge);border-radius:8px;padding:10px;overflow:auto;margin-top:10px}
@@ -2130,6 +2137,7 @@ body[data-theme=light] .flag{color:var(--text)}
 <script src="workbench/gpusearch.js"></script>
 <script src="workbench/gpurtl.js"></script>
 <script src="workbench/gpuview.js"></script>
+<script src="workbench/opamps.js"></script>
 <script src="workbench/assistant.js"></script>
 <script src="workbench/projects.js"></script>
 <script src="workbench/analysis.js"></script>
@@ -20358,10 +20366,10 @@ function anaDefaults(){
   return {
     version:1,
     meta:{name:'Precision 16-Bit Sensor Front-End',rev:'Rev A'},
-    budget:{gain:10,rsOhm:1000,rfOhm:9000,vosUv:50,driftUvC:0.5,deltaTC:40,ibNa:2,resTolPct:0.1,cmrrDb:100,enNv:8.0,inPa:0.5,fcHz:15,bwHz:10000,vfsV:4.096,adcBits:16},
+    budget:{part:'',gain:10,rsOhm:1000,rfOhm:9000,vosUv:50,driftUvC:0.5,deltaTC:40,ibNa:2,resTolPct:0.1,cmrrDb:100,enNv:8.0,inPa:0.5,fcHz:15,bwHz:10000,vfsV:4.096,adcBits:16},
     mc:{metric:'gain',rTolPct:1.0,cTolPct:5.0,tcrPpm:50,deltaTC:40,limitPct:2.5,trials:500,seed:1337},
-    filter:{topo:'sallen_key',type:'lpf',align:'butterworth',order:2,f0Hz:10000,gain:1.0,cNf:10,gbwMhz:10,qTarget:5.0},
-    tia:{rfKohm:100,cinPf:15,cfPf:0,gbwMhz:20,pmTarget:65,enNv:5.0,routOhm:50,cloadPf:1000,acl:1},
+    filter:{part:'',topo:'sallen_key',type:'lpf',align:'butterworth',order:2,f0Hz:10000,gain:1.0,cNf:10,gbwMhz:10,qTarget:5.0},
+    tia:{part:'',rfKohm:100,cinPf:15,cfPf:0,gbwMhz:20,pmTarget:65,enNv:5.0,routOhm:50,cloadPf:1000,acl:1},
     inamp:{vpV:5.0,vnV:0.0,gain:100,r1Kohm:25,vcmV:2.5,vdiffMv:10,vrefV:2.5,headroomV:0.2,vexcV:5.0,rbOhm:350,sensMvV:2.0,mismatchPct:0.05},
     smps:{topo:'buck',vinV:12.0,voutV:3.3,ioutA:2.0,fswKhz:500,rippleRatio:0.30,coutUf:47,esrMohm:15,rdsOnMohm:45,tswNs:20,fcKhz:50,comp:'type3',vrampV:1},
     adc:{bits:16,tacqNs:500,cshPf:25,cfltMult:20,vrefV:4.096,vccV:5.0,vthV:2.7,vtlV:2.3,r1Kohm:10},
@@ -20440,7 +20448,7 @@ function anaEvaluateBudget(s){
   const enob = Math.max(0, (snrDb - 1.76) / 6.02);
   const nfb = Math.max(0, enob - 2.72);
   const lsbUv = (b.vfsV / Math.pow(2, b.adcBits)) * 1e6;
-  return { reqOhm, vosTotUv, ibErrUv, cmrrErrUv, dcRtiUv, dcRtoMv, gainErrPct, enR, enI, enTotNv, rmsRtiUv, rmsRtoUv, snrDb, enob, nfb, lsbUv, pass: enob >= b.adcBits - 1.5 };
+  return { reqOhm, vosTotUv, ibErrUv, cmrrErrUv, dcRtiUv, dcRtoMv, gainErrPct, enR, enI, enTotNv, rmsRtiUv, rmsRtoUv, snrDb, enob, nfb, lsbUv, partOk: !opAmpProblems(s,'budget',G).length, pass: enob >= b.adcBits - 1.5 };
 }
 
 const ANA_POLES = {
@@ -20533,7 +20541,7 @@ function anaEvaluateFilter(s){
     }
     pts.push({f:fr, db:20*Math.log10(Math.max(1e-4,mag)), ph});
   }
-  return { stages, qMax, reqGbwMhz, gbwMargin, pass: gbwMargin >= 1.0, pts, bwHz: (isBpf||isNotch) ? f.f0Hz/qTgt : f.f0Hz };
+  return { stages, qMax, reqGbwMhz, gbwMargin, pass: gbwMargin >= 1.0 && !opAmpProblems(s,'filter',anaNoiseGain(s,'filter')).length, pts, bwHz: (isBpf||isNotch) ? f.f0Hz/qTgt : f.f0Hz };
 }
 
 function anaLoopBodeSvg(pts, title){
@@ -20895,7 +20903,7 @@ function anaEvaluateTia(s){
   const cloadStable = fpLoadHz > 2 * fclHz;
   const risoOptOhm = anaSnap(Math.max(5, 1 / (2 * Math.PI * (fclHz / 3) * cload)), ANA_E96);
   const cfDualPf = (10 * risoOptOhm * cload) * 1e12;
-  return { cfOptPf, cfPf:cf*1e12, bwKhz:bwHz/1000, noiseGainPeak, pmEstDeg, rmsOutUv, fpLoadKhz:fpLoadHz/1000, fclKhz:fclHz/1000, cloadStable, risoOptOhm, cfDualPf, pass: pmEstDeg>=45 };
+  return { cfOptPf, cfPf:cf*1e12, bwKhz:bwHz/1000, noiseGainPeak, pmEstDeg, rmsOutUv, fpLoadKhz:fpLoadHz/1000, fclKhz:fclHz/1000, cloadStable, risoOptOhm, cfDualPf, pass: pmEstDeg>=45 && !opAmpProblems(s,'tia',noiseGainPeak).length };
 }
 
 function anaEvaluateInamp(s){
@@ -21140,7 +21148,7 @@ function anaVerificationChecks(s){
   const bg=anaEvaluateBudget(s), fl=anaEvaluateFilter(s), ti=anaEvaluateTia(s),
         ia=anaEvaluateInamp(s), sm=anaEvaluateSmps(s), ad=anaEvaluateAdc(s);
   const rows = [
-    {t:'budget',name:'Signal-Chain ENOB',val:bg.enob.toFixed(2)+' bits',tgt:'≥ '+(s.budget.adcBits-1.5).toFixed(1)+' bits',st:bg.pass?'pass':'fail'},
+    {t:'budget',name:'Signal-Chain ENOB',val:bg.enob.toFixed(2)+' bits',tgt:'≥ '+(s.budget.adcBits-1.5).toFixed(1)+' bits',st:bg.pass&&bg.partOk?'pass':'fail'},
     {t:'budget',name:'DC Offset + Drift RTI',val:bg.dcRtiUv.toFixed(1)+' µV',tgt:'< '+bg.lsbUv.toFixed(1)+' µV (1 LSB)',st:bg.dcRtiUv<=bg.lsbUv?'pass':'warn'},
     {t:'filter',name:'Active Filter GBW Margin',val:fl.gbwMargin.toFixed(1)+'×',tgt:'≥ 1.0× (100·Q·f0)',st:fl.pass?'pass':'fail'},
     {t:'tia',name:'TIA Closed-Loop BW / PM',val:icFmt(ti.bwKhz)+' kHz · '+ti.pmEstDeg.toFixed(0)+'°',tgt:'PM ≥ 45°',st:ti.pass?'pass':'fail'},
@@ -21214,7 +21222,7 @@ function renderAnaBudget(box,s){
   const rd = s.resDiv || (s.resDiv={mode:'div',vin:3.3,vout:0.8,rBase:10000,series:'E96'});
   const rp = anaBestResPair(rd.mode,rd.vin,rd.vout,rd.rBase,rd.series);
   box.innerHTML = '<div class="pb-split">'+
-    '<section class="ic-box"><h3>Signal-chain &amp; op-amp parameters</h3><div class="ic-fields">'+
+    '<section class="ic-box"><h3>Signal-chain &amp; op-amp parameters</h3><div class="ic-fields">'+opAmpPick(s,'budget')+
       '<label>Stage Gain Av<span class="ic-input"><input type="number" step="1" aria-label="Stage voltage gain" data-ab="gain" value="'+b.gain+'"><small>V/V</small></span></label>'+
       '<label>Source R<span class="ic-input"><input type="number" step="100" aria-label="Source resistance ohms" data-ab="rsOhm" value="'+b.rsOhm+'"><small>Ω</small></span></label>'+
       '<label>Feedback Rf<span class="ic-input"><input type="number" step="500" aria-label="Feedback resistance ohms" data-ab="rfOhm" value="'+b.rfOhm+'"><small>Ω</small></span></label>'+
@@ -21229,7 +21237,7 @@ function renderAnaBudget(box,s){
       '<label>Noise BW<span class="ic-input"><input type="number" step="500" aria-label="Effective noise bandwidth Hz" data-ab="bwHz" value="'+b.bwHz+'"><small>Hz</small></span></label>'+
       '<label>ADC Vfs<span class="ic-input"><input type="number" step="0.1" aria-label="ADC full scale voltage V" data-ab="vfsV" value="'+b.vfsV+'"><small>V</small></span></label>'+
       '<label>ADC Bits<span class="ic-input"><input type="number" step="1" aria-label="Target ADC resolution bits" data-ab="adcBits" value="'+b.adcBits+'"><small>bits</small></span></label>'+
-    '</div></section>'+
+    '</div>'+opAmpNote(s,'budget')+'</section>'+
     '<section class="ic-box"><h3>DC error, noise &amp; ENOB summary</h3>'+
       '<div class="pb-kpi-grid">'+
         '<div class="pb-kpi"><small>DC Error (RTI)</small><strong>'+r.dcRtiUv.toFixed(1)+' µV</strong></div>'+
@@ -21253,8 +21261,9 @@ function renderAnaBudget(box,s){
         '<label>R Scale<span class="ic-input"><input type="number" step="1000" data-rd="rBase" value="'+rd.rBase+'"><small>Ω</small></span></label>'+
       '</div>'+
       '<small id="anaRdOut"><b>R1 = '+icFmt(rp.r1)+' Ω · R2 = '+icFmt(rp.r2)+' Ω</b> · Actual <b>'+rp.act.toFixed(4)+(rd.mode==='div'?' V':'×')+'</b> ('+(rp.errPct>=0?'+':'')+rp.errPct.toFixed(3)+'% / '+Math.round(rp.errPct*1e4)+' ppm) · Rth <b>'+icFmt(rp.rth)+' Ω</b>'+(rd.mode==='div'?' · Iq <b>'+rp.iqMa.toFixed(3)+' mA</b> ('+rp.pMw.toFixed(2)+' mW)':'')+'</small>'+
-    '</section></div>';
-  box.querySelectorAll('[data-ab]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>=0){ b[el.dataset.ab]=x; anaSaveStorage(); renderAnaBudget(box,s); } });
+    '</section></div>'+opAmpTable(s,'budget');
+  opAmpWire(box,s,'budget',()=>renderAnaBudget(box,s));
+  box.querySelectorAll('[data-ab]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>=0){ b[el.dataset.ab]=x; opAmpEdited(s,'budget',el.dataset.ab); anaSaveStorage(); renderAnaBudget(box,s); } });
   ui('anaRdMode').onchange=e=>{ rd.mode=e.target.value; rd.vout=rd.mode==='div'?0.8:10; anaSaveStorage(); renderAnaBudget(box,s); };
   ui('anaRdSer').onchange=e=>{ rd.series=e.target.value; anaSaveStorage(); renderAnaBudget(box,s); };
   box.querySelectorAll('[data-rd]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>0){ rd[el.dataset.rd]=x; anaSaveStorage(); renderAnaBudget(box,s); } });
@@ -21271,7 +21280,7 @@ function renderAnaFilter(box,s){
   const y3db = yDb(20*Math.log10(f.type==='notch'?1:f.gain) - 3);
   const isRes = f.type==='bpf' || f.type==='notch';
   box.innerHTML = '<div class="pb-split">'+
-    '<section class="ic-box"><h3>Active filter specification</h3><div class="ic-fields">'+
+    '<section class="ic-box"><h3>Active filter specification</h3><div class="ic-fields">'+opAmpPick(s,'filter')+
       '<label>Topology<select aria-label="Active filter topology" data-af-str="topo">'+icOption('sallen_key','Sallen-Key',f.topo)+icOption('mfb','Multiple Feedback (MFB)',f.topo)+'</select></label>'+
       '<label>Response<select aria-label="Filter response type" data-af-str="type">'+
         icOption('lpf','Low-Pass (LPF)',f.type)+icOption('hpf','High-Pass (HPF)',f.type)+
@@ -21284,8 +21293,8 @@ function renderAnaFilter(box,s){
       '<label>Gain K<span class="ic-input"><input type="number" step="0.5" aria-label="Passband gain" data-af="gain" value="'+f.gain+'"><small>V/V</small></span></label>'+
       '<label>Base Cap C1<span class="ic-input"><input type="number" step="1" aria-label="Base capacitor nF" data-af="cNf" value="'+f.cNf+'"><small>nF</small></span></label>'+
       '<label>Op-Amp GBW<span class="ic-input"><input type="number" step="1" aria-label="Op-amp gain-bandwidth product MHz" data-af="gbwMhz" value="'+f.gbwMhz+'"><small>MHz</small></span></label>'+
-    '</div>'+
-    '<div class="pb-warn-list"><div class="pb-warn-item '+(r.pass?'pass':'fail')+'">Required op-amp GBW: '+r.reqGbwMhz.toFixed(2)+' MHz (available '+f.gbwMhz+' MHz → '+r.gbwMargin.toFixed(1)+'× margin)'+(isRes?' · -3 dB BW = '+icFmt(r.bwHz)+' Hz':'')+'.</div></div>'+
+    '</div>'+opAmpNote(s,'filter')+
+    '<div class="pb-warn-list"><div class="pb-warn-item '+(r.gbwMargin>=1?'pass':'fail')+'">Required op-amp GBW: '+r.reqGbwMhz.toFixed(2)+' MHz (available '+f.gbwMhz+' MHz → '+r.gbwMargin.toFixed(1)+'× margin)'+(isRes?' · -3 dB BW = '+icFmt(r.bwHz)+' Hz':'')+'.</div></div>'+
     '<div class="ic-actions" style="margin-top:6px"><button id="anaToDsp">Send Cutoff &amp; ENOB to DSP →</button></div>'+
     '</section>'+
     '<section class="ic-box"><h3>Synthesized E96/E12 stages &amp; Bode plot</h3>'+
@@ -21299,7 +21308,8 @@ function renderAnaFilter(box,s){
         r.stages.map(st=>'<tr><td><b>S'+st.idx+'</b></td><td class="num">'+icFmt(st.fs)+' Hz / '+st.Q.toFixed(2)+'</td><td class="num">'+icFmt(st.r1)+' / '+icFmt(st.r2)+(st.r3?' / '+icFmt(st.r3):'')+' Ω</td><td class="num">'+st.c1Nf.toFixed(2)+' / '+st.c2Nf.toFixed(2)+' nF</td></tr>').join('')+
       '</tbody></table>'+
       anaFilterSchematicSvg(f, r.stages[0])+
-    '</section></div>';
+    '</section></div>'+opAmpTable(s,'filter');
+  opAmpWire(box,s,'filter',()=>renderAnaFilter(box,s));
   ui('anaToDsp').onclick=()=>{
     const b=anaEvaluateBudget(s);
     dspState.fir.fp=Math.max(10,f.f0Hz); dspState.iir.fc=Math.max(10,f.f0Hz);
@@ -21307,7 +21317,7 @@ function renderAnaFilter(box,s){
     dspState.bitsIn=Math.max(8,Math.min(24,Math.round(b.enob)));
     dspSaveStorage(); dspGo('fir');
   };
-  box.querySelectorAll('[data-af]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>0){ f[el.dataset.af]=x; anaSaveStorage(); renderAnaFilter(box,s); } });
+  box.querySelectorAll('[data-af]').forEach(el=>el.onchange=()=>{ const x=el.valueAsNumber; if(Number.isFinite(x)&&x>0){ f[el.dataset.af]=x; opAmpEdited(s,'filter',el.dataset.af); anaSaveStorage(); renderAnaFilter(box,s); } });
   box.querySelectorAll('[data-af-str]').forEach(el=>el.onchange=()=>{ f[el.dataset.afStr]=el.value; anaSaveStorage(); renderAnaFilter(box,s); });
   box.querySelectorAll('[data-af-num]').forEach(el=>el.onchange=()=>{ f[el.dataset.afNum]=+el.value; anaSaveStorage(); renderAnaFilter(box,s); });
   anaBindSvgDl(box);
@@ -21328,14 +21338,14 @@ function renderAnaTia(box,s){
     tiaPts.push({f:fr, db:20*Math.log10(Math.max(1e-4,tMag)), ph:tPh});
   }
   box.innerHTML = '<div class="pb-split">'+
-    '<section class="ic-box"><h3>Photodiode TIA compensator</h3><div class="ic-fields">'+
+    '<section class="ic-box"><h3>Photodiode TIA compensator</h3><div class="ic-fields">'+opAmpPick(s,'tia')+
       '<label>Feedback Rf<span class="ic-input"><input type="number" step="5" aria-label="TIA feedback resistor kOhm" data-at="rfKohm" value="'+t.rfKohm+'"><small>kΩ</small></span></label>'+
       '<label>Input Cap Cin<span class="ic-input"><input type="number" step="1" aria-label="Total input capacitance pF" data-at="cinPf" value="'+t.cinPf+'"><small>pF</small></span></label>'+
       '<label>Fitted Cf<span class="ic-input"><input type="number" step="0.1" min="0" aria-label="Fitted feedback capacitor pF, empty for the calculated value" placeholder="'+r.cfOptPf.toFixed(2)+'" data-at="cfPf" value="'+(t.cfPf||'')+'"><small>pF</small></span></label>'+
       '<label>Op-Amp GBW<span class="ic-input"><input type="number" step="5" aria-label="TIA op-amp GBW MHz" data-at="gbwMhz" value="'+t.gbwMhz+'"><small>MHz</small></span></label>'+
       '<label>Op-Amp en<span class="ic-input"><input type="number" step="0.5" aria-label="TIA op-amp voltage noise nV per rtHz" data-at="enNv" value="'+t.enNv+'"><small>nV/√Hz</small></span></label>'+
       '<label>Target Phase Margin<select aria-label="TIA target phase margin" data-at-num="pmTarget">'+icOption(65,'65° (Maximally Flat Butterworth)',t.pmTarget)+icOption(45,'45° (Max Bandwidth)',t.pmTarget)+'</select></label>'+
-    '</div><div class="pb-kpi-grid">'+
+    '</div>'+opAmpNote(s,'tia')+'<div class="pb-kpi-grid">'+
       '<div class="pb-kpi"><small>Optimal Cf</small><strong>'+r.cfOptPf.toFixed(2)+' pF</strong></div>'+
       '<div class="pb-kpi"><small>Closed-Loop BW</small><strong>'+icFmt(r.bwKhz)+' kHz</strong></div>'+
       '<div class="pb-kpi"><small>Noise Gain Peak</small><strong>'+r.noiseGainPeak.toFixed(1)+'×</strong></div>'+
@@ -21352,8 +21362,9 @@ function renderAnaTia(box,s){
       '<div class="pb-kpi"><small>Dual-FB Cf</small><strong>'+icFmt(r.cfDualPf)+' pF</strong></div>'+
     '</div><div class="pb-warn-list"><div class="pb-warn-item '+(r.cloadStable?'pass':'warn')+'">'+
       (r.cloadStable ? 'Uncompensated load pole is >2× loop bandwidth (stable).' : 'Load pole falls inside loop bandwidth: insert Riso ≈ '+icFmt(r.risoOptOhm)+' Ω (or add dual-feedback Cf ≈ '+icFmt(r.cfDualPf)+' pF to preserve DC accuracy).')+
-    '</div></div>'+anaTiaSchematicSvg(t,r)+'</section></div>';
-  box.querySelectorAll('[data-at]').forEach(el=>el.onchange=()=>{ const x=el.value===''&&el.dataset.at==='cfPf'?0:el.valueAsNumber; if(Number.isFinite(x)&&(x>0||el.dataset.at==='cfPf'&&x===0)){ t[el.dataset.at]=x; anaSaveStorage(); renderAnaTia(box,s); } });
+    '</div></div>'+anaTiaSchematicSvg(t,r)+'</section></div>'+opAmpTable(s,'tia');
+  opAmpWire(box,s,'tia',()=>renderAnaTia(box,s));
+  box.querySelectorAll('[data-at]').forEach(el=>el.onchange=()=>{ const x=el.value===''&&el.dataset.at==='cfPf'?0:el.valueAsNumber; if(Number.isFinite(x)&&(x>0||el.dataset.at==='cfPf'&&x===0)){ t[el.dataset.at]=x; opAmpEdited(s,'tia',el.dataset.at); anaSaveStorage(); renderAnaTia(box,s); } });
   box.querySelectorAll('[data-at-num]').forEach(el=>el.onchange=()=>{ t[el.dataset.atNum]=+el.value; anaSaveStorage(); renderAnaTia(box,s); });
   anaBindSvgDl(box);
 }
@@ -21635,6 +21646,8 @@ function renderAnaSpice(box,s){
 
 // Which part of the drawn circuit sets a failing or marginal analog check, and why.
 function anaLimitingPart(topo,s){
+  const unfit=['budget','filter','tia'].includes(topo)?opAmpProblems(s,topo,anaNoiseGain(s,topo)):[];
+  if(unfit.length) return {parts:topo==='budget'?[]:['U1'],why:unfit.join(' ')};
   if(topo==='budget'){
     const r=anaEvaluateBudget(s), most=list=>list.reduce((a,b)=>b[1]>a[1]?b:a), why=[];
     if(!r.pass) why.push(most([['Op-amp voltage noise',s.budget.enNv],['Resistor thermal noise',r.enR],['Op-amp current noise in the source resistance',r.enI]])[0]+' is the largest noise source. Lower it, the gain or the bandwidth.');

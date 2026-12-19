@@ -8,13 +8,13 @@
 const { runLocalAgent } = require('./local-agent.cjs');
 const { cpuState } = require('./cpu-tools.cjs');
 const { gpuState } = require('./gpu-tools.cjs');
-const { analogState, flat, nameOfField, FIELDS, BLOCKS } = require('./analog-tools.cjs');
+const { analogState, flat, nameOfField, ana, FIELDS, BLOCKS } = require('./analog-tools.cjs');
 
 const SIZES = ['topo', 'w1', 'l1', 'w2', 'l2', 'itail', 'i2', 'cc', 'rz'];
 const CPU_FIELDS = ['node', 'isa', 'stages', 'forwarding', 'bpred', 'targetMhz', 'icacheKb', 'dcacheKb', 'ways', 'lineBytes', 'missPenalty', 'adder', 'shifter', 'multiplier', 'replacement'];
 const GPU_FIELDS = ['node', 'cus', 'lanes', 'maxWarps', 'regKb', 'smemKb', 'l2Kb', 'mem', 'channels', 'targetMhz', 'fmaDepth', 'matrix', 'kernel', 'policy'];
 const KIND = { evaluate_cpu: 'cpu', simulate_cpu_program: 'cpu', synthesize_cpu: 'cpu', evaluate_gpu: 'gpu', simulate_gpu_kernel: 'gpu', optimize_gpu: 'gpu',
-  evaluate_analog: 'ana', evaluate_ota: 'ic', run_pvt_45: 'ic', explain_design: 'ic', run_monte_carlo: 'ic', optimize_ota: 'ic', closed_loop_simulate_and_size: 'ic', run_ngspice_pvt_signoff: 'ic' };
+  evaluate_analog: 'ana', compare_op_amps: 'ana', evaluate_ota: 'ic', run_pvt_45: 'ic', explain_design: 'ic', run_monte_carlo: 'ic', optimize_ota: 'ic', closed_loop_simulate_and_size: 'ic', run_ngspice_pvt_signoff: 'ic' };
 const SIZED = ['evaluate_ota', 'run_pvt_45', 'explain_design', 'run_monte_carlo'];
 const pick = (o, keys) => Object.fromEntries(keys.filter(k => o[k] !== undefined).map(k => [k, o[k]]));
 
@@ -27,7 +27,12 @@ function fillFromDesign(tool, args, design) {
   if (design.kind === 'ana') {
     // Block by block: a call that changes one value of a block keeps the block's other values.
     const keys = Object.keys(design.args).filter(k => k !== 'block' && (FIELDS[k] || given[k] === undefined));
-    const args = { ...given, ...Object.fromEntries(keys.map(k => [k, FIELDS[k] ? { ...design.args[k], ...given[k] } : design.args[k]])) };
+    // A newly named op-amp brings its own values, and a value given by hand is no longer the open part's.
+    const kept = k => { const driven = ana.opAmpFields[k], open = { ...design.args[k] };
+      if (driven && given[k]?.part) for (const f of driven) if (ana.opAmps[given[k].part]?.[f] != null) delete open[f];
+      if (driven && given[k] && !given[k].part && driven.some(f => given[k][f] !== undefined && given[k][f] !== open[f])) open.part = '';
+      return open; };
+    const args = { ...given, ...Object.fromEntries(keys.map(k => [k, FIELDS[k] ? { ...kept(k), ...given[k] } : design.args[k]])) };
     return { args, filled: keys };
   }
   let add = {};

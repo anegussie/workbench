@@ -717,7 +717,7 @@ const SchematicStudio=(()=>{
     O:[
       ['LM358','LM358 (1MHz, 0.3V/µs)',{pkg:'LM358 SOIC-8',v:1e5,sat:13.5,gbw:1e6,slew:3e5,vos:2e-3,en:40e-9,rail:15}],
       ['TL072','TL072 (3MHz, 13V/µs, JFET)',{pkg:'TL072 SOIC-8',v:2e5,sat:13.5,gbw:3e6,slew:13e6,vos:3e-3,en:18e-9,rail:15}],
-      ['OPA2134','OPA2134 (8MHz, 20V/µs, Audio)',{pkg:'OPA2134 SOIC-8',v:1e6,sat:13.5,gbw:8e6,slew:20e6,vos:.5e-3,en:8e-9,rail:15}],
+      ['OPA2134','OPA2134 (8MHz, 20V/µs, Audio)',{pkg:'OPA2134 SOIC-8',v:1e6,sat:13.5,gbw:8e6,slew:20e6,vos:3.5e-3,en:8e-9,rail:15}],
       ['OPA320','OPA320 (20MHz, 10V/µs, R-R)',{pkg:'OPA320 SOT-23-5',v:5e5,sat:5,gbw:20e6,slew:10e6,vos:.15e-3,en:7e-9,rail:5.5}]
     ],
     U:[

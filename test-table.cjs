@@ -272,6 +272,20 @@ suite('Analog circuit design models and workspace', async () => {
       const r = anaEvaluateSmps(anaState);
       return r.lUh>0 && r.iPk>anaState.smps.ioutA && r.effPct>85 && r.rcKohm>0 && r.ccNf>0;
     }));
+    for(const block of ['budget','filter','tia']){
+      await task(block); const before=await page.evaluate(()=>JSON.stringify(anaState));
+      await page.selectOption('[data-opamp]','OPA657');
+      const got=await page.evaluate(b=>({vals:opAmpFields[b].every(k=>opAmps.OPA657[k]===null||anaState[b][k]===opAmps.OPA657[k]),note:ui('anaCustom').querySelector('.opamp-note').innerText,link:ui('anaCustom').querySelector('.opamp-note a').href,
+        focus:document.activeElement.matches('[data-opamp]'),unfit:/stable only at noise gains of 7/.test(ui('anaCustom').innerText),st:anaVerificationChecks(anaState).find(c=>c.t===b).st,why:anaLimitingPart(b,anaState).why}),block);
+      await page.locator('[data-opamp-compare] > summary').click(); await page.locator('[data-opamp-use="OPA320"]').click();
+      const used=await page.evaluate(b=>({part:anaState[b].part,open:ui('anaCustom').querySelector('[data-opamp-compare]').open,rows:ui('anaCustom').querySelectorAll('[data-opamp-compare] tbody tr').length,now:ui('anaCustom').querySelectorAll('[data-opamp-compare] tr[aria-current]').length}),block);
+      const key={budget:'enNv',filter:'gbwMhz',tia:'gbwMhz'}[block]; await page.fill('#anaCustom [data-a'+{budget:'b',filter:'f',tia:'t'}[block]+'="'+key+'"]','12.5'); await page.keyboard.press('Tab');
+      const custom=await page.evaluate(b=>[anaState[b].part,ui('anaCustom').querySelector('[data-opamp]').value,!!ui('anaCustom').querySelector('.opamp-note')],block);
+      check('a real op-amp fills the '+block+' page, the table swaps it, and a typed value makes it custom',got.vals&&/OPA657.*8 to 12 V.*SBOS197F/s.test(got.note)&&got.link==='https://www.ti.com/lit/ds/symlink/opa657.pdf'&&got.focus&&got.unfit===(block==='filter')&&(block!=='filter'||got.st==='fail'&&/unity-gain stable/.test(got.why))&&
+        used.part==='OPA320'&&used.open&&used.rows===Object.keys(await page.evaluate(()=>opAmps)).length&&used.now===1&&custom.join()===',,false',JSON.stringify([got,used,custom]));
+      await page.evaluate(v=>{ Object.assign(anaState,JSON.parse(v)); anaSaveStorage(); renderAna(); },before);
+    }
+    await task('smps');
     const smpsPage=()=>page.evaluate(()=>({pm:anaEvaluateSmps(anaState).pmDeg,st:anaVerificationChecks(anaState).find(c=>c.t==='smps').st,text:ui('anaCustom').textContent,
       ramp:!!document.querySelector('[data-as="vrampV"]'),parts:(anaGenerateKicadSch(anaState,'smps').match(/"Reference" "[^"]+"/g)||[]).map(x=>x.split('"')[3]).sort().join()}));
     const type3=await smpsPage(); await page.selectOption('[data-as-str="comp"]','type2'); const type2=await smpsPage(); await page.selectOption('[data-as-str="comp"]','type3'); const back=await smpsPage();
