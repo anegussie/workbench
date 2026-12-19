@@ -84,7 +84,7 @@ Amplifier results list `margins` as one object per limit: `limit`, `target`, `no
 
 The op-amp library is `workbench/opamps.js`: every value comes from the datasheet named beside it, with its revision. Add a part from its datasheet only, use limits for offset, drift, bias current, CMRR and supply current, name what is only typical in `typ`, and set `minGain` for a part that is not unity-gain stable. `scripts/test-ai.cjs` checks the list.
 
-`scripts/test-dsp.cjs` (part of `sh check.sh models`) holds the DSP filters and their SystemVerilog to references the page does not share: closed-form responses, the alternation theorem and integer models. A new filter type or hardware export needs a case there; a check that only looks for a module name is not enough. What the page cannot measure is `null` and shown as `Not measured`, never the target.
+`scripts/test-dsp.cjs` (part of `sh check.sh models`) holds the DSP filters and their SystemVerilog to references the page does not share: closed-form responses, the alternation theorem, integer models and, for the analysis tools, a separate simulation. A new filter type, analysis tool or hardware export needs a case there; a check that only looks for a module name is not enough. What the page cannot measure is `null` and shown as `Not measured`, never the target.
 
 Amplifiers count estimated layout capacitance by default (`ota.parasitics`), and `evidence.says` states whether they did. `icOtaWiring` in `periodic-table.html` is the only list of it: the estimate and every deck read it, and `verify-exports.sh` checks that both move by the same amount. Never call it an extracted layout.
 

@@ -1,4 +1,5 @@
-// DSP checks against references the page does not share: closed-form filter responses, and the exported SystemVerilog
+// DSP checks against references the page does not share: closed-form filter responses, simulations of what each analysis
+// tool describes, and the exported SystemVerilog
 // simulated in Icarus Verilog against integer models, sample by sample.
 'use strict';
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), vm = require('node:vm');
@@ -7,7 +8,7 @@ const { loadIcRuntime } = require('./ic-cli.cjs');
 const page = fs.readFileSync(path.join(__dirname, '..', 'periodic-table.html'), 'utf8');
 const from = page.indexOf('const dspWindows = {'), to = page.indexOf("const dspKey='ptDsp1'");
 if (from < 0 || to < from) throw Error('Could not locate the DSP section in periodic-table.html');
-const dsp = vm.runInContext(page.slice(from, to) + '\n;({dspDefaults,dspSdrPreset,dspEvaluateFir,dspEvaluateIir,dspEvaluateMulti,dspEvaluateCsd,dspEvaluateHw,dspEvaluatePareto,dspCheckAll,dspExportCode})', loadIcRuntime());
+const dsp = vm.runInContext(page.slice(from, to) + '\n;({dspDefaults,dspSdrPreset,dspEvaluateFir,dspEvaluateIir,dspEvaluateMulti,dspEvaluateCsd,dspEvaluateHw,dspEvaluatePareto,dspCheckAll,dspExportCode,dspWinVal,dspEvaluateFft,dspErfc,dspRunSandbox,dspEvaluateChain,dspEvaluateAdaptive,dspEvaluateRadar,dspEvaluateResamp,dspEvaluateOfdm,dspEvaluateKalman,dspEvaluateConstell,dspEvaluateSyncMimo,dspAutoDecim,dspEvaluateDfe,dspEvaluateAdwt,dspEvaluateComms,dspEvaluateFixed})', loadIcRuntime());
 
 let passed = 0, failed = 0;
 function check(name, ok, detail = '') { if (ok) { passed++; console.log('  ok   ' + name); } else { failed++; console.log('  FAIL ' + name + '\n         ' + detail); } }
@@ -64,6 +65,109 @@ console.log('DSP filters');
   const flat = set({ fir: { taps: 73 } }), min = set({ fir: { taps: 73, minPhase: true } }), a = dsp.dspEvaluateFir(flat), m = dsp.dspEvaluateFir(min);
   const delay = h => { const p = f => { let re = 0, im = 0; h.forEach((v, n) => { re += v * Math.cos(2 * Math.PI * f * n); im -= v * Math.sin(2 * Math.PI * f * n); }); return Math.atan2(im, re); }; return -(p(1e-5) - p(0)) / (2 * Math.PI * 1e-5); };
   check('minimum phase keeps the stopband, and its delay is worked out from its taps', Math.abs(a.minStopDb - m.minStopDb) < 0.2 && m.groupDelaySamp < a.groupDelaySamp / 2 && Math.abs(m.groupDelaySamp - delay(m.h)) < 0.01 && a.groupDelaySamp === 36, JSON.stringify([a.minStopDb, m.minStopDb, m.groupDelaySamp, delay(m.h)]));
+}
+
+console.log('DSP analysis tools');
+{
+  let seed = 5; const rnd = () => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed + 0.5) / 2 ** 32; }, gauss = () => Math.sqrt(-2 * Math.log(rnd())) * Math.cos(2 * Math.PI * rnd());
+  const near = (a, b, tol) => Math.abs(a - b) <= tol, dft = (h, f) => { let re = 0, im = 0; h.forEach((v, n) => { re += v * Math.cos(2 * Math.PI * f * n); im -= v * Math.sin(2 * Math.PI * f * n); }); return [re, im]; }, mag = (h, f) => Math.hypot(...dft(h, f));
+  // Windows, measured on their own samples
+  const off = [];
+  for (const [win, beta] of [['hann'], ['hamming'], ['blackman'], ['bh4'], ['flattop'], ['rect'], ['kaiser', 4], ['kaiser', 7], ['kaiser', 12]]) {
+    const N = 512, h = Array.from({ length: N }, (_, n) => dsp.dspWinVal(win, n, N + 1, beta)), sum = h.reduce((a, b) => a + b), w = dsp.dspEvaluateFft(set({ fft: { win }, fir: { beta: beta || 7 } })).win;
+    let side = -300, last = 0, fell = false; for (let b = 0.1; b < 20; b += 0.05) { const v = db(mag(h, b / N) / sum); if (!fell && v > last && last < -12) fell = true; if (fell) side = Math.max(side, v); last = v; }
+    if (!near(w.enbw, N * h.reduce((a, b) => a + b * b, 0) / sum ** 2, 0.02) || !near(w.cg, sum / N, 0.01) || !near(w.scallop, -db(mag(h, 0.5 / N) / sum), 0.02) || !near(w.sidelobe, side, 1.5)) off.push(win + (beta || '') + ' ' + JSON.stringify([w.enbw, w.cg, w.scallop, w.sidelobe, side]));
+  }
+  check('each window has the gain, noise bandwidth, scalloping and sidelobes of its samples', !off.length, off.join(' | '));
+  const tail = x => { let a = 0; for (let t = x, h = 1e-3; t < x + 8; t += h) a += h / 6 * (Math.exp(-t * t) + 4 * Math.exp(-((t + h / 2) ** 2)) + Math.exp(-((t + h) ** 2))); return 2 / Math.sqrt(Math.PI) * a; };
+  check('bit error rates stay right far below one in a billion', [0.1, 1, 1.9, 2.1, 4, 6].every(x => near(dsp.dspErfc(x) / tail(x), 1, 1e-6)) && near(dsp.dspErfc(-1) + dsp.dspErfc(1), 2, 1e-12));
+  // Gray-coded square QAM, symbol by symbol
+  const ber = [['qpsk', 5], ['16qam', 8], ['64qam', 12]].map(([mod, ebn0Db]) => {
+    const c = dsp.dspEvaluateComms(set({ comms: { mod, ebn0Db } })), side = Math.sqrt(c.M), k = c.k / 2, noise = Math.sqrt((c.M - 1) * 2 / 3 / c.k / 10 ** (ebn0Db / 10) / 2); let errors = 0; const n = 400000;
+    for (let i = 0; i < n; i++) { const a = Math.floor(rnd() * side), b = Math.max(0, Math.min(side - 1, Math.round((2 * a + 1 - side + noise * gauss() + side - 1) / 2))); let x = (a ^ a >> 1) ^ (b ^ b >> 1); while (x) { errors += x & 1; x >>= 1; } }
+    return c.ber / (errors / n / k);
+  });
+  check('the QAM error rates match a simulated link', ber.every(r => near(r, 1, 0.08)), ber.join());
+
+  const tone = (sandbox, rest = {}) => dsp.dspRunSandbox(set({ ...rest, sandbox: { target: 'none', stim: 'dualtone', f1: 2011.3, f2: 11003.7, ...sandbox } }));
+  const clean = tone({ snrDb: 200, quant: false }), noisy = tone({ snrDb: 40, quant: false, nSamp: 4096 }), bits = tone({ snrDb: 200, quant: true, nSamp: 4096 }, { bitsIn: 12 });
+  // 0.48 and 0.35 tones against noise set for a 0.5 tone, or against the rounding noise of 12 bits. The tones share no period with the samples, so that noise is spread evenly
+  const power = (0.48 ** 2 + 0.35 ** 2) / 2, want = [10 * Math.log10(power / 0.125) + 40, 10 * Math.log10(power / (2 ** -22 / 12))];
+  check('the sandbox measures the noise of the signal and not of its own method', clean.sinadMeas > 120 && near(noisy.sinadMeas, want[0], 0.5) && near(bits.sinadMeas, want[1], 1) && near(bits.enobMeas, (bits.sinadMeas - 1.76) / 6.0206, 1e-9), JSON.stringify([clean.sinadMeas, noisy.sinadMeas, bits.sinadMeas, want]));
+  const wav = Array.from({ length: 8192 }, (_, n) => 0.5 * Math.sin(2 * Math.PI * 1500 * n / 48000) + 0.005 * Math.sin(2 * Math.PI * 4500 * n / 48000)), loaded = dsp.dspRunSandbox(set({ sandbox: { target: 'none', quant: false, nSamp: 2048 } }), wav), imp = tone({ stim: 'impulse' });
+  check('a loaded recording gives its distortion, and a stimulus without tones is not scored', near(loaded.thdMeas, -40, 0.3) && near(loaded.sfdrMeas, 40, 0.3) && imp.sinadMeas === null && imp.sfdrMeas === null, JSON.stringify([loaded.thdMeas, loaded.sfdrMeas]));
+  const sdr = dsp.dspRunSandbox(dsp.dspSdrPreset()), low = dsp.dspRunSandbox(set({ fs: 100e6 }));
+  check('tones too low to resolve are not scored, and the radio preset has tones that are', low.sinadMeas === null && sdr.sinadMeas > 60 && sdr.imd3Meas > 60, JSON.stringify([low.sinadMeas, sdr.sinadMeas, sdr.imd3Meas]));
+  const taps = dsp.dspEvaluateFir(set()).h, shape = tone({ stim: 'impulse', target: 'fir', quant: false }).spec;
+  check('an impulse shows the response of the filter', [0, 40, 60, 90, 200].every(k => near(shape[k].mag, mag(taps, k / 512), 1e-6)));
+  const coarse = set({ bitsCoef: 8, sandbox: { target: 'iir', snrDb: 200, quant: true }, iir: { fc: 1000 } });
+  check('the fixed-point run uses rounded IIR coefficients too', dsp.dspRunSandbox(coarse).maxErrLsb > 20 * dsp.dspRunSandbox({ ...coarse, bitsCoef: 24 }).maxErrLsb);
+
+  // The chain, run on samples: a tone through the decimator and the filters after it
+  const s = set({ chain: { useCic: true, useFir: true, useIir: true } }), chain = dsp.dspEvaluateChain(s), fir = dsp.dspEvaluateFir(s), secs = dsp.dspEvaluateIir(s).sections, R = s.multi.r, wrong = [];
+  for (const i of [2, 6, 10, 13]) {
+    const f = chain.resp[i].freq / s.fs; let sig = Array.from({ length: 24000 }, (_, n) => Math.cos(2 * Math.PI * f * n));
+    for (let st = 0; st < s.multi.nStages; st++) { let acc = 0; sig = sig.map((v, n, a) => { acc += v - (n >= R ? a[n - R] : 0); return acc / R; }); }
+    sig = sig.filter((_, n) => n % R === 0); sig = sig.map((_, n) => fir.h.reduce((a, c, k) => a + (n >= k ? c * sig[n - k] : 0), 0));
+    for (const q of secs) { let x1 = 0, x2 = 0, y1 = 0, y2 = 0; sig = sig.map(x => { const y = q.b[0] * x + q.b[1] * x1 + q.b[2] * x2 - q.a[1] * y1 - q.a[2] * y2; x2 = x1; x1 = x; y2 = y1; y1 = y; return y; }); }
+    const end = sig.slice(1000), [re, im] = dft(end, f * R), got = db(2 * Math.hypot(re, im) / end.length); if (!near(got, chain.resp[i].db, 0.2)) wrong.push([chain.resp[i].freq, chain.resp[i].db, got].join(' '));
+  }
+  check('the pipeline response is that of samples run through it', !wrong.length, wrong.join(' | '));
+  const phase = secs.reduce((a, q) => { const at = f => { const [br, bi] = dft(q.b, f), [ar, ai] = dft(q.a, f); return Math.atan2(bi * ar - br * ai, br * ar + bi * ai); }; return a - at(1e-5) / (2 * Math.PI * 1e-5); }, 0);
+  check('the pipeline latency is the delay of each stage', near(chain.stages[2].delayMs, phase / (s.fs / R) * 1000, 1e-3) && near(chain.stages[1].delayMs, 25 / 6000 * 1000, 1e-9) && near(chain.stages[0].delayMs, 3 * 7 / 2 / 48000 * 1000, 1e-9), JSON.stringify(chain.stages.map(x => x.delayMs)));
+
+  // Arrays: the same factor on a fine grid, with nulls found from the sidelobe side
+  const arrays = [];
+  for (const ulaM of [8, 16, 64]) for (const ulaTaper of ['uniform', 'hann']) for (const ulaSteer of [0, 25]) {
+    const r = dsp.dspEvaluateRadar(set({ radar: { ulaM, ulaTaper, ulaSteer } })), w = Array.from({ length: ulaM }, (_, i) => ulaTaper === 'hann' ? Math.sin(Math.PI * i / (ulaM - 1)) ** 2 : 1), sum = w.reduce((a, b) => a + b), g = a => db(mag(w, (Math.sin(a * Math.PI / 180) - Math.sin(ulaSteer * Math.PI / 180)) / 2) / sum);
+    const angle = [], gains = []; for (let a = -90; a <= 90; a += 0.02) { angle.push(a); gains.push(g(a)); }
+    const peaks = gains.filter((v, i) => i && i < gains.length - 1 && v > gains[i - 1] && v >= gains[i + 1] && v < -0.5), wide = angle.filter((_, i) => gains[i] > -3.0103).length * 0.02;
+    if (!near(r.bw3, wide, 0.06) || !near(r.maxSidelobe, Math.max(...peaks, gains[0], gains.at(-1)), 0.1)) arrays.push([ulaM, ulaTaper, ulaSteer, r.bw3, wide, r.maxSidelobe, Math.max(...peaks)].join(' '));
+  }
+  check('beamwidth and sidelobes match the array factor', !arrays.length, arrays.join(' | '));
+  // CA-CFAR by its definition: exponential noise cells, a Swerling 1 target, and the false-alarm and detection rates they give
+  const cf = dsp.dspEvaluateRadar(set({ radar: { cfarNref: 16, cfarPfaExp: 2 } })), expo = () => -Math.log(rnd()), trials = 400000, rate = snr => { let hit = 0; for (let i = 0; i < trials; i++) { let z = 0; for (let k = 0; k < 16; k++) z += expo(); if (expo() * (1 + snr) > cf.cfarAlpha * z / 16) hit++; } return hit / trials; };
+  const known = Math.log(0.01) / Math.log(0.9) - 1;
+  check('the CFAR threshold and loss give the false-alarm and detection rates asked for', near(rate(0) / 0.01, 1, 0.06) && near(rate(known * 10 ** (cf.cfarLossDb / 10)), 0.9, 0.003), JSON.stringify([rate(0), cf.cfarLossDb]));
+
+  // Enough symbols that chance moves the count by about 15%
+  const papr = [64, 600].map(nAct => { const e = dsp.dspEvaluateOfdm(set({ ofdm: { nAct } })), n = 50000, top = 10 ** (e.paprDb / 10); let over = 0; for (let i = 0; i < n; i++) { let m = 0; for (let k = 0; k < nAct; k++) m = Math.max(m, expo()); if (m > top) over++; } return over / n / 0.001; });
+  check('one OFDM symbol in a thousand exceeds the quoted peak', papr.every(x => near(x, 1, 0.45)), papr.join());
+  const loops = [[1, 64], [2, 32], [2, 64]].map(([sdOrder, sdOsr]) => dsp.dspEvaluateOfdm(set({ ofdm: { sdOrder, sdOsr } })).sdSnrDb - (1.76 + 6.02 - 6 + 10 * Math.log10((2 * sdOrder + 1) / Math.PI ** (2 * sdOrder)) + 10 * (2 * sdOrder + 1) * Math.log10(sdOsr)));
+  check('the sigma-delta modulator comes close to its theoretical noise and not above it', loops.every(x => x < 3 && x > -12), loops.join());
+  // Steady state of the tracker: iterate the Riccati equation from a different start
+  let P = [[50, 0], [0, 50]], K; const { kalQ: q, kalR: r } = dsp.dspDefaults().adaptive; for (let i = 0; i < 500; i++) { const a = P[0][0] + 2 * P[0][1] + P[1][1] + q / 3, b = P[0][1] + P[1][1] + q / 2, c = P[1][1] + q; K = [a / (a + r), b / (a + r)]; P = [[a * r / (a + r), b * r / (a + r)], [0, c - b * b / (a + r)]]; }
+  const kal = dsp.dspEvaluateKalman(set()); check('the Kalman gains settle on the Riccati solution', near(kal.kx, K[0], 1e-6) && near(kal.kv, K[1], 1e-6), [kal.kx, kal.kv, K].join());
+
+  // LMS at its limit settles in every run; at three times it, in none
+  const settles = (L, mu) => { const w = Array(L).fill(0), x = Array(L).fill(0); for (let n = 0; n < 5000; n++) { x.pop(); x.unshift(gauss()); let e = 0.01 * gauss(); for (let k = 0; k < L; k++) e += (1 - w[k]) * x[k]; if (Math.abs(e) > 1e6 || n > 4000 && Math.abs(e) > 3) return false; for (let k = 0; k < L; k++) w[k] += mu * e * x[k]; } return true; };
+  const lms = [4, 8, 32].map(order => { const { muMax } = dsp.dspEvaluateAdaptive(set({ adaptive: { algo: 'lms', order } })); let at = 0, over = 0; for (let i = 0; i < 10; i++) { at += settles(order, muMax); over += settles(order, 3 * muMax); } return [at, over]; });
+  check('LMS settles at the step size called stable', lms.every(([a, b]) => a === 10 && b === 0), JSON.stringify(lms));
+
+  const evm = ['qpsk', '16qam', '256qam'].map(mod => { const x = set({ comms: { mod, ebn0Db: 20 }, constell: { pnDeg: 1 } }), e = dsp.dspEvaluateConstell(x), c = dsp.dspEvaluateComms(x), g = 10 ** (0.3 / 20), phi = 2 * Math.PI / 180, image = (1 - 2 * g * Math.cos(phi) + g * g) / (1 + 2 * g * Math.cos(phi) + g * g); return [e.refPts.length === c.M, e.evmMeasPct / (100 * Math.sqrt(10 ** (-c.snrDb / 10) + image + (Math.PI / 180) ** 2))]; });
+  check('the constellation has every point, and its EVM is the sum of its impairments', evm.every(([all, r]) => all && near(r, 1, 0.04)), JSON.stringify(evm));
+  const pure = dsp.dspEvaluateConstell(set({ comms: { ebn0Db: 60 }, constell: { pnDeg: 0, timingErr: 0 }, dfe: { iqGainDb: 0, iqPhaseDeg: 0 } })); check('with every impairment at zero nothing is left', pure.evmMeasPct < 0.2 && pure.eyeOpenPct > 95, JSON.stringify([pure.evmMeasPct, pure.eyeOpenPct]));
+
+  // MIMO: capacity through the eigenvalues of a real symmetric 2x2 case, worked out another way for uncorrelated channels
+  const cap = corrRho => dsp.dspEvaluateSyncMimo(set({ sync: { corrRho, mimoN: 2, mimoSnrDb: 10 } })), cx = () => [gauss() * Math.SQRT1_2, gauss() * Math.SQRT1_2];
+  const wishart = rho => { let t = 0; const n = 40000, up = Math.sqrt(1 - rho * rho); for (let i = 0; i < n; i++) { const a = cx(), b = cx(), c0 = cx(), d0 = cx(), c = c0.map((v, j) => rho * a[j] + up * v), d = d0.map((v, j) => rho * b[j] + up * v), e = v => v[0] ** 2 + v[1] ** 2, det = e([a[0] * d[0] - a[1] * d[1] - b[0] * c[0] + b[1] * c[1], a[0] * d[1] + a[1] * d[0] - b[0] * c[1] - b[1] * c[0]]); t += Math.log2(1 + 5 * (e(a) + e(b) + e(c) + e(d)) + 25 * det); } return t / n; };
+  let siso = 0; for (let x = 0.0005; x < 30; x += 0.001) siso += 0.001 * Math.exp(-x) * Math.log2(1 + 10 * x);
+  const caps = [0, 0.7].map(x => [cap(x).capMimo, wishart(x)]); check('MIMO capacity is the mean over fading channels', caps.every(([a, b]) => near(a, b, 0.12)) && near(cap(0).capSiso, siso, 0.12), JSON.stringify([caps, cap(0).capSiso, siso]));
+  const pa = [3, 8].map(paIboDb => { const e = dsp.dspEvaluateDfe(set({ dfe: { paIboDb } })), amp = 10 ** (-paIboDb / 20); let xx = 0, xy = 0, yy = 0; for (let i = 0; i < 200000; i++) { const v = amp * Math.sqrt(expo()), f = v / (1 + v ** 5) ** 0.2; xx += v * v; xy += v * f; yy += f * f; } return e.paEvmPct / (100 * Math.sqrt(yy * xx / xy ** 2 - 1)); });
+  check('amplifier distortion matches a simulated Rayleigh envelope', pa.every(x => near(x, 1, 0.05)), pa.join());
+  const gaps = []; for (const mod of ['bpsk', 'qpsk', '16qam', '64qam', '256qam']) for (const fec of ['uncoded', 'conv12', 'rs255', 'ldpc34', 'polar12']) { const e = dsp.dspEvaluateDfe(set({ comms: { mod }, dfe: { fec } })); if (!(e.shannonGapDb > 0.2)) gaps.push(mod + ' ' + fec + ' ' + e.shannonGapDb); }
+  check('no code beats the Shannon limit', !gaps.length, gaps.join(' | '));
+
+  // Time difference of arrival: the spread of a matched estimate on the same pulse and noise
+  const tdoaSnrDb = 25, sd = 0.5 / 10 ** (tdoaSnrDb / 20), pulse = u => Math.exp(-((u / 6) ** 2)) * Math.cos(0.6 * u), errs = [];
+  // How far the difference between the two neighbours moves per sample of delay
+  const clean2 = k => Array.from({ length: 80 }, (_, i) => pulse(i - 40) * pulse(i - 40 + k)).reduce((x, y) => x + y), slope = (clean2(0.99) - clean2(-1.01)) / 0.01;
+  for (let t = 0; t < 4000; t++) { const a = [], b = []; for (let i = 0; i < 80; i++) { a.push(pulse(i - 40) + sd * gauss()); b.push(pulse(i - 40) + sd * gauss()); } const c = l => a.reduce((x, v, i) => x + v * (b[i + l] || 0), 0), [l, n] = [c(-1), c(1)]; errs.push((n - l) / slope); }
+  const spread = Math.sqrt(errs.reduce((a, v) => a + v * v, 0) / errs.length), bound = dsp.dspEvaluateAdwt(set({ adwt: { tdoaSnrDb } })).crlbSamp; check('the arrival-time bound is what a good estimator reaches', spread / bound > 0.95 && spread / bound < 1.25, [spread, bound].join());
+  const levels = [1, 4].map(dwtLevels => dsp.dspEvaluateAdwt(set({ adwt: { dwtLevels } })).snrDenDb); check('the wavelet depth changes the denoising, which helps', levels[0] !== levels[1] && levels[0] > dsp.dspEvaluateAdwt(set()).snrRawDb, levels.join());
+  const unsigned = dsp.dspEvaluateFixed(set({ fixed: { signed: false, intBits: 1, fracBits: 7 } }), fir); check('an unsigned format ends one step below its range', unsigned.maxVal === 2 - 2 ** -7 && unsigned.totBits === 8);
+  const split = []; for (let totDecim = 4; totDecim <= 300; totDecim++) { const e = dsp.dspAutoDecim(set({ sync: { totDecim } })); if (e.rCic * 2 ** e.kHb * e.rFir !== totDecim) split.push(totDecim); } check('the decimation stages multiply to the whole', !split.length, split.join());
+  const rs = dsp.dspEvaluateResamp(set()), poly = rs.farrowH.reduce((a, h, i) => a + h * ((i - 1) ** 3 - 2 * (i - 1) ** 2 + 3), 0); check('the fractional delay is exact for a cubic', near(poly, 0.25 ** 3 - 2 * 0.25 ** 2 + 3, 1e-12) && near(rs.farrowH.reduce((a, b) => a + b), 1, 1e-12));
 }
 
 console.log('DSP hardware exports');
